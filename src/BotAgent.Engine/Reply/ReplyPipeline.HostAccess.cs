@@ -41,6 +41,8 @@ public sealed partial class ReplyPipeline
     }
 
     /// <summary>会话被删 / 移出白名单：把它的**回复侧**痕迹一起清掉（冷却、历史标记、待回复队列）。</summary>
+    public void OnConversationDeleted(string sourceKey) => ForgetSession(sourceKey);
+
     public void ForgetSession(string sourceKey)
     {
         _historyRequested.TryRemove(sourceKey, out _);

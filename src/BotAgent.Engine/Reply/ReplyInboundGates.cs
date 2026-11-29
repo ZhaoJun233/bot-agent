@@ -31,9 +31,9 @@ internal sealed class ReplyInboundGates
     private readonly IQqChatSource _source;
     private readonly IPlatformPolicyResolver _platformPolicies;
     private readonly WhitelistGate _whitelist;
-    private readonly ApprovalUseCase _approvals;
     private readonly ParticipationUseCase _participation;
     private readonly IWebhookDedupStore? _inboundDedup;
+    private readonly InboundCommandDispatcher _commandDispatcher;
     private readonly ReplyHooks _hooks;
     private readonly Action<string, string> _logThrottled;
 
@@ -42,9 +42,9 @@ internal sealed class ReplyInboundGates
         IQqChatSource source,
         IPlatformPolicyResolver platformPolicies,
         WhitelistGate whitelist,
-        ApprovalUseCase approvals,
         ParticipationUseCase participation,
         IWebhookDedupStore? inboundDedup,
+        InboundCommandDispatcher commandDispatcher,
         ReplyHooks hooks,
         Action<string, string> logThrottled)
     {
@@ -52,9 +52,9 @@ internal sealed class ReplyInboundGates
         _source = source;
         _platformPolicies = platformPolicies;
         _whitelist = whitelist;
-        _approvals = approvals;
         _participation = participation;
         _inboundDedup = inboundDedup;
+        _commandDispatcher = commandDispatcher;
         _hooks = hooks;
         _logThrottled = logThrottled;
     }
@@ -139,10 +139,7 @@ internal sealed class ReplyInboundGates
         // P3 审批（V3 §9.4，**默认关**）：群主/管理员（或面板点名的人）在**原会话**里回复
         // 「同意 编号」/「拒绝 编号」才算数 —— 身份、会话、有效期、一次性、策略版本全在服务端核。
         // 注意：解析不出“动词 + 编号”这种形状的消息**不拦截**，照旧走普通聊天链路。
-        if (msg.AllowsCommands
-            && _approvals is not null
-            && (_box.Current.EnableApprovals || _approvals.HasPendingRuntimeTaskApproval(msg))
-            && _approvals.HandleCommand(msg))
+        if (_commandDispatcher.TryDispatch(InboundCommandStage.PreAside, new InboundCommandContext(msg, string.Empty, false)))
         {
             return null;
         }

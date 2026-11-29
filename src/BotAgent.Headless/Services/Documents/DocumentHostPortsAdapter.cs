@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json;
 using BotAgent.Domain.Memory;
+using BotAgent.Services.Conversations;
 using BotAgent.Services.Documents;
 using BotAgent.Services.Memory;
 using BotAgent.Services.Net;
@@ -19,7 +20,7 @@ public sealed class DocumentHostPortsAdapter(
     Func<bool> allowPrivateOutbound,
     Func<IReadOnlyDictionary<string, JsonElement>?> readSettings,
     Action<string> log,
-    Plugins.PluginManager? plugins = null) : IDocumentHostPorts, IInboundDocumentProcessor
+    Plugins.PluginManager? plugins = null) : IDocumentHostPorts, IInboundDocumentProcessor, IConversationDeletionListener
 {
     public const int HardMaxBytes = 10 * 1024 * 1024;
     private const int MaxRedirects = 5;
@@ -111,6 +112,8 @@ public sealed class DocumentHostPortsAdapter(
             return null;
         }
     }
+
+    public void OnConversationDeleted(string sourceKey) => EvictConversation(sourceKey);
 
     public void EvictConversation(string sourceKey)
     {
