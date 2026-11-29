@@ -330,12 +330,15 @@ internal static class Phase2CapabilitiesSecurityTests
             null!, spyAgent, null!, null!, new VoiceUseCase(null, box, _ => { }),
             null!, null!, null, null!,
             new ReplyHooks(_ => { }, () => 10001, () => false), traces, platformPolicies: policies, plugins: new PluginGate(pm),
-            memoryCommand: m =>
-            {
-                if (!m.Text.StartsWith("/remember", StringComparison.Ordinal)) return false;
-                Interlocked.Increment(ref memoryCmdHits);
-                return true;
-            });
+            commandDispatcher: new InboundCommandDispatcher(
+            [
+                new DelegateInboundCommandHandler(200, ctx =>
+                {
+                    if (!ctx.Message.Text.StartsWith("/remember", StringComparison.Ordinal)) return false;
+                    Interlocked.Increment(ref memoryCmdHits);
+                    return true;
+                }),
+            ]));
 
         memoryPipeline.HandleInbound(new QqChatMessage(301, true, 20001, 10001, "群友A", "//status", DateTimeOffset.UtcNow, false)
         {

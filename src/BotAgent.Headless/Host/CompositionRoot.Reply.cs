@@ -59,54 +59,32 @@ internal static partial class CompositionRoot
         BotAgent.Engine.Scheduler.ScheduledJobRunner? scheduledRunner = null,
         Services.Todo.PersonalTodoHostPortsAdapter? todoPorts = null)
     {
+        var listeners = new object?[]
+            {
+                reply,
+                settingsHotReload,
+                documentPorts,
+                knowledgePorts,
+                todoPorts,
+                communityMemory,
+                profileProvenance,
+            }
+            .OfType<IConversationDeletionListener>()
+            .ToList();
+        if (scheduledJobStore is not null)
+        {
+            listeners.Add(new DelegateConversationDeletionListener(key =>
+            {
+                scheduledJobStore.DisableByScope(key, BotAgent.Adapters.Time.Clock.UtcNow.ToUnixTimeSeconds());
+                scheduledRunner?.NotifyScheduleChanged();
+            }));
+        }
+        listeners.Add(new PluginConversationDeletionListener(plugins));
+        var dispatcher = new ConversationDeletionDispatcher(listeners, plugins);
+
         registry.Deleted += conversation =>
         {
-            static void SafeInvoke(Action action)
-            {
-                try { action(); }
-                catch { /* 单个清理回调（或并发停用的插件贡献）失败不影响其余台账回收。 */ }
-            }
-            var callbacks = new Action<string>[]
-            {
-                key => SafeInvoke(() => reply.ForgetSession(key)),
-                key => SafeInvoke(() => settingsHotReload.ForgetSessionState(key)),
-                key => SafeInvoke(() => documentPorts?.EvictConversation(key)),
-                key => SafeInvoke(() => knowledgePorts?.ClearConversation(key)),
-                key => SafeInvoke(() => todoPorts?.ClearConversation(key)),
-                key => SafeInvoke(() =>
-                {
-                    if (scheduledJobStore is not null)
-                    {
-                        scheduledJobStore.DisableByScope(key, BotAgent.Adapters.Time.Clock.UtcNow.ToUnixTimeSeconds());
-                        scheduledRunner?.NotifyScheduleChanged();
-                    }
-                }),
-                key => SafeInvoke(() => { if (communityMemory is not null) _ = communityMemory.PurgeSourceKeyAsync(key); }),
-                key => SafeInvoke(() => profileProvenance?.RemoveByConversation(key)),
-                key => SafeInvoke(() => { if (plugins.TryGetContribution<BotAgent.Services.Knowledge.IKnowledgeContribution>("preset.feature.knowledge", out var c)) c?.ClearConversation(key); }),
-                key => SafeInvoke(() => { if (plugins.TryGetContribution<BotAgent.Services.Digest.IDigestContribution>("preset.feature.digest", out var c)) c?.ClearConversation(key); }),
-                key => SafeInvoke(() => { if (plugins.TryGetContribution<BotAgent.Services.Profiles.IProfilesPolicyContribution>("preset.feature.profiles", out var c)) c?.NotifyConversationDeleted(key); }),
-                key => SafeInvoke(() => { if (plugins.TryGetContribution<BotAgent.Services.Stickers.IStickerPolicyContribution>("preset.feature.stickers", out var c)) c?.ClearConversation(key); }),
-                key => SafeInvoke(() => { if (plugins.TryGetContribution<BotAgent.Services.Music.IMusicPolicyContribution>("preset.feature.music", out var c)) c?.ClearConversation(key); }),
-                key => SafeInvoke(() => { if (plugins.TryGetContribution<BotAgent.Services.Voice.IVoicePolicyContribution>("preset.feature.voice", out var c)) c?.ClearConversation(key); }),
-                key => SafeInvoke(() => { if (plugins.TryGetContribution<BotAgent.Services.Conversations.IVibesContribution>("preset.feature.vibes", out var c)) c?.ClearConversation(key); }),
-                key => SafeInvoke(() => { if (plugins.TryGetContribution<BotAgent.Services.Poke.IPokePolicy>("preset.feature.poke", out var c)) c?.ClearConversation(key); }),
-            };
-            var dispatched = false;
-            if (plugins.TryGetContribution<IConversationContribution>("system.conversation", out var conversationPlugin)
-                && conversationPlugin is not null)
-            {
-                try
-                {
-                    conversationPlugin.NotifySessionDeleted(conversation.SourceKey, callbacks);
-                    dispatched = true;
-                }
-                catch { }
-            }
-            if (!dispatched)
-            {
-                foreach (var callback in callbacks) callback(conversation.SourceKey);
-            }
+            dispatcher.Dispatch(conversation.SourceKey);
             ui.EmitLog($"已删除会话 {conversation.Name}");
             ui.NotifyConversationsChanged();
         };
@@ -133,22 +111,29 @@ internal static partial class CompositionRoot
             platformPolicies: a.PlatformPolicies,
             inboundDedup: a.InboundDedup,
             plugins: a.PluginGate,
-            background: a.Background, replyPolicies: new PluginReplyPolicies(a.Plugins),
-            unifiedMemory: a.UnifiedMemory, memoryCommand: a.MemoryCommands.TryHandle, memoryParticipant: MemoryParticipant,
+            background: a.Background,
+            replyPolicies: new PluginReplyPolicies(a.Plugins),
             inboundDocuments: a.DocumentPorts,
-            knowledgeCommand: a.KnowledgeCommands.TryHandle,
-            recordProfileProvenance: a.ProfileProvenance.Record,
-            observeCommunityInbound: (m, sk) =>
-            {
-                a.KnowledgePorts.ObserveSourceContext(m, sk);
-                a.TodoPorts.ObserveSourceContext(m, sk);
-                a.CommunityMemory.ObserveInbound(m, sk);
-            },
-            hostTurnContributors: [a.CommunityMemory],
             accessRoles: a.AccessRoles,
-            schedulerCommand: a.SchedulerCommands.TryHandle,
-            todoCommand: a.TodoCommands.TryHandle,
-            identityCommand: a.IdentityCommands.TryHandle);
+            commandDispatcher: new InboundCommandDispatcher(
+            [
+                new DelegateInboundCommandHandler(200, ctx => a.MemoryCommands.TryHandle(ctx.Message)),
+                new DelegateInboundCommandHandler(210, ctx => a.KnowledgeCommands.TryHandle(ctx.Message)),
+                new DelegateInboundCommandHandler(220, ctx => a.SchedulerCommands.TryHandle(ctx.Message)),
+                new DelegateInboundCommandHandler(230, ctx => a.TodoCommands.TryHandle(ctx.Message)),
+                new DelegateInboundCommandHandler(240, ctx => a.IdentityCommands.TryHandle(ctx.Message)),
+            ]),
+            contextBindings: new ReplyContextBindings(
+                UnifiedMemory: a.UnifiedMemory,
+                MemoryParticipant: MemoryParticipant,
+                RecordProfileProvenance: a.ProfileProvenance.Record,
+                ObserveCommunityInbound: (m, sk) =>
+                {
+                    a.KnowledgePorts.ObserveSourceContext(m, sk);
+                    a.TodoPorts.ObserveSourceContext(m, sk);
+                    a.CommunityMemory.ObserveInbound(m, sk);
+                },
+                HostTurnContributors: [a.CommunityMemory]));
         a.Poke.RequestReply = conversation => a.Reply.RequestReply(conversation, null);
         if (a.UnifiedMemory is not null)
         {

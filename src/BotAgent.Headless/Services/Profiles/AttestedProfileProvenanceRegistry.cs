@@ -3,6 +3,7 @@ using System.Text.Json;
 using BotAgent.Domain.Configuration;
 using BotAgent.Domain.Memory;
 using BotAgent.Domain.Messaging;
+using BotAgent.Services.Conversations;
 
 namespace BotAgent.Services.Profiles;
 
@@ -18,7 +19,7 @@ public sealed record AttestedProfileProvenance(
 /// Tracks transport-attested provenance metadata for scoped profile keys without storing message text or nicknames.
 /// Backed by optional host meta persistence delegates (zero direct storage references in Services).
 /// </summary>
-public sealed class AttestedProfileProvenanceRegistry
+public sealed class AttestedProfileProvenanceRegistry : IConversationDeletionListener
 {
     public const string MetaKey = "attested_profile_provenance:v1";
     private const int MaxEntries = 2048;
@@ -73,6 +74,8 @@ public sealed class AttestedProfileProvenanceRegistry
         provenance = null!;
         return !string.IsNullOrWhiteSpace(scopedKey) && _entries.TryGetValue(scopedKey, out provenance!);
     }
+
+    public void OnConversationDeleted(string conversationKey) => RemoveByConversation(conversationKey);
 
     public void RemoveByConversation(string conversationKey)
     {

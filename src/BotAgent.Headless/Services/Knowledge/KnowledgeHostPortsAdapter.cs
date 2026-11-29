@@ -8,6 +8,7 @@ using BotAgent.Domain.Messaging;
 using BotAgent.Domain.Platforms;
 using BotAgent.Domain.Ports;
 using BotAgent.Domain.Qq;
+using BotAgent.Services.Conversations;
 using BotAgent.Services.Documents;
 using BotAgent.Services.OneBot;
 using BotAgent.Services.Platforms;
@@ -23,7 +24,7 @@ namespace BotAgent.Services.Knowledge;
 /// 2) 严格同会话暂存附件读取（禁止外网 URL 抓取），仅调用 <c>preset.feature.documents</c> 提取正文；
 /// 3) 监听 <see cref="IUnifiedMemory.Invalidated"/>，在会话触发遗忘/抑止时联动清空同作用域知识库。
 /// </summary>
-public sealed class KnowledgeHostPortsAdapter : IKnowledgeHostPorts, IDisposable
+public sealed class KnowledgeHostPortsAdapter : IKnowledgeHostPorts, IConversationDeletionListener, IDisposable
 {
     private const int MaxTrackedConversations = 1024;
 
@@ -165,6 +166,8 @@ public sealed class KnowledgeHostPortsAdapter : IKnowledgeHostPorts, IDisposable
         var scope = ResolveScope(sourceKey);
         return _store.ForgetDocument(scope.CompositeScope, docId);
     }
+
+    public void OnConversationDeleted(string sourceKey) => ClearConversation(sourceKey);
 
     public void ClearConversation(string sourceKey)
     {

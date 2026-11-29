@@ -31,7 +31,7 @@ namespace BotAgent.Services.Settings;
 /// **顺序是语义**（先重建再裁剪、先推大脑再换闸门），所以整段一起搬、一条都没拆散；
 /// 唯一的减法见 <see cref="SyncBrainFields" /> 的注释（图片重签那条通道本来就不随配置变）。
 /// </summary>
-public sealed class SettingsHotReload
+public sealed class SettingsHotReload : IConversationDeletionListener
 {
     private readonly SettingsBox _box;
     private readonly ApprovalUseCase _approvals;
@@ -459,6 +459,8 @@ public sealed class SettingsHotReload
     /// 审批台账按“已结束的单子”周期清理（<see cref="ApprovalStore.Prune" />），不在这里逐会话删 ——
     /// 审批单可能跨越一次白名单变更，删早了会让正在等待批准的那条悄悄失效。
     /// </summary>
+    public void OnConversationDeleted(string sourceKey) => ForgetSessionState(sourceKey);
+
     public void ForgetSessionState(string sourceKey)
     {
         if (string.IsNullOrWhiteSpace(sourceKey))

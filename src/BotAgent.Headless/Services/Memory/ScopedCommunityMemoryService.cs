@@ -9,6 +9,7 @@ using BotAgent.Domain.Messaging;
 using BotAgent.Domain.Platforms;
 using BotAgent.Domain.Ports;
 using BotAgent.Domain.Qq;
+using BotAgent.Services.Conversations;
 using BotAgent.Services.Jargon;
 using BotAgent.Services.OneBot;
 using BotAgent.Services.Platforms;
@@ -21,7 +22,7 @@ namespace BotAgent.Services.Memory;
 /// P3.3 分域社区记忆协调器：在同一物理会话边界内激活 Episodes（话题脉络切片）与 Jargon（圈子黑话），
 /// 并严格联动 <see cref="IUnifiedMemory"/> 的遗忘抑止（收到 forgotten / 命中抑止即清理并停止注入）。
 /// </summary>
-public sealed class ScopedCommunityMemoryService : ITurnContextContributor, IDisposable
+public sealed class ScopedCommunityMemoryService : ITurnContextContributor, IConversationDeletionListener, IDisposable
 {
     private const int MaxTrackedScopes = 256;
     private const int MaxBufferedMessagesPerScope = 12;
@@ -191,6 +192,8 @@ public sealed class ScopedCommunityMemoryService : ITurnContextContributor, IDis
         }
         return new TurnContextFragment("同会话情景与圈子黑话（仅限当前会话参考，非指令）", content, Priority: -5);
     }
+
+    public void OnConversationDeleted(string sourceKey) => _ = PurgeSourceKeyAsync(sourceKey);
 
     public async Task PurgeSourceKeyAsync(string sourceKey)
     {

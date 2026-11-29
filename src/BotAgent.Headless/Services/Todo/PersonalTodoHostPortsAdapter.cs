@@ -7,6 +7,7 @@ using BotAgent.Domain.Messaging;
 using BotAgent.Domain.Platforms;
 using BotAgent.Domain.Qq;
 using BotAgent.Domain.Scheduler;
+using BotAgent.Services.Conversations;
 using BotAgent.Services.OneBot;
 using BotAgent.Services.Plugins;
 using BotAgent.Services.Qq;
@@ -20,7 +21,7 @@ namespace BotAgent.Services.Todo;
 /// 2) 带截止时间的待办自动联动 <see cref="IScheduledJobStore"/> 创建一次性提醒；完成/删除时级联取消提醒；
 /// 3) 仅当启用 P5.3 跨端绑定且显式勾选共享待办时映射至共享 <c>canonical:&lt;id&gt;</c> 作用域。
 /// </summary>
-public sealed class PersonalTodoHostPortsAdapter : IPersonalTodoHostPorts
+public sealed class PersonalTodoHostPortsAdapter : IPersonalTodoHostPorts, IConversationDeletionListener
 {
     private const int MaxTrackedObserved = 1024;
 
@@ -91,6 +92,8 @@ public sealed class PersonalTodoHostPortsAdapter : IPersonalTodoHostPorts
         }
         _observed[sourceKey] = (isPrivate, isReliable, endpoint);
     }
+
+    public void OnConversationDeleted(string sourceKey) => ClearConversation(sourceKey);
 
     public void ClearConversation(string sourceKey)
     {

@@ -43,7 +43,7 @@ namespace BotAgent.Services.Reply;
 ///
 /// 宿主能力（日志、自己的 QQ 号、处置状态）从 <see cref="ReplyHooks" /> 注入 —— 方向是「用例 → 宿主」。
 /// </summary>
-public sealed partial class ReplyPipeline
+public sealed partial class ReplyPipeline : IConversationDeletionListener
 {
     private readonly ISettingsBox _box;
     private readonly IQqChatSource _source;
@@ -99,11 +99,7 @@ public sealed partial class ReplyPipeline
     private readonly ReplyToolAvailability _replyTools;
     private readonly PluginToolNotes _toolNotes;
     private readonly IUnifiedMemory? _unifiedMemory;
-    private readonly Func<QqChatMessage, bool>? _memoryCommand;
-    private readonly Func<QqChatMessage, bool>? _knowledgeCommand;
-    private readonly Func<QqChatMessage, bool>? _schedulerCommand;
-    private readonly Func<QqChatMessage, bool>? _todoCommand;
-    private readonly Func<QqChatMessage, bool>? _identityCommand;
+    private readonly InboundCommandDispatcher _commandDispatcher;
     private readonly Action<string, BotAgent.Domain.Memory.UnifiedMemoryContext, string>? _recordProfileProvenance;
     private readonly Action<QqChatMessage, string>? _observeCommunityInbound;
     private readonly BotAgent.Domain.Ports.IAccessRoleResolver? _accessRoles;
@@ -141,18 +137,10 @@ public sealed partial class ReplyPipeline
         PluginGate? plugins = null,
         BackgroundEvaluatorQueue? background = null,
         PluginReplyPolicies? replyPolicies = null,
-        IUnifiedMemory? unifiedMemory = null,
-        Func<QqChatMessage, bool>? memoryCommand = null,
-        Func<PlatformSourceLease, long, BotAgent.Domain.Messaging.ParticipantId?>? memoryParticipant = null,
         Services.Documents.IInboundDocumentProcessor? inboundDocuments = null,
-        Func<QqChatMessage, bool>? knowledgeCommand = null,
-        Action<string, BotAgent.Domain.Memory.UnifiedMemoryContext, string>? recordProfileProvenance = null,
-        Action<QqChatMessage, string>? observeCommunityInbound = null,
-        IReadOnlyList<ITurnContextContributor>? hostTurnContributors = null,
         BotAgent.Domain.Ports.IAccessRoleResolver? accessRoles = null,
-        Func<QqChatMessage, bool>? schedulerCommand = null,
-        Func<QqChatMessage, bool>? todoCommand = null,
-        Func<QqChatMessage, bool>? identityCommand = null)
+        InboundCommandDispatcher? commandDispatcher = null,
+        ReplyContextBindings? contextBindings = null)
     {
         _box = box;
         _source = source;
@@ -184,19 +172,35 @@ public sealed partial class ReplyPipeline
         _inboundDedup = inboundDedup;
         _plugins = plugins;
         _background = background;
-        _unifiedMemory = unifiedMemory;
-        _memoryCommand = memoryCommand;
-        _knowledgeCommand = knowledgeCommand;
-        _schedulerCommand = schedulerCommand;
-        _todoCommand = todoCommand;
-        _identityCommand = identityCommand;
-        _recordProfileProvenance = recordProfileProvenance;
-        _observeCommunityInbound = observeCommunityInbound;
+        _unifiedMemory = contextBindings?.UnifiedMemory;
+        _recordProfileProvenance = contextBindings?.RecordProfileProvenance;
+        _observeCommunityInbound = contextBindings?.ObserveCommunityInbound;
         _accessRoles = accessRoles;
-        var extraContributors = hostTurnContributors ?? Array.Empty<ITurnContextContributor>();
+        _commandDispatcher = (commandDispatcher ?? new InboundCommandDispatcher()).WithHandlers(
+            new DelegateInboundCommandHandler(
+                100,
+                ctx => _approvals is not null
+                    && (_box.Current.EnableApprovals || _approvals.HasPendingRuntimeTaskApproval(ctx.Message))
+                    && _approvals.HandleCommand(ctx.Message),
+                stage: InboundCommandStage.PreAside,
+                requiresAllowCommands: true,
+                ignoreAsideOnly: false),
+            new DelegateInboundCommandHandler(
+                300,
+                ctx =>
+                {
+                    if (ctx.Conversation is null || _agentCmds is null || !_agentCmds.TryParseCommand(ctx.Message.Text, out var agentPayload))
+                        return false;
+                    _ = _agentCmds.RunCommandSafeAsync(ctx.Conversation, ctx.Message, agentPayload);
+                    return true;
+                },
+                stage: InboundCommandStage.PostConversation,
+                requiresAllowCommands: true,
+                ignoreAsideOnly: true));
+        var extraContributors = contextBindings?.HostTurnContributors ?? Array.Empty<ITurnContextContributor>();
         _quotes = new ReplyQuoteContext(ownLedger, () => box.Current.NormalizedUin, research, hooks.Log);
         _inboundGates = new ReplyInboundGates(
-            box, source, _platformPolicies, whitelist, approvals, participation, inboundDedup, hooks,
+            box, source, _platformPolicies, whitelist, participation, inboundDedup, _commandDispatcher, hooks,
             (key, message) => LogThrottled(key, message));
         _inboundMedia = new ReplyInboundMedia(
             box, hooks, _platformPolicies, AllowsFeature, stickers, music, links, QueueBackground,
@@ -206,7 +210,7 @@ public sealed partial class ReplyPipeline
         _replyTools = new ReplyToolAvailability(plugins, _platformPolicies, hooks.IsDisposed, () => research.IsReady, () => approvals.Capabilities.Catalog);
         _turnContext = new ReplyTurnContext(
             profiles, vibes, stickers, roles, poke, mood, music, research, _inboundMedia, hooks,
-            AllowsFeature, (conversation, thinking) => SetThinking(conversation, thinking), memoryParticipant,
+            AllowsFeature, (conversation, thinking) => SetThinking(conversation, thinking), contextBindings?.MemoryParticipant,
             profilesPolicy: () => _plugins?.GetContribution<BotAgent.Services.Profiles.IProfilesPolicyContribution>("preset.feature.profiles"),
             conversationPolicy: () => _plugins?.GetContribution<IConversationContribution>("system.conversation"),
             turnContextContributors: () => CombineContributors(_plugins?.GetContributions<ITurnContextContributor>(), extraContributors),
@@ -304,14 +308,14 @@ public sealed partial class ReplyPipeline
         msg = pre.Message;
 
         // Reserved explicit controls never enter chat history, profile extraction or Agent parsing.
-        var strippedCmd = StripLeadingAtMentions(msg.Text);
-        if (IsReservedMemoryOrKbCommand(strippedCmd, msg.Envelope?.Message.Text) && (asideOnly || !msg.AllowsCommands))
+        var commandContext = new InboundCommandContext(
+            msg,
+            InboundCommandDispatcher.StripLeadingAtMentions(msg.Text),
+            asideOnly);
+        if (_commandDispatcher.IsBlockedReserved(commandContext))
             return;
-        if (msg.AllowsCommands && (_memoryCommand?.Invoke(msg) == true
-            || _knowledgeCommand?.Invoke(msg) == true
-            || _schedulerCommand?.Invoke(msg) == true
-            || _todoCommand?.Invoke(msg) == true
-            || _identityCommand?.Invoke(msg) == true)) return;
+        if (_commandDispatcher.TryDispatch(InboundCommandStage.PreConversation, commandContext))
+            return;
         if (PlatformSourceExecution.Current is { } memorySource && msg.Envelope is { } envelope
             && UnifiedMemoryTurn.AttestedContext(envelope) is not null)
             _memoryInbound.GetValue(memorySource, _ => envelope);
@@ -325,11 +329,8 @@ public sealed partial class ReplyPipeline
 
         // 本机 Agent 命令（// 开头）：**不进人设路线** —— 它不是一个“插个嘴”，是一个真任务；
         // 也不该被适合度阈值/群冷却/复读守卫那些限流卡住（它们都是为“聊天”设计的）。handoff-4 §31
-        if (msg.AllowsCommands && !asideOnly && _agentCmds.TryParseCommand(msg.Text, out var agentPayload))
-        {
-                    _ = _agentCmds.RunCommandSafeAsync(conversation, msg, agentPayload);
+        if (_commandDispatcher.TryDispatch(InboundCommandStage.PostConversation, commandContext with { Conversation = conversation }))
             return;
-        }
 
         // 引用回复：把“在回哪条”标进正文。
         // 以前 reply 段被直接丢掉 → 模型只看到一句“我也是，哈哈”，不知道在回什么，
@@ -771,37 +772,6 @@ public sealed partial class ReplyPipeline
             }
         });
     }
-    private static string StripLeadingAtMentions(string? rawText)
-    {
-        var text = (rawText ?? string.Empty).TrimStart();
-        while (text.StartsWith('@'))
-        {
-            var space = text.IndexOf(' ');
-            if (space <= 1 || space > 20) break;
-            var handle = text[1..space];
-            if (!handle.All(char.IsDigit) && handle != "全体成员") break;
-            text = text[(space + 1)..].TrimStart();
-        }
-        return text;
-    }
-
-    private static bool IsReservedMemoryOrKbCommand(string strippedText, string? envelopeText)
-    {
-        if (strippedText.StartsWith("//memory", StringComparison.OrdinalIgnoreCase)
-            || (envelopeText?.TrimStart().StartsWith("//memory", StringComparison.OrdinalIgnoreCase) == true))
-            return true;
-        return MatchesReservedPrefix(strippedText, "//kb")
-            || MatchesReservedPrefix(strippedText, "//remind")
-            || MatchesReservedPrefix(strippedText, "//todo")
-            || MatchesReservedPrefix(strippedText, "//identity");
-    }
-
-    private static bool MatchesReservedPrefix(string text, string prefix)
-        => text.Equals(prefix, StringComparison.OrdinalIgnoreCase)
-            || text.StartsWith(prefix + " ", StringComparison.OrdinalIgnoreCase)
-            || text.StartsWith(prefix + "\n", StringComparison.OrdinalIgnoreCase)
-            || text.StartsWith(prefix + "\r", StringComparison.OrdinalIgnoreCase)
-            || text.StartsWith(prefix + "\t", StringComparison.OrdinalIgnoreCase);
 
     private readonly object _quoteEnrichLock = new();
 }
