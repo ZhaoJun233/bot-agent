@@ -24,21 +24,30 @@ internal sealed class PanelHttpListener(
         foreach (var bind in candidates)
         {
             var prefix = $"http://{bind}:{port}/";
-            var candidate = new HttpListener();
-            try
+            for (var attempt = 0; attempt < 5; attempt++)
             {
-                candidate.Prefixes.Add(prefix);
-                candidate.Start();
-                _listener = candidate;
-                ListeningOn = prefix;
-                _ = AcceptAsync(candidate, _shutdown.Token);
-                log($"面板已监听 {prefix}（/ 、/healthz、/api/*）");
-                return;
-            }
-            catch (Exception exception)
-            {
-                candidate.Close();
-                log($"绑定 {prefix} 失败：{exception.Message}");
+                var candidate = new HttpListener();
+                try
+                {
+                    candidate.Prefixes.Add(prefix);
+                    candidate.Start();
+                    _listener = candidate;
+                    ListeningOn = prefix;
+                    _ = AcceptAsync(candidate, _shutdown.Token);
+                    log($"面板已监听 {prefix}（/ 、/healthz、/api/*）");
+                    return;
+                }
+                catch (Exception exception)
+                {
+                    candidate.Close();
+                    if (attempt < 4 && exception is HttpListenerException)
+                    {
+                        Thread.Sleep(150);
+                        continue;
+                    }
+                    log($"绑定 {prefix} 失败：{exception.Message}");
+                    break;
+                }
             }
         }
         log($"面板无法启动（端口 {port}）。可设 QQCHAT_HEALTH_BIND=127.0.0.1，或 QQCHAT_HEALTH_PORT=0 关闭。");

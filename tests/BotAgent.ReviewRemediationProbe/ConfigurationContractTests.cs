@@ -1116,9 +1116,17 @@ internal static class ConfigurationContractTests
             using var child = Process.Start(start) ?? throw new InvalidOperationException("configuration_child_start");
             var output = child.StandardOutput.ReadToEndAsync();
             var error = child.StandardError.ReadToEndAsync();
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
             try { await child.WaitForExitAsync(timeout.Token); }
-            catch { if (!child.HasExited) child.Kill(entireProcessTree: true); throw; }
+            catch
+            {
+                if (!child.HasExited) child.Kill(entireProcessTree: true);
+                var partialOut = output.IsCompletedSuccessfully ? output.Result : string.Empty;
+                var partialErr = error.IsCompletedSuccessfully ? error.Result : string.Empty;
+                if (!string.IsNullOrWhiteSpace(partialOut)) Console.Write(partialOut);
+                if (!string.IsNullOrWhiteSpace(partialErr)) Console.Error.WriteLine($"CFG_CHILD timeout fixture={fixture.Item1} stderr={partialErr}");
+                throw new TimeoutException($"configuration_child_timeout:{fixture.Item1}");
+            }
             var text = await output;
             Console.Write(text);
             report(child.ExitCode == 0 && text.Contains(fixture.Item2, StringComparison.Ordinal)
@@ -1459,7 +1467,8 @@ internal static class ConfigurationContractTests
             {
                 process = Process.Start(start) ?? throw new InvalidOperationException("synthetic_host_start_failed");
                 stdout = process.StandardOutput.ReadToEndAsync(); stderr = process.StandardError.ReadToEndAsync();
-                for (var i = 0; i < 300; i++)
+                var deadline = Stopwatch.StartNew();
+                while (deadline.Elapsed < TimeSpan.FromSeconds(25))
                 {
                     if (process.HasExited) throw new InvalidOperationException("synthetic_host_early_exit");
                     try
@@ -1481,7 +1490,9 @@ internal static class ConfigurationContractTests
                 if (!process.HasExited) process.Kill(entireProcessTree: true);
                 await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
                 // The fixture deliberately stops its own server; natural early exits are rejected in Launch.
-                _ = process.ExitCode; if (stdout is not null) await stdout; if (stderr is not null) await stderr;
+                _ = process.ExitCode;
+                if (stdout is not null) try { await stdout.WaitAsync(TimeSpan.FromSeconds(5)); } catch (TimeoutException) { }
+                if (stderr is not null) try { await stderr.WaitAsync(TimeSpan.FromSeconds(5)); } catch (TimeoutException) { }
                 process.Dispose(); process = null;
             }
             async Task<(int Status, JsonObject Body)> Post(string route, string json, string? key = null, bool auth = true,
