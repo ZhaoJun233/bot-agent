@@ -80,7 +80,11 @@ public sealed class ChatCapabilitySet
                 && !ToolDescriptor.AlwaysDenied(s.Category)
                 && !string.Equals(s.Id, ApprovalFlow.FixedToolId, StringComparison.Ordinal)
                 && (s.FeatureKey == Domain.Tools.ToolFeature.Approval
-                    || (approvalsEnabled && SwitchAllows(s.Id) && s.FeatureKey is Domain.Tools.ToolFeature.Scheduler or Domain.Tools.ToolFeature.PersonalTodo)))
+                    || (approvalsEnabled && SwitchAllows(s.Id)
+                        && (s.FeatureKey is Domain.Tools.ToolFeature.Scheduler
+                            or Domain.Tools.ToolFeature.PersonalTodo
+                            or Domain.Tools.ToolFeature.Knowledge
+                            || Domain.Tools.ToolSwitches.IsCustomPluginFeature(s)))))
             .Select(s => s.Id)
             .ToArray();
 
@@ -119,6 +123,13 @@ public sealed class ChatCapabilitySet
         // 配了场景：预设白名单 ∩ 面板开关（预设不能把面板关掉的能力打开）
         var preset = ScenarioPresets.Resolve(token, policyVersion);
         var narrowed = preset.AllowedTools.Where(SwitchAllows).ToHashSet(StringComparer.Ordinal);
+        if (token == ScenarioPresets.Research)
+        {
+            foreach (var spec in catalog.Specs.Where(s => s.Origin == Domain.Tools.ToolOrigin.Plugin && s.ReadOnly))
+            {
+                if (SwitchAllows(spec.Id)) narrowed.Add(spec.Id);
+            }
+        }
         if (token is ScenarioPresets.Research or ScenarioPresets.Social && enableExternalMcpRead)
         {
             foreach (var spec in catalog.Specs.Where(s => s.Origin == Domain.Tools.ToolOrigin.Mcp && s.ReadOnly))

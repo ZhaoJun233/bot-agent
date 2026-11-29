@@ -248,6 +248,13 @@ public sealed class McpToolUseCase
     public bool IsMcpTool(string? toolId)
         => toolId is { Length: > 0 } && Volatile.Read(ref _snapshot).Routes.ContainsKey(toolId);
 
+    /// <summary>按限定工具名读取已发现的 MCP 输入 Schema JSON（不触发网络与授权）。</summary>
+    public string? TryGetToolInputSchemaJson(string qualifiedToolId)
+        => !string.IsNullOrWhiteSpace(qualifiedToolId)
+           && Volatile.Read(ref _snapshot).Routes.TryGetValue(qualifiedToolId, out var tool)
+            ? tool.InputSchemaJson
+            : null;
+
     /// <summary>
     /// 给服务器 agent 系统提示词用的 MCP 段（工具描述是远端不可信文本，仅作数据）。
     /// <paramref name="scope" /> 是任务级作用域（#136）：不是 null 且未声明 = 不限；声明了就只列作用域里的工具，

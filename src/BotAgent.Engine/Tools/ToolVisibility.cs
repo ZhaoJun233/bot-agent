@@ -73,10 +73,14 @@ public sealed class ToolVisibility(
             Knowledge: knowledgeEnabled,
             Scheduler: schedulerEnabled,
             PersonalTodo: personalTodoEnabled);
-        // 平台策略里的“能力名”与面板开关名不是同一套：审批/提问/回复都属于 text 这条能力，
+        // 平台策略里的“能力名”与面板开关名不是同一套：审批/提问/回复及插件自定义键都属于 text 这条能力，
         // 而开关（ToolSwitches）里它们各有自己的键。两张表分开，是为了不改平台策略的既有口径。
-        var feature = PlatformFeature(spec.FeatureKey);
+        var feature = PlatformFeature(spec);
         var enabled = ToolSwitches.Enabled(spec, switches);
+        if (!spec.ReadOnly && spec.Origin == ToolOrigin.Plugin && !switches.Approvals)
+        {
+            enabled = false;
+        }
         var effectivePinned = conversation?.EffectivePolicy ?? pinned;
         if (!enabled || effectivePinned?.Feature(feature, enabled).Enabled == false) return false;
         var context = PlatformSourceExecution.Current?.Context ?? effectivePinned?.Context;
@@ -107,11 +111,15 @@ public sealed class ToolVisibility(
     }
 
     /// <summary>面板开关名 → 平台能力名（平台策略只认 text/image/voice/… 这套）。</summary>
-    private static string PlatformFeature(string? featureKey) => featureKey switch
+    private static string PlatformFeature(ToolSpec spec)
     {
-        null or "" or ToolFeature.Approval or ToolFeature.Question or ToolFeature.Text => "text",
-        _ => featureKey,
-    };
+        if (ToolSwitches.IsCustomPluginFeature(spec)) return "text";
+        return spec.FeatureKey switch
+        {
+            null or "" or ToolFeature.Approval or ToolFeature.Question or ToolFeature.Text => "text",
+            _ => spec.FeatureKey,
+        };
+    }
 
     /// <summary>本轮可见工具按目录顺序（给提示词渲染用；不可见的不进清单）。</summary>
     public IReadOnlyList<ToolSpec> Visible(AppSettings snapshot, EffectivePlatformPolicy? pinned,

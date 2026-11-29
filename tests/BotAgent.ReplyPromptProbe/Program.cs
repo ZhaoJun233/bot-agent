@@ -152,6 +152,11 @@ foreach (var temperature in new[] { 0.2, 0.9, 1.5 })
     Check(desireTexts.All(text => !prompt.Contains(text, StringComparison.Ordinal)), "client never emits retired desire instructions");
 }
 Check(await Capture(null) == firstPaced, "absent sampling snapshot cannot restore legacy reply instructions");
+var toolContractPrompt = PromptBuilder.Build(Request(50, false) with { EnableToolRequest = true, ToolList = "MyTool.Save" });
+Check(toolContractPrompt.Contains("{\"action\":\"tool\",\"toolRequest\":\"工具名\",\"args\":{\"参数\":\"值\"}}", StringComparison.Ordinal),
+    "tool-enabled action contract advertises toolRequest and args shape");
+Check(toolContractPrompt.Contains("MyTool.Save", StringComparison.Ordinal),
+    "uppercase tool identifiers remain recognized in prompt builder");
 Console.WriteLine($"ReplyPromptProbe: {checks} checks passed (synthetic, no network or business data).");
 
 void Check(bool passed, string name)

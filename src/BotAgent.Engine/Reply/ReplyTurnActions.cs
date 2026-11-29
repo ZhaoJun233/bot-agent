@@ -156,7 +156,6 @@ internal sealed class ReplyTurnActions(
         EffectiveConversationSettings? conversationSettings,
         IReadOnlySet<string>? attemptedInlineTools)
     {
-        await Task.CompletedTask;
         if (_riskBackoff?.IsActive(conversation.SourceKey) == true)
         {
             _hooks.Log($"协议端风控退避中，暂停语音、表情包、音乐和主动动作（会话={Channels.Describe(conversation.SourceKey)}）");
@@ -166,12 +165,21 @@ internal sealed class ReplyTurnActions(
         var effective = conversationSettings ?? ConversationProfileResolver.Resolve(snapshot, platformPolicy, conversation.SourceKey);
         var hasMemory = BotAgent.Services.Memory.MemoryUseScope.HasMemory;
 
-        // 表情包：模型可以只发图不说话，也可以“文字 + 图”。
-        // 校验一下 id（模型偶发会编造/多空格），拿不到就把这次当成纯文字。
-        StickerRecord? sticker = null;
-        // 联网搜索（search / read）：后台去查，拿到结果后再给它一次开口的机会。
-        // 这两个是“两轮动作”—— 模型这轮照常接话（reply 可以写“我去查查”），下一轮拿着事实说。
-        // search 优先于 read：模型一般只会填一个。
+        await TryQueueResearchOrPluginAsync(conversation, snapshot, caps, effective, result, hasMemory, attemptedInlineTools);
+        await TryQueueMusicListenAsync(conversation, snapshot, caps, platformPolicy, effective, result, hasMemory);
+        await TryQueueMusicShareAsync(conversation, snapshot, caps, platformPolicy, effective, result, hasMemory);
+        return TrySelectSticker(conversation, snapshot, caps, effective, result);
+    }
+
+    private async Task TryQueueResearchOrPluginAsync(
+        BotConversation conversation,
+        AppSettings snapshot,
+        Domain.Permissions.ChatCapabilitySet caps,
+        EffectiveConversationSettings effective,
+        CompletionResult result,
+        bool hasMemory,
+        IReadOnlySet<string>? attemptedInlineTools)
+    {
         var search = result.Search is { Length: > 0 };
         var requested = search ? result.Search : result.Read;
         var requestedInlineKey = requested is { Length: > 0 }
@@ -196,103 +204,125 @@ internal sealed class ReplyTurnActions(
         {
             await TryQueuePluginCallAsync(conversation, inlineCall, snapshot, caps, effective);
         }
+    }
 
-        // 模型想听一首歌（listen 字段）：后台去搜、去听，听完再给它一次开口的机会。
-        // 这是群里说“去听一下 XXX”的唯一入口 —— 不靠正则猜句子，交给模型自己决定。
-        // P3（V3 §9.2）：听歌是“真出网”（去外部音乐服务搜歌 + 拉音频），必须过能力闸门 ——
-        // 不能因为它是“老入口”就绕过场景白名单与预算。
-        if (!hasMemory && effective.FeatureEnabled("music") && _allowsFeature(PluginGate.MusicCapability) && result.Listen is { Length: > 0 } wantedSong && _music is not null
-            && _approvals.AllowCapability(conversation, "music.listen", wantedSong, out _, pinned: caps))
+    private async Task TryQueueMusicListenAsync(
+        BotConversation conversation,
+        AppSettings snapshot,
+        Domain.Permissions.ChatCapabilitySet caps,
+        EffectivePlatformPolicy platformPolicy,
+        EffectiveConversationSettings effective,
+        CompletionResult result,
+        bool hasMemory)
+    {
+        if (hasMemory || !effective.FeatureEnabled("music") || !_allowsFeature(PluginGate.MusicCapability)
+            || result.Listen is not { Length: > 0 } wantedSong || _music is null
+            || !_replyTools.Allows(snapshot, effective.EffectivePolicy, "music.listen", caps.Catalog, effective)
+            || !_approvals.AllowCapability(conversation, "music.listen", wantedSong, out _, pinned: caps))
+            return;
+
+        var key = conversation.SourceKey;
+        await ReplyCommitBoundary.BeforeEffectAsync();
+        if (_music.TryBeginListen(key, snapshot.MusicListenCooldownSeconds, out var listenWhy))
         {
-            var key = conversation.SourceKey;
-            await ReplyCommitBoundary.BeforeEffectAsync();
-            if (_music.TryBeginListen(key, snapshot.MusicListenCooldownSeconds, out var listenWhy))
+            _hooks.Log($"[Music] 模型想听「{wantedSong}」");
+            _queueBackground("music-listen:" + key + ":" + wantedSong, "music-listen:" + key + ":" + wantedSong, async ct =>
             {
-                _hooks.Log($"[Music] 模型想听「{wantedSong}」");
-                _queueBackground("music-listen:" + key + ":" + wantedSong, "music-listen:" + key + ":" + wantedSong, async ct =>
-                {
-                    if (!MusicStillAllowed(key, platformPolicy, "听歌")) return;
-                    string? note;
-                    try { note = await _music.ListenAsync(key, wantedSong, "群友", ct); }
-                    catch (InvalidOperationException ex) when (ex.Message is "plugin_contribution_unavailable" or "plugin_dependency_unavailable" or "plugin_contribution_missing")
-                    {
-                        note = null;
-                    }
-                    if (ct.IsCancellationRequested) return;
-                    if (string.IsNullOrWhiteSpace(note))
-                    {
-                        // P1 观测：模型点名的“听歌”没做成 → 工具失败
-                        _participation.Observe(conversation.SourceKey, Services.Participation.ParticipationEvent.ToolFailure);
-                        return;
-                    }
-
-                    _requestReply(conversation, snapshot);
-                });
-            }
-            else
-            {
-                _hooks.Log($"[Music] 「{wantedSong}」还在冷却中（{listenWhy}）");
-            }
-        }
-
-        // 模型想把某首歌分享给群里 → 搜到就发一张网易云卡片，顺手“听”一遍（下一轮它就能聊这首歌）。
-        // P3（V3 §9.2）：分享歌曲 = 往当前会话发额外消息，必须过同一条闸门（未配场景时行为不变）。
-        var allowMusicShare = !hasMemory
-            || BotAgent.Services.Memory.MemoryUseScope.MaxTier == BotAgent.Domain.Memory.MemorySensitivityTier.SameScopeProfile;
-        if (allowMusicShare && effective.FeatureEnabled("music") && _allowsFeature(PluginGate.MusicCapability) && result.ShareSong is { Length: > 0 } songToShare && _music is not null
-            && _approvals.AllowCapability(conversation, "music.share", songToShare, out _, pinned: caps))
-        {
-            var key = conversation.SourceKey;
-            var capturedMemory = hasMemory ? BotAgent.Services.Memory.MemoryUseScope.Capture() : null;
-            await ReplyCommitBoundary.BeforeEffectAsync();
-            var (shareIsGroup, shareTargetId) = conversation.Target;
-            _queueBackground("music-share:" + key + ":" + songToShare, "music-share:" + key + ":" + songToShare, async ct =>
-            {
-                using var memoryLease = capturedMemory is not null ? BotAgent.Services.Memory.MemoryUseScope.Enter(capturedMemory) : null;
-                if (capturedMemory is not null && !BotAgent.Services.Memory.MemoryUseScope.CanUse) return;
-                if (!MusicStillAllowed(key, platformPolicy, "分享")) return;
-                SendResult shared;
-                try { shared = await _music.ShareWithReceiptAsync(songToShare, shareIsGroup, shareTargetId, ct); }
+                if (!MusicStillAllowed(key, platformPolicy, "听歌")) return;
+                string? note;
+                try { note = await _music.ListenAsync(key, wantedSong, "群友", ct); }
                 catch (InvalidOperationException ex) when (ex.Message is "plugin_contribution_unavailable" or "plugin_dependency_unavailable" or "plugin_contribution_missing")
                 {
-                    shared = new(false);
+                    note = null;
                 }
-                if (!ReplyDeliveryResults.Confirmed(shared))
+                if (ct.IsCancellationRequested) return;
+                if (string.IsNullOrWhiteSpace(note))
                 {
                     _participation.Observe(conversation.SourceKey, Services.Participation.ParticipationEvent.ToolFailure);
                     return;
                 }
 
-                // 卡片发出去了，接着真去听一遍：下一轮发言时它就“听过这首歌”。
-                // 第二个副作用开始前再复核一次：排队/分享期间插件可能被关、会话可能已停机；SameScopeProfile 禁写跨轮音乐笔记。
-                if (capturedMemory is not null || !MusicStillAllowed(key, platformPolicy, "分享后听歌")) return;
-                try { _ = await _music.ListenAsync(key, songToShare, "（自己分享的）", ct); }
-                catch (InvalidOperationException ex) when (ex.Message is "plugin_contribution_unavailable" or "plugin_dependency_unavailable" or "plugin_contribution_missing") { }
+                _requestReply(conversation, snapshot);
             });
         }
-
-        if (effective.FeatureEnabled("stickers") && _allowsFeature(PluginGate.StickersCapability) && result.StickerId is { } sid && !_vibes.IsSober(conversation.SourceKey)
-            && _approvals.AllowCapability(conversation, "sticker.send", null, out _, pinned: caps))
+        else
         {
-            sticker = _stickers.Store.Find(sid);
-            if (sticker is null)
+            _hooks.Log($"[Music] 「{wantedSong}」还在冷却中（{listenWhy}）");
+        }
+    }
+
+    private async Task TryQueueMusicShareAsync(
+        BotConversation conversation,
+        AppSettings snapshot,
+        Domain.Permissions.ChatCapabilitySet caps,
+        EffectivePlatformPolicy platformPolicy,
+        EffectiveConversationSettings effective,
+        CompletionResult result,
+        bool hasMemory)
+    {
+        var allowMusicShare = !hasMemory
+            || BotAgent.Services.Memory.MemoryUseScope.MaxTier == BotAgent.Domain.Memory.MemorySensitivityTier.SameScopeProfile;
+        if (!allowMusicShare || !effective.FeatureEnabled("music") || !_allowsFeature(PluginGate.MusicCapability)
+            || result.ShareSong is not { Length: > 0 } songToShare || _music is null
+            || !_replyTools.Allows(snapshot, effective.EffectivePolicy, "music.share", caps.Catalog, effective)
+            || !_approvals.AllowCapability(conversation, "music.share", songToShare, out _, pinned: caps))
+            return;
+
+        var key = conversation.SourceKey;
+        var capturedMemory = hasMemory ? BotAgent.Services.Memory.MemoryUseScope.Capture() : null;
+        await ReplyCommitBoundary.BeforeEffectAsync();
+        var (shareIsGroup, shareTargetId) = conversation.Target;
+        _queueBackground("music-share:" + key + ":" + songToShare, "music-share:" + key + ":" + songToShare, async ct =>
+        {
+            using var memoryLease = capturedMemory is not null ? BotAgent.Services.Memory.MemoryUseScope.Enter(capturedMemory) : null;
+            if (capturedMemory is not null && !BotAgent.Services.Memory.MemoryUseScope.CanUse) return;
+            if (!MusicStillAllowed(key, platformPolicy, "分享")) return;
+            SendResult shared;
+            try { shared = await _music.ShareWithReceiptAsync(songToShare, shareIsGroup, shareTargetId, ct); }
+            catch (InvalidOperationException ex) when (ex.Message is "plugin_contribution_unavailable" or "plugin_dependency_unavailable" or "plugin_contribution_missing")
             {
-                _hooks.Log($"模型挑的表情包 #{sid} 不在库里，已忽略（只发文字）");
+                shared = new(false);
             }
-            else if (sticker.IsSticker != true)
+            if (!ReplyDeliveryResults.Confirmed(shared))
             {
-                // 还没通过“是不是表情包”审核的图不当表情包用：
-                // 宁可这一轮不发，也不要把聊天截图/广告发出去
-                _hooks.Log($"这张 #{sid} 还没通过“是不是表情包”审核，本轮不发");
-                sticker = null;
+                _participation.Observe(conversation.SourceKey, Services.Participation.ParticipationEvent.ToolFailure);
+                return;
             }
-            else if (!_delivery.AllowSticker(conversation, sticker.Id, out var stickerWhy))
-            {
-                // 频率门：库小的时候模型会每句都挂同一张（群里直接开愤：
-                // “你别老是发这个表情包了”）。表情包是调味品，不是主食。
-                _hooks.Log($"这次不发表情包（{stickerWhy}）: #{sticker.Id} {StickerText.Describe(sticker)}");
-                sticker = null;
-            }
+
+            if (capturedMemory is not null || !MusicStillAllowed(key, platformPolicy, "分享后听歌")) return;
+            try { _ = await _music.ListenAsync(key, songToShare, "（自己分享的）", ct); }
+            catch (InvalidOperationException ex) when (ex.Message is "plugin_contribution_unavailable" or "plugin_dependency_unavailable" or "plugin_contribution_missing") { }
+        });
+    }
+
+    private StickerRecord? TrySelectSticker(
+        BotConversation conversation,
+        AppSettings snapshot,
+        Domain.Permissions.ChatCapabilitySet caps,
+        EffectiveConversationSettings effective,
+        CompletionResult result)
+    {
+        if (!effective.FeatureEnabled("stickers") || !_allowsFeature(PluginGate.StickersCapability)
+            || result.StickerId is not { } sid || _vibes.IsSober(conversation.SourceKey)
+            || !_replyTools.Allows(snapshot, effective.EffectivePolicy, "sticker.send", caps.Catalog, effective)
+            || !_approvals.AllowCapability(conversation, "sticker.send", null, out _, pinned: caps))
+            return null;
+
+        var sticker = _stickers.Store.Find(sid);
+        if (sticker is null)
+        {
+            _hooks.Log($"模型挑的表情包 #{sid} 不在库里，已忽略（只发文字）");
+            return null;
+        }
+        if (sticker.IsSticker != true)
+        {
+            _hooks.Log($"这张 #{sid} 还没通过“是不是表情包”审核，本轮不发");
+            return null;
+        }
+        if (!_delivery.AllowSticker(conversation, sticker.Id, out var stickerWhy))
+        {
+            _hooks.Log($"这次不发表情包（{stickerWhy}）: #{sticker.Id} {StickerText.Describe(sticker)}");
+            return null;
         }
         return sticker;
     }
@@ -373,7 +403,13 @@ internal sealed class ReplyTurnActions(
             return _replyTools.Allows(_settings, liveConv.EffectivePolicy, id, caps.Catalog, liveConv);
         }
         if (!Allowed()) return;
-        var job = $"plugin-tool:{id}:{key}";
+        var canonical = new JsonObject();
+        foreach (var pair in inlineCall.Arguments.OrderBy(p => p.Key, StringComparer.Ordinal))
+            canonical[pair.Key] = pair.Value;
+        var argsHash = Convert.ToHexString(
+            System.Security.Cryptography.SHA256.HashData(
+                Encoding.UTF8.GetBytes(canonical.ToJsonString())))[..12];
+        var job = $"plugin-tool:{id}:{key}:{argsHash}";
         _queueBackground(job, job, async ct =>
         {
             if (ct.IsCancellationRequested || !Allowed()) return;

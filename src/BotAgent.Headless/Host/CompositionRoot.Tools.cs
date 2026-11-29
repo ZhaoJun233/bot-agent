@@ -53,6 +53,7 @@ internal static partial class CompositionRoot
     {
         // Wave3：插件注册与能力门禁先于 agent 命令与回复链建立；显式 QQ 动作也要吃同一份门禁。
         a.Plugins = a.PluginRuntime.Registry;
+        a.PluginRuntime.Packages.OnPluginToolsChanged = ct => a.Mcp.UseCase.RefreshAsync(ct);
         a.PluginGate = new PluginGate(a.Plugins);
         a.Poke.PluginEnabled = () => a.PluginGate.Allows(PluginGate.PokeCapability);
         a.Stickers.PluginEnabled = () => a.PluginGate.Allows(PluginGate.StickersCapability);
@@ -121,7 +122,9 @@ internal static partial class CompositionRoot
             () => BotAgent.Adapters.Time.Clock.UtcNow,
             () => a.ScheduledJobs?.NotifyScheduleChanged(),
             a.Box,
-            a.PluginGate);
+            a.PluginGate,
+            () => a.PluginRuntime.TryReadEffectiveValues("preset.feature.personal-todo"),
+            (ownerScope, item, maxPerOwner) => a.PersonalTodoStore.SaveItem(ownerScope, item, maxPerOwner));
         a.PluginServices.RegisterForPlugin<Services.Todo.IPersonalTodoHostPorts>("preset.feature.personal-todo", a.TodoPorts);
         a.TodoCommands = new Services.Todo.PersonalTodoCommandService(
             a.Source, a.Box, a.PlatformPolicies, a.Plugins, a.PluginGate, a.TodoPorts, a.Registry);
@@ -335,7 +338,9 @@ internal static partial class CompositionRoot
             if (!a.PluginGate.AllowsTool(spec.Id)) continue;
             if (catalog.FindBinding(spec.Id) is not { IsReady: true }) continue;
             if (effective is not null && !string.IsNullOrWhiteSpace(spec.FeatureKey) && !effective.FeatureEnabled(spec.FeatureKey)) continue;
-            items.Add($"{spec.Id}({spec.Summary})");
+            items.Add(string.IsNullOrWhiteSpace(spec.Parameters)
+                ? $"{spec.Id}({spec.Summary})"
+                : $"{spec.Id}({spec.Summary}；参数：{spec.Parameters})");
         }
         return items;
     }

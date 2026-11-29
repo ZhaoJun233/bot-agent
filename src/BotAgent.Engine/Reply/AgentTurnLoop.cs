@@ -123,23 +123,23 @@ public sealed class AgentTurnLoop
                 turn.Context,
                 turn.Profiles.Count > 0 ? string.Join("\n\n", turn.Profiles) : null,
                 ct: ct,
-                stickers: !textOnly && turn.StickerChoices.Count > 0 && _tools.Allows(turn.Snapshot, turn.PlatformPolicy, "sticker.send", conversation: conv)
+                stickers: !textOnly && turn.StickerChoices.Count > 0 && _tools.Allows(turn.Snapshot, turn.PlatformPolicy, "sticker.send", pinnedTools: caps.Catalog, conversation: conv)
                     && caps.Policy.AllowedTools.Contains("sticker.send") ? turn.StickerChoices : null,
-                pokeContext: !textOnly && turn.PokeContext && _tools.Allows(turn.Snapshot, turn.PlatformPolicy, "poke.send", conversation: conv)
+                pokeContext: !textOnly && turn.PokeContext && _tools.Allows(turn.Snapshot, turn.PlatformPolicy, "poke.send", pinnedTools: caps.Catalog, conversation: conv)
                     && caps.Policy.AllowedTools.Contains("poke.send"),
                 moodText: turn.MoodText,
                 musicText: turn.MusicText,
                 linkText: turn.LinkText,
                 recallText: turn.RecallText,
-                enableWebSearch: !textOnly && _tools.Allows(turn.Snapshot, turn.PlatformPolicy, "web.search", conversation: conv) && caps.Policy.AllowedTools.Contains("web.search"),
+                enableWebSearch: !textOnly && _tools.Allows(turn.Snapshot, turn.PlatformPolicy, "web.search", pinnedTools: caps.Catalog, conversation: conv) && caps.Policy.AllowedTools.Contains("web.search"),
                 searchText: feed,
                 groupRolesText: turn.GroupRoles,
                 vibeHint: turn.VibeHint,
                 proactive: proactive,
-                enableListen: !textOnly && _tools.Allows(turn.Snapshot, turn.PlatformPolicy, "music.listen", conversation: conv) && caps.Policy.AllowedTools.Contains("music.listen"),
-                enableVoice: !textOnly && _tools.Allows(turn.Snapshot, turn.PlatformPolicy, "voice.speak", conversation: conv) && caps.Policy.AllowedTools.Contains("voice.speak"),
-                enableAsk: !textOnly && _tools.Allows(turn.Snapshot, turn.PlatformPolicy, ApprovalFlow.QuestionToolId, conversation: conv) && caps.Policy.AllowedTools.Contains(ApprovalFlow.QuestionToolId),
-                enableToolRequest: !textOnly && _tools.Allows(turn.Snapshot, turn.PlatformPolicy, ApprovalFlow.FixedToolId, conversation: conv) && caps.Policy.AllowedTools.Contains(ApprovalFlow.FixedToolId),
+                enableListen: !textOnly && _tools.Allows(turn.Snapshot, turn.PlatformPolicy, "music.listen", pinnedTools: caps.Catalog, conversation: conv) && caps.Policy.AllowedTools.Contains("music.listen"),
+                enableVoice: !textOnly && _tools.Allows(turn.Snapshot, turn.PlatformPolicy, "voice.speak", pinnedTools: caps.Catalog, conversation: conv) && caps.Policy.AllowedTools.Contains("voice.speak"),
+                enableAsk: !textOnly && _tools.Allows(turn.Snapshot, turn.PlatformPolicy, ApprovalFlow.QuestionToolId, pinnedTools: caps.Catalog, conversation: conv) && caps.Policy.AllowedTools.Contains(ApprovalFlow.QuestionToolId),
+                enableToolRequest: !textOnly && _tools.Allows(turn.Snapshot, turn.PlatformPolicy, ApprovalFlow.FixedToolId, pinnedTools: caps.Catalog, conversation: conv) && caps.Policy.AllowedTools.Contains(ApprovalFlow.FixedToolId),
                 // 自然对话驱动 agent：只有本轮够资格（开关开 + 白名单 + 在跟机器人说话）才会带上这段说明
                 toolList: textOnly ? string.Empty : string.Concat(_tools.Render(turn.Snapshot, turn.PlatformPolicy, caps, conv), agentHint),
                 sampling: sampling,

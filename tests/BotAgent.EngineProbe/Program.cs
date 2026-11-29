@@ -91,6 +91,7 @@ public static class Program
         await RunAsync("ToolScope: MCP tools are filtered by qualified name", ToolScopeTests.McpScopeFiltersByNameAsync);
         await RunAsync("Phase4: RBAC precedence, group isolation, ChatOnly MCP gate & Guest downgrade", Phase4EngineChecks.RunAsync);
         await RunAsync("Step 2.1: command dispatcher and conversation deletion listeners", Step21DispatcherTests.RunAsync);
+        await RunAsync("Step 2.2: write-tool approval, capabilities, and reply generation checks", Step22EngineTests.RunAsync);
 
         Console.WriteLine();
         Console.WriteLine($"Passed {_passed}; failed {_failed}");

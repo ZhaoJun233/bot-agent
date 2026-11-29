@@ -5,6 +5,8 @@ namespace BotAgent.Adapters.Plugins;
 
 public sealed partial class PluginPackageService
 {
+    public Func<CancellationToken, Task>? OnPluginToolsChanged { get; set; }
+
     /// <summary>
     /// Prepares a private shadow generation and transfers ownership only at registry publication.
     /// The registry drains and shuts down the old generation before this method completes.
@@ -51,6 +53,7 @@ public sealed partial class PluginPackageService
                 throw new PluginRestartRequiredException();
             if (original.PendingUninstall && !activeFallback)
             {
+                var wasPython = (original.Active ?? original.Pending)?.Runtime is not null;
                 var removed = original with { Previous = original.Active ?? original.Previous,
                     Active = null, Pending = null, PendingUninstall = false };
                 // Save before publication: a failed durable write cannot retire the working generation.
@@ -60,6 +63,8 @@ public sealed partial class PluginPackageService
                 saved = false;
                 BotAgent.Adapters.Persistence.PluginSettingsStore.ClearRuntimeState(id);
                 Publish(removed);
+                if (!coldStart && wasPython)
+                    await NotifyPluginToolsChangedAsync(ct).ConfigureAwait(false);
                 return null;
             }
 
@@ -101,30 +106,18 @@ public sealed partial class PluginPackageService
                 saved = true;
             }
             // Replace guarantees no exception after ownership transfer, even if old Shutdown fails.
-            var invocation = await registry.ReplaceWithBindingsAsync(candidate, enabled, manifest.ApiVersion, gate =>
-            {
-                data?.Publish(gate);
-                web?.Publish(gate);
-                model?.Publish(gate);
-                execution?.Publish(gate);
-                configuration?.Publish(gate);
-                resolution.Publish(gate);
-                if (manifest.Control)
-                {
-                    controlData?.Publish(gate.ForControl());
-                    controlWeb?.Publish(gate.ForControl());
-                    controlModel?.Publish(gate.ForControl());
-                    controlExecution?.Publish(gate.ForControl());
-                    controlConfiguration?.Publish(gate.ForControl());
-                    controlResolution.Publish(gate.ForControl());
-                }
-            }, dependencies, ct).ConfigureAwait(false);
+            var invocation = await registry.ReplaceWithBindingsAsync(candidate, enabled, manifest.ApiVersion,
+                gate => PublishActivationBindings(gate, manifest, data, web, model, execution, configuration, resolution,
+                    controlData, controlWeb, controlModel, controlExecution, controlConfiguration, controlResolution),
+                dependencies, ct).ConfigureAwait(false);
             var published = candidate;
             candidate = null;
             saved = false;
             if (published is PluginPythonPackage python)
                 try { python.Publish(invocation); } catch { }
             Publish(next);
+            if (!coldStart && published is PluginPythonPackage)
+                await NotifyPluginToolsChangedAsync(ct).ConfigureAwait(false);
             if (_pendingUpgradePrune.TryRemove(id, out _))
                 _store.PruneUnreferencedArchives(next);
             return manifest;
@@ -132,14 +125,7 @@ public sealed partial class PluginPackageService
         catch
         {
             if (saved && original is not null)
-            {
-                try
-                {
-                    await _store.SaveAsync(original, CancellationToken.None).ConfigureAwait(false);
-                    Publish(original);
-                }
-                catch { /* Preserve the original failure. */ }
-            }
+                await RestoreOriginalBestEffortAsync(original).ConfigureAwait(false);
             throw;
         }
         finally
@@ -149,5 +135,55 @@ public sealed partial class PluginPackageService
             dependencies?.Dispose();
             _gate.Release();
         }
+    }
+
+    private async Task RestoreOriginalBestEffortAsync(InstalledPluginPackage original)
+    {
+        try
+        {
+            await _store.SaveAsync(original, CancellationToken.None).ConfigureAwait(false);
+            Publish(original);
+        }
+        catch { /* Preserve the original failure. */ }
+    }
+
+    private async Task NotifyPluginToolsChangedAsync(CancellationToken ct)
+    {
+        if (OnPluginToolsChanged is not { } notify) return;
+        try { await notify(ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { }
+    }
+
+    private static void PublishActivationBindings(
+        PluginManager.InvocationGate gate,
+        PluginPackageManifest manifest,
+        PluginActivationDataStore? data,
+        PluginActivationWeb? web,
+        PluginActivationModel? model,
+        PluginActivationExecution? execution,
+        PluginActivationConfiguration? configuration,
+        PluginActivationDependencies resolution,
+        PluginActivationDataStore? controlData,
+        PluginActivationWeb? controlWeb,
+        PluginActivationModel? controlModel,
+        PluginActivationExecution? controlExecution,
+        PluginActivationConfiguration? controlConfiguration,
+        PluginActivationDependencies controlResolution)
+    {
+        data?.Publish(gate);
+        web?.Publish(gate);
+        model?.Publish(gate);
+        execution?.Publish(gate);
+        configuration?.Publish(gate);
+        resolution.Publish(gate);
+        if (!manifest.Control) return;
+        var controlGate = gate.ForControl();
+        controlData?.Publish(controlGate);
+        controlWeb?.Publish(controlGate);
+        controlModel?.Publish(controlGate);
+        controlExecution?.Publish(controlGate);
+        controlConfiguration?.Publish(controlGate);
+        controlResolution.Publish(controlGate);
     }
 }

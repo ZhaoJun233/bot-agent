@@ -39,9 +39,11 @@ public sealed class PackageDataStore : IPackageDataStore
     {
         ArgumentNullException.ThrowIfNull(operation);
         RejectNested();
+        // Sample before database access, preserving the clock-before-storage contract.
+        var today = _usage ? TokenUsageStore.Today() : null;
         using var connection = AppDatabase.OpenIsolated();
         using var transaction = connection.BeginTransaction(deferred: true);
-        return Invoke(connection, writable: false, today: null, operation);
+        return Invoke(connection, writable: false, today, operation);
     }
 
     public T Write<T>(Func<IPackageDataSession, T> operation)

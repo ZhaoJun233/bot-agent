@@ -88,6 +88,14 @@ internal partial class Program
         Check(Get<PluginManager>(restarted, "Registry").Find(id) is null
             && removed.Active is null && removed.Pending is null && !removed.PendingUninstall
             && removed.Previous?.Version == "1.0.0", "next cold start completes uninstall and retains previous release");
+
+        runtimeType.GetMethod("RegisterLiveSettingsConsumer", hidden)!
+            .Invoke(restarted, ["plugin.live.test", (Func<IReadOnlyDictionary<string, System.Text.Json.JsonElement>, bool>)(_ => true)]);
+        var badSettingsManifest = new PluginPackageManifest("plugin.live.test", "1.0.0", "Dummy.dll", "Dummy.Plugin",
+            new string('0', 64), "https://example.com/plugin.zip",
+            Settings: [new PluginSettingDefinition("requiredKey", "Required", "string", null, true)]);
+        Check(!(bool)runtimeType.GetMethod("TryApplyLiveSettings", hidden)!.Invoke(restarted, ["plugin.live.test", badSettingsManifest])!,
+            "PluginRuntime.TryApplyLiveSettings catches PluginSettingsException cleanly");
         return checks;
     }
 }

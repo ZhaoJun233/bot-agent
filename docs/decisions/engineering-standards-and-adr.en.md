@@ -122,6 +122,7 @@ flowchart LR
 | **0004** | Unified Memory Authorization | Replaces uncontrolled legacy profiles with revocable, destination-bound per-fact authorization verified at execution time | [ADR-0004](0004-unified-memory-authorization.md) |
 | **0005** | Memory Sensitivity × Tool Egress Matrix | Coexists tiered memory and tools via fail-closed `MemorySensitivityTier` (`None`/`SameScopeProfile`/`StylePreference`/`PersonalFact`/`LegacyProfile`) × `ToolEgressClass` gating (same-scope profiles allow conservative read-only tools, L2 denies external read egress, L3 denies all) | [ADR-0005](0005-memory-tool-coexistence-taint-tiers.md) |
 | **0006** | Optional Cross-Platform Identity Linking | Disabled by default; DM-only 120s HMAC mutual verification; strictly bans group KB, chat history, or RBAC privilege sharing | [ADR-0006](0006-optional-cross-platform-identity-linking.md) |
+| **0007** | Write-Tool Approval Closed Loop & Plugin Capability Policy | Adds `Knowledge` write tools to `realApprovableIds`, suppresses fake confirmation replies, validates/freezes tool args pre-ticket, allows non-reserved custom plugin `FeatureKey`, retains read-only plugin tools in `Research`, and keeps the 7-value `ToolCategory` / 19-contract ABI SHA-256 unchanged until Stage 6 | [ADR-0007](0007-write-tool-approval-and-plugin-capability-policy.md) |
 
 ### Adding a New ADR
 

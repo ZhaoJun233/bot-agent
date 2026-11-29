@@ -207,7 +207,12 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
             CaptureDeferredReply, EnsureGroupContext, source, voice, inboundDocuments,
             (key, m) => _ui.NotifyMessageAdded(key, m), () => _registry.Save());
         _toolNotes = new PluginToolNotes();
-        _replyTools = new ReplyToolAvailability(plugins, _platformPolicies, hooks.IsDisposed, () => research.IsReady, () => approvals.Capabilities.Catalog);
+        _replyTools = new ReplyToolAvailability(
+            plugins,
+            _platformPolicies,
+            hooks.IsDisposed,
+            () => research?.IsReady == true,
+            () => approvals?.Capabilities.Catalog ?? BotAgent.Services.Tools.ChatToolCatalog.Builtin);
         _turnContext = new ReplyTurnContext(
             profiles, vibes, stickers, roles, poke, mood, music, research, _inboundMedia, hooks,
             AllowsFeature, (conversation, thinking) => SetThinking(conversation, thinking), contextBindings?.MemoryParticipant,

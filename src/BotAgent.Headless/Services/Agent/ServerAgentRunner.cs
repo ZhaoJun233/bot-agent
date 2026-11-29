@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Net.Http;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using BotAgent.Domain.Reply;
 using BotAgent.Domain.Tools;
 using BotAgent.Domain.Mcp;
 using BotAgent.Model.Net;
@@ -622,46 +624,78 @@ public sealed class ServerAgentRunner : BotAgent.Services.Tools.IToolExecutor
     /// <summary>模型这一轮给出的东西（原样留着——qq 工具要读 user_id/times 这些自定义字段）。</summary>
     private readonly record struct StepCall(string? Tool, string? Arg, string? Command, string? Final, JsonObject Raw);
 
-    /// <summary>解析模型这一轮的 JSON（宽容：外面带解释、带代码围栏都认）。</summary>
+    /// <summary>解析模型这一轮的 JSON（宽容：外面带解释、带代码围栏都认；先剥离推理标签并拒绝未闭合 &lt;think&gt;）。</summary>
     private static StepCall? ParseStep(string raw)
     {
-        var text = raw.Trim();
-        var start = text.IndexOf('{');
-        var end = text.LastIndexOf('}');
-        if (start < 0 || end <= start)
+        var clean = ModelOutputText.StripReasoningTags(raw.Trim(), out var hasUnclosedThink);
+        if (hasUnclosedThink || string.IsNullOrEmpty(clean))
         {
             return null;
         }
 
-        JsonNode? node;
-        try
+        JsonObject? obj = null;
+        var attempts = 0;
+        for (var i = 0; i < clean.Length && attempts < 16; i++)
         {
-            node = JsonNode.Parse(text[start..(end + 1)]);
+            if (clean[i] != '{') continue;
+            attempts++;
+            if (!ModelOutputText.TryExtractFirstBalancedObject(clean[i..], out var block))
+            {
+                continue;
+            }
+
+            try
+            {
+                if (JsonNode.Parse(block) is JsonObject parsed)
+                {
+                    obj = parsed;
+                    break;
+                }
+            }
+            catch
+            {
+                // Ignore non-JSON brace fragments in surrounding prose and keep scanning.
+            }
         }
-        catch
+
+        if (obj is null)
         {
             return null;
         }
 
-        if (node is not JsonObject obj)
+        var tool = ReadStringField(obj, "tool")?.Trim();
+        if (string.IsNullOrWhiteSpace(tool))
         {
-            return null;
+            tool = ReadStringField(obj, "name")?.Trim();
         }
-
-        var tool = obj["tool"]?.GetValue<string>()?.Trim() ?? obj["name"]?.GetValue<string>()?.Trim();
         // Dynamic names are case-sensitive identifiers; only legacy builtin commands normalize case.
         if (tool is not null && !tool.StartsWith("mcp.", StringComparison.OrdinalIgnoreCase))
             tool = tool.ToLowerInvariant();
         if (string.IsNullOrWhiteSpace(tool))
         {
-            var final = obj["final"]?.GetValue<string>() ?? obj["answer"]?.GetValue<string>() ?? obj["reply"]?.GetValue<string>();
+            var final = ReadStringField(obj, "final", "answer", "reply");
             return new StepCall(null, null, null, final, obj);
         }
 
-        var arg = obj["path"]?.GetValue<string>() ?? obj["url"]?.GetValue<string>() ?? obj["file"]?.GetValue<string>();
-        var command = obj["command"]?.GetValue<string>() ?? obj["cmd"]?.GetValue<string>() ?? obj["content"]?.GetValue<string>();
-        var finalText = obj["final"]?.GetValue<string>();
+        var arg = ReadStringField(obj, "path", "url", "file");
+        var command = ReadStringField(obj, "command", "cmd", "content");
+        var finalText = ReadStringField(obj, "final");
         return new StepCall(tool, arg, command, finalText, obj);
+    }
+
+    private static string? ReadStringField(JsonObject obj, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (obj[key] is JsonValue jv
+                && jv.GetValueKind() == JsonValueKind.String
+                && jv.TryGetValue<string>(out var value))
+            {
+                return value;
+            }
+        }
+
+        return null;
     }
 
     private static async Task<ToolOutcome> RunQqToolAsync(JsonObject arguments, HashSet<string> allowed,
@@ -691,9 +725,10 @@ public sealed class ServerAgentRunner : BotAgent.Services.Tools.IToolExecutor
                 return "MCP 工具需要会话上下文（// 路径）";
             }
 
+            var mcpArgs = BuildMcpArguments(call.Raw, ReadMcpSchemaProperties(tool));
             var outcome = pythonLease is null
-                ? await _mcp.ExecuteAsync(conversationKey, tool, McpArguments(call.Raw), callIndex, ct)
-                : await _mcp.ExecuteWithLeaseAsync(conversationKey, pythonLease, McpArguments(call.Raw), callIndex, ct);
+                ? await _mcp.ExecuteAsync(conversationKey, tool, mcpArgs, callIndex, ct)
+                : await _mcp.ExecuteWithLeaseAsync(conversationKey, pythonLease, mcpArgs, callIndex, ct);
             return outcome.ModelText
                    ?? (outcome.Ok ? "（MCP 工具已完成，没有文本输出）" : $"MCP 工具失败（{outcome.ReasonCode}）");
         }
@@ -840,16 +875,61 @@ public sealed class ServerAgentRunner : BotAgent.Services.Tools.IToolExecutor
         }
     }
 
-    /// <summary>MCP 参数只去掉协议信封字段；url/path/command 等同名字段可能是工具自己的参数，保留。</summary>
+    /// <summary>MCP 参数只去掉未在工具 schema 中声明的协议信封字段，并展开嵌套 args/arguments 对象。</summary>
     private static JsonObject McpArguments(JsonObject raw)
+        => BuildMcpArguments(raw, declaredProperties: null);
+
+    private static JsonObject BuildMcpArguments(JsonObject raw, IReadOnlySet<string>? declaredProperties)
     {
         var args = (JsonObject)raw.DeepClone();
-        foreach (var key in new[] { "tool", "name", "thought", "final", "answer", "reply" })
+        var unwrapArgs = declaredProperties?.Contains("args") != true ? args["args"] as JsonObject : null;
+        var unwrapArguments = declaredProperties?.Contains("arguments") != true ? args["arguments"] as JsonObject : null;
+        foreach (var key in new[] { "tool", "name", "thought", "final", "answer", "reply", "args", "arguments" })
         {
-            args.Remove(key);
+            if (declaredProperties?.Contains(key) != true)
+            {
+                args.Remove(key);
+            }
         }
 
+        CopyNestedArguments(unwrapArgs, args);
+        CopyNestedArguments(unwrapArguments, args);
         return args;
+    }
+
+    private static void CopyNestedArguments(JsonObject? nested, JsonObject target)
+    {
+        if (nested is null) return;
+        foreach (var kv in nested)
+        {
+            if (!target.ContainsKey(kv.Key) || kv.Key is "tool" or "name" or "thought" or "final" or "answer" or "reply")
+            {
+                target[kv.Key] = kv.Value?.DeepClone();
+            }
+        }
+    }
+
+    private IReadOnlySet<string>? ReadMcpSchemaProperties(string toolName)
+    {
+        var tool = _mcp?.Tools.FirstOrDefault(t => string.Equals(t.QualifiedName, toolName, StringComparison.Ordinal));
+        if (tool is null || string.IsNullOrWhiteSpace(tool.InputSchemaJson))
+        {
+            return null;
+        }
+
+        try
+        {
+            if (JsonNode.Parse(tool.InputSchemaJson) is JsonObject schema
+                && schema["properties"] is JsonObject props)
+            {
+                return props.Select(p => p.Key).ToHashSet(StringComparer.Ordinal);
+            }
+        }
+        catch
+        {
+        }
+
+        return null;
     }
 
     private static string? Resolve(string? path, string workDir)

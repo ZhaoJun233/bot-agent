@@ -41,6 +41,7 @@ public sealed class ApprovalUseCase
     private readonly IAccessRoleResolver? _accessRoles;
     private readonly Func<string, PlatformContext?, Services.Platforms.EffectiveConversationSettings?>? _resolveConversation;
     private readonly Func<string, bool>? _pluginAllowsTool;
+    private readonly Func<string, string?>? _mcpSchemaLookup;
     private readonly object _policySync = new();
 
     private readonly ApprovalStore _approvals = new();
@@ -60,7 +61,8 @@ public sealed class ApprovalUseCase
     public ApprovalUseCase(ISettingsBox box, ApprovalHooks hooks, SessionPolicyLedger sessionPolicies, TurnTraceStore traces,
         IAuditChain? audit = null, Func<ChatToolCatalog>? catalog = null, IAccessRoleResolver? accessRoles = null,
         Func<string, PlatformContext?, Services.Platforms.EffectiveConversationSettings?>? resolveConversation = null,
-        Func<string, bool>? pluginAllowsTool = null)
+        Func<string, bool>? pluginAllowsTool = null,
+        Func<string, string?>? mcpSchemaLookup = null)
     {
         _box = box;
         _hooks = hooks;
@@ -71,6 +73,7 @@ public sealed class ApprovalUseCase
         _accessRoles = accessRoles;
         _resolveConversation = resolveConversation;
         _pluginAllowsTool = pluginAllowsTool;
+        _mcpSchemaLookup = mcpSchemaLookup;
     }
 
     public void BindRuntimeTaskApprovals(
@@ -743,6 +746,74 @@ public sealed class ApprovalUseCase
         return true;
     }
 
+    /// <summary>冻结并校验真实工具参数；插件/内建走 <see cref="ToolArguments.Validate"/>，MCP 在可用 Schema 时走 <see cref="BotAgent.Domain.Mcp.McpSchemaValidator.TryValidate"/>。</summary>
+    internal static bool TryFreezeAndValidateRealToolArgs(
+        IToolBinding binding,
+        IReadOnlyDictionary<string, JsonNode?>? arguments,
+        Func<string, string?>? mcpSchemaLookup,
+        out JsonObject frozen,
+        out string reasonCode)
+    {
+        frozen = new JsonObject();
+        if (arguments is not null)
+        {
+            foreach (var pair in arguments)
+            {
+                if (string.IsNullOrWhiteSpace(pair.Key)) continue;
+                frozen[pair.Key] = pair.Value?.DeepClone();
+            }
+        }
+
+        if (binding.Definition.Spec.Origin == ToolOrigin.Mcp)
+        {
+            var schemaJson = mcpSchemaLookup?.Invoke(binding.Definition.Spec.Id);
+            if (!string.IsNullOrWhiteSpace(schemaJson))
+            {
+                frozen = CoerceMcpArguments(schemaJson, frozen);
+                if (!BotAgent.Domain.Mcp.McpSchemaValidator.TryValidate(schemaJson, frozen, out var mcpReason))
+                {
+                    reasonCode = string.IsNullOrWhiteSpace(mcpReason) ? "tool_args_invalid" : mcpReason;
+                    return false;
+                }
+            }
+            reasonCode = "ok";
+            return true;
+        }
+
+        var verdict = ToolArguments.Validate(binding.Definition, frozen);
+        if (!verdict.Ok)
+        {
+            reasonCode = string.IsNullOrWhiteSpace(verdict.ReasonCode) ? "tool_args_invalid" : verdict.ReasonCode;
+            return false;
+        }
+
+        reasonCode = "ok";
+        return true;
+    }
+
+    private static JsonObject CoerceMcpArguments(string schemaJson, JsonObject source)
+    {
+        if (source.Count == 0) return source;
+        JsonObject? props = null;
+        try { props = (JsonNode.Parse(schemaJson) as JsonObject)?["properties"] as JsonObject; }
+        catch { return source; }
+        if (props is null) return source;
+
+        var copy = (JsonObject)source.DeepClone();
+        foreach (var key in copy.Select(p => p.Key).ToArray())
+        {
+            if (copy[key] is not JsonValue jv || !jv.TryGetValue<string>(out var s)) continue;
+            var expectedType = (props[key] as JsonObject)?["type"] is JsonValue tv && tv.TryGetValue<string>(out var t) ? t : null;
+            if (expectedType == "integer" && long.TryParse(s, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var iv))
+                copy[key] = JsonValue.Create(iv);
+            else if (expectedType == "number" && double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var dv) && double.IsFinite(dv))
+                copy[key] = JsonValue.Create(dv);
+            else if (expectedType == "boolean" && bool.TryParse(s, out var bv))
+                copy[key] = JsonValue.Create(bv);
+        }
+        return copy;
+    }
+
     /// <summary>为真实的非只读工具（如非只读远程 MCP / 需批准插件工具）冻结参数并开一张人机审批单。</summary>
     public async Task<bool> OpenApprovalForRealToolAsync(
         BotConversation conversation,
@@ -772,14 +843,11 @@ public sealed class ApprovalUseCase
             return false;
         }
 
-        var frozen = new JsonObject();
-        if (arguments is not null)
+        if (!TryFreezeAndValidateRealToolArgs(binding, arguments, _mcpSchemaLookup, out var frozen, out var argsReason))
         {
-            foreach (var pair in arguments)
-            {
-                if (string.IsNullOrWhiteSpace(pair.Key)) continue;
-                frozen[pair.Key] = pair.Value?.DeepClone();
-            }
+            _traces.Node(conversation.SourceKey, TurnNodeKind.Gate, "denied", toolId: cleanId, reasonCode: argsReason);
+            _hooks.Log($"[审批] 拒绝开单（参数不合法：{argsReason}，{cleanId}）：{conversation.Name}");
+            return false;
         }
 
         var safeSummary = PendingToolInvocationStore.BuildSanitizedSummary(cleanId, frozen);

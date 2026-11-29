@@ -513,8 +513,8 @@ public static class PromptBuilder
 
         if (toolEnabled)
         {
-            sb.Append("• \"tool\"：你想用工具 —— 把工具名写进 toolRequest。服务端只认它自己登记过的工具，" +
-                      "没登记的名字不会执行；有的工具还需要群里的人批准，批准前不会有任何动作。\n");
+            sb.Append("• \"tool\"：你想用工具 —— 输出 {\"action\":\"tool\",\"toolRequest\":\"工具名\",\"args\":{\"参数\":\"值\"}}。" +
+                      "服务端只认它自己登记过的工具，没登记的名字不会执行；有的工具还需要群里的人批准，批准前不会有任何动作（批准后由服务端执行，reply 留空）。\n");
         }
 
         sb.Append("控制字段只写短标识符；决定不接话时始终明确写 \"action\":\"silent\" 且 reply 留空。");
@@ -618,7 +618,7 @@ public static class PromptBuilder
                 hasDot = true;
                 continue;
             }
-            if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch is '-' or '_')
+            if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch is '-' or '_')
                 continue;
             return false;
         }

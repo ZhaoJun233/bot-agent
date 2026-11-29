@@ -458,7 +458,7 @@ public class MemberProfileStore : IProfileRepository
     public (string AutoSummary, string OverrideText, string EvidenceJson) GetDetailedSummary(string uid, string scope)
     {
         var row = AppDatabase.Query(
-            "SELECT text, override_text, evidence_json FROM member_summaries WHERE uid = $uid AND scope = $scope LIMIT 1",
+            SummaryProjectionSql + "AND scope = $scope LIMIT 1",
             r => (
                 Auto: AppDatabase.Str(r, "text") ?? string.Empty,
                 Override: AppDatabase.Str(r, "override_text") ?? string.Empty,
