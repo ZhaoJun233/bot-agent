@@ -9,6 +9,7 @@ using BotAgent.Services.Net;
 // Never bootstrap the application, load production data, or use public HTTP/DNS.
 FileLog.WriteToFile = false;
 FileLog.Verbose = false;
+ClockBindings.InitializeModel();
 var originalOverride = Environment.GetEnvironmentVariable("QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS");
 Environment.SetEnvironmentVariable("QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS", null);
 var passed = 0;
@@ -151,10 +152,73 @@ try
         {
             Timeout = TimeSpan.FromMilliseconds(50), HeaderDelay = TimeSpan.FromMilliseconds(30)
         };
-        var timedOut = false;
-        try { await ImageDownloader(slowHop).DownloadBytesAsync("https://example.com/start", default); }
-        catch (OperationCanceledException) { timedOut = true; }
-        Check(timedOut && slowHop.Urls.Count is >= 1 and <= 2, "image redirect chain shares client header timeout budget across hops");
+        var slowDownloader = ImageDownloader(slowHop);
+        var timedOutResult = await slowDownloader.DownloadBytesAsync("https://example.com/start", default);
+        var urlsAfterTimeout = slowHop.Urls.Count;
+        var cachedFailureResult = await slowDownloader.DownloadBytesAsync("https://example.com/start", default);
+        Check(timedOutResult is null && cachedFailureResult is null && urlsAfterTimeout is >= 1 and <= 2 && slowHop.Urls.Count == urlsAfterTimeout,
+            "image internal deadline returns null with backoff instead of throwing");
+    });
+
+    await Test("music audio resolver ssrf, hops, cycles, and bounds", async () =>
+    {
+        var logs = new List<string>();
+        var trustedAudio = new byte[] { (byte)'I', (byte)'D', (byte)'3', 3, 0, 0, 0, 0, 0, 0, 0, 1 };
+
+        // Direct private URL must be blocked via publicHttp SSRF check without touching trusted client.
+        var trustedHttp = new SyntheticHttp(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(trustedAudio) });
+        var publicHttp = new SyntheticHttp(req =>
+        {
+            return req.RequestUri!.AbsolutePath switch
+            {
+                "/json-private" => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"url":"http://169.254.169.254/latest/meta-data"}""")
+                },
+                "/hop-0" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"url":"https://cdn.example.com/hop-1"}""") },
+                "/hop-1" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"url":"https://cdn.example.com/hop-2"}""") },
+                "/hop-2" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"url":"https://cdn.example.com/hop-3"}""") },
+                "/hop-3" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"url":"https://cdn.example.com/hop-4"}""") },
+                "/hop-4" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(trustedAudio) },
+                "/cycle-a" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"url":"https://cdn.example.com/cycle-b"}""") },
+                "/cycle-b" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"url":"https://cdn.example.com/cycle-a"}""") },
+                "/too-big" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[2048]) },
+                _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(trustedAudio) }
+            };
+        });
+        var resolver = new BotAgent.Services.Music.MusicAudioResolver(
+            trustedHttp,
+            () => Array.Empty<string>(),
+            () => 128,
+            () => 512,
+            logs.Add,
+            publicHttp: publicHttp,
+            allowPrivateOutbound: () => false,
+            trustedBaseUrl: () => "http://127.0.0.1:3000");
+
+        var blockedDirect = await resolver.DownloadAsync(new BotAgent.Services.Music.MusicShare("netease", "s1", DirectAudioUrl: "http://127.0.0.1/a.mp3"), default);
+        Check(blockedDirect is null && trustedHttp.Urls.Count == 0 && publicHttp.Urls.Count == 0,
+            "music direct private URL blocked before HTTP");
+
+        var blockedJsonHop = await resolver.DownloadAsync(new BotAgent.Services.Music.MusicShare("netease", "s2", DirectAudioUrl: "https://cdn.example.com/json-private"), default);
+        Check(blockedJsonHop is null && publicHttp.Urls.Count == 1,
+            "music JSON indirection to private IP rejected");
+
+        var tooManyHops = await resolver.DownloadAsync(new BotAgent.Services.Music.MusicShare("netease", "s3", DirectAudioUrl: "https://cdn.example.com/hop-0"), default);
+        Check(tooManyHops is null && publicHttp.Urls.Count(u => u.AbsolutePath.StartsWith("/hop-", StringComparison.Ordinal)) == 4,
+            "music JSON indirection caps at MaxJsonHops=3");
+
+        var cycleCountBefore = publicHttp.Urls.Count;
+        var cycleResult = await resolver.DownloadAsync(new BotAgent.Services.Music.MusicShare("netease", "s4", DirectAudioUrl: "https://cdn.example.com/cycle-a"), default);
+        Check(cycleResult is null && publicHttp.Urls.Count - cycleCountBefore == 2,
+            "music JSON cycle A->B->A terminates immediately");
+
+        var oversizedResult = await resolver.DownloadAsync(new BotAgent.Services.Music.MusicShare("netease", "s5", DirectAudioUrl: "https://cdn.example.com/too-big"), default);
+        Check(oversizedResult is null, "music oversized stream rejected cleanly");
+
+        var okPublic = await resolver.DownloadAsync(new BotAgent.Services.Music.MusicShare("netease", "s6", DirectAudioUrl: "https://cdn.example.com/ok.mp3"), default);
+        Check(okPublic is not null && okPublic.Data.SequenceEqual(trustedAudio),
+            "music valid public audio downloads cleanly");
     });
 
     await Test("link/page vs model boundaries", async () =>

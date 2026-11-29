@@ -33,6 +33,68 @@ namespace BotAgent.Services.Reply;
 
 public sealed partial class ReplyPipeline
 {
+    private static readonly HashSet<string> SafeDiagnosticReasonCodes = new(StringComparer.Ordinal)
+    {
+        "upstream_empty",
+        "empty_reply",
+        "provider_unavailable",
+        "model_timeout",
+        "model_malformed_response",
+        "schema_mismatch",
+        "truncated_output",
+        "invalid_json",
+        "single_char_noise",
+        "unknown_action",
+        "action_too_long",
+        "model_silent",
+        "silent_marker",
+        "abstention_notice"
+    };
+
+    public static string SanitizeMemoryReasonCode(string? reasonCode)
+        => reasonCode is not null && SafeDiagnosticReasonCodes.Contains(reasonCode)
+            ? reasonCode
+            : "memory-restricted";
+
+    public static bool ShouldSuppressLowSuitability(string? searchText, int inlineToolsExecuted)
+        => searchText is null && inlineToolsExecuted == 0;
+
+    private async Task<AgentTurnLoop.LoopOutcome?> ExecuteTurnLoopAsync(
+        BotConversation conversation,
+        TurnInputs turn,
+        Domain.Permissions.ChatCapabilitySet caps,
+        bool proactive,
+        bool naturalAgent,
+        IPacedReplyAttempt? pacing,
+        CancellationToken ct)
+    {
+        try
+        {
+            var maxSteps = MemoryUseScope.HasMemory && !MemoryUseScope.AllowsEgress(Domain.Memory.ToolEgressClass.SameScopeRead)
+                ? 1 : turn.Snapshot.MaxAgentSteps;
+            return await _turnLoop.RunAsync(
+                conversation.SourceKey, turn, caps, proactive, maxSteps,
+                result2 => _inlineTools.RunAsync(conversation, turn.Snapshot, caps, result2, turn.PlatformPolicy, ct, turn.ConversationSettings),
+                naturalAgent ? NaturalAgentPrompt.Hint : null, ct,
+                step => _usage?.RecordUsage(conversation.SourceKey, step.PromptTokens, step.CompletionTokens), pacing);
+        }
+        catch (ReplyPacingInterruptedException)
+        {
+            SetThinking(conversation, false);
+            throw;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested || !_replyTools.IsCurrent)
+        {
+            SetThinking(conversation, false);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            ObserveModelFailure(conversation, turn, ex);
+            return null;
+        }
+    }
+
     private UnifiedMemoryTurn? BeginMemoryTurn()
     {
         BotAgent.Domain.Messaging.PlatformInboundEnvelope? memoryEnvelope = null;
@@ -107,43 +169,22 @@ public sealed partial class ReplyPipeline
         (caps, turn) = ApplyMemoryTaintCaps(caps, turn, convSettings, Services.Platforms.ConversationProfileResolver.IsGroupConversationKey(conversation.SourceKey));
         _traces.Node(conversation.SourceKey, TurnNodeKind.Context, "ok", count: turn.Context.Count);
 
-        CompletionResult result;
-
         // 自然对话驱动 agent（默认关）：够资格且会话工具档位允许才在提示词里出现 action=agent 这条路（见 ReplyPipeline.NaturalAgent.cs）。
         var naturalTrigger = NaturalAgentTrigger(conversation, triggerMessageId, proactive,
             snapshot.EnableNaturalAgent && !textOnly && convSettings.AllowsNaturalAgent, pacing?.IsExplicit);
         var naturalAgent = !MemoryUseScope.HasMemory && naturalTrigger is not null;
 
-        try
+        if (await ExecuteTurnLoopAsync(conversation, turn, caps, proactive, naturalAgent, pacing, ct) is not { } outcome)
         {
-            // 批次 E：模型步骤交给有限步进循环（默认 1 步 = 只调一次，与改造前逐字一致）。
-            var maxSteps = MemoryUseScope.HasMemory && !MemoryUseScope.AllowsEgress(Domain.Memory.ToolEgressClass.SameScopeRead)
-                ? 1 : snapshot.MaxAgentSteps;
-            var outcome = await _turnLoop.RunAsync(
-                conversation.SourceKey, turn, caps, proactive, maxSteps,
-                result2 => _inlineTools.RunAsync(conversation, turn.Snapshot, caps, result2, turn.PlatformPolicy, ct, turn.ConversationSettings),
-                naturalAgent ? NaturalAgentPrompt.Hint : null, ct,
-                step => _usage?.RecordUsage(conversation.SourceKey, step.PromptTokens, step.CompletionTokens), pacing);
-            result = outcome.Result;
-        }
-        catch (ReplyPacingInterruptedException)
-        {
-            SetThinking(conversation, false);
-            throw; // Scheduler yield/retry is not a failed model request.
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested || !_replyTools.IsCurrent)
-        {
-            SetThinking(conversation, false);
-            return; // Source retirement/shutdown is not a provider failure.
-        }
-        catch (Exception ex)
-        {
-            ObserveModelFailure(conversation, turn, ex);
             return;
         }
 
-        // Model-supplied metadata may repeat a fact; keep diagnostics shape-only.
-        if (MemoryUseScope.HasMemory) result = result with { ReasonCode = "memory-restricted", ToolId = null };
+        var result = outcome.Result;
+        var inlineToolsExecuted = outcome.InlineTools;
+        var attemptedInlineTools = outcome.AttemptedInlineTools;
+
+        // Model-supplied metadata may repeat a fact; preserve whitelisted host codes, redact free-text reasons.
+        if (MemoryUseScope.HasMemory) result = result with { ReasonCode = SanitizeMemoryReasonCode(result.ReasonCode), ToolId = null };
         var elapsed = (EngineClock.LocalDateTime - turn.Started).TotalMilliseconds;
         Volatile.Write(ref _lastGenerationMs, (long)elapsed);
         SetThinking(conversation, false);
@@ -192,7 +233,7 @@ public sealed partial class ReplyPipeline
             {
                 _hooks.Log($"自评 {score} < 阈值 {threshold}，但这条是直接跟机器人说话（@ 你/引用了你的话）→ 照样接");
             }
-            else if (turn.SearchText is null)
+            else if (ShouldSuppressLowSuitability(turn.SearchText, inlineToolsExecuted))
             {
                   _hooks.Log($"适合度不足 → 沉默（评分 {score} < 阈值 {threshold}" +
                           (vibe != "中性" ? $"，气氛 {vibe}" : string.Empty) + $"，{elapsed:F0}ms）: {conversation.Name}");
@@ -209,8 +250,8 @@ public sealed partial class ReplyPipeline
         }
 
         var allowPresentation = !textOnly && MemoryUseScope.AllowsEgress(Domain.Memory.ToolEgressClass.LocalPresentation);
-        var sticker = !allowPresentation ? null : await _actions.QueueTurnActions(
-            conversation, turn.Snapshot, turn.Caps, turn.PlatformPolicy, result, directAddress, turn.ConversationSettings);
+        var sticker = !allowPresentation ? null : await _actions.QueueTurnActionsForTurnAsync(
+            conversation, turn.Snapshot, turn.Caps, turn.PlatformPolicy, result, directAddress, turn.ConversationSettings, attemptedInlineTools);
 
         var reply = (result.Reply ?? string.Empty).Trim();
 

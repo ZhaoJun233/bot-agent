@@ -10,6 +10,7 @@ public sealed class ForwardWsTransport : IOneBotTransport
     private readonly Uri _uri;
     private readonly string? _token;
     private readonly CancellationTokenSource _cts = new();
+    private readonly SemaphoreSlim _sendLock = new(1, 1);
     private ClientWebSocket? _socket;
     private Task? _loopTask;
     private bool _stopped;
@@ -46,7 +47,6 @@ public sealed class ForwardWsTransport : IOneBotTransport
         try
         {
             _socket?.Abort();
-            _socket?.Dispose();
         }
         catch
         {
@@ -66,22 +66,32 @@ public sealed class ForwardWsTransport : IOneBotTransport
             try { await loop.ConfigureAwait(false); }
             catch (OperationCanceledException) { }
         }
-        if (Interlocked.Exchange(ref _disposed, 1) == 0) _cts.Dispose();
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        {
+            _cts.Dispose();
+            _sendLock.Dispose();
+        }
     }
 
     public async Task SendActionAsync(string action, string paramsJson, string echo, CancellationToken ct = default)
     {
-        var socket = _socket ?? throw new InvalidOperationException("WebSocket 未连接");
-        if (socket.State != WebSocketState.Open)
-        {
-            throw new InvalidOperationException("WebSocket 未连接");
-        }
-
         var json = "{\"action\":" + Json(action) + ",\"params\":" + (paramsJson.Length == 0 ? "{}" : paramsJson) +
                    ",\"echo\":" + Json(echo) + "}";
         var bytes = Encoding.UTF8.GetBytes(json);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token, ct);
-        await MemoryUseScope.UseForDelivery(() => socket.SendAsync(bytes, WebSocketMessageType.Text, true, linked.Token));
+        await _sendLock.WaitAsync(linked.Token).ConfigureAwait(false);
+        try
+        {
+            var socket = _socket;
+            if (socket is null || socket.State != WebSocketState.Open)
+                throw new InvalidOperationException("WebSocket 未连接");
+
+            await MemoryUseScope.UseForDelivery(() => socket.SendAsync(bytes, WebSocketMessageType.Text, true, linked.Token));
+        }
+        finally
+        {
+            _sendLock.Release();
+        }
     }
 
     private async Task RunWithReconnectAsync(CancellationToken ct)
@@ -91,6 +101,8 @@ public sealed class ForwardWsTransport : IOneBotTransport
         {
             OnStateChanged?.Invoke(false);
             using var socket = new ClientWebSocket();
+            socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+            socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(15);
             socket.Options.SetRequestHeader("User-Agent", "BotAgent/0.2.0");
             if (_token is not null)
             {
@@ -99,23 +111,29 @@ public sealed class ForwardWsTransport : IOneBotTransport
 
             try
             {
-                await socket.ConnectAsync(_uri, ct);
-                _socket = socket;
+                using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                connectCts.CancelAfter(TimeSpan.FromSeconds(15));
+                await socket.ConnectAsync(_uri, connectCts.Token).ConfigureAwait(false);
+                _sendLock.Wait(ct);
+                try { _socket = socket; }
+                finally { _sendLock.Release(); }
                 OnStateChanged?.Invoke(true);
                 delay = TimeSpan.FromSeconds(1);
                 await ReceiveLoopAsync(socket, ct);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 break;
             }
             catch
             {
-                // 连接失败/断开 -> 退避后重连
+                // 连接失败/断开或 15s 握手超时 -> 退避后重连
             }
             finally
             {
-                _socket = null;
+                _sendLock.Wait();
+                try { _socket = null; }
+                finally { _sendLock.Release(); }
                 OnStateChanged?.Invoke(false);
             }
 

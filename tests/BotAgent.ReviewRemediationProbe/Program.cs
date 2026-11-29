@@ -177,6 +177,7 @@ internal static class Program
             await RunAsync("jargon scope and cooldown limits", JargonScopeLimitsAsync);
             await RunAsync("jargon cooldown boundary", JargonCooldownAsync);
             await RunAsync("health report per-run results", HealthReportAsync);
+            await RunAsync("forward ws concurrent send serialization", ForwardWsConcurrencyAsync);
             Console.WriteLine($"Passed {_passed}; failed {_failed}");
             return _failed == 0 ? 0 : 1;
         }
@@ -383,6 +384,48 @@ internal static class Program
         var chatMuted = await report.SendNowAsync("synthetic");
         Check(!chatMuted.Ok && source.Calls == 3 && chatMuted.Error?.Contains("聊天已静音") == true,
             "canonical chat mute blocks report and names the distinct switch");
+    }
+
+    private static async Task ForwardWsConcurrencyAsync()
+    {
+        var sendLockField = typeof(ForwardWsTransport).GetField("_sendLock", BindingFlags.Instance | BindingFlags.NonPublic);
+        Check(sendLockField?.FieldType == typeof(SemaphoreSlim), "ForwardWsTransport declares _sendLock");
+
+        var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+
+        var received = new ConcurrentQueue<string>();
+        using var allReceived = new ManualResetEventSlim(false);
+        using var server = new ReverseWsTransport($"ws://127.0.0.1:{port}", null);
+        server.OnText += text =>
+        {
+            received.Enqueue(text);
+            if (received.Count >= 12) allReceived.Set();
+        };
+        await server.StartAsync();
+
+        using var client = new ForwardWsTransport($"ws://127.0.0.1:{port}", null);
+        using var connected = new ManualResetEventSlim(false);
+        client.OnStateChanged += state => { if (state) connected.Set(); };
+        await client.StartAsync();
+        try
+        {
+            Check(connected.Wait(TimeSpan.FromSeconds(5)), "ForwardWsTransport connects to loopback ReverseWsTransport");
+
+            var sends = Enumerable.Range(0, 12)
+                .Select(i => client.SendActionAsync("send_msg", $"{{\"seq\":{i}}}", "echo-" + i))
+                .ToArray();
+            await Task.WhenAll(sends);
+            Check(allReceived.Wait(TimeSpan.FromSeconds(5)) && received.Count == 12,
+                "ForwardWsTransport serializes 12 concurrent SendActionAsync calls cleanly");
+        }
+        finally
+        {
+            await client.StopAsync();
+            await server.StopAsync();
+        }
     }
 
     private sealed class FakeClock : IClock

@@ -41,6 +41,8 @@ internal static partial class ReviewEngineRegression
             await PlainSendCommitBoundary();
             await QueueMembershipBoundary();
             await QueuedWebCallAliasBoundary();
+            await InlineNoteAndRequeueIsolationBoundary();
+            MemoryReasonCodeFidelity();
         }
         finally { EngineClock.Initialize(previousClock); }
     }
@@ -316,6 +318,92 @@ internal static partial class ReviewEngineRegression
         Ensure(research.Calls == 1, "Queued web.search call alias executes bound contribution once");
     }
 
+    private static void MemoryReasonCodeFidelity()
+    {
+        foreach (var safe in new[]
+        {
+            "upstream_empty", "empty_reply", "provider_unavailable", "model_timeout",
+            "model_malformed_response", "schema_mismatch", "truncated_output", "invalid_json",
+            "single_char_noise", "unknown_action", "action_too_long", "model_silent",
+            "silent_marker", "abstention_notice"
+        })
+        {
+            Ensure(ReplyPipeline.SanitizeMemoryReasonCode(safe) == safe, "Safe diagnostic reason code preserved: " + safe);
+        }
+
+        Ensure(ReplyPipeline.SanitizeMemoryReasonCode("free-text secret reason") == "memory-restricted",
+            "Unknown or model-supplied reason is masked to memory-restricted");
+        Ensure(ReplyPipeline.SanitizeMemoryReasonCode(null) == "memory-restricted",
+            "Null reason maps to memory-restricted");
+    }
+
+    private static async Task InlineNoteAndRequeueIsolationBoundary()
+    {
+        var box = new Box(new AppSettings { EnableWebSearch = true, MaxAgentSteps = 2, WebSearchCooldownSeconds = 0 });
+        var research = new Research { RecordNote = true };
+        var catalog = ResearchToolFixture.Create(research);
+        var caps = ResearchToolFixture.Capabilities(true, false, false, false, false, null, catalog: catalog);
+        var policies = new Policies(Policy(true));
+        var hooks = new ReplyHooks(_ => { }, () => 10001, () => false);
+        var replyTools = new ReplyToolAvailability(null, policies, () => false, () => true, () => catalog);
+        var approvals = new ApprovalUseCase(box,
+            new ApprovalHooks(_ => { }, (text, _) => text, (_, _) => Task.CompletedTask, (_, _) => Task.CompletedTask),
+            new SessionPolicyLedger(), new TurnTraceStore(), catalog: () => catalog);
+        var participation = new ParticipationUseCase(box, _ => { });
+        var inline = new InlineTurnTools(research, approvals, participation, _ => { }, null, policies, () => false);
+
+        // 1. Unconditional TakeNote cleanup on inline execution outside MemoryUseScope (both ok and failed).
+        var inlineNote = await inline.RunAsync(Conversation(), box.Current, caps,
+            new CompletionResult(null, null, null, Search: "inline-note-ok"), Policy(true));
+        Ensure(inlineNote is not null && research.TakeNoteCalls == 1 && !research.HasPendingNote("group:10001"),
+            "1C InlineTurnTools unconditionally consumes research note outside MemoryUseScope");
+
+        research.FailNextSearch = true;
+        var failedNote = await inline.RunAsync(Conversation(), box.Current, caps,
+            new CompletionResult(null, null, null, Search: "inline-note-fail"), Policy(true));
+        Ensure(failedNote is null && research.TakeNoteCalls == 2 && !research.HasPendingNote("group:10001"),
+            "1C InlineTurnTools consumes failed research note with zero cross-turn leakage");
+
+        // 2. Failed inline attempt in 2-step AgentTurnLoop records AttemptedInlineTools and blocks background re-queue.
+        var queued = new List<Func<CancellationToken, Task>>();
+        var actionsType = typeof(ReplyPipeline).Assembly.GetType("BotAgent.Services.Reply.ReplyTurnActions")!;
+        var actionsCtor = actionsType.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Single();
+        var actions = actionsCtor.Invoke([
+            box, hooks, replyTools, research, null!, null!, null!, approvals, participation, policies,
+            null!, null!, (Func<string, bool>)(_ => true),
+            (Func<string, string, Func<CancellationToken, Task>, bool>)((_, _, work) => { queued.Add(work); return true; }),
+            (Action<BotConversation, AppSettings>)((_, _) => { }), null!
+        ]);
+        var queueForTurn = actionsType.GetMethod("QueueTurnActionsForTurnAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+        research.FailNextSearch = true;
+        var failedStepModel = new Model
+        {
+            Complete = _ => Task.FromResult(new CompletionResult(80, "我去查一下", null, Search: "failed-inline-query"))
+        };
+        var outcome2 = await new AgentTurnLoop(failedStepModel, tools: replyTools).RunAsync(
+            "group:10001", Turn(box.Current, Policy(true)), caps, false, 2,
+            r => inline.RunAsync(Conversation(), box.Current, caps, r, Policy(true)));
+        Ensure(outcome2.AttemptedInlineTools?.Contains("web.search:failed-inline-query") == true,
+            "1C AgentTurnLoop records failed inline tool attempt");
+        await (Task)queueForTurn.Invoke(actions, [Conversation(), box.Current, caps, Policy(true), outcome2.Result, true, null!, outcome2.AttemptedInlineTools])!;
+        Ensure(queued.Count == 0, "1C Failed inline tool is not re-queued into background TurnActions");
+
+        // Compare: 1-step mode (maxSteps=1) never calls runInlineTool -> AttemptedInlineTools is null -> still queues normally.
+        var outcome1 = await new AgentTurnLoop(failedStepModel, tools: replyTools).RunAsync(
+            "group:10001", Turn(box.Current, Policy(true)), caps, false, 1,
+            r => inline.RunAsync(Conversation(), box.Current, caps, r, Policy(true)));
+        Ensure(outcome1.AttemptedInlineTools is null, "1C 1-step loop leaves AttemptedInlineTools null");
+        await (Task)queueForTurn.Invoke(actions, [Conversation(), box.Current, caps, Policy(true), outcome1.Result, true, null!, outcome1.AttemptedInlineTools])!;
+        Ensure(queued.Count == 1, "1C 1-step loop preserves background web.search queueing");
+
+        // 3. Step-2 suitability exemption when outcome.InlineTools > 0.
+        Ensure(!ReplyPipeline.ShouldSuppressLowSuitability(null, inlineToolsExecuted: 1)
+               && !ReplyPipeline.ShouldSuppressLowSuitability("existing search", inlineToolsExecuted: 0)
+               && ReplyPipeline.ShouldSuppressLowSuitability(null, inlineToolsExecuted: 0),
+            "1C Step-2 suitability gate exempts turns with executed inline tools");
+    }
+
     private sealed class FixedClock : IClock
     {
         public DateTimeOffset Now => DateTimeOffset.UnixEpoch;
@@ -342,9 +430,11 @@ internal static partial class ReviewEngineRegression
     }
     private sealed class Research : IResearchUseCase
     {
-        public int Calls, Cooldowns;
-        public bool RejectSecondCooldown;
+        public int Calls, Cooldowns, TakeNoteCalls;
+        public bool RejectSecondCooldown, RecordNote, FailNextSearch;
+        private readonly Dictionary<string, string?> _notes = new(StringComparer.Ordinal);
         public bool IsReady => true;
+        public bool HasPendingNote(string key) => _notes.ContainsKey(key);
         public bool TryBeginSearch(string key, int cooldown, out string reason)
         {
             Cooldowns++;
@@ -353,12 +443,22 @@ internal static partial class ReviewEngineRegression
             return true;
         }
         public Task<WebSearchResult?> SearchAsync(string key, string query, CancellationToken ct = default)
-        { Calls++; return Task.FromResult<WebSearchResult?>(new(query, "synthetic answer", Array.Empty<WebSearchHit>(), "synthetic")); }
+        {
+            Calls++;
+            if (FailNextSearch)
+            {
+                FailNextSearch = false;
+                if (RecordNote) _notes[key] = "failed synthetic note";
+                return Task.FromResult<WebSearchResult?>(new(query, null, Array.Empty<WebSearchHit>(), "synthetic", "upstream_error"));
+            }
+            if (RecordNote) _notes[key] = "synthetic answer";
+            return Task.FromResult<WebSearchResult?>(new(query, "synthetic answer", Array.Empty<WebSearchHit>(), "synthetic"));
+        }
         public Task<string?> ReadPageAsync(string key, string url, CancellationToken ct = default)
-        { Calls++; return Task.FromResult<string?>("synthetic page"); }
-        public void AddNote(string key, string note) { }
+        { Calls++; if (RecordNote) _notes[key] = "synthetic page"; return Task.FromResult<string?>("synthetic page"); }
+        public void AddNote(string key, string note) { if (RecordNote) _notes[key] = note; }
         public void KeepNote(string key, string? note, string why) { }
-        public string? TakeNote(string key) => null;
+        public string? TakeNote(string key) { TakeNoteCalls++; return _notes.Remove(key, out var note) ? note : null; }
     }
     private sealed class Owner : IPlatformSourceOwner
     { public string? ConversationKey(QqChatMessage message, Func<string, bool> exists) => "group:10001"; }

@@ -1,6 +1,8 @@
+using System.Net.Http;
 using System.Text;
 using System.Text.Json.Nodes;
 using BotAgent.Domain.Ports;
+using BotAgent.Model.Net;
 using BotAgent.Services.Resilience;
 
 namespace BotAgent.Services.Voice;
@@ -154,8 +156,14 @@ public sealed class VoiceService : IVoiceSynthesis
 
         try
         {
-            using var resp = await _http.GetAsync(url, ct);
-            var bytes = await resp.Content.ReadAsByteArrayAsync(ct);
+            using var resp = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+            var (readOk, bytes, tooLarge) = await HttpContentBounds.TryReadBoundedBytesAsync(
+                resp.Content, HttpContentBounds.DefaultMediaLimitBytes, ct);
+            if (tooLarge || !readOk)
+            {
+                _log($"[Voice] TTS 响应过大，超过 {HttpContentBounds.DefaultMediaLimitBytes / 1024 / 1024}MB 上限");
+                return (null, "TTS 响应超过 20MB 上限");
+            }
             if (!resp.IsSuccessStatusCode)
             {
                 // D0-VOICE-ERROR-10：绝不把上游原始错误正文写进日志或返回调用方（避免泄露密钥/金丝雀/内部堆栈）。
@@ -231,8 +239,8 @@ public sealed class VoiceService : IVoiceSynthesis
             };
             req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + key);
 
-            using var resp = await _http.SendAsync(req, ct);
-            var text = await resp.Content.ReadAsStringAsync(ct);
+            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            var text = await HttpContentBounds.ReadBoundedStringAsync(resp.Content, HttpContentBounds.DefaultMediaLimitBytes, ct);
             if (!resp.IsSuccessStatusCode)
             {
                 return (list, $"云端返回 HTTP {(int)resp.StatusCode}");
@@ -325,8 +333,8 @@ public sealed class VoiceService : IVoiceSynthesis
 
             using var uploadReq = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/v1/files/upload") { Content = upload };
             uploadReq.Headers.TryAddWithoutValidation("Authorization", "Bearer " + key);
-            using var uploadResp = await _http.SendAsync(uploadReq, ct);
-            var uploadText = await uploadResp.Content.ReadAsStringAsync(ct);
+            using var uploadResp = await _http.SendAsync(uploadReq, HttpCompletionOption.ResponseHeadersRead, ct);
+            var uploadText = await HttpContentBounds.ReadBoundedStringAsync(uploadResp.Content, HttpContentBounds.DefaultMediaLimitBytes, ct);
             var uploadJson = TryParseJson(uploadText);
             var fileId = NodeText(uploadJson?["file"]?["file_id"]);
             // 只记形状（不回显 raw_url 这种带签名的东西）：file_id 拿到没、上游有没有报 base_resp 错
@@ -358,8 +366,8 @@ public sealed class VoiceService : IVoiceSynthesis
                 Content = new StringContent(cloneBody.ToJsonString(), Encoding.UTF8, "application/json")
             };
             cloneReq.Headers.TryAddWithoutValidation("Authorization", "Bearer " + key);
-            using var cloneResp = await _http.SendAsync(cloneReq, ct);
-            var cloneText = await cloneResp.Content.ReadAsStringAsync(ct);
+            using var cloneResp = await _http.SendAsync(cloneReq, HttpCompletionOption.ResponseHeadersRead, ct);
+            var cloneText = await HttpContentBounds.ReadBoundedStringAsync(cloneResp.Content, HttpContentBounds.DefaultMediaLimitBytes, ct);
             var cloneJson = TryParseJson(cloneText);
             var status = NodeInt(cloneJson?["base_resp"]?["status_code"]);
             if (!cloneResp.IsSuccessStatusCode || cloneJson is null || status != 0)
@@ -471,8 +479,8 @@ public sealed class VoiceService : IVoiceSynthesis
             };
             req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + key);
 
-            using var resp = await _http.SendAsync(req, ct);
-            var text = await resp.Content.ReadAsStringAsync(ct);
+            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            var text = await HttpContentBounds.ReadBoundedStringAsync(resp.Content, HttpContentBounds.DefaultMediaLimitBytes, ct);
             var json = TryParseJson(text);
             var status = NodeInt(json?["base_resp"]?["status_code"]);
             if (!resp.IsSuccessStatusCode || json is null || status != 0)
@@ -499,8 +507,8 @@ public sealed class VoiceService : IVoiceSynthesis
 
         try
         {
-            using var resp = await _http.GetAsync($"{baseUrl}/health", ct);
-            var text = await resp.Content.ReadAsStringAsync(ct);
+            using var resp = await _http.GetAsync($"{baseUrl}/health", HttpCompletionOption.ResponseHeadersRead, ct);
+            var text = await HttpContentBounds.ReadBoundedStringAsync(resp.Content, HttpContentBounds.DefaultMediaLimitBytes, ct);
             if (!resp.IsSuccessStatusCode)
             {
                 return (false, null, $"HTTP {(int)resp.StatusCode}（body_bytes={text.Length}）");

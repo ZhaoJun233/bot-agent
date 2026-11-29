@@ -47,7 +47,8 @@ public static class ModelOutputParser
             return new ParsedModelOutput(new CompletionResult(null, null, rawReply), Array.Empty<ParseNotice>());
         }
 
-        var text = ModelOutputText.StripCodeFence(rawReply.Trim());
+        var clean = ModelOutputText.StripReasoningTags(rawReply.Trim(), out var hasUnclosedThink);
+        var text = ModelOutputText.StripCodeFence(clean);
 
         // 模型很爱在 JSON 前面写一句解释（“好的，我来回：”）或者把 JSON 裹在围栏里再另起一段 ——
         // 以前这种“不以 { 开头”的输出会直接走纯文本分支，把整段 JSON 发进群里。
@@ -55,6 +56,14 @@ public static class ModelOutputParser
         if (!text.StartsWith('{') && ModelOutputText.TryExtractJsonBlock(text, out var extracted))
         {
             text = extracted;
+        }
+
+        // 未闭合 <think> 且无法提取结构化 JSON：Fail-Closed 沉默，绝不把思考链外发进群。
+        if (hasUnclosedThink && !text.StartsWith('{'))
+        {
+            return new ParsedModelOutput(
+                new CompletionResult(null, null, rawReply, ReasonCode: "unclosed_reasoning_tag", Malformed: true),
+                new[] { new ParseNotice(ParseNoticeKind.SchemaMismatch, ModelOutputText.VisibleLength(clean)) });
         }
 
         // 再兜一层：纯文本里带着我们的字段名（suitability/reply/sticker…）说明它本来就是想输出 JSON，
@@ -97,11 +106,10 @@ public static class ModelOutputParser
                 Array.Empty<ParseNotice>());
         }
 
-        var start = text.IndexOf('{');
-        var end = text.LastIndexOf('}');
+        var jsonSlice = ModelOutputText.TryExtractFirstBalancedObject(text, out var balanced) ? balanced : text;
         try
         {
-            using var doc = JsonDocument.Parse(end > start ? text[start..(end + 1)] : text);
+            using var doc = JsonDocument.Parse(jsonSlice);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
@@ -112,9 +120,13 @@ public static class ModelOutputParser
 
             // 字段读取整块在 ModelOutputDeclaration（只读字段、不做业务判断）——
             // 判定（发不发 / 发什么 / 为什么）与副作用裁剪留在这一步，让 Parse 一眼能看完。
-            var declared = ModelOutputDeclaration.FromJson(root);
+            var declared = ModelOutputDeclaration.FromJson(root, out var toolArgsRejectedReason);
 
             var notices = new List<ParseNotice>();
+            if (toolArgsRejectedReason is not null)
+            {
+                notices.Add(new ParseNotice(ParseNoticeKind.ToolArgsRejected, ReasonCode: toolArgsRejectedReason));
+            }
 
             // 单字回复：中文口语里“嗯/哦/哈”确实是正常应答，其余单字基本都是上游噪声——
             // 群里实测就是单个“彫”在刷屏（上游偶发只回一个字符）。

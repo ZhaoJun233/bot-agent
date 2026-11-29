@@ -844,12 +844,30 @@ public sealed partial class WebUiServer : IDisposable
 
     // ══════════════ 服务器健康日报（定时私聊推送） ══════════════
 
-    private static async Task<JsonNode?> ReadJsonAsync(HttpListenerContext context)
+    private static async Task<JsonNode?> ReadJsonAsync(HttpListenerContext context, int maxBytes = 1024 * 1024)
     {
         try
         {
-            using var reader = new StreamReader(context.Request.InputStream, Encoding.UTF8);
-            var body = await reader.ReadToEndAsync();
+            if (context.Request.ContentLength64 > maxBytes)
+                return null;
+
+            using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var buffer = new MemoryStream(Math.Min(maxBytes, 8192));
+            var chunk = new byte[8192];
+            long total = 0;
+            while (true)
+            {
+                var read = await context.Request.InputStream.ReadAsync(chunk.AsMemory(0, chunk.Length), timeoutCts.Token)
+                    .ConfigureAwait(false);
+                if (read <= 0) break;
+                total += read;
+                if (total > maxBytes)
+                    return null;
+                buffer.Write(chunk, 0, read);
+            }
+
+            if (total == 0) return null;
+            var body = Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
             return string.IsNullOrWhiteSpace(body) ? null : JsonNode.Parse(body);
         }
         catch

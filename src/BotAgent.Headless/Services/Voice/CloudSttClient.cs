@@ -191,8 +191,9 @@ public sealed class CloudSttClient(
             if (!string.IsNullOrWhiteSpace(apiKey))
                 req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + apiKey);
 
-            using var resp = await http.SendAsync(req, ct).ConfigureAwait(false);
-            var bodyText = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            var bodyText = await BotAgent.Model.Net.HttpContentBounds.ReadBoundedStringAsync(
+                resp.Content, BotAgent.Model.Net.HttpContentBounds.DefaultModelTextLimitBytes, ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
             {
                 var status = (int)resp.StatusCode;

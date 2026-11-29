@@ -261,6 +261,8 @@ public sealed class ProviderFailoverRunner
     /// <summary>volatile：热重建直接换整份候选表，读侧不加锁。</summary>
     private volatile CandidateSet _set = null!;
 
+    public string? PrimaryProviderId => _set.Providers.FirstOrDefault(p => p.Enabled)?.Id;
+
     private readonly object _auxiliaryGate = new();
     private ProviderCircuitBreaker? _auxiliaryBreaker;
 

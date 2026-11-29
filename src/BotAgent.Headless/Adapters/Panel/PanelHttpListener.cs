@@ -6,7 +6,9 @@ namespace BotAgent.Adapters.Panel;
 internal sealed class PanelHttpListener(
     int port, string bindAddress, Func<HttpListenerContext, Task> dispatch, Action<string> log) : IDisposable
 {
+    private const int MaxConcurrentRequests = 32;
     private readonly CancellationTokenSource _shutdown = new();
+    private readonly SemaphoreSlim _concurrency = new(MaxConcurrentRequests, MaxConcurrentRequests);
     private HttpListener? _listener;
     private int _disposed;
 
@@ -52,6 +54,19 @@ internal sealed class PanelHttpListener(
             catch (HttpListenerException) when (ct.IsCancellationRequested || !listener.IsListening) { break; }
             catch (HttpListenerException) { continue; }
             catch (ObjectDisposedException) { break; }
+            if (!_concurrency.Wait(0))
+            {
+                try
+                {
+                    context.Response.StatusCode = 503;
+                    context.Response.Headers["Retry-After"] = "1";
+                    context.Response.Close();
+                }
+                catch (ObjectDisposedException) { }
+                catch (HttpListenerException) { }
+                continue;
+            }
+
             _ = Task.Run(() => DispatchAsync(context));
         }
     }
@@ -66,6 +81,11 @@ internal sealed class PanelHttpListener(
             catch (ObjectDisposedException) { }
             catch (HttpListenerException) { }
         }
+        finally
+        {
+            try { _concurrency.Release(); }
+            catch (ObjectDisposedException) { }
+        }
     }
 
     public void Dispose()
@@ -74,5 +94,6 @@ internal sealed class PanelHttpListener(
         _shutdown.Cancel();
         _listener?.Close();
         _shutdown.Dispose();
+        _concurrency.Dispose();
     }
 }

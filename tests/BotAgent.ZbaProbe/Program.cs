@@ -1146,6 +1146,23 @@ internal static class Program
             Check("HttpListener status body is ZbaStatus",
                 (await status.Content.ReadAsStringAsync()).Contains("\"configurationApplyState\"", StringComparison.Ordinal));
 
+            using var unauthLarge = new HttpRequestMessage(HttpMethod.Post, "/zba/v1/tasks")
+            {
+                Content = new StringContent(new string('a', 80 * 1024), Encoding.UTF8, "application/json")
+            };
+            var unauthResp = await client.SendAsync(unauthLarge);
+            Check("HttpListener unauthenticated >64KiB rejected 401 before body read",
+                (int)unauthResp.StatusCode == 401, ((int)unauthResp.StatusCode).ToString());
+
+            using var authOversize = new HttpRequestMessage(HttpMethod.Post, "/zba/v1/tasks")
+            {
+                Content = new StringContent(new string('a', ZbaContract.MaxBodyBytes + 64), Encoding.UTF8, "application/json")
+            };
+            authOversize.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", AdminToken);
+            var oversizeResp = await client.SendAsync(authOversize);
+            Check("HttpListener authorized >MaxBodyBytes returns 413",
+                (int)oversizeResp.StatusCode == 413, ((int)oversizeResp.StatusCode).ToString());
+
             stop.Cancel();
             listener.Stop();
             try { await acceptLoop; } catch (Exception) { }

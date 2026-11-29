@@ -66,6 +66,49 @@ public static partial class Program
             Check("群聊/私聊在动作开关关闭时也说明沉默协议", prompt.Contains("\"action\":\"silent\",\"reply\":\"\"") &&
                 prompt.Contains("内部参与判断") && !prompt.Contains("[可选的结构化动作]"));
         }
+
+        // 1C: ModelOutputParser / ModelOutputText / ModelOutputDeclaration hardening
+        var thinkStripped = ModelOutputParser.Parse("<think>internal reasoning</think>\n{\"action\":\"reply\",\"suitability\":90,\"reply\":\"after think\"}", false);
+        Check("<think>...</think> 被剥离且保留后续 JSON 回复", thinkStripped.Result.Reply == "after think" && thinkStripped.Result.Action == ReplyAction.Reply);
+
+        var unclosedThink = ModelOutputParser.Parse("<think>unclosed internal chain without closing tag", false);
+        Check("未闭合 <think> Fail-Closed 沉默且标 unclosed_reasoning_tag",
+            unclosedThink.Result.Reply is null && unclosedThink.Result.Malformed && unclosedThink.Result.ReasonCode == "unclosed_reasoning_tag");
+
+        var leakedCall = ModelOutputParser.Parse("解释一下：\"action\":\"call\",\"toolRequest\":\"kb.save\" bad json", false);
+        Check("LooksLikeSchemaJson 拦截含 action/toolRequest 的碎片防止外发进群",
+            leakedCall.Result.Reply is null && leakedCall.Result.Malformed && leakedCall.Result.ReasonCode == "schema_mismatch");
+
+        var multiObj = ModelOutputParser.Parse("{\"action\":\"reply\",\"suitability\":88,\"reply\":\"first\"}{\"reply\":\"second\"} 末尾}", false);
+        Check("首个平衡花括号对象提取不会被末尾多对象或孤立右括号破坏",
+            multiObj.Result.Reply == "first" && multiObj.Result.Action == ReplyAction.Reply);
+
+        var longUrl = "https://example.com/" + new string('a', 1200);
+        var callByAction = ModelOutputParser.Parse(new JsonObject
+        {
+            ["action"] = "call",
+            ["tool"] = "doc.read",
+            ["args"] = new JsonObject { ["url"] = longUrl, ["note"] = new string('b', 2000) }
+        }.ToJsonString(), false);
+        Check("action=call 与 1200字 URL / 2000字参数均正常解析为 InlineToolCall",
+            callByAction.Result.Action == ReplyAction.Tool
+            && callByAction.Result.Call is { ToolId: "doc.read" } parsedCall
+            && parsedCall.Arguments["url"] == longUrl
+            && parsedCall.Arguments["note"].Length == 2000);
+
+        var objectToolReq = ModelOutputParser.Parse("{\"toolRequest\":{\"name\":\"chat.digest\",\"args\":{\"hours\":\"12\"}}}", false);
+        Check("对象形态 toolRequest 正常解包出 ToolId 与 args",
+            objectToolReq.Result.Call is { ToolId: "chat.digest" } reqCall && reqCall.Arguments["hours"] == "12");
+
+        var oversizedArg = ModelOutputParser.Parse(new JsonObject
+        {
+            ["action"] = "call",
+            ["tool"] = "doc.read",
+            ["args"] = new JsonObject { ["section"] = new string('z', 4001) }
+        }.ToJsonString(), false);
+        Check("超 4000 字符参数被拒绝并生成 ToolArgsRejected 诊断通知",
+            oversizedArg.Result.Call is null
+            && oversizedArg.Notices.Any(n => n.Kind == ParseNoticeKind.ToolArgsRejected && n.ReasonCode == "tool_arg_value_too_long"));
     }
 
     private static void SilenceDeliveryTests()

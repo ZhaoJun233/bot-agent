@@ -82,8 +82,8 @@ internal partial class Program
                 ?.Contains("synthetic answer") == true && model.Calls == 1, "inline chat uses package executor exactly once");
             Check(await inline.RunAsync(conversation, settings, caps, new(null, null, null, Search: "synthetic again"), policy) is null
                 && model.Calls == 1, "same-generation coordinator preserves search cooldown");
-            Check(facade.TakeNote(conversation.SourceKey) is not null && facade.TakeNote(conversation.SourceKey) is null,
-                "tool result retains one-shot notes for reply flow");
+            Check(facade.TakeNote(conversation.SourceKey) is null,
+                "inline tool execution consumes note to prevent cross-turn leakage");
             Check((await inline.RunAsync(conversation, settings, caps, new(null, null, null, Read: "https://example.com/page"), policy))
                 ?.StartsWith("页面正文：") == true && pages.Calls == 1, "inline read uses package formatting and one page call");
 
@@ -109,6 +109,8 @@ internal partial class Program
             Check(jobs.Count == 1 && model.Calls == 1, "queue-time cooldown admits one job before any IO");
             await jobs[0](default);
             Check(model.Calls == 2 && replies == 1, "queued chat executes package once and requests the next reply");
+            Check(facade.TakeNote("group:10002") is not null && facade.TakeNote("group:10002") is null,
+                "queued tool result retains one-shot notes for reply flow");
             await Enqueue(caps, "group:10003", new(null, null, null, Read: "file:///synthetic"));
             Check(jobs.Count == 1 && pages.Calls == 1, "queued argument validation rejects forbidden schemes");
             await Enqueue(caps, "group:10003", new(null, null, null, Read: "https://example.com/page"));

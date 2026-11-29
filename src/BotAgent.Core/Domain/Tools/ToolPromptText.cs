@@ -20,7 +20,7 @@ public static class ToolPromptText
     public const string Header = "[可用工具]";
 
     /// <summary>参数说明的截断长度（提示词就是成本与延迟，所以宁可少说几句）。</summary>
-    public const int MaxParamChars = 28;
+    public const int MaxParamChars = 48;
 
     /// <summary>聊天那一路：只列这次策略允许的工具（其余写了也不会执行）。</summary>
     public static string Render(ChatCapabilitySet capabilities)

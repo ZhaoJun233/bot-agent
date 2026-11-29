@@ -382,9 +382,10 @@ public class OpenAiClient : IModelClient
                 return ProviderCallResult<SendOutcome>.Failure("provider_secret_unavailable", hardFailure: false);
             }
 
-            // 快速回复模型是请求级开关；未启用时使用注册表中每个 Provider 自己的模型名。
+            // 快速回复模型仅作用于主路 Provider；切入备路 Provider 时强制保留其自身配置的模型名。
+            var isPrimary = string.Equals(candidate.Id, _providerFailover.PrimaryProviderId, StringComparison.Ordinal);
             var requestedModel = built.Payload["model"]?.GetValue<string>();
-            var model = string.Equals(_settings.ReplyModel, _settings.Model, StringComparison.Ordinal)
+            var model = !isPrimary || string.Equals(_settings.ReplyModel, _settings.Model, StringComparison.Ordinal)
                 ? route.ModelName
                 : requestedModel ?? route.ModelName;
             var effectiveRoute = route with { ModelName = model };
@@ -396,11 +397,11 @@ public class OpenAiClient : IModelClient
             }
             catch (ModelFault fault)
             {
-                return ProviderCallResult<SendOutcome>.Failure(fault.ErrorCode, hardFailure: true);
+                return ProviderCallResult<SendOutcome>.Failure(fault.ErrorCode, hardFailure: IsHardProviderFailure(fault));
             }
 
-            // 空 choices 不是成功响应：让 L1 继续尝试下一 Provider，同时仍保留最终安全静默。
-            return ModelJson.HasChoices(outcome.Json)
+            // 空 choices 或纯思考无内容 HTTP 200 不是成功响应：让 L1 继续尝试下一 Provider，同时保留安全静默。
+            return ModelJson.HasNonEmptyChoiceContent(outcome.Json)
                 ? ProviderCallResult<SendOutcome>.Success(outcome)
                 : ProviderCallResult<SendOutcome>.Failure("upstream_empty", hardFailure: true);
         }, ct).ConfigureAwait(false);
@@ -423,6 +424,11 @@ public class OpenAiClient : IModelClient
 
         return result.Value with { FallbackHops = result.FallbackHops };
     }
+
+    internal static bool IsHardProviderFailure(ModelFault fault)
+        => fault.StatusCode != HttpStatusCode.BadRequest
+           && !string.Equals(fault.ErrorCode, "model_content_unsupported", StringComparison.OrdinalIgnoreCase);
+
     private readonly List<long> _imageFilterSuspectOrder = new();
 
     /// <summary>给表情包库用：下载图片原始字节（内部走同一套 SSRF 防护与大小限制）。</summary>
@@ -620,7 +626,7 @@ public class OpenAiClient : IModelClient
             try
             {
                 using var request = Protocols.ModelProtocolAdapter.CreateRequest(route, payload);
-                response = await MemoryUseScope.Use(() => _auxHttp.SendAsync(request, budget.Token)).ConfigureAwait(false);
+                response = await MemoryUseScope.Use(() => _auxHttp.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token)).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -634,7 +640,7 @@ public class OpenAiClient : IModelClient
 
             using (response)
             {
-                var body = await response.Content.ReadAsStringAsync(budget.Token).ConfigureAwait(false);
+                var body = await Net.HttpContentBounds.ReadBoundedStringAsync(response.Content, Net.HttpContentBounds.DefaultModelTextLimitBytes, budget.Token).ConfigureAwait(false);
                 budget.Token.ThrowIfCancellationRequested();
                 if (response.IsSuccessStatusCode)
                 {
@@ -782,14 +788,14 @@ public class OpenAiClient : IModelClient
             };
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _settings.ApiKey.Trim());
 
-            using var response = await MemoryUseScope.Use(() => _auxHttp.SendAsync(request, ct)).ConfigureAwait(false);
+            using var response = await MemoryUseScope.Use(() => _auxHttp.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 return null;
             }
 
-            var json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            return ModelJson.HasChoices(json) ? json : null;
+            var json = await Net.HttpContentBounds.ReadBoundedStringAsync(response.Content, Net.HttpContentBounds.DefaultModelTextLimitBytes, ct).ConfigureAwait(false);
+            return ModelJson.HasNonEmptyChoiceContent(json) ? json : null;
         }
 
         var result = await _providerFailover.RunAsync(async (candidate, token) =>
@@ -809,14 +815,15 @@ public class OpenAiClient : IModelClient
             using var budget = ProviderRequestBudget.Create(route, _auxiliaryTimeout, token);
             using var request = Protocols.ModelProtocolAdapter.CreateRequest(route, cloned);
 
-            using var response = await MemoryUseScope.Use(() => _auxHttp.SendAsync(request, budget.Token)).ConfigureAwait(false);
-            var json = await response.Content.ReadAsStringAsync(budget.Token).ConfigureAwait(false);
+            using var response = await MemoryUseScope.Use(() => _auxHttp.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token)).ConfigureAwait(false);
+            var json = await Net.HttpContentBounds.ReadBoundedStringAsync(response.Content, Net.HttpContentBounds.DefaultModelTextLimitBytes, budget.Token).ConfigureAwait(false);
             budget.Token.ThrowIfCancellationRequested();
             if (response.IsSuccessStatusCode) json = Protocols.ModelProtocolAdapter.NormalizeResponse(route.Protocol, json);
             var code = (int)response.StatusCode;
-            if (!response.IsSuccessStatusCode || !ModelJson.HasChoices(json))
+            var hasContent = response.IsSuccessStatusCode && ModelJson.HasNonEmptyChoiceContent(json);
+            if (!response.IsSuccessStatusCode || !hasContent)
             {
-                var hard = code >= 500 || code == 429 || !ModelJson.HasChoices(json);
+                var hard = code >= 500 || code == 429 || (response.IsSuccessStatusCode && !hasContent);
                 return ProviderCallResult<string>.Failure($"aux_http_{code}", hardFailure: hard);
             }
 
@@ -1351,6 +1358,10 @@ public class OpenAiClient : IModelClient
                 case ParseNoticeKind.VerdictRejected:
                     FileLog.Warn("Agent",
                         $"模型输出未通过判定（{notice.ReasonCode}）→ 按沉默处理；长度 {notice.Length}，只记形状不记正文");
+                    break;
+
+                case ParseNoticeKind.ToolArgsRejected:
+                    FileLog.Warn("Agent", $"model_tool_args_rejected reason={notice.ReasonCode}");
                     break;
             }
         }

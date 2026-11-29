@@ -125,7 +125,7 @@ public sealed partial class WebUiServer
             return;
         }
 
-        var body = await ReadJsonAsync(context);
+        var body = await ReadJsonAsync(context, 20 * 1024 * 1024);
         var decoded = new List<(byte[] Data, string Name)>();
 
         // 多段：面板多选时走这条路

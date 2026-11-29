@@ -119,6 +119,9 @@ public enum ParseNoticeKind
 
     /// <summary>判定未通过（非法动作 / 超长控制字段…）→ 沉默。</summary>
     VerdictRejected,
+
+    /// <summary>内联工具参数被解析器拒绝（超长/非标量/越界）。</summary>
+    ToolArgsRejected,
 }
 
 /// <summary>解析的产物：结构化结果 + 要说给日志听的那几件事。</summary>
