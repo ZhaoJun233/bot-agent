@@ -391,10 +391,18 @@ public static partial class Program
         Check("默认（审批关）时清单里没有批准标记",
             !text.Contains("〔需批准〕", StringComparison.Ordinal));
 
-        Check("参数说明压成一行且截短（清单不许比正文还长）",
+        var shortSpec = new ToolSpec("doc.read", ToolCategory.WebRead, "读取文档", true, "docs.actions", "source, section?, due?", ToolDefaultPolicy.FollowSwitch, Origin: ToolOrigin.Plugin);
+        var longSpec = new ToolSpec("custom.long", ToolCategory.WebRead, "超长参数工具", true, "custom.actions", new string('x', ToolPromptText.MaxParamChars + 10), ToolDefaultPolicy.FollowSwitch);
+        var paramPolicy = new ToolPolicy(
+            new HashSet<string>(StringComparer.Ordinal) { "doc.read", "custom.long" });
+        var renderedParams = ToolPromptText.Render([shortSpec, longSpec], paramPolicy);
+        Check("参数说明 48 字内保留完整字段名、超限按 MaxParamChars=48 截短且全行有界",
             text.Contains("\n", StringComparison.Ordinal)
-            && text.Split('\n').All(line => line.Length <= 60)
-            && text.Contains('…'),
+            && text.Split('\n').All(line => line.Length <= 80)
+            && ToolPromptText.MaxParamChars == 48
+            && renderedParams.Contains("source, section?, due?", StringComparison.Ordinal)
+            && !renderedParams.Contains(new string('x', ToolPromptText.MaxParamChars + 1), StringComparison.Ordinal)
+            && renderedParams.Contains(new string('x', ToolPromptText.MaxParamChars) + "…", StringComparison.Ordinal),
             "最长行 " + text.Split('\n').Max(line => line.Length) + " 字");
 
         // 提示词侧：这一段真的被拼进去了（PromptBuilder），且空串时一个字都不多。
@@ -2326,7 +2334,8 @@ public static partial class Program
         public TimeSpan Timeout => TimeSpan.FromSeconds(1);
         public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct = default)
             => OnSend?.Invoke(request, ct) ?? throw new InvalidOperationException("探针不该出网");
-        public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, HttpCompletionOption completionOption, CancellationToken ct = default) => throw new InvalidOperationException("探针不该出网");
+        public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, HttpCompletionOption completionOption, CancellationToken ct = default)
+            => SendAsync(request, ct);
         public Task<HttpResponseMessage> GetAsync(string url, CancellationToken ct = default) => throw new InvalidOperationException("探针不该出网");
         public Task<HttpResponseMessage> GetAsync(Uri url, HttpCompletionOption completionOption, CancellationToken ct = default) => throw new InvalidOperationException("探针不该出网");
         public Task<HttpResponseMessage> GetAsync(Uri url, CancellationToken ct = default) => throw new InvalidOperationException("探针不该出网");

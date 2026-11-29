@@ -80,6 +80,40 @@ public static class ModelOutputText
         return false;
     }
 
+    /// <summary>从开头 '{' 起提取首个花括号平衡的 JSON 对象块（支持字符串转义，避免 LastIndexOf 跨对象误截）。</summary>
+    public static bool TryExtractFirstBalancedObject(string text, out string block)
+    {
+        block = string.Empty;
+        if (string.IsNullOrEmpty(text) || text[0] != '{')
+        {
+            return false;
+        }
+
+        var depth = 0;
+        var inString = false;
+        var escaped = false;
+        for (var j = 0; j < text.Length; j++)
+        {
+            var c = text[j];
+            if (escaped) { escaped = false; continue; }
+            if (c == '\\' && inString) { escaped = true; continue; }
+            if (c == '"') { inString = !inString; continue; }
+            if (inString) continue;
+            if (c == '{') depth++;
+            else if (c == '}')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    block = text[..(j + 1)];
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>这段文本里有没有我们的约定字段（说明它想输出的是结构化回复）。</summary>
     public static bool LooksLikeSchemaJson(string text)
         => text.Contains("\"suitability\"", StringComparison.OrdinalIgnoreCase)
@@ -89,7 +123,41 @@ public static class ModelOutputText
         || text.Contains("\"mood\"", StringComparison.OrdinalIgnoreCase)
         || text.Contains("\"speak\"", StringComparison.OrdinalIgnoreCase)
         || text.Contains("\"search\"", StringComparison.OrdinalIgnoreCase)
-        || text.Contains("\"poke\"", StringComparison.OrdinalIgnoreCase);
+        || text.Contains("\"poke\"", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("\"action\"", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("\"call\"", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("\"inlineCall\"", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("\"read\"", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("\"listen\"", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("\"shareSong\"", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("\"toolRequest\"", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("\"agentTask\"", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("\"vibe\"", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("\"intent\"", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>剥离成对 &lt;think&gt;...&lt;/think&gt; 推理标签；若存在未闭合 &lt;think&gt; 则截断并标记 hasUnclosedThink。</summary>
+    public static string StripReasoningTags(string text, out bool hasUnclosedThink)
+    {
+        hasUnclosedThink = false;
+        if (string.IsNullOrEmpty(text)) return text;
+        var current = text;
+        while (true)
+        {
+            var start = current.IndexOf("<think>", StringComparison.OrdinalIgnoreCase);
+            if (start < 0) break;
+            var end = current.IndexOf("</think>", start + 7, StringComparison.OrdinalIgnoreCase);
+            if (end < 0)
+            {
+                hasUnclosedThink = true;
+                current = current[..start];
+                break;
+            }
+
+            current = string.Concat(current.AsSpan(0, start), " ", current.AsSpan(end + 8));
+        }
+
+        return current.Trim();
+    }
 
     /// <summary>可见字符数：忽略空白、零宽空格、BOM。用于判断输出是不是被上游截断的碎片。</summary>
     public static int VisibleLength(string text)

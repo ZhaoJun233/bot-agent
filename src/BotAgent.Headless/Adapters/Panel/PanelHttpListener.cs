@@ -6,7 +6,9 @@ namespace BotAgent.Adapters.Panel;
 internal sealed class PanelHttpListener(
     int port, string bindAddress, Func<HttpListenerContext, Task> dispatch, Action<string> log) : IDisposable
 {
+    private const int MaxConcurrentRequests = 32;
     private readonly CancellationTokenSource _shutdown = new();
+    private readonly SemaphoreSlim _concurrency = new(MaxConcurrentRequests, MaxConcurrentRequests);
     private HttpListener? _listener;
     private int _disposed;
 
@@ -22,21 +24,30 @@ internal sealed class PanelHttpListener(
         foreach (var bind in candidates)
         {
             var prefix = $"http://{bind}:{port}/";
-            var candidate = new HttpListener();
-            try
+            for (var attempt = 0; attempt < 5; attempt++)
             {
-                candidate.Prefixes.Add(prefix);
-                candidate.Start();
-                _listener = candidate;
-                ListeningOn = prefix;
-                _ = AcceptAsync(candidate, _shutdown.Token);
-                log($"面板已监听 {prefix}（/ 、/healthz、/api/*）");
-                return;
-            }
-            catch (Exception exception)
-            {
-                candidate.Close();
-                log($"绑定 {prefix} 失败：{exception.Message}");
+                var candidate = new HttpListener();
+                try
+                {
+                    candidate.Prefixes.Add(prefix);
+                    candidate.Start();
+                    _listener = candidate;
+                    ListeningOn = prefix;
+                    _ = AcceptAsync(candidate, _shutdown.Token);
+                    log($"面板已监听 {prefix}（/ 、/healthz、/api/*）");
+                    return;
+                }
+                catch (Exception exception)
+                {
+                    candidate.Close();
+                    if (attempt < 4 && exception is HttpListenerException)
+                    {
+                        Thread.Sleep(150);
+                        continue;
+                    }
+                    log($"绑定 {prefix} 失败：{exception.Message}");
+                    break;
+                }
             }
         }
         log($"面板无法启动（端口 {port}）。可设 QQCHAT_HEALTH_BIND=127.0.0.1，或 QQCHAT_HEALTH_PORT=0 关闭。");
@@ -52,6 +63,19 @@ internal sealed class PanelHttpListener(
             catch (HttpListenerException) when (ct.IsCancellationRequested || !listener.IsListening) { break; }
             catch (HttpListenerException) { continue; }
             catch (ObjectDisposedException) { break; }
+            if (!_concurrency.Wait(0))
+            {
+                try
+                {
+                    context.Response.StatusCode = 503;
+                    context.Response.Headers["Retry-After"] = "1";
+                    context.Response.Close();
+                }
+                catch (ObjectDisposedException) { }
+                catch (HttpListenerException) { }
+                continue;
+            }
+
             _ = Task.Run(() => DispatchAsync(context));
         }
     }
@@ -66,6 +90,11 @@ internal sealed class PanelHttpListener(
             catch (ObjectDisposedException) { }
             catch (HttpListenerException) { }
         }
+        finally
+        {
+            try { _concurrency.Release(); }
+            catch (ObjectDisposedException) { }
+        }
     }
 
     public void Dispose()
@@ -74,5 +103,6 @@ internal sealed class PanelHttpListener(
         _shutdown.Cancel();
         _listener?.Close();
         _shutdown.Dispose();
+        _concurrency.Dispose();
     }
 }

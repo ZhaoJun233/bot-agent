@@ -65,6 +65,9 @@ public readonly partial record struct ModelOutputDeclaration(
     /// ⚠ 名字不能叫 <c>Read</c>：本类型有一个叫 <c>Read</c> 的业务字段（"读哪一页"）。
     /// </summary>
     public static ModelOutputDeclaration FromJson(JsonElement root)
+        => FromJson(root, out _);
+
+    public static ModelOutputDeclaration FromJson(JsonElement root, out string? toolArgsRejectedReason)
     {
         var (suitability, reply, vibe, vibeNote, intent) = ReadReply(root);
         var (stickerId, replyToId, pokeTargetId) = ReadTargets(root);
@@ -72,11 +75,12 @@ public readonly partial record struct ModelOutputDeclaration(
         var (both, speak, voiceEmotion, voiceSpeed, voicePitch) = ReadVoice(root);
         var (search, read) = ReadNet(root);
         var (action, reason, tool) = ReadDecision(root);
+        var inlineCall = ReadInlineCall(root, out toolArgsRejectedReason);
 
         return new ModelOutputDeclaration(
             suitability, reply, vibe, vibeNote, stickerId, replyToId, pokeTargetId, mood,
             listen, shareSong, both, speak, voiceEmotion, voiceSpeed, voicePitch,
-            search, read, action, reason, tool, intent, ReadAgentTask(root), ReadInlineCall(root));
+            search, read, action, reason, tool, intent, ReadAgentTask(root), inlineCall);
     }
 
     /// <summary>action=agent 时托付的任务（agentTask / agent_task / task；只认字符串）。</summary>

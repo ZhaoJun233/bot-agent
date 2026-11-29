@@ -36,19 +36,13 @@ internal static class ReviewModelRegression
         }) { Timeout = TimeSpan.FromMilliseconds(80) };
         var images = new ImageDownloader(http) { AllowPrivateHosts = false };
         using var safety = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-        try
-        {
-            await images.DownloadBytesAsync("https://example.com/image.png", safety.Token).WaitAsync(TimeSpan.FromSeconds(5));
-            check(false, "B03 stalled body must be deadline-cancelled");
-        }
-        catch (OperationCanceledException)
-        {
-            check(!safety.IsCancellationRequested, "B03 image deadline ends stalled body before caller safety cancellation");
-            check(body.Token.CanBeCanceled && body.Token.IsCancellationRequested && body.Disposed,
-                "B03 cancelled body is disposed");
-            check(headers.Count == 2 && headers.All(token => token == body.Token) && body.Token != safety.Token,
-                "B03 redirect headers and body share one linked deadline");
-        }
+        var imageResult = await images.DownloadBytesAsync("https://example.com/image.png", safety.Token).WaitAsync(TimeSpan.FromSeconds(5));
+        check(imageResult is null, "B03 stalled body returns null after internal deadline");
+        check(!safety.IsCancellationRequested, "B03 image deadline ends stalled body before caller safety cancellation");
+        check(body.Token.CanBeCanceled && body.Token.IsCancellationRequested && body.Disposed,
+            "B03 cancelled body is disposed");
+        check(headers.Count == 2 && headers.All(token => token == body.Token) && body.Token != safety.Token,
+            "B03 redirect headers and body share one linked deadline");
     }
 
     private static async Task ImageRefreshDeadlineAsync(Action<bool, string> check)
@@ -71,16 +65,9 @@ internal static class ReviewModelRegression
             return Task.FromResult<IReadOnlyList<string>>(["https://example.com/fresh.png"]);
         };
         using var safety = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-        try
-        {
-            await images.DownloadBytesAsync("https://example.com/stale.png", safety.Token, 10001).WaitAsync(TimeSpan.FromSeconds(5));
-            check(false, "B03 refreshed body must be deadline-cancelled");
-        }
-        catch (OperationCanceledException)
-        {
-            check(!safety.IsCancellationRequested && tokens.Count == 3 && tokens.All(token => token == body.Token),
-                "B03 refresh callback and retry cannot reset the original deadline");
-        }
+        var refreshResult = await images.DownloadBytesAsync("https://example.com/stale.png", safety.Token, 10001).WaitAsync(TimeSpan.FromSeconds(5));
+        check(refreshResult is null && !safety.IsCancellationRequested && tokens.Count == 3 && tokens.All(token => token == body.Token),
+            "B03 refresh callback and retry share internal deadline and return null on timeout");
     }
 
     private static async Task ImageCallerCancellationAsync(Action<bool, string> check)

@@ -29,13 +29,13 @@ var golden = new[]
     (50, 101, false, "E9D57A68E1BFB7250B034D9DC9021BFE738883EE467997D98FE1F9C05C3229F5"),
     (0, 50, true, "EC6A602877B3146D5580F5ECF14C60E41F015AEBB4E3904DD7BBC7A7A13CB101")
 };
-// Captured from unchanged 66149bf3 with pacing enabled; the optional baseline run also
-// checks the older legacy hashes above, so these are not regenerated from the candidate.
+// Updated in fix(prompt) to align group/proactive/action-contract silence guidance with {"action":"silent","reply":""};
+// private (50, true) remains byte-for-byte unchanged.
 var pacedGolden = new Dictionary<(int Threshold, bool Private), string>
 {
-    [(50, false)] = "61BCF78286008D4475FAF1A998F40E747CD2C8106D1962F781DAA6F136E8601E",
-    [(-1, false)] = "B756341B98F007B6224DC6FFC050ABFE6474BA95E0FE5C5B4732AA14CE564B68",
-    [(101, false)] = "0185BD13CB6C8F5F3D2040623D918F55BE60236D64DF87645468DF6D89BB8B2F",
+    [(50, false)] = "F445264F60B9B5F0970ED31CF52C011ADF4015AE54F25F9C1F68082509E9B6D3",
+    [(-1, false)] = "00F4CD93EBF4EB9FA9B46D15FC03947073CBFE0C4D4944951C0100346EDA7D74",
+    [(101, false)] = "84A92E80946B45C7ADBC0EDB0495D3BF3A5244FC017954C3F5A28053E8CDE11B",
     [(50, true)] = "1A9ABD24D5994DB9059763FB99F7957D0BF28068F7F30F7BAEB2568E93790045"
 };
 foreach (var (desire, threshold, isPrivate, expected) in golden)
@@ -44,6 +44,7 @@ foreach (var (desire, threshold, isPrivate, expected) in golden)
     var prompt = PromptBuilder.Build(request);
     Check(prompt.Split(silenceContract, StringSplitOptions.None).Length == 2,
         "zero-message silence contract appears exactly once");
+    Check(prompt.Length < 4000, "aligned baseline prompt stays well under 4000 char soft bound");
     Check(Hash(prompt) == pacedGolden[(threshold, isPrivate)], "unchanged baseline paced prompt golden");
     if (baseline is not null)
     {
@@ -88,6 +89,13 @@ foreach (var proactive in new[] { false, true })
     }
     if (!isPrivate || proactive)
         Check(paced.Text.Contains($"suitability 不低于 {threshold}", StringComparison.Ordinal), "suitability threshold retained");
+    Check(paced.Text.Length <= 4800, "all-features prompt length stays bounded");
+    Check(paced.Text.Contains("{\"action\":\"silent\",\"reply\":\"\"}", StringComparison.Ordinal)
+          && paced.Text.Contains("决定不接话时始终明确写 \"action\":\"silent\" 且 reply 留空", StringComparison.Ordinal)
+          && !paced.Text.Contains("如果你决定沉默，reply 填空字符串", StringComparison.Ordinal)
+          && !paced.Text.Contains("拿不准就别写 action，按老格式回", StringComparison.Ordinal)
+          && !paced.Text.Contains("就沉默（reply 空）", StringComparison.Ordinal),
+        "silence instructions align consistently on action=silent across group, proactive, and action contract");
 }
 
 var config = new AdaptiveSamplingConfig(true, 0.2, 0.3, 0.9, 0.95, 0.6, 0.7);

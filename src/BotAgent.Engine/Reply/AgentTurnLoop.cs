@@ -47,8 +47,25 @@ public sealed class AgentTurnLoop
         _tools = tools ?? new ReplyToolAvailability();
     }
 
-    /// <summary>一轮循环的产物：最终那次的结果 + 用了几步 + 当场执行过几次工具。</summary>
-    public readonly record struct LoopOutcome(CompletionResult Result, int Steps, int InlineTools);
+    /// <summary>一轮循环的产物：最终那次的结果 + 用了几步 + 当场执行过几次工具 + 当场已尝试过但未成功喂回的工具键。</summary>
+    public readonly record struct LoopOutcome(
+        CompletionResult Result,
+        int Steps,
+        int InlineTools,
+        IReadOnlySet<string>? AttemptedInlineTools = null);
+
+    internal static string? IdentifyInlineToolKey(CompletionResult result)
+    {
+        if (!string.IsNullOrWhiteSpace(result.Search))
+            return "web.search:" + result.Search.Trim();
+        if (!string.IsNullOrWhiteSpace(result.Read))
+            return "web.read:" + result.Read.Trim();
+        if (result.Call is { } call)
+            return "call:" + call.ToolId;
+        if (BotAgent.Services.Memory.MemoryUseScope.HasMemory && !string.IsNullOrWhiteSpace(result.Listen))
+            return "music.listen:" + result.Listen.Trim();
+        return null;
+    }
 
     /// <summary>
     /// 跑完一轮（至少一次、最多 <paramref name="maxSteps" /> 次模型调用）。
@@ -85,6 +102,7 @@ public sealed class AgentTurnLoop
         int? totalCachedPromptTokens = null;
         int? totalCacheWriteTokens = null;
         string? declaredIntent = null;
+        HashSet<string>? attemptedInlineTools = null;
         CompletionResult result;
 
         while (true)
@@ -168,11 +186,17 @@ public sealed class AgentTurnLoop
                 break;
             }
 
+            var candidateInlineKey = IdentifyInlineToolKey(result);
             var note = await runInlineTool(result);
             ct.ThrowIfCancellationRequested();
             if (!_tools.IsCurrent) throw new OperationCanceledException("reply_source_retired", ct);
             if (string.IsNullOrWhiteSpace(note))
             {
+                if (candidateInlineKey is not null)
+                {
+                    (attemptedInlineTools ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(candidateInlineKey);
+                }
+
                 // 没有“当场能做完”的工具 → 立刻收工（不空转、不为了凑步数再问一次）
                 break;
             }
@@ -190,6 +214,6 @@ public sealed class AgentTurnLoop
             CompletionTokens = totalCompletionTokens,
             FallbackHops = maxFallbackHops
         };
-        return new LoopOutcome(aggregatedResult, used, inline);
+        return new LoopOutcome(aggregatedResult, used, inline, attemptedInlineTools);
     }
 }

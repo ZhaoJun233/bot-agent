@@ -162,6 +162,12 @@ internal static partial class CompositionRoot
         // 音乐（听歌/分享）与链接预览：各自的 HttpClient 在这里造，依赖顺着构造函数往下传。
         // 音乐数据放 data/music/：台账常驻，音频默认分析完就丢（只在 MusicKeepAudio 打开时才留在 audio/）。
         var mediaHttp = new HttpFetcher(TimeSpan.FromSeconds(45), msg => FileLog.Write("Net", msg), "media");
+        var publicMediaHttp = new HttpFetcher(
+            TimeSpan.FromSeconds(45),
+            msg => FileLog.Write("Net", msg),
+            "media-public",
+            allowAutoRedirect: false,
+            rejectPrivateDestinations: !allowPrivateOutbound);
         var musicStore = new MusicStore(() => settingsBox.Current.MusicLibraryMax, msg => FileLog.Write("Music", msg));
         var netease = new NeteaseMusicClient(
             mediaHttp,
@@ -173,7 +179,10 @@ internal static partial class CompositionRoot
             () => settingsBox.Current.MusicSources.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             () => Math.Clamp(settingsBox.Current.MusicBitrate, 32, 320),
             () => Math.Clamp(settingsBox.Current.MusicMaxDownloadMb, 1, 64) * 1024 * 1024,
-            msg => FileLog.Write("Music", msg));
+            msg => FileLog.Write("Music", msg),
+            publicMediaHttp,
+            () => allowPrivateOutbound,
+            () => settingsBox.Current.NeteaseBaseUrl);
         var music = new MusicUseCase(
             new MusicService(
                 musicStore, netease, audioResolver, brain, () => settingsBox.Current,
@@ -198,7 +207,7 @@ internal static partial class CompositionRoot
         researchServices.RegisterForPlugin<IVoiceHostPorts>("preset.feature.voice", voice.CreateHostPorts());
 
 
-        foreach (var fetcher in new IDisposable[] { modelAuxHttp, modelChatHttp, imageHttp, voiceHttp, sttHttp, mediaHttp })
+        foreach (var fetcher in new IDisposable[] { modelAuxHttp, modelChatHttp, imageHttp, voiceHttp, sttHttp, mediaHttp, publicMediaHttp })
             registerTransport?.Invoke(fetcher);
 
         return (brain, store, profiles, stickers, voice, music, researchServices);

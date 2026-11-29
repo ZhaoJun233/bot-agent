@@ -1,0 +1,66 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "zh-CN"
+early_access: false
+
+reviews:
+  profile: "chill"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+  assess_linked_issues: true
+  related_issues: true
+  related_prs: true
+  auto_review:
+    enabled: true
+    drafts: false
+    incremental_reviews: true
+    ignore_title_keywords:
+      - "WIP"
+      - "DO NOT MERGE"
+    base_branches:
+      - "^main$"
+      - "^dev$"
+  path_filters:
+    - "!**/bin/**"
+    - "!**/obj/**"
+    - "!src/web/node_modules/**"
+    - "!src/web/dist/**"
+    - "!src/web/package-lock.json"
+  path_instructions:
+    - path: "src/BotAgent.Core/**/*.cs"
+      instructions: |
+        Strict domain layer rules: keep files <= 300 lines, pure domain logic only with zero database/file/network IO, no direct system clock calls (use injected IClock), and Fail-Closed defaults on unknown inputs or permissions.
+    - path: "src/BotAgent.Headless/**/*.cs"
+      instructions: |
+        Enforce bounded HTTP/stream/body reads, SSRF protections on outbound URLs, no concrete IO instantiation inside use-case layers, and immutable SettingsBox snapshots (no direct settings mutation).
+    - path: "src/BotAgent.Panel/**/*.cs"
+      instructions: |
+        Panel layer must remain free of direct SQL, file IO, direct system clock calls, and BotAgentHost facade calls; enforce pre-auth body size bounds and Fail-Closed auth checks.
+    - path: "src/web/**/*.{ts,vue}"
+      instructions: |
+        Enforce strict TypeScript (avoid untyped any or @ts-ignore), keep Bearer tokens in memory only (never localStorage/sessionStorage), and clean up event listeners on unmount.
+    - path: "tests/**/*"
+      instructions: |
+        Use synthetic test fixtures only (no real IDs, tokens, or production data). Verify both positive paths and Fail-Closed negative paths; do not weaken existing assertions.
+
+issue_enrichment:
+  auto_enrich:
+    enabled: true
+  planning:
+    enabled: true
+  labeling:
+    auto_apply_labels: false
+    labeling_instructions:
+      - label: "bug"
+        instructions: "Runtime failures, regressions, crashes, or protocol/parser defects."
+      - label: "security"
+        instructions: "SSRF, auth/ZBA boundary, privacy masking, or unbounded resource/OOM risks."
+      - label: "plugins"
+        instructions: "Plugin lifecycle, official plugin contracts, tool routing, or marketplace integration."
+      - label: "web"
+        instructions: "Frontend Vue/TypeScript panel UI, routing, or browser E2E."
+
+chat:
+  auto_reply: true

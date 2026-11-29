@@ -1,6 +1,9 @@
 using System.Net;
+using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using BotAgent.Model.Net;
+using BotAgent.Services.Net;
 
 namespace BotAgent.Services.Music;
 
@@ -17,28 +20,45 @@ namespace BotAgent.Services.Music;
 /// </summary>
 public sealed class MusicAudioResolver
 {
+    private const int MaxJsonHops = 3;
+
     private readonly IHttpFetcher _http;
+    private readonly IHttpFetcher _publicHttp;
     private readonly Func<IReadOnlyList<string>> _templates;
     private readonly Func<int> _bitrate;
     private readonly Func<int> _maxBytes;
     private readonly Action<string> _log;
+    private readonly Func<bool> _allowPrivateOutbound;
+    private readonly Func<string?> _trustedBaseUrl;
 
-    public MusicAudioResolver(IHttpFetcher http, Func<IReadOnlyList<string>> templates, Func<int> bitrate, Func<int> maxBytes, Action<string> log)
+    public MusicAudioResolver(
+        IHttpFetcher http,
+        Func<IReadOnlyList<string>> templates,
+        Func<int> bitrate,
+        Func<int> maxBytes,
+        Action<string> log,
+        IHttpFetcher? publicHttp = null,
+        Func<bool>? allowPrivateOutbound = null,
+        Func<string?>? trustedBaseUrl = null)
     {
         _http = http;
+        _publicHttp = publicHttp ?? http;
         _templates = templates;
         _bitrate = bitrate;
         _maxBytes = maxBytes;
         _log = log;
+        _allowPrivateOutbound = allowPrivateOutbound ?? (() => false);
+        _trustedBaseUrl = trustedBaseUrl ?? (() => null);
     }
 
     /// <summary>依次尝试各音源，返回第一个拿到的可用音频；全失败返回 null。</summary>
     public async Task<MusicAudio?> DownloadAsync(MusicShare share, CancellationToken ct)
     {
-        // 卡片自带直链（QQ 音乐卡片常见）优先：不用求人
+        // 卡片自带直链（QQ 音乐卡片常见）永远视作不可信外部 URL，必须走公网 SSRF 通道
         if (!string.IsNullOrWhiteSpace(share.DirectAudioUrl))
         {
-            var direct = await TryDownloadAsync(share.DirectAudioUrl!, "卡片直链", ct);
+            var visitedDirect = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var direct = await TryDownloadAsync(share.DirectAudioUrl!, "卡片直链", allowTrustedOrigin: false, hop: 0, visitedDirect, ct);
             if (direct is not null)
             {
                 return direct;
@@ -63,7 +83,8 @@ public sealed class MusicAudioResolver
                 .Replace("{br}", _bitrate().ToString(), StringComparison.Ordinal)
                 .Replace("{crc32}", Crc32Hex(share.SongId), StringComparison.Ordinal);
 
-            var audio = await TryDownloadAsync(url, name, ct);
+            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var audio = await TryDownloadAsync(url, name, allowTrustedOrigin: true, hop: 0, visited, ct);
             if (audio is not null)
             {
                 return audio;
@@ -73,52 +94,124 @@ public sealed class MusicAudioResolver
         return null;
     }
 
-    /// <summary>下载一个地址；若拿到的是 JSON（很多聚合 API 先返回 {"url":…}）就再跟进它的直链。</summary>
-    private async Task<MusicAudio?> TryDownloadAsync(string url, string label, CancellationToken ct)
+    /// <summary>下载一个地址；若拿到的是 JSON（很多聚合 API 先返回 {"url":…}）就再跟进它的直链（最多 MaxJsonHops 跳，防环且中转直链一律走公网校验）。</summary>
+    private async Task<MusicAudio?> TryDownloadAsync(
+        string url,
+        string label,
+        bool allowTrustedOrigin,
+        int hop,
+        HashSet<string> visited,
+        CancellationToken ct)
     {
+        var normalizedUrl = url.Trim();
+        if (!visited.Add(normalizedUrl))
+        {
+            _log($"[Music] 音源 {label} 出现循环跳转，跳过");
+            return null;
+        }
+
         try
         {
-            using var resp = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
-            if (!resp.IsSuccessStatusCode)
+            HttpResponseMessage resp;
+            var trusted = allowTrustedOrigin && IsTrustedOrigin(normalizedUrl);
+            if (trusted)
             {
-                _log($"[Music] 音源 {label} 返回 {(int)resp.StatusCode}，跳过");
+                resp = await _http.GetAsync(normalizedUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+            }
+            else
+            {
+                var allowPrivate = _allowPrivateOutbound();
+                if (!BotAgent.Services.Net.SafeUrl.TryValidate(normalizedUrl, allowPrivate, out var startUri, out var reason))
+                {
+                    _log($"[Music] 音源 {label} URL 被 SSRF 防护拒绝（{reason}），跳过");
+                    return null;
+                }
+
+                resp = await BotAgent.Services.Net.SafeUrl.SendFollowingRedirectsAsync(
+                    _publicHttp,
+                    startUri,
+                    target => new HttpRequestMessage(HttpMethod.Get, target),
+                    allowPrivate,
+                    ct,
+                    maxRedirects: 5);
+            }
+
+            using (resp)
+            {
+                if (!resp.IsSuccessStatusCode)
+                {
+                    _log($"[Music] 音源 {label} 返回 {(int)resp.StatusCode}，跳过");
+                    return null;
+                }
+
+                var maxBytes = _maxBytes();
+                if (resp.Content.Headers.ContentLength is long contentLength && contentLength > maxBytes)
+                {
+                    _log($"[Music] 音源 {label} 文件过大（{contentLength / 1024 / 1024}MB > {maxBytes / 1024 / 1024}MB），跳过");
+                    return null;
+                }
+
+                var (ok, body, tooLarge) = await HttpContentBounds.TryReadBoundedBytesAsync(resp.Content, maxBytes, ct);
+                if (tooLarge || !ok)
+                {
+                    _log($"[Music] 音源 {label} 文件过大（> {maxBytes / 1024 / 1024}MB），跳过");
+                    return null;
+                }
+
+                if (body.Length == 0)
+                {
+                    _log($"[Music] 音源 {label} 返回空内容，跳过");
+                    return null;
+                }
+
+                if (LooksLikeAudio(body))
+                {
+                    return new MusicAudio(body, label);
+                }
+
+                var nested = TryReadUrlFromJson(body);
+                if (!string.IsNullOrWhiteSpace(nested))
+                {
+                    if (hop >= MaxJsonHops)
+                    {
+                        _log($"[Music] 音源 {label} 中转跳数超过 {MaxJsonHops}，跳过");
+                        return null;
+                    }
+
+                    if (!visited.Contains(nested.Trim()))
+                    {
+                        _log($"[Music] 音源 {label} 返回中转地址，继续跟进");
+                        return await TryDownloadAsync(nested!, label + "+直链", allowTrustedOrigin: false, hop + 1, visited, ct);
+                    }
+
+                    _log($"[Music] 音源 {label} 出现循环跳转，跳过");
+                    return null;
+                }
+
+                _log($"[Music] 音源 {label} 返回的不是音频（{body.Length} 字节，开头 {Preview(body)}）");
                 return null;
             }
-
-            var body = await resp.Content.ReadAsByteArrayAsync(ct);
-            if (body.Length == 0)
-            {
-                _log($"[Music] 音源 {label} 返回空内容，跳过");
-                return null;
-            }
-
-            if (body.Length > _maxBytes())
-            {
-                _log($"[Music] 音源 {label} 文件过大（{body.Length / 1024 / 1024}MB > {_maxBytes() / 1024 / 1024}MB），跳过");
-                return null;
-            }
-
-            if (LooksLikeAudio(body))
-            {
-                return new MusicAudio(body, label);
-            }
-
-            // 不是音频：多半是 {"url":"https://…"} 这种中转结果
-            var nested = TryReadUrlFromJson(body);
-            if (!string.IsNullOrWhiteSpace(nested) && !string.Equals(nested, url, StringComparison.OrdinalIgnoreCase))
-            {
-                _log($"[Music] 音源 {label} 返回中转地址，继续跟进");
-                return await TryDownloadAsync(nested!, label + "+直链", ct);
-            }
-
-            _log($"[Music] 音源 {label} 返回的不是音频（{body.Length} 字节，开头 {Preview(body)}）");
-            return null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _log($"[Music] 音源 {label} 下载失败: {ex.Message}");
             return null;
         }
+    }
+
+    private bool IsTrustedOrigin(string url)
+    {
+        var trustedBase = _trustedBaseUrl();
+        if (string.IsNullOrWhiteSpace(trustedBase)
+            || !Uri.TryCreate(trustedBase.Trim(), UriKind.Absolute, out var trustedUri)
+            || !Uri.TryCreate(url, UriKind.Absolute, out var targetUri))
+        {
+            return false;
+        }
+
+        return string.Equals(targetUri.Scheme, trustedUri.Scheme, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(targetUri.Host, trustedUri.Host, StringComparison.OrdinalIgnoreCase)
+            && targetUri.Port == trustedUri.Port;
     }
 
     private static (string Name, string Template) SplitTemplate(string template)

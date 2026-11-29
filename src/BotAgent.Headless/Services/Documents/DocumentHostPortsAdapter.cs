@@ -198,14 +198,18 @@ public sealed class DocumentHostPortsAdapter(
             return new(false, [], string.Empty, null, "ssrf_blocked");
         }
 
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
+        var timeoutToken = timeoutCts.Token;
         try
         {
             for (var hop = 0; hop <= MaxRedirects; hop++)
             {
                 using var req = new HttpRequestMessage(HttpMethod.Get, currentUri);
+                req.Headers.TryAddWithoutValidation("User-Agent", SafeUrl.WikimediaBotUserAgent);
                 using var resp = await (MemoryUseScope.HasMemory
-                    ? MemoryUseScope.Use(() => http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct))
-                    : http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct)).ConfigureAwait(false);
+                    ? MemoryUseScope.Use(() => http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, timeoutToken))
+                    : http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, timeoutToken)).ConfigureAwait(false);
                 if (IsRedirect(resp.StatusCode) && resp.Headers.Location is { } location)
                 {
                     if (hop == MaxRedirects)
@@ -223,12 +227,12 @@ public sealed class DocumentHostPortsAdapter(
                 if (resp.Content.Headers.ContentLength is { } contentLen && contentLen > maxBytes)
                     return new(false, [], string.Empty, null, "file_too_large");
 
-                using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                using var stream = await resp.Content.ReadAsStreamAsync(timeoutToken).ConfigureAwait(false);
                 using var output = new MemoryStream();
                 var buffer = new byte[8192];
                 long total = 0;
                 int read;
-                while ((read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false)) > 0)
+                while ((read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), timeoutToken).ConfigureAwait(false)) > 0)
                 {
                     total += read;
                     if (total > maxBytes)
@@ -248,6 +252,10 @@ public sealed class DocumentHostPortsAdapter(
             return new(false, [], string.Empty, null, "memory_taint_egress_denied");
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException)
+        {
+            return new(false, [], string.Empty, null, "download_timeout");
+        }
         catch (HttpRequestException ex) when (ex.Message.Contains("blocked", StringComparison.OrdinalIgnoreCase)
             || ex.Message.Contains("private", StringComparison.OrdinalIgnoreCase)
             || ex.Message.Contains("loopback", StringComparison.OrdinalIgnoreCase))

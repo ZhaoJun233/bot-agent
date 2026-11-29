@@ -23,7 +23,7 @@ public sealed class ModelFault : HttpRequestException
     {
         ModelFault fault => fault.ErrorCode,
         OperationCanceledException => "model_timeout",
-        JsonException => "model_malformed_response",
+        JsonException or InvalidDataException => "model_malformed_response",
         HttpRequestException => "model_network_error",
         _ => "model_operation_failed"
     };

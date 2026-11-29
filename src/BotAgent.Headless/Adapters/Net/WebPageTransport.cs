@@ -9,7 +9,7 @@ public sealed class WebPageTransport(IHttpFetcher http, Func<bool> allowPrivate)
     private const int DefaultReadLimitBytes = 2 * 1024 * 1024;
     private const int MaxReadLimitBytes = 4 * 1024 * 1024;
 
-    public const string WikimediaBotUserAgent = "BotAgent/1.5 (+https://github.com/ZhaoJun233/bot-agent)";
+    public const string WikimediaBotUserAgent = SafeUrl.WikimediaBotUserAgent;
 
     public static string? ResolveUserAgent(Uri target, string? requested)
     {

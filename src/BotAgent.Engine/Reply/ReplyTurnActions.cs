@@ -136,7 +136,7 @@ internal sealed class ReplyTurnActions(
     /// 加上表情包候选的校验（不在库里、没过审、频率门都要挡掉）。
     /// 每个动作都要过服务端能力闸门（P3：模型输出不构成授权）；返回这一轮真正要发的表情包（可能为 null）。
     /// </summary>
-    public async Task<StickerRecord?> QueueTurnActions(
+    public Task<StickerRecord?> QueueTurnActions(
          BotConversation conversation,
          AppSettings snapshot,
          Domain.Permissions.ChatCapabilitySet caps,
@@ -144,6 +144,17 @@ internal sealed class ReplyTurnActions(
          CompletionResult result,
         bool directAddress,
         EffectiveConversationSettings? conversationSettings = null)
+        => QueueTurnActionsForTurnAsync(conversation, snapshot, caps, platformPolicy, result, directAddress, conversationSettings, null);
+
+    internal async Task<StickerRecord?> QueueTurnActionsForTurnAsync(
+         BotConversation conversation,
+         AppSettings snapshot,
+         Domain.Permissions.ChatCapabilitySet caps,
+         EffectivePlatformPolicy platformPolicy,
+         CompletionResult result,
+        bool directAddress,
+        EffectiveConversationSettings? conversationSettings,
+        IReadOnlySet<string>? attemptedInlineTools)
     {
         await Task.CompletedTask;
         if (_riskBackoff?.IsActive(conversation.SourceKey) == true)
@@ -163,7 +174,11 @@ internal sealed class ReplyTurnActions(
         // search 优先于 read：模型一般只会填一个。
         var search = result.Search is { Length: > 0 };
         var requested = search ? result.Search : result.Read;
-        if (!hasMemory && requested is { Length: > 0 } && _research.IsReady)
+        var requestedInlineKey = requested is { Length: > 0 }
+            ? (search ? "web.search:" : "web.read:") + requested.Trim()
+            : null;
+        if (!hasMemory && requested is { Length: > 0 } && _research.IsReady
+            && (requestedInlineKey is null || attemptedInlineTools?.Contains(requestedInlineKey) != true))
         {
             var id = search ? "web.search" : "web.read";
             var call = new ToolCall(id, new JsonObject { [search ? "query" : "url"] = requested });
@@ -176,7 +191,8 @@ internal sealed class ReplyTurnActions(
                 QueueResearch(conversation, call, binding, snapshot, effective.EffectivePolicy, caps.Catalog, effective);
             }
         }
-        else if (!hasMemory && result.Call is { } inlineCall)
+        else if (!hasMemory && result.Call is { } inlineCall
+                 && attemptedInlineTools?.Contains("call:" + inlineCall.ToolId) != true)
         {
             await TryQueuePluginCallAsync(conversation, inlineCall, snapshot, caps, effective);
         }

@@ -46,7 +46,7 @@ public sealed class GeminiGroundedTextModel(IModelHttpFetcher http, Func<ModelOp
             using var response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
                 return Failure(ModelFault.StatusError(response.StatusCode), (int)response.StatusCode);
-            var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            var body = await Net.HttpContentBounds.ReadBoundedStringAsync(response.Content, Net.HttpContentBounds.DefaultModelTextLimitBytes, ct).ConfigureAwait(false);
             return Parse(body);
         }
         catch (OperationCanceledException) { throw; }

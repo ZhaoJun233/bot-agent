@@ -25,6 +25,91 @@ public static class ModelJson
         }
     }
 
+    /// <summary>回包是否存在真正可用的 message.content（非空白文本、非纯思考数组分片，或非空 tool_calls）。</summary>
+    public static bool HasNonEmptyChoiceContent(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return HasNonEmptyChoiceContent(doc.RootElement);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>校验 choices[0].message 是否包含有效回复或 tool_calls，过滤仅耗尽 reasoning_content 的 HTTP 200 空回包。</summary>
+    public static bool HasNonEmptyChoiceContent(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("choices", out var choices) ||
+            choices.ValueKind != JsonValueKind.Array ||
+            choices.GetArrayLength() == 0)
+        {
+            return false;
+        }
+
+        var first = choices[0];
+        if (first.ValueKind != JsonValueKind.Object ||
+            !first.TryGetProperty("message", out var message) ||
+            message.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        if (message.TryGetProperty("tool_calls", out var toolCalls) &&
+            toolCalls.ValueKind == JsonValueKind.Array &&
+            toolCalls.GetArrayLength() > 0)
+        {
+            return true;
+        }
+
+        if (!message.TryGetProperty("content", out var content))
+        {
+            return false;
+        }
+
+        if (content.ValueKind == JsonValueKind.String)
+        {
+            return !string.IsNullOrWhiteSpace(content.GetString());
+        }
+
+        if (content.ValueKind != JsonValueKind.Array)
+        {
+            return false;
+        }
+
+        foreach (var part in content.EnumerateArray())
+        {
+            if (part.ValueKind != JsonValueKind.Object) continue;
+            if (part.TryGetProperty("type", out var typeProp) && typeProp.ValueKind == JsonValueKind.String)
+            {
+                var partType = typeProp.GetString();
+                if (string.Equals(partType, "thought", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(partType, "thinking", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(partType, "reasoning", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+            }
+
+            if (part.TryGetProperty("text", out var textProp) &&
+                textProp.ValueKind == JsonValueKind.String &&
+                !string.IsNullOrWhiteSpace(textProp.GetString()))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// 一次回包里的 token 用量（#98）。缓存侧两个字段是**三态**：
     /// <c>null</c> = 上游根本没提供这个字段（未知），<c>0</c> = 上游明确写了 0，正数 = 实际值。

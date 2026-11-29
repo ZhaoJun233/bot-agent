@@ -72,6 +72,9 @@ public sealed partial class ZbaEndpoint
 
     private const int WorkspaceSendMaxBodyBytes = 15 * 1024 * 1024;
 
+    public bool IsLargeBodyRoute(string? method, string? path)
+        => MaxBodyBytesFor(method, path) > _options.MaxBodyBytes;
+
     public int MaxBodyBytesFor(string? method, string? path)
     {
         if (string.IsNullOrWhiteSpace(method) || string.IsNullOrWhiteSpace(path))
@@ -80,6 +83,33 @@ public sealed partial class ZbaEndpoint
         if (match is not null && string.Equals(match.Route.OperationId, "workspace.messages.send", StringComparison.Ordinal))
             return Math.Max(_options.MaxBodyBytes, WorkspaceSendMaxBodyBytes);
         return _options.MaxBodyBytes;
+    }
+
+    public ZbaResponse? PreAuthorizeLargeBody(
+        string? method,
+        string? path,
+        IReadOnlyDictionary<string, string> headers,
+        string? remoteAddress)
+    {
+        var normalizedMethod = (method ?? "GET").ToUpperInvariant();
+        var normalizedPath = NormalizePath(path ?? "/");
+        var match = ZbaRoutes.Match(normalizedMethod, normalizedPath, Routes);
+        if (match is null)
+        {
+            if (ZbaRoutes.HasPath(normalizedPath, Routes))
+                return MethodNotAllowed("zr-preauth", normalizedPath);
+            return Error(404, "not_found", "路径不存在。", requestId: "zr-preauth");
+        }
+
+        if (match.Route.Public)
+            return null;
+
+        var preRequest = new ZbaRequest(normalizedMethod, normalizedPath, string.Empty, headers, [], remoteAddress);
+        var auth = _security.Authorize(preRequest, match.Route.Scope);
+        return auth.Ok
+            ? null
+            : Error(auth.Status, auth.Code ?? "unauthorized", auth.Message ?? "未认证。",
+                requestId: "zr-preauth", authenticate: auth.Status == 401);
     }
 
     public async ValueTask<ZbaResponse> ProcessAsync(ZbaRequest request, CancellationToken ct = default)

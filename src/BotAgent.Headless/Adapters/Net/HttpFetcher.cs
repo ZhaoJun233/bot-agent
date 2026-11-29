@@ -76,7 +76,8 @@ public sealed class HttpFetcher : IHttpFetcher, IDisposable
         var handler = new SocketsHttpHandler
         {
             // 不可信目标必须由调用方逐跳校验，不能交给底层自动跳转。
-            AllowAutoRedirect = allowAutoRedirect && !rejectPrivateDestinations
+            AllowAutoRedirect = allowAutoRedirect && !rejectPrivateDestinations,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
         };
         if (rejectPrivateDestinations || rejectLinkLocalWhenPrivate)
         {

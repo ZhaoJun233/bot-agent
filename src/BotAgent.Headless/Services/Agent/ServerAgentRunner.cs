@@ -1,8 +1,10 @@
 using System.Diagnostics;
+using System.Net.Http;
 using System.Text;
 using System.Text.Json.Nodes;
 using BotAgent.Domain.Tools;
 using BotAgent.Domain.Mcp;
+using BotAgent.Model.Net;
 using BotAgent.Services.Mcp;
 using BotAgent.Services.Tools;
 
@@ -724,13 +726,15 @@ public sealed class ServerAgentRunner : BotAgent.Services.Tools.IToolExecutor
                     return "缺少 path 字段";
                 }
 
-                if (!File.Exists(path))
+                try
+                {
+                    var text = await ReadBoundedFilePrefixAsync(path, 64 * 1024, 4000, ct);
+                    return Truncate(text, 4000, "（文件太大，只给了前 4000 字）");
+                }
+                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
                 {
                     return $"文件不存在：{path}";
                 }
-
-                var text = await File.ReadAllTextAsync(path, ct);
-                return Truncate(text, 4000, "（文件太大，只给了前 4000 字）");
             }
 
             case "write":
@@ -759,8 +763,8 @@ public sealed class ServerAgentRunner : BotAgent.Services.Tools.IToolExecutor
                     return "fetch 需要一个 http(s) 地址";
                 }
 
-                using var response = await _http.GetAsync(uri, ct);
-                var body = await response.Content.ReadAsStringAsync(ct);
+                using var response = await _http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
+                var body = await HttpContentBounds.ReadBoundedPrefixStringAsync(response.Content, 512 * 1024, ct);
                 return $"HTTP {(int)response.StatusCode}\n" + Truncate(body, 4000, "（正文太长，只给了前 4000 字）");
             }
 
@@ -857,6 +861,23 @@ public sealed class ServerAgentRunner : BotAgent.Services.Tools.IToolExecutor
 
         var trimmed = path.Trim().Trim('"');
         return Path.IsPathRooted(trimmed) ? Path.GetFullPath(trimmed) : Path.GetFullPath(Path.Combine(workDir, trimmed));
+    }
+
+    private static async Task<string> ReadBoundedFilePrefixAsync(string path, int maxBytes, int maxChars, CancellationToken ct)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096, useAsync: true);
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        var sb = new StringBuilder(Math.Min(maxChars + 1, 4096));
+        var buffer = new char[1024];
+        while (sb.Length <= maxChars && stream.Position < maxBytes)
+        {
+            var remainingChars = maxChars + 1 - sb.Length;
+            var read = await reader.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, remainingChars)), ct).ConfigureAwait(false);
+            if (read <= 0) break;
+            sb.Append(buffer, 0, read);
+        }
+
+        return sb.ToString();
     }
 
     private static string Truncate(string text, int max, string note)

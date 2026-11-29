@@ -16,6 +16,7 @@ if (args.Contains("--live-cache", StringComparer.Ordinal))
 }
 
 var count = 0;
+BotAgent.Model.ModelClock.Initialize(PromptCacheChecks.ProbeClock);
 await ReviewModelRegression.RunAsync(Check);
 await PromptCacheChecks.RunAsync(Check);
 void Check(bool value, string name) { if (!value) throw new Exception(name); count++; }

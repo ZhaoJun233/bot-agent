@@ -12,6 +12,8 @@ namespace BotAgent.Services.Net;
 /// </summary>
 public static class SafeUrl
 {
+    public const string WikimediaBotUserAgent = "BotAgent/1.5 (+https://github.com/ZhaoJun233/bot-agent)";
+
     /// <summary>校验一个出站 URL；不通过时返回 false 并给出中文原因。</summary>
     public static bool TryValidate(string? url, bool allowPrivate, out Uri uri, out string reason)
     {

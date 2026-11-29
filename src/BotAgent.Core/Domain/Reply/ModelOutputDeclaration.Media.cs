@@ -152,17 +152,26 @@ public readonly partial record struct ModelOutputDeclaration
         return (search, read);
     }
 
-    /// <summary>通用插件/MCP 工具调用声明（call / inlineCall，或 action=tool 附带的 arguments/args）：标量参数统一归一化为有界字符串。</summary>
-    private static InlineToolCall? ReadInlineCall(JsonElement root)
+    /// <summary>通用插件/MCP 工具调用声明（call / inlineCall / 对象型 toolRequest / action=tool|call 附带的 arguments/args）：标量参数统一归一化为有界字符串。</summary>
+    private static InlineToolCall? ReadInlineCall(JsonElement root, out string? rejectedReason)
     {
+        rejectedReason = null;
         if (!root.TryGetProperty("call", out var node) && !root.TryGetProperty("inlineCall", out node))
         {
             if ((root.TryGetProperty("action", out var act) || root.TryGetProperty("动作", out act))
                 && act.ValueKind == JsonValueKind.String
-                && string.Equals(act.GetString()?.Trim(), "tool", StringComparison.OrdinalIgnoreCase)
+                && act.GetString()?.Trim() is { } actionName
+                && (string.Equals(actionName, "tool", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(actionName, "call", StringComparison.OrdinalIgnoreCase))
                 && (root.TryGetProperty("args", out _) || root.TryGetProperty("arguments", out _)))
             {
                 node = root;
+            }
+            else if ((root.TryGetProperty("toolRequest", out var trObj) || root.TryGetProperty("tool_request", out trObj))
+                && trObj.ValueKind == JsonValueKind.Object
+                && (trObj.TryGetProperty("args", out _) || trObj.TryGetProperty("arguments", out _)))
+            {
+                node = trObj;
             }
             else
             {
@@ -191,8 +200,8 @@ public readonly partial record struct ModelOutputDeclaration
         {
             foreach (var prop in argObj.EnumerateObject())
             {
-                if (args.Count >= 8 || string.IsNullOrWhiteSpace(prop.Name) || prop.Name.Length > 32)
-                    return null;
+                if (args.Count >= 8) { rejectedReason = "tool_args_limit_exceeded"; return null; }
+                if (string.IsNullOrWhiteSpace(prop.Name) || prop.Name.Length > 32) { rejectedReason = "tool_arg_invalid_name"; return null; }
                 var val = prop.Value.ValueKind switch
                 {
                     JsonValueKind.String => prop.Value.GetString(),
@@ -202,10 +211,13 @@ public readonly partial record struct ModelOutputDeclaration
                     JsonValueKind.Null => null,
                     _ => "\0"
                 };
-                if (val == "\0") return null;
+                if (val == "\0") { rejectedReason = "tool_arg_invalid_type"; return null; }
                 if (val is not null)
                 {
-                    if (val.Length > 500) return null;
+                    var maxLen = string.Equals(prop.Name, "url", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(prop.Name, "uri", StringComparison.OrdinalIgnoreCase)
+                        ? 2000 : 4000;
+                    if (val.Length > maxLen) { rejectedReason = "tool_arg_value_too_long"; return null; }
                     args[prop.Name] = val;
                 }
             }

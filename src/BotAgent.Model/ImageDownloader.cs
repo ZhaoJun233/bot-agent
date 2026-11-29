@@ -62,6 +62,7 @@ public class ImageDownloader : IImageDownloader
     public async Task<(byte[] Data, string Mime, string Ext)?> DownloadBytesAsync(string url, CancellationToken ct, long? messageId = null)
     {
         ct.ThrowIfCancellationRequested();
+        CancellationTokenSource? deadline = null;
         try
         {
             if (TryGetCached(url) is { } cached)
@@ -78,7 +79,7 @@ public class ImageDownloader : IImageDownloader
             }
 
             // One budget covers redirects, body reads, URL refresh and the single retry.
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(_http.Timeout);
             var outcome = await FetchAsync(url, deadline.Token);
             var result = outcome.Image;
@@ -114,6 +115,15 @@ public class ImageDownloader : IImageDownloader
             Remember(url, ok);
             return ok;
         }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline is { IsCancellationRequested: true })
+        {
+            Services.FileLog.Write("Vision", "image_download_timeout");
+            lock (_cacheGate)
+            {
+                _failedUntil[url] = Clock.Now + FailureBackoff;
+            }
+            return null;
+        }
         catch (OperationCanceledException)
         {
             throw;
@@ -122,6 +132,10 @@ public class ImageDownloader : IImageDownloader
         {
             Services.FileLog.Write("Vision", $"image_download_failed code={ModelFault.SafeCode(ex)}");
             return null;
+        }
+        finally
+        {
+            deadline?.Dispose();
         }
     }
 

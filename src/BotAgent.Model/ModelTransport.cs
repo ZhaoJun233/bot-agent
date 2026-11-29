@@ -332,7 +332,10 @@ public class ModelTransport : IModelTransport
             }
             catch (HttpRequestException ex) when (ex is not ModelFault)
             {
-                throw new ModelFault("model_network_error", ex.StatusCode);
+                if (attempt >= 2) throw new ModelFault("model_network_error", ex.StatusCode);
+                FileLog.Write("Agent", $"模型网络异常（{ex.GetType().Name}）→ {(attempt + 1) * 2} 秒后重试");
+                await Clock.Delay(TimeSpan.FromSeconds(2 * (attempt + 1)), ct);
+                continue;
             }
 
             if ((int)reply.Status is >= 200 and < 300)
@@ -362,9 +365,9 @@ public class ModelTransport : IModelTransport
             await Clock.Delay(TimeSpan.FromSeconds(2), ct);
         }
 
-        if (!HasChoices(json))
+        if (!ModelJson.HasNonEmptyChoiceContent(json))
         {
-            FileLog.Write("Agent", "上游空 choices → 2 秒后重试一次");
+            FileLog.Write("Agent", "上游空 choices/content → 2 秒后重试一次");
             await Clock.Delay(TimeSpan.FromSeconds(2), ct);
             var retry = await SendFallbackAsync(requestPayload, route, ct, stableSystemPrefixLength);
             if ((int)retry.Status is >= 200 and < 300)
@@ -376,13 +379,13 @@ public class ModelTransport : IModelTransport
         }
 
         var textOnlyRetry = false;
-        if (!HasChoices(json) && attachedImages > 0)
+        if (!ModelJson.HasNonEmptyChoiceContent(json) && attachedImages > 0)
         {
             var plain = await SendFallbackAsync(StripImages(requestPayload), route, ct, stableSystemPrefixLength);
             if ((int)plain.Status is >= 200 and < 300)
             {
                 ModelFault.ValidateEnvelope(plain.Body);
-                if (HasChoices(plain.Body))
+                if (ModelJson.HasNonEmptyChoiceContent(plain.Body))
                 {
                     json = plain.Body;
                     textOnlyRetry = true;
@@ -400,8 +403,8 @@ public class ModelTransport : IModelTransport
     {
         using var budget = ProviderRequestBudget.Create(route, defaultTimeout ?? http.Timeout, ct);
         using var request = Protocols.ModelProtocolAdapter.CreateRequest(route, payload, stableSystemPrefixLength: stableSystemPrefixLength);
-        using var response = await MemoryUseScope.Use(() => http.SendAsync(request, budget.Token));
-        var body = await response.Content.ReadAsStringAsync(budget.Token);
+        using var response = await MemoryUseScope.Use(() => http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token));
+        var body = await Net.HttpContentBounds.ReadBoundedStringAsync(response.Content, Net.HttpContentBounds.DefaultModelTextLimitBytes, budget.Token);
         budget.Token.ThrowIfCancellationRequested();
         return (response.StatusCode, response.IsSuccessStatusCode ? Protocols.ModelProtocolAdapter.NormalizeResponse(route.Protocol, body) : body);
     }

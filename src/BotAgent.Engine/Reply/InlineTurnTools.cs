@@ -346,11 +346,8 @@ public sealed class InlineTurnTools
         }
         finally
         {
-            if (MemoryUseScope.HasMemory)
-            {
-                // L1 记忆回合禁止将外部搜索成果留存进跨轮研究缓存（GlobalStateWrite）。
-                _ = _research.TakeNote(sourceKey);
-            }
+            // 内联执行后一律立即消费当轮写入的跨轮 note，避免失败结果或过期资料串流到下一无关轮次。
+            _ = _research.TakeNote(sourceKey);
         }
     }
 
