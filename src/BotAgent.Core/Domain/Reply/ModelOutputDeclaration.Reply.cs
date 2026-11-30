@@ -111,12 +111,16 @@ public readonly partial record struct ModelOutputDeclaration
             pokeTargetId = pk.ValueKind switch
             {
                 JsonValueKind.Number when pk.TryGetInt64(out var value) => value,
-                JsonValueKind.String when pk.ValueKind == JsonValueKind.String && long.TryParse(pk.GetString(), out var parsed) => parsed,
+                JsonValueKind.String when pk.GetString()?.Trim() is { Length: > 0 } rawPoke =>
+                    rawPoke.Equals("sender", StringComparison.OrdinalIgnoreCase)
+                    || rawPoke.Equals("me", StringComparison.OrdinalIgnoreCase)
+                        ? 0
+                        : long.TryParse(rawPoke, out var parsed) ? parsed : null,
                 JsonValueKind.True => 0, // "pokeBack": true = 戳回去，具体号码交给上层（别在这里猜）
                 _ => null
             };
 
-            if (pokeTargetId is <= 0)
+            if (pokeTargetId is < 0)
             {
                 pokeTargetId = null;
             }

@@ -60,9 +60,11 @@ internal sealed class PackageDataSession(SqliteConnection connection, HashSet<st
 
     public TokenUsageSnapshot ReadUsage(string tenantId) => Guard(() =>
     {
-        RequireWrite(); // UTC rollover can persist a reset.
         if (today is null) throw new InvalidOperationException("package_data_denied");
-        return TokenUsageStore.ReadInTransaction(connection, TokenUsageStore.NormalizeTenant(tenantId), today);
+        var normalized = TokenUsageStore.NormalizeTenant(tenantId);
+        return writable
+            ? TokenUsageStore.ReadInTransaction(connection, normalized, today)
+            : TokenUsageStore.ReadOnlyInTransaction(connection, normalized, today);
     });
 
     public void AppendAudit(AuditEvent auditEvent) => Guard(() =>

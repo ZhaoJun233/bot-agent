@@ -30,6 +30,19 @@ public class TokenUsageStore : ITokenUsageRecorder, ITokenUsageReader
         return result;
     }
 
+    internal static TokenUsageSnapshot ReadOnlyInTransaction(SqliteConnection conn, string tenant, string today)
+    {
+        using var command = conn.CreateCommand();
+        command.CommandText = "SELECT used_prompt_tokens, used_completion_tokens, reset_date FROM token_usage WHERE tenant_id = $id;";
+        command.Parameters.AddWithValue("$id", tenant);
+        using var reader = command.ExecuteReader();
+        if (!reader.Read()) return new(tenant, 0, 0, today);
+        var resetDate = reader.IsDBNull(2) ? string.Empty : reader.GetString(2);
+        return string.Equals(resetDate, today, StringComparison.Ordinal)
+            ? new(tenant, reader.GetInt32(0), reader.GetInt32(1), today)
+            : new(tenant, 0, 0, today);
+    }
+
     internal static TokenUsageSnapshot ReadInTransaction(SqliteConnection conn, string tenant, string today)
         => RecordInTransaction(conn, tenant, today, 0, 0);
 

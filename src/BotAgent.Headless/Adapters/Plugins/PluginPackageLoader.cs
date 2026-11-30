@@ -5,11 +5,28 @@ using BotAgent.Services.Tools;
 
 namespace BotAgent.Adapters.Plugins;
 
-internal sealed class PluginPackageLoader(string directory, IReadOnlyDictionary<string, Assembly> contracts, bool isCollectible)
-    : AssemblyLoadContext(isCollectible)
+internal sealed class PluginPackageLoader : AssemblyLoadContext
 {
+    private readonly string _directory;
+    private readonly IReadOnlyDictionary<string, Assembly> _contracts;
+    private readonly AssemblyDependencyResolver? _resolver;
+
     internal PluginPackageLoader(string directory, IReadOnlyDictionary<string, Assembly> contracts)
-        : this(directory, contracts, isCollectible: true) { }
+        : this(directory, contracts, isCollectible: true, entryAssemblyPath: null) { }
+
+    internal PluginPackageLoader(string directory, IReadOnlyDictionary<string, Assembly> contracts, bool isCollectible)
+        : this(directory, contracts, isCollectible, entryAssemblyPath: null) { }
+
+    internal PluginPackageLoader(string directory, IReadOnlyDictionary<string, Assembly> contracts,
+        bool isCollectible, string? entryAssemblyPath)
+        : base(isCollectible)
+    {
+        _directory = directory;
+        _contracts = contracts;
+        var resolvedEntry = ContainedExistingPath(entryAssemblyPath);
+        _resolver = resolvedEntry is not null ? new AssemblyDependencyResolver(resolvedEntry) : null;
+    }
+
     protected override Assembly? Load(AssemblyName name)
     {
         if (string.IsNullOrWhiteSpace(name.Name)) return null;
@@ -22,16 +39,32 @@ internal sealed class PluginPackageLoader(string directory, IReadOnlyDictionary<
             if (name.FullName != sdk.FullName) throw new FileLoadException("plugin_sdk_contract_reference_mismatch");
             return sdk;
         }
-        var shared = PluginSharedContractRegistry.Resolve(name, contracts);
+        var shared = PluginSharedContractRegistry.Resolve(name, _contracts);
         if (shared is not null) return shared;
         if (name.Name.IndexOfAny(['/', '\\', ':', '\0']) >= 0 || name.Name.Contains("..", StringComparison.Ordinal))
             return null;
-        var root = Path.GetFullPath(directory);
+        var resolved = ContainedExistingPath(_resolver?.ResolveAssemblyToPath(name));
+        if (resolved is not null) return LoadFromAssemblyPath(resolved);
+        var fallback = ContainedExistingPath(Path.Combine(_directory, name.Name + ".dll"));
+        return fallback is not null ? LoadFromAssemblyPath(fallback) : null;
+    }
+
+    protected override IntPtr LoadUnmanagedDll(string unmanagedDllName)
+    {
+        if (string.IsNullOrWhiteSpace(unmanagedDllName)) return IntPtr.Zero;
+        var resolved = ContainedExistingPath(_resolver?.ResolveUnmanagedDllToPath(unmanagedDllName));
+        return resolved is not null ? LoadUnmanagedDllFromPath(resolved) : IntPtr.Zero;
+    }
+
+    private string? ContainedExistingPath(string? candidatePath)
+    {
+        if (string.IsNullOrWhiteSpace(candidatePath)) return null;
+        var root = Path.GetFullPath(_directory);
         var prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
-        var candidate = Path.GetFullPath(Path.Combine(root, name.Name + ".dll"));
-        if (!candidate.StartsWith(prefix, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-            return null;
-        return new FileInfo(candidate).Exists ? LoadFromAssemblyPath(candidate) : null;
+        var full = Path.GetFullPath(candidatePath);
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!full.StartsWith(prefix, comparison)) return null;
+        return new FileInfo(full).Exists ? full : null;
     }
 
     internal static async Task<IBotPlugin> StartAsync(string directory, string configDirectory,
@@ -39,13 +72,14 @@ internal sealed class PluginPackageLoader(string directory, IReadOnlyDictionary<
         bool enabled = true, bool coldStart = false, PluginContext? controlContext = null)
     {
         var collectible = !string.Equals(manifest.Adoption, PluginAdoptionMode.Cold, StringComparison.Ordinal);
-        var loader = new PluginPackageLoader(directory, PluginSharedContractRegistry.Bind(directory, manifest), collectible);
+        var entryPath = Path.Combine(directory, manifest.EntryAssembly!);
+        var loader = new PluginPackageLoader(directory, PluginSharedContractRegistry.Bind(directory, manifest), collectible, entryPath);
         IBotPlugin? plugin = null;
         var initializationAttempted = false;
         var controlAttempted = false;
         try
         {
-            var assembly = loader.LoadFromAssemblyPath(Path.Combine(directory, manifest.EntryAssembly!));
+            var assembly = loader.LoadFromAssemblyPath(entryPath);
             var type = assembly.GetType(manifest.EntryType!, throwOnError: true)!;
             plugin = Activator.CreateInstance(type) as IBotPlugin ?? throw new InvalidDataException("Entry does not implement IBotPlugin.");
             if (plugin.Id != manifest.Id || plugin.Version != manifest.Version)

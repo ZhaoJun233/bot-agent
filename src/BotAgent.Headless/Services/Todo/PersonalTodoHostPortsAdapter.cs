@@ -32,6 +32,8 @@ public sealed class PersonalTodoHostPortsAdapter : IPersonalTodoHostPorts, IConv
     private readonly Action? _onScheduleChanged;
     private readonly SettingsBox? _box;
     private readonly PluginGate? _pluginGate;
+    private readonly Func<IReadOnlyDictionary<string, JsonElement>?>? _readSettings;
+    private readonly Func<string, PersonalTodoItem, int, PersonalTodoMutationResult>? _saveItemWithLimit;
     private readonly ConcurrentDictionary<string, (bool IsPrivate, bool IsReliable, IdentityEndpointKey? Endpoint)> _observed = new(StringComparer.Ordinal);
 
     public PersonalTodoHostPortsAdapter(
@@ -41,7 +43,9 @@ public sealed class PersonalTodoHostPortsAdapter : IPersonalTodoHostPorts, IConv
         Func<DateTimeOffset>? utcNow = null,
         Action? onScheduleChanged = null,
         SettingsBox? box = null,
-        PluginGate? pluginGate = null)
+        PluginGate? pluginGate = null,
+        Func<IReadOnlyDictionary<string, JsonElement>?>? readSettings = null,
+        Func<string, PersonalTodoItem, int, PersonalTodoMutationResult>? saveItemWithLimit = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _schedulerStore = schedulerStore;
@@ -50,6 +54,8 @@ public sealed class PersonalTodoHostPortsAdapter : IPersonalTodoHostPorts, IConv
         _onScheduleChanged = onScheduleChanged;
         _box = box;
         _pluginGate = pluginGate;
+        _readSettings = readSettings;
+        _saveItemWithLimit = saveItemWithLimit;
     }
 
     public void ObserveSourceContext(QqChatMessage msg, string sourceKey)
@@ -173,7 +179,10 @@ public sealed class PersonalTodoHostPortsAdapter : IPersonalTodoHostPorts, IConv
             CreatedUnix: nowUnix,
             UpdatedUnix: nowUnix);
 
-        var res = _store.SaveItem(ownerScope, item);
+        var maxPerOwner = ReadMaxTodosPerOwner();
+        var res = _saveItemWithLimit is not null
+            ? _saveItemWithLimit(ownerScope, item, maxPerOwner)
+            : _store.SaveItem(ownerScope, item);
         if (!res.Ok && !string.IsNullOrEmpty(linkedJobId))
         {
             _schedulerStore?.DeleteJob(linkedJobId);
@@ -300,5 +309,28 @@ public sealed class PersonalTodoHostPortsAdapter : IPersonalTodoHostPorts, IConv
             }
         }
         return count == 1 && match is { } found ? found.InstanceId : string.Empty;
+    }
+
+    private int ReadMaxTodosPerOwner()
+    {
+        var values = _readSettings?.Invoke();
+        if (values is null) return PersonalTodoLimits.MaxPerOwner;
+        return Math.Clamp(ReadInt(values, "maxTodosPerOwner", PersonalTodoLimits.MaxPerOwner), 16, PersonalTodoLimits.MaxPerOwner);
+    }
+
+    private static int ReadInt(IReadOnlyDictionary<string, JsonElement> values, string key, int fallback)
+    {
+        if (!values.TryGetValue(key, out var element)) return fallback;
+        if (element.ValueKind == JsonValueKind.Number)
+        {
+            if (element.TryGetInt32(out var num)) return num;
+            if (element.TryGetDouble(out var dbl) && double.IsFinite(dbl) && dbl >= int.MinValue && dbl <= int.MaxValue)
+                return (int)Math.Round(dbl);
+        }
+        if (element.ValueKind == JsonValueKind.String
+            && int.TryParse(element.GetString(), System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+            return parsed;
+        return fallback;
     }
 }

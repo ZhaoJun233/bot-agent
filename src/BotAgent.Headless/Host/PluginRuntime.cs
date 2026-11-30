@@ -105,8 +105,15 @@ internal sealed class PluginRuntime : IAsyncDisposable
         try { values = Settings.ReadEffectiveValues(manifest); }
         catch { return false; }
         if (!consumer(values)) return false;
-        _ = Settings.ResolveRuntimeValues(manifest, out var revision);
-        return Settings.MarkApplied(manifest, revision);
+        try
+        {
+            _ = Settings.ResolveRuntimeValues(manifest, out var revision);
+            return Settings.MarkApplied(manifest, revision);
+        }
+        catch (PluginSettingsException)
+        {
+            return false;
+        }
     }
 
     /// <summary>按插件 ID 实时读取当前生效清单的声明式设置快照（不存在或未安装返回 null）。</summary>
@@ -213,23 +220,9 @@ internal sealed class PluginRuntime : IAsyncDisposable
     private async Task ReconcileAsync(string? pluginId, bool startup, CancellationToken ct)
     {
         var desired = LoadDesiredStates();
-        var toggleIds = _presetIds
-            .Concat(Registry.GetAll()
-                .Where(plugin => OfficialPresetPolicy.IsOfficialPresetId(plugin.Id))
-                .Select(plugin => plugin.Id))
-            .Distinct(StringComparer.Ordinal)
-            .Where(id => pluginId is null || id == pluginId);
-        foreach (var id in toggleIds)
-        {
-            var wanted = DesiredEnabled(id, desired);
-            // Never flip an uninitialized cold-start package to Enabled=true in-place (which would cause
-            // split-brain Enabled=true/Initialized=false and trigger BlockReason("plugin_not_ready") outages).
-            // Already-initialized presets may still toggle Enabled live without restart.
-            if (!Registry.IsRuntimePrepared(id) || Registry.IsInitialized(id))
-                Registry.SetEnabled(id, wanted);
-        }
-        await Registry.StartAllAsync(ct).ConfigureAwait(false);
         var packages = await Packages.GetInstalledAsync(ct).ConfigureAwait(false);
+        await SyncToggleStatesAsync(desired, packages, pluginId, ct).ConfigureAwait(false);
+        await Registry.StartAllAsync(ct).ConfigureAwait(false);
         var context = new PluginContext(new PluginServices(_log, _services));
         var failed = false;
         var restartRequired = false;
@@ -313,6 +306,52 @@ internal sealed class PluginRuntime : IAsyncDisposable
         }
         if (failed && !startup) throw new InvalidOperationException("plugin_reload_failed");
         if (restartRequired) throw new PluginRestartRequiredException();
+    }
+
+    private async Task SyncToggleStatesAsync(
+        IReadOnlyDictionary<string, bool> desired,
+        IReadOnlyList<InstalledPluginPackage> packages,
+        string? pluginId,
+        CancellationToken ct)
+    {
+        var installedById = packages.ToDictionary(p => p.Id, StringComparer.Ordinal);
+        var toggleIds = _presetIds
+            .Concat(Registry.GetAll().Select(plugin => plugin.Id))
+            .Distinct(StringComparer.Ordinal)
+            .Where(id => pluginId is null || id == pluginId);
+        var notifyToolsChanged = false;
+        foreach (var id in toggleIds)
+        {
+            var wanted = DesiredEnabled(id, desired);
+            var isPreset = _presetIds.Contains(id) || OfficialPresetPolicy.IsOfficialPresetId(id);
+            if (!isPreset)
+            {
+                installedById.TryGetValue(id, out var pkg);
+                var active = pkg?.Active;
+                if (!wanted && pkg is not { PendingUninstall: true } && Registry.IsInitialized(id)
+                    && (active is null || (PluginDataValidation.RequiresColdStart(active)
+                        && active.SharedContracts is not { Count: > 0 }
+                        && !active.Control)))
+                {
+                    Registry.SetEnabled(id, false);
+                    if (active?.Runtime is not null) notifyToolsChanged = true;
+                }
+                continue;
+            }
+
+            // Never flip an uninitialized cold-start package to Enabled=true in-place (which would cause
+            // split-brain Enabled=true/Initialized=false and trigger BlockReason("plugin_not_ready") outages).
+            // Already-initialized presets may still toggle Enabled live without restart.
+            if (!Registry.IsRuntimePrepared(id) || Registry.IsInitialized(id))
+                Registry.SetEnabled(id, wanted);
+        }
+
+        if (notifyToolsChanged && Packages.OnPluginToolsChanged is { } onChanged)
+        {
+            try { await onChanged(ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch { }
+        }
     }
 
     private IEnumerable<string> DeclaredIds()

@@ -59,6 +59,16 @@ public sealed partial class ReplyPipeline
     public static bool ShouldSuppressLowSuitability(string? searchText, int inlineToolsExecuted)
         => searchText is null && inlineToolsExecuted == 0;
 
+    public static bool ShouldSuppressLowSuitability(string? searchText, int inlineToolsExecuted, CompletionResult result)
+        => ShouldSuppressLowSuitability(searchText, inlineToolsExecuted)
+           && !HasExplicitToolOrApprovalIntent(result);
+
+    private static bool HasExplicitToolOrApprovalIntent(CompletionResult result)
+        => result.Call is not null
+           || !string.IsNullOrWhiteSpace(result.Search)
+           || !string.IsNullOrWhiteSpace(result.Read)
+           || result.Action is Domain.Reply.ReplyAction.Tool or Domain.Reply.ReplyAction.Ask;
+
     private async Task<AgentTurnLoop.LoopOutcome?> ExecuteTurnLoopAsync(
         BotConversation conversation,
         TurnInputs turn,
@@ -179,6 +189,18 @@ public sealed partial class ReplyPipeline
             return;
         }
 
+        await DeliverTurnOutcomeAsync(conversation, turn, triggerMessageId, naturalTrigger, textOnly, outcome, pacing);
+    }
+
+    private async Task DeliverTurnOutcomeAsync(
+        BotConversation conversation,
+        TurnInputs turn,
+        long? triggerMessageId,
+        ChatMessage? naturalTrigger,
+        bool textOnly,
+        AgentTurnLoop.LoopOutcome outcome,
+        IPacedReplyAttempt? pacing)
+    {
         var result = outcome.Result;
         var inlineToolsExecuted = outcome.InlineTools;
         var attemptedInlineTools = outcome.AttemptedInlineTools;
@@ -194,24 +216,12 @@ public sealed partial class ReplyPipeline
             return;
         }
 
-        // 发言适合度门槛：以前只写在提示词里、代码不执行；现在真正生效。
-        // 模型未按 JSON 输出（Suitability == null）时按普通文本回复处理，不拦截。
-        // 例外：**这一轮带着刚查到的资料**时不受门槛限制 —— 模型自评“现在插嘴合适吗”时
-        // 往往给低分（它只是回来汇报查到的东西，不是要插话），结果就是“查了半天啥也不说”。
-        // 查都查了，就得让它说出来；真不想说（空回复）时下面会把资料留给下一轮。
-        // 情绪介入（这一步才是“人性化陪伴”的关键）：先看它读到的气氛，再决定门槛 ——
-        //   • 吵架/对线：不插嘴（门槛抬到 60，即“非说不可”才说）
-        //   • 低落/求助/孤独：更愿意轻声接一句（门槛降 10），但禁掉表情包/语音/戳（人家难过时发图很尬）
-        //   • 生气/吐槽：照常，但也不发表情包（容易像在嘲笑）
         var vibe = result.Vibe ?? "中性";
         var baseThreshold = turn.ConversationSettings?.SuitabilityThreshold ?? Math.Clamp(turn.Snapshot.SuitabilityThreshold, 0, 100);
 
-        // 这一轮是不是“人家在跟你说话”：触发那条 @ 了你，或引用了你发的那句话。
-        // 两个用途：① 自评再低也接（被点名不应该沉默）；② 引用优先挂给点名的人。
         var directAddress = pacing?.IsExplicit ?? (triggerMessageId is long directTriggerId &&
                             conversation.Messages.FirstOrDefault(m => m.QqMessageId == directTriggerId)?.DirectToBot == true);
         var threshold = VibeRules.VibeAdjustedThreshold(vibe, baseThreshold, out var vibeReason);
-        var soberMood = vibe is "低落" or "求助" or "吵架" or "生气" or "吐槽";
 
         if (!MemoryUseScope.HasMemory && vibe != "中性" && result.VibeNote is { Length: > 0 })
         {
@@ -219,58 +229,50 @@ public sealed partial class ReplyPipeline
                     (vibeReason.Length > 0 ? $"（{vibeReason}）" : string.Empty));
         }
 
-        // 不管这轮说不说话，读到的气氛都记下来：沉默也是一种回应，下一轮要接得上
         if (!MemoryUseScope.HasMemory && AllowsFeature(PluginGate.VibesCapability))
             _vibes.Remember(conversation.SourceKey, vibe, result.VibeNote);
 
         if (result.Suitability is int score && score < threshold)
         {
-            // 被点名（@ 你 / 引用你的话）就该答，门槛不适用于这种轮次：
-            // 管理员反馈“直接跟我说话它也不理”—— 自评低说明模型“不想插嘴”，但人家就是在问它，
-            // 沉默在群里看着就是坏了（而且连珠炮场景下会连着好几条都不理）。
-            // ⚠ 但“有人在对线”那一档是刻意设的规矩（不站队/不评理/不添柴）：哪怕 @ 你评理也不接。
             if (directAddress && vibe != "吵架")
             {
                 _hooks.Log($"自评 {score} < 阈值 {threshold}，但这条是直接跟机器人说话（@ 你/引用了你的话）→ 照样接");
             }
-            else if (ShouldSuppressLowSuitability(turn.SearchText, inlineToolsExecuted))
+            else if (ShouldSuppressLowSuitability(turn.SearchText, inlineToolsExecuted, result))
             {
                   _hooks.Log($"适合度不足 → 沉默（评分 {score} < 阈值 {threshold}" +
                           (vibe != "中性" ? $"，气氛 {vibe}" : string.Empty) + $"，{elapsed:F0}ms）: {conversation.Name}");
-                  // P1 观测：这一轮**也是它选择不说**（只是理由是自评太低）→ 同样喂 Silent。
-                  // 为什么不能只在那条“空回复”分支喂：现实里绝大多数沉默都是走这一支（自评 < 阈值），
-                  // 漏掉它，状态机就永远看不到“连续静默”，V3 §7.3 的「静默 → 退场」也就形同虚设。
                   _participation.Observe(conversation.SourceKey, Services.Participation.ParticipationEvent.Silent);
                   return;
             }
             else
             {
-                _hooks.Log($"适合度不足（{score} < {threshold}）但本轮带着刚查到的资料 → 照样说");
+                _hooks.Log($"适合度不足（{score} < {threshold}）但本轮有待执行工具/资料 → 照样处理");
             }
         }
 
-        var allowPresentation = !textOnly && MemoryUseScope.AllowsEgress(Domain.Memory.ToolEgressClass.LocalPresentation);
+        var writeOrApprovalIntent = IsWriteOrApprovalToolIntent(turn.Caps, result, out _);
+        var allowPresentation = !textOnly && !writeOrApprovalIntent
+            && MemoryUseScope.AllowsEgress(Domain.Memory.ToolEgressClass.LocalPresentation);
         var sticker = !allowPresentation ? null : await _actions.QueueTurnActionsForTurnAsync(
             conversation, turn.Snapshot, turn.Caps, turn.PlatformPolicy, result, directAddress, turn.ConversationSettings, attemptedInlineTools);
 
-        var reply = (result.Reply ?? string.Empty).Trim();
+        var reply = writeOrApprovalIntent ? string.Empty : (result.Reply ?? string.Empty).Trim();
 
         var voiceText = allowPresentation ? (result.Speak ?? string.Empty).Trim() : string.Empty;
         var voiceParts = SplitVoiceParts(voiceText);
 
-        // 模型可以顺手写一句“我现在的心情”——存下来，下一轮提示词里带上（空/太长会被忽略）
-        if (!MemoryUseScope.HasMemory && _mood.SetText(result.Mood, EngineClock.Now))
+        if (!writeOrApprovalIntent && !MemoryUseScope.HasMemory && _mood.SetText(result.Mood, EngineClock.Now))
         {
             _hooks.Log($"心情变成：{_mood.Describe(EngineClock.Now)}");
         }
 
-        // 模型可以“只戳不说话”：这样也算有动作，不算沉默
-        var pokeTarget = allowPresentation ? result.PokeTargetId : null;
+        var pokeTarget = ResolvePokeTarget(conversation, turn.Context, triggerMessageId, allowPresentation ? result.PokeTargetId : null);
 
         if (await TryHandleTurnShortcutsAsync(
                 conversation, turn.Snapshot, turn.Caps, result, reply, sticker, pokeTarget, voiceText, triggerMessageId, turn.SearchText, elapsed, allowEffects: !textOnly, conversationSettings: turn.ConversationSettings))
         {
-            return;   // 这一轮已经到此为止（开了待批单 / 问了问题 / 就是不说）
+            return;
         }
 
         var (targetStopped, replyTo) = _quotes.ResolveTarget(conversation, result, turn, triggerMessageId, reply, directAddress, elapsed);
@@ -290,6 +292,67 @@ public sealed partial class ReplyPipeline
         pacing?.RecordDelivery(report);
     }
 
+    private long? ResolvePokeTarget(
+        BotConversation conversation,
+        IReadOnlyList<ChatMessage> context,
+        long? triggerMessageId,
+        long? pokeTargetId)
+    {
+        if (pokeTargetId is null or < 0) return null;
+        if (pokeTargetId > 0) return pokeTargetId;
+
+        if (triggerMessageId is long tid && tid > 0)
+        {
+            var trig = context.LastOrDefault(m => m.QqMessageId == tid && m.Role == MessageRole.Peer && m.SenderId is > 0)
+                ?? conversation.Messages.LastOrDefault(m => m.QqMessageId == tid && m.Role == MessageRole.Peer && m.SenderId is > 0);
+            if (trig?.SenderId is > 0) return trig.SenderId.Value;
+        }
+
+        for (var i = context.Count - 1; i >= 0; i--)
+        {
+            var m = context[i];
+            if (m.Role == MessageRole.Peer && !m.Recalled && m.DirectToBot && m.SenderId is > 0 && _poke.IsRecentPoker(conversation.SourceKey, m.SenderId.Value))
+                return m.SenderId.Value;
+        }
+        for (var i = context.Count - 1; i >= 0; i--)
+        {
+            var m = context[i];
+            if (m.Role == MessageRole.Peer && !m.Recalled && m.SenderId is > 0 && _poke.IsRecentPoker(conversation.SourceKey, m.SenderId.Value))
+                return m.SenderId.Value;
+        }
+        for (var i = context.Count - 1; i >= 0; i--)
+        {
+            var m = context[i];
+            if (m.Role == MessageRole.Peer && !m.Recalled && m.SenderId is > 0)
+                return m.SenderId.Value;
+        }
+        for (var i = conversation.Messages.Count - 1; i >= 0; i--)
+        {
+            var m = conversation.Messages[i];
+            if (m.Role == MessageRole.Peer && !m.Recalled && m.SenderId is > 0 && _poke.IsRecentPoker(conversation.SourceKey, m.SenderId.Value))
+                return m.SenderId.Value;
+        }
+        return null;
+    }
+
+    private static bool IsWriteOrApprovalToolIntent(
+        Domain.Permissions.ChatCapabilitySet caps,
+        CompletionResult result,
+        out string? requestedToolId)
+    {
+        requestedToolId = !string.IsNullOrWhiteSpace(result.ToolId)
+            ? result.ToolId.Trim()
+            : result.Call?.ToolId;
+        if (result.Action == Domain.Reply.ReplyAction.Tool)
+            return true;
+        if (result.Call is not { } pendingCall)
+            return false;
+        if (string.Equals(pendingCall.ToolId, Domain.Permissions.ApprovalFlow.FixedToolId, StringComparison.Ordinal))
+            return true;
+        var spec = caps.Catalog.Find(pendingCall.ToolId);
+        return spec is null || !spec.ReadOnly || caps.Policy.RequiresApproval(spec);
+    }
+
     private static (BotAgent.Domain.Permissions.ChatCapabilitySet Caps, TurnInputs Turn) ApplyMemoryTaintCaps(
         BotAgent.Domain.Permissions.ChatCapabilitySet caps,
         TurnInputs turn,
@@ -307,7 +370,8 @@ public sealed partial class ReplyPipeline
         var allowExternalRead = allowInlineRead && MemoryUseScope.AllowsEgress(Domain.Memory.ToolEgressClass.ExternalReadEgress);
         var narrowed = BotAgent.Domain.Permissions.ChatCapabilitySet.FromSwitches(
             enableWebSearch: allowExternalRead && convSettings.FeatureEnabled("websearch") && convSettings.AllowsReadOnlyTools,
-            enableMusic: allowExternalRead && convSettings.FeatureEnabled("music"),
+            enableMusic: (allowExternalRead || MemoryUseScope.MaxTier == Domain.Memory.MemorySensitivityTier.SameScopeProfile)
+                && convSettings.FeatureEnabled("music"),
             enableVoice: convSettings.FeatureEnabled("voice"),
             enableStickers: convSettings.FeatureEnabled("stickers"),
             enablePoke: convSettings.FeatureEnabled("poke"),
@@ -359,48 +423,12 @@ public sealed partial class ReplyPipeline
         bool allowEffects = true,
         Services.Platforms.EffectiveConversationSettings? conversationSettings = null)
     {
-        // P3 审批触发点（V3 §9.4，**默认关**）：模型说“我想调工具”时，服务端**绝不上手执行**，
-        // 只可能开一张待批单并公告到群里（模型输出不构成授权）。开不出单 → 照旧安全静默。
-        if (allowEffects && !MemoryUseScope.HasMemory && snapshot.EnableApprovals
-            && (conversationSettings?.AllowsToolRequest ?? true)
-            && reply.Length == 0 && sticker is null && pokeTarget is null && voiceText.Length == 0
-            && (result.Action == Domain.Reply.ReplyAction.Tool
-                || (result.Call is { } pendingCall
-                    && caps.Catalog.Find(pendingCall.ToolId) is { ReadOnly: false })))
+        if (IsWriteOrApprovalToolIntent(caps, result, out var requestedToolId))
         {
-            await ReplyCommitBoundary.BeforeEffectAsync();
-            var requestedToolId = !string.IsNullOrWhiteSpace(result.ToolId)
-                ? result.ToolId!.Trim()
-                : result.Call?.ToolId;
-            if (string.Equals(requestedToolId, Domain.Permissions.ApprovalFlow.FixedToolId, StringComparison.Ordinal))
+            if (await TryHandleToolApprovalShortcutAsync(
+                    conversation, snapshot, caps, result, requestedToolId, triggerMessageId, searchText, allowEffects, conversationSettings))
             {
-                if (await _approvals.OpenApprovalForTool(conversation, requestedToolId, triggerMessageId, caps))
-                {
-                    _research.KeepNote(conversation.SourceKey, searchText, "等待审批");
-                    return true;
-                }
-            }
-            else if (!string.IsNullOrWhiteSpace(requestedToolId)
-                     && _replyTools.Allows(snapshot, conversationSettings?.EffectivePolicy, requestedToolId, caps.Catalog, conversationSettings))
-            {
-                var argMap = new Dictionary<string, System.Text.Json.Nodes.JsonNode?>(StringComparer.Ordinal);
-                if (result.Call is { Arguments.Count: > 0 } call
-                    && string.Equals(call.ToolId, requestedToolId, StringComparison.Ordinal))
-                {
-                    foreach (var pair in call.Arguments)
-                        argMap[pair.Key] = System.Text.Json.Nodes.JsonValue.Create(pair.Value);
-                }
-
-                if (await _approvals.OpenApprovalForRealToolAsync(
-                        conversation, requestedToolId, argMap, triggerMessageId, caps))
-                {
-                    _research.KeepNote(conversation.SourceKey, searchText, "等待审批");
-                    return true;
-                }
-            }
-            else if (result.Action == Domain.Reply.ReplyAction.Tool)
-            {
-                await _approvals.OpenApprovalForTool(conversation, requestedToolId, triggerMessageId, caps);
+                return true;
             }
         }
 
@@ -443,6 +471,75 @@ public sealed partial class ReplyPipeline
             _research.KeepNote(conversation.SourceKey, searchText, why);
             return true;
         }
+        return false;
+    }
+
+    private async Task<bool> TryHandleToolApprovalShortcutAsync(
+        BotConversation conversation,
+        AppSettings snapshot,
+        Domain.Permissions.ChatCapabilitySet caps,
+        CompletionResult result,
+        string? requestedToolId,
+        long? triggerMessageId,
+        string? searchText,
+        bool allowEffects,
+        Services.Platforms.EffectiveConversationSettings? conversationSettings)
+    {
+        // P3 审批触发点（V3 §9.4，**默认关**）：模型说“我想调工具”或点名写/需批工具时，
+        // 服务端**绝不上手执行**、也不允许模型同时发出伪造确认 reply/媒体；
+        // 仅在审批门控放行时开待批单，否则记录 Gate:denied 并安全静默。
+        var canApproveTurn = allowEffects && !MemoryUseScope.HasMemory && snapshot.EnableApprovals
+            && (conversationSettings?.AllowsToolRequest ?? true);
+        if (!canApproveTurn)
+        {
+            var denyReason = !snapshot.EnableApprovals ? "approval_disabled" : "write_tool_denied";
+            _traces.Node(conversation.SourceKey, TurnNodeKind.Gate, "denied", toolId: requestedToolId, reasonCode: denyReason);
+            return false;
+        }
+
+        if (string.Equals(requestedToolId, Domain.Permissions.ApprovalFlow.FixedToolId, StringComparison.Ordinal))
+        {
+            const string fixedToolId = Domain.Permissions.ApprovalFlow.FixedToolId;
+            if (_replyTools.Allows(snapshot, conversationSettings?.EffectivePolicy, fixedToolId, caps.Catalog, conversationSettings))
+            {
+                await ReplyCommitBoundary.BeforeEffectAsync();
+                if (await _approvals.OpenApprovalForTool(conversation, fixedToolId, triggerMessageId, caps))
+                {
+                    _research.KeepNote(conversation.SourceKey, searchText, "等待审批");
+                    return true;
+                }
+            }
+            _traces.Node(conversation.SourceKey, TurnNodeKind.Gate, "denied", toolId: requestedToolId, reasonCode: "write_tool_denied");
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(requestedToolId)
+            && _replyTools.Allows(snapshot, conversationSettings?.EffectivePolicy, requestedToolId, caps.Catalog, conversationSettings))
+        {
+            await ReplyCommitBoundary.BeforeEffectAsync();
+            var argMap = new Dictionary<string, System.Text.Json.Nodes.JsonNode?>(StringComparer.Ordinal);
+            if (result.Call is { Arguments.Count: > 0 } call
+                && string.Equals(call.ToolId, requestedToolId, StringComparison.Ordinal))
+            {
+                foreach (var pair in call.Arguments)
+                    argMap[pair.Key] = System.Text.Json.Nodes.JsonValue.Create(pair.Value);
+            }
+
+            if (await _approvals.OpenApprovalForRealToolAsync(
+                    conversation, requestedToolId, argMap, triggerMessageId, caps))
+            {
+                _research.KeepNote(conversation.SourceKey, searchText, "等待审批");
+                return true;
+            }
+            return false;
+        }
+
+        if (result.Action == Domain.Reply.ReplyAction.Tool)
+        {
+            await ReplyCommitBoundary.BeforeEffectAsync();
+            await _approvals.OpenApprovalForTool(conversation, requestedToolId, triggerMessageId, caps);
+        }
+        _traces.Node(conversation.SourceKey, TurnNodeKind.Gate, "denied", toolId: requestedToolId, reasonCode: "write_tool_denied");
         return false;
     }
 

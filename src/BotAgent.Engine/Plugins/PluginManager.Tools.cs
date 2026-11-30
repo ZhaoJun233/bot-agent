@@ -106,9 +106,24 @@ public sealed partial class PluginManager
         if (call.ToolId != definition.Spec.Id) return ToolOutcome.Failure("unknown_tool", "");
         var captured = call with { Arguments = (System.Text.Json.Nodes.JsonObject?)call.Arguments?.DeepClone() ?? new() };
         var verdict = ToolArguments.Validate(definition, captured.Arguments);
-        if (!verdict.Ok) return ToolOutcome.Failure(verdict.ReasonCode, "");
+        if (!verdict.Ok) return ToolOutcome.Failure(verdict.ReasonCode, "", SanitizeVerdictDetail(verdict.Detail));
         _callbackDepth.Value++;
         try { return await entry.ToolTarget!.ExecuteAsync(sourceKey, captured, ct).ConfigureAwait(false); }
         finally { _callbackDepth.Value--; }
+    }
+
+    private static string SanitizeVerdictDetail(string? detail)
+    {
+        if (string.IsNullOrWhiteSpace(detail)) return string.Empty;
+        var span = detail.Trim();
+        var sb = new System.Text.StringBuilder(Math.Min(span.Length, 64));
+        foreach (var ch in span)
+        {
+            if (sb.Length >= 64) break;
+            if ((ch is >= 'a' and <= 'z') || (ch is >= 'A' and <= 'Z') || (ch is >= '0' and <= '9')
+                || ch is '_' or '.' or '-' or '<' or '>')
+                sb.Append(ch);
+        }
+        return sb.ToString();
     }
 }

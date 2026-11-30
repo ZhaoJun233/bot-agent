@@ -178,6 +178,7 @@ internal static class Program
             await RunAsync("jargon cooldown boundary", JargonCooldownAsync);
             await RunAsync("health report per-run results", HealthReportAsync);
             await RunAsync("forward ws concurrent send serialization", ForwardWsConcurrencyAsync);
+            await RunAsync("step 2.2 host fixes", () => Step22HostTests.RunAsync(Check));
             Console.WriteLine($"Passed {_passed}; failed {_failed}");
             return _failed == 0 ? 0 : 1;
         }

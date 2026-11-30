@@ -467,6 +467,22 @@ internal sealed partial class ReplyDelivery(
         long targetId,
         long pokeUserId)
     {
+        if (pokeUserId == 0)
+        {
+            var resolved = ResolveFallbackPokeUserId(conversation, context);
+            if (resolved is not long validId || validId <= 0)
+            {
+                _hooks.Log("模型要求回戳，但上下文里没有合法正整数目标 → 忽略");
+                return false;
+            }
+            pokeUserId = validId;
+        }
+        if (pokeUserId < 0)
+        {
+            _hooks.Log("模型给出的戳一戳目标无效 → 忽略");
+            return false;
+        }
+
         var pokeFeature = _settingsBox is not null
             ? Services.Platforms.ConversationProfileResolver.Resolve(_settingsBox.Current, platformPolicy, conversation.SourceKey).Feature("poke")
             : platformPolicy.Feature("poke", globallyEnabled: true);
@@ -505,6 +521,35 @@ internal sealed partial class ReplyDelivery(
         if (sent) _poke.NotePokedBack(conversation.SourceKey, pokeUserId, EngineClock.Now);
         else _hooks.Log($"戳 {pokeUserId} 失败（协议端可能不支持戳一戳）");
         return sent;
+    }
+
+    private long? ResolveFallbackPokeUserId(BotConversation conversation, IReadOnlyList<ChatMessage> context)
+    {
+        for (var i = context.Count - 1; i >= 0; i--)
+        {
+            var m = context[i];
+            if (m.Role == MessageRole.Peer && !m.Recalled && m.DirectToBot && m.SenderId is > 0 && _poke.IsRecentPoker(conversation.SourceKey, m.SenderId.Value))
+                return m.SenderId.Value;
+        }
+        for (var i = context.Count - 1; i >= 0; i--)
+        {
+            var m = context[i];
+            if (m.Role == MessageRole.Peer && !m.Recalled && m.SenderId is > 0 && _poke.IsRecentPoker(conversation.SourceKey, m.SenderId.Value))
+                return m.SenderId.Value;
+        }
+        for (var i = context.Count - 1; i >= 0; i--)
+        {
+            var m = context[i];
+            if (m.Role == MessageRole.Peer && !m.Recalled && m.SenderId is > 0)
+                return m.SenderId.Value;
+        }
+        for (var i = conversation.Messages.Count - 1; i >= 0; i--)
+        {
+            var m = conversation.Messages[i];
+            if (m.Role == MessageRole.Peer && !m.Recalled && m.SenderId is > 0 && _poke.IsRecentPoker(conversation.SourceKey, m.SenderId.Value))
+                return m.SenderId.Value;
+        }
+        return null;
     }
 
     /// <summary>

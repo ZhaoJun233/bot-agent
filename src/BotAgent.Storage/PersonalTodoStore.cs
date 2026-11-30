@@ -50,6 +50,15 @@ public sealed class PersonalTodoStore : IPersonalTodoStore
         long? expectedRevision = null,
         string? idempotencyKey = null,
         string? idempotencyDigest = null)
+        => SaveItem(ownerScopeKey, item, PersonalTodoLimits.MaxPerOwner, expectedRevision, idempotencyKey, idempotencyDigest);
+
+    public PersonalTodoMutationResult SaveItem(
+        string ownerScopeKey,
+        PersonalTodoItem item,
+        int maxPerOwner,
+        long? expectedRevision = null,
+        string? idempotencyKey = null,
+        string? idempotencyDigest = null)
     {
         if (string.IsNullOrWhiteSpace(ownerScopeKey))
             return new(false, false, "owner_scope_required");
@@ -58,6 +67,8 @@ public sealed class PersonalTodoStore : IPersonalTodoStore
             return new(false, false, "invalid_idempotency_key");
         if (!IsValidTodoId(item.TodoId))
             return new(false, false, "todo_id_invalid");
+
+        var effectiveMax = Math.Clamp(maxPerOwner, 16, PersonalTodoLimits.MaxPerOwner);
 
         var title = (item.Title ?? string.Empty).Trim();
         if (title.Length == 0 || title.Length > PersonalTodoLimits.MaxTitleChars || title.Any(char.IsControl))
@@ -127,12 +138,13 @@ public sealed class PersonalTodoStore : IPersonalTodoStore
                 }
                 else
                 {
-                    if (ledger.Items.Count >= PersonalTodoLimits.MaxPerOwner)
+                    while (ledger.Items.Count >= effectiveMax)
                     {
                         var archiveIdx = ledger.Items.FindIndex(t => t.Status == PersonalTodoStatus.Archived);
-                        if (archiveIdx >= 0) ledger.Items.RemoveAt(archiveIdx);
+                        if (archiveIdx < 0) break;
+                        ledger.Items.RemoveAt(archiveIdx);
                     }
-                    if (ledger.Items.Count >= PersonalTodoLimits.MaxPerOwner)
+                    if (ledger.Items.Count >= effectiveMax)
                     {
                         result = new(false, false, "todo_quota_exceeded", null, ledger.Revision);
                         return;

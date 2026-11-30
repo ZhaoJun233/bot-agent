@@ -39,24 +39,26 @@ public readonly record struct ToolSwitchState(
 /// </summary>
 public static class ToolSwitches
 {
-    /// <summary>按声明的开关名取值；未知名字 = 关。</summary>
-    public static bool Enabled(ToolSpec spec, ToolSwitchState state) => spec.FeatureKey switch
+    /// <summary>按声明的开关名取值；未知名字 = 关（仅已启用插件的自定义非保留开关名按插件启用状态放行）。</summary>
+    public static bool Enabled(ToolSpec spec, ToolSwitchState state)
+        => Enabled(spec.FeatureKey, state) || IsCustomPluginFeature(spec);
+
+    /// <summary>是否为社区/外部插件声明的非空、非保留自定义开关名。</summary>
+    public static bool IsCustomPluginFeature(ToolSpec spec)
+        => spec.Origin == ToolOrigin.Plugin
+           && !string.IsNullOrWhiteSpace(spec.FeatureKey)
+           && !IsReservedFeatureKey(spec.FeatureKey);
+
+    private static bool IsReservedFeatureKey(string featureKey)
     {
-        ToolFeature.WebSearch => state.WebSearch,
-        ToolFeature.Music => state.Music,
-        ToolFeature.Voice => state.Voice,
-        ToolFeature.Stickers => state.Stickers,
-        ToolFeature.Poke => state.Poke,
-        ToolFeature.Approval => state.Approvals,
-        ToolFeature.Question => state.Questions,
-        ToolFeature.Documents => state.Documents,
-        ToolFeature.Digest => state.Digest,
-        ToolFeature.Knowledge => state.Knowledge,
-        ToolFeature.Scheduler => state.Scheduler,
-        ToolFeature.PersonalTodo => state.PersonalTodo,
-        ToolFeature.Text => true,
-        _ => false,
-    };
+        var normalized = featureKey.Trim().ToLowerInvariant();
+        return normalized is ToolFeature.WebSearch or ToolFeature.Music or ToolFeature.Voice
+            or ToolFeature.Stickers or ToolFeature.Poke or ToolFeature.Approval
+            or ToolFeature.Question or ToolFeature.Text or ToolFeature.Documents
+            or ToolFeature.Digest or ToolFeature.Knowledge or ToolFeature.Scheduler
+            or ToolFeature.PersonalTodo or "personaltodo"
+            or "image" or "quote" or "recall" or "thread" or "linkpreview" or "episodes" or "jargon";
+    }
 
     /// <summary>按开关名取值（没有 <see cref="ToolSpec" /> 时用；未知名字 = 关）。</summary>
     public static bool Enabled(string featureKey, ToolSwitchState state) => featureKey switch

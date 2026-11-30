@@ -109,7 +109,8 @@ internal static partial class CompositionRoot
                 : () => new BotAgent.Services.Tools.ChatToolCatalog(plugins.GetTools().Concat(mcp.ChatToolBindings())),
             accessRoles,
             resolveConversation,
-            pluginAllowsTool);
+            pluginAllowsTool,
+            mcpSchemaLookup: mcp is null ? null : mcp.TryGetToolInputSchemaJson);
 
     /// <summary>
     /// ④ 装配阶段四：用例层的共享状态与各域用例（#110 第 2 步拆出）。
