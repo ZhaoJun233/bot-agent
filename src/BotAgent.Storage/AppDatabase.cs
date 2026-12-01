@@ -137,7 +137,7 @@ public static class AppDatabase
             : new SqliteConnectionStringBuilder(_connectionString) { Cache = SqliteCacheMode.Private }.ToString();
         var conn = new SqliteConnection(connectionString);
         conn.Open();
-        Exec(conn, "PRAGMA busy_timeout=30000; PRAGMA foreign_keys=ON;");
+        Exec(conn, "PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA journal_size_limit=16777216;");
         return conn;
     }
 
@@ -715,44 +715,10 @@ public static class AppDatabase
               ON security_audit_log(created_at, id);
             """);
         CreateModelProviderTable(conn);
-        CreateJargonTable(conn);
-        CreateEpisodesTable(conn);
-        CreatePromptTemplatesTable(conn);
+        CreateAuxiliaryTables(conn);
     }
 
-    private static void CreatePromptTemplatesTable(SqliteConnection conn)
-        => Exec(conn, """
-            CREATE TABLE IF NOT EXISTS prompt_templates(
-              id           INTEGER PRIMARY KEY AUTOINCREMENT,
-              key          TEXT NOT NULL,
-              version_id   TEXT NOT NULL,
-              content      TEXT NOT NULL,
-              label        TEXT,
-              is_active    INTEGER NOT NULL DEFAULT 0,
-              created_unix INTEGER NOT NULL DEFAULT 0,
-              UNIQUE(key, version_id)
-            );
-            CREATE INDEX IF NOT EXISTS ix_prompt_templates_key ON prompt_templates(key, is_active);
-            """);
-
-    private static void CreateEpisodesTable(SqliteConnection conn)
-        => Exec(conn, """
-            CREATE TABLE IF NOT EXISTS episodes(
-              id            INTEGER PRIMARY KEY AUTOINCREMENT,
-              scope         TEXT NOT NULL,
-              title         TEXT NOT NULL,
-              summary       TEXT NOT NULL,
-              participants  TEXT NOT NULL,
-              tags          TEXT NOT NULL,
-              importance    INTEGER NOT NULL DEFAULT 1,
-              occurred_unix INTEGER NOT NULL DEFAULT 0,
-              created_unix  INTEGER NOT NULL DEFAULT 0,
-              updated_unix  INTEGER NOT NULL DEFAULT 0
-            );
-            CREATE INDEX IF NOT EXISTS ix_episodes_scope_time ON episodes(scope, occurred_unix);
-            """);
-
-    private static void CreateJargonTable(SqliteConnection conn)
+    private static void CreateAuxiliaryTables(SqliteConnection conn)
         => Exec(conn, """
             CREATE TABLE IF NOT EXISTS jargons(
               id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -766,6 +732,32 @@ public static class AppDatabase
               UNIQUE(scope, phrase)
             );
             CREATE INDEX IF NOT EXISTS ix_jargons_scope_status ON jargons(scope, status);
+
+            CREATE TABLE IF NOT EXISTS episodes(
+              id            INTEGER PRIMARY KEY AUTOINCREMENT,
+              scope         TEXT NOT NULL,
+              title         TEXT NOT NULL,
+              summary       TEXT NOT NULL,
+              participants  TEXT NOT NULL,
+              tags          TEXT NOT NULL,
+              importance    INTEGER NOT NULL DEFAULT 1,
+              occurred_unix INTEGER NOT NULL DEFAULT 0,
+              created_unix  INTEGER NOT NULL DEFAULT 0,
+              updated_unix  INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS ix_episodes_scope_time ON episodes(scope, occurred_unix);
+
+            CREATE TABLE IF NOT EXISTS prompt_templates(
+              id           INTEGER PRIMARY KEY AUTOINCREMENT,
+              key          TEXT NOT NULL,
+              version_id   TEXT NOT NULL,
+              content      TEXT NOT NULL,
+              label        TEXT,
+              is_active    INTEGER NOT NULL DEFAULT 0,
+              created_unix INTEGER NOT NULL DEFAULT 0,
+              UNIQUE(key, version_id)
+            );
+            CREATE INDEX IF NOT EXISTS ix_prompt_templates_key ON prompt_templates(key, is_active);
             """);
 
     private static void CreateModelProviderTable(SqliteConnection conn)
@@ -1077,6 +1069,24 @@ public static class AppDatabase
         }
     }
 
+    /// <summary>执行 SQLite WAL checkpoint（默认 PASSIVE；停机收口传 truncate: true）。</summary>
+    public static void CheckpointWal(bool truncate = false)
+    {
+        RejectNestedWrite();
+        lock (WriteGate)
+        {
+            if (!IsReady) return;
+            using var conn = Open();
+            CheckpointWalCore(conn, truncate);
+        }
+    }
+
+    private static void CheckpointWalCore(SqliteConnection conn, bool truncate)
+    {
+        var mode = truncate ? "TRUNCATE" : "PASSIVE";
+        Exec(conn, $"PRAGMA wal_checkpoint({mode});");
+    }
+
     /// <summary>
     /// 在线备份 SQLite 数据库（VACUUM INTO），默认保留最近 3 份。
     /// </summary>
@@ -1107,6 +1117,7 @@ public static class AppDatabase
         using (var conn = Open())
         {
             Exec(conn, $"VACUUM INTO '{escapedPath}';");
+            CheckpointWalCore(conn, truncate: false);
         }
 
         // 备份里同样装着明文 secrets（secrets 表的 value 是明文）：产物一落地就收紧权限。

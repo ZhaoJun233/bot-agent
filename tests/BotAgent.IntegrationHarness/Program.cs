@@ -428,8 +428,12 @@ public static partial class Program
             openAi.EmptyWithImages >= 2,
             $"EmptyWithImages={openAi.EmptyWithImages}，这一轮共发出 {openAi.Requests.Count - reqsBeforeImg} 个请求");
         // 这一轮应该正好是：①带图（被吞）②带图重试（又被吞）③去掉图片（拿到回复）
-        // 注意：后面还会有别的聊天请求（如表情包描述那条自用 2 条消息的短请求），所以只看前三个
-        var imgTurnReqs = openAi.Requests.Skip(reqsBeforeImg).Take(3).Select(r => r.ToJsonString()).ToList();
+        // 注意：只检查聊天主请求（messages 超过 2 条），排除后台表情包描述等独立 2 条消息短请求在重试间隙插队
+        var imgTurnReqs = openAi.Requests.Skip(reqsBeforeImg)
+            .Where(r => (r["messages"]?.AsArray().Count ?? 0) > 2)
+            .Take(3)
+            .Select(r => r.ToJsonString())
+            .ToList();
         Check("★ 顺序正确：先带图两次（都被上游吞）→ 再去掉图片一次（拿到回复）",
             imgTurnReqs.Count == 3 &&
             imgTurnReqs[0].Contains("\"image_url\"", StringComparison.Ordinal) &&

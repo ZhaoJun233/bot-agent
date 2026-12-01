@@ -27,9 +27,12 @@ public sealed class ConversationRegistry
 
     private readonly object _gate = new();
     private readonly List<BotConversation> _conversations = new();
+    private readonly Dictionary<string, long> _clearedKeyVersions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _deletedKeyVersions = new(StringComparer.Ordinal);
+    private long _keyMutationVersion;
     private int _savePending;
     private long _saveVersion;
-    private readonly object _saveIoGate = new();
+    private readonly SemaphoreSlim _saveIoLock = new(1, 1);
 
     public ConversationRegistry(
         IConversationRepository store,
@@ -117,6 +120,8 @@ public sealed class ConversationRegistry
                 MaxMessages = _settings.MaxMessagesPerConversation
             };
             conversation.OnEvicted = ArchiveEvicted;
+            conversation.MarkMetadataDirty();
+            _deletedKeyVersions.Remove(key);
             _conversations.Add(conversation);
             _log($"新建会话 {name} ({key})");
             Changed?.Invoke();
@@ -140,7 +145,8 @@ public sealed class ConversationRegistry
     public BotConversation? Delete(string sourceKey)
     {
         BotConversation? conversation;
-        lock (_saveIoGate)
+        _saveIoLock.Wait();
+        try
         {
             lock (_gate)
             {
@@ -151,10 +157,16 @@ public sealed class ConversationRegistry
                 }
 
                 _conversations.Remove(conversation);
+                _clearedKeyVersions.Remove(sourceKey);
+                _deletedKeyVersions[sourceKey] = ++_keyMutationVersion;
             }
 
-            _store.DeleteConversation(sourceKey);
-            SaveNow();
+            Interlocked.Increment(ref _saveVersion);
+            FlushDirtyLockedSync();
+        }
+        finally
+        {
+            _saveIoLock.Release();
         }
 
         Changed?.Invoke();
@@ -173,7 +185,8 @@ public sealed class ConversationRegistry
             return false;
         }
 
-        lock (_saveIoGate)
+        _saveIoLock.Wait();
+        try
         {
             lock (_gate)
             {
@@ -186,7 +199,12 @@ public sealed class ConversationRegistry
                 conversation.Name = value;
             }
 
-            SaveNow();
+            Interlocked.Increment(ref _saveVersion);
+            FlushDirtyLockedSync();
+        }
+        finally
+        {
+            _saveIoLock.Release();
         }
 
         Changed?.Invoke();
@@ -196,7 +214,8 @@ public sealed class ConversationRegistry
     /// <summary>清空面板会话的活动消息与归档消息，但保留会话入口。</summary>
     public bool ClearMessages(string sourceKey)
     {
-        lock (_saveIoGate)
+        _saveIoLock.Wait();
+        try
         {
             lock (_gate)
             {
@@ -207,10 +226,15 @@ public sealed class ConversationRegistry
                 }
 
                 conversation.ClearMessages();
+                _clearedKeyVersions[sourceKey] = ++_keyMutationVersion;
             }
 
-            _store.DeleteMessages(sourceKey);
-            SaveNow();
+            Interlocked.Increment(ref _saveVersion);
+            FlushDirtyLockedSync();
+        }
+        finally
+        {
+            _saveIoLock.Release();
         }
 
         Changed?.Invoke();
@@ -299,31 +323,151 @@ public sealed class ConversationRegistry
         _ = SaveLoopAsync();
     }
 
-    /// <summary>
-    /// 立即保存一份最新快照，供面板的改名、清空、删除等显式管理操作使用。
-    /// 手动操作不能在 HTTP 响应返回后还停留在 150ms 合并窗口里，否则进程紧接着重启时会丢改动。
-    /// </summary>
-    private void SaveNow()
+    /// <summary>停机或显式落盘入口：等待在途写完成并立即异步刷出全部剩余脏会话与脏消息。</summary>
+    public async Task FlushAsync(CancellationToken ct = default)
     {
-        Interlocked.Increment(ref _saveVersion);
-        WriteSnapshot();
+        await _saveIoLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await FlushDirtyLockedAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _saveIoLock.Release();
+        }
     }
 
-    private void WriteSnapshot()
+    private sealed record CapturedBatch(
+        List<(BotConversation Conversation, BotConversation.DirtySnapshot Snapshot)> DirtyConversations,
+        List<string> ClearedKeys,
+        List<string> DeletedKeys,
+        long CapturedKeyVersion)
     {
-        List<ConversationRecord> records;
+        public bool IsEmpty => DirtyConversations.Count == 0 && ClearedKeys.Count == 0 && DeletedKeys.Count == 0;
+
+        public ConversationDirtyBatch ToDirtyBatch() => new(
+            DirtyConversations.Select(x => x.Snapshot.Record).ToList(),
+            ClearedKeys,
+            DeletedKeys);
+    }
+
+    private CapturedBatch CaptureDirtyBatch()
+    {
         lock (_gate)
         {
-            records = _conversations.Select(c => c.ToRecord()).ToList();
+            var dirty = new List<(BotConversation, BotConversation.DirtySnapshot)>();
+            for (var i = 0; i < _conversations.Count; i++)
+            {
+                var conversation = _conversations[i];
+                var snapshot = conversation.CaptureDirtySnapshot();
+                if (snapshot is not null)
+                {
+                    dirty.Add((conversation, snapshot));
+                }
+            }
+
+            var cleared = _clearedKeyVersions.Count > 0 ? _clearedKeyVersions.Keys.ToList() : new List<string>();
+            var deleted = _deletedKeyVersions.Count > 0 ? _deletedKeyVersions.Keys.ToList() : new List<string>();
+            return new CapturedBatch(dirty, cleared, deleted, _keyMutationVersion);
+        }
+    }
+
+    private void CommitCapturedBatch(CapturedBatch captured)
+    {
+        for (var i = 0; i < captured.DirtyConversations.Count; i++)
+        {
+            var (conversation, snapshot) = captured.DirtyConversations[i];
+            conversation.CommitDirtySnapshot(snapshot.Version);
         }
 
-        _store.RequestSave(records);
+        if (captured.ClearedKeys.Count == 0 && captured.DeletedKeys.Count == 0)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            for (var i = 0; i < captured.ClearedKeys.Count; i++)
+            {
+                var key = captured.ClearedKeys[i];
+                if (_clearedKeyVersions.TryGetValue(key, out var version) && version <= captured.CapturedKeyVersion)
+                {
+                    _clearedKeyVersions.Remove(key);
+                }
+            }
+
+            for (var i = 0; i < captured.DeletedKeys.Count; i++)
+            {
+                var key = captured.DeletedKeys[i];
+                if (_deletedKeyVersions.TryGetValue(key, out var version) && version <= captured.CapturedKeyVersion)
+                {
+                    _deletedKeyVersions.Remove(key);
+                }
+            }
+        }
+    }
+
+    private async Task FlushDirtyLockedAsync(CancellationToken ct)
+    {
+        var captured = CaptureDirtyBatch();
+        if (captured.IsEmpty)
+        {
+            return;
+        }
+
+        if (_store is IConversationBatchRepository batch)
+        {
+            await batch.SaveBatchAsync(captured.ToDirtyBatch(), ct).ConfigureAwait(false);
+        }
+        else
+        {
+            FlushLegacyStore(captured);
+        }
+
+        CommitCapturedBatch(captured);
+    }
+
+    private void FlushDirtyLockedSync()
+    {
+        var captured = CaptureDirtyBatch();
+        if (captured.IsEmpty)
+        {
+            return;
+        }
+
+        if (_store is IConversationBatchRepository batch)
+        {
+            batch.SaveBatch(captured.ToDirtyBatch());
+        }
+        else
+        {
+            FlushLegacyStore(captured);
+        }
+
+        CommitCapturedBatch(captured);
+    }
+
+    private void FlushLegacyStore(CapturedBatch captured)
+    {
+        for (var i = 0; i < captured.DeletedKeys.Count; i++)
+        {
+            _store.DeleteConversation(captured.DeletedKeys[i]);
+        }
+
+        for (var i = 0; i < captured.ClearedKeys.Count; i++)
+        {
+            _store.DeleteMessages(captured.ClearedKeys[i]);
+        }
+
+        if (captured.DirtyConversations.Count > 0)
+        {
+            _store.RequestSave(captured.DirtyConversations.Select(x => x.Snapshot.Record).ToList());
+        }
     }
 
     /// <summary>
-    /// 持久化循环（后台线程）。
-    /// 以前这个在**WS 接收线程上同步**执行，而且 ToRecord() 是对所有会话做深拷贝 ——
-    /// 消息一多就会直接阻塞收消息。现在改成后台任务 + 合并窗口 + 版本号重检。
+    /// 持久化循环（后台线程）：150ms 合并窗口内仅增量提取脏会话与脏消息异步落盘，
+    /// 不阻塞接收线程且消除同步 GetAwaiter().GetResult()。
     /// </summary>
     private async Task SaveLoopAsync()
     {
@@ -335,9 +479,14 @@ public sealed class ConversationRegistry
 
                 await EngineClock.Delay(150); // 合并窗口：短时间内的多次变更只写一次盘
 
-                lock (_saveIoGate)
+                await _saveIoLock.WaitAsync().ConfigureAwait(false);
+                try
                 {
-                    WriteSnapshot();
+                    await FlushDirtyLockedAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _saveIoLock.Release();
                 }
 
                 // 先放行，再检查期间是否有新变更 ——

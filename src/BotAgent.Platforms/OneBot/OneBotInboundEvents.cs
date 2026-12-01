@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using BotAgent.Domain.Messaging;
 using BotAgent.Domain.Ports;
 using System.Text.Json.Nodes;
@@ -37,9 +38,16 @@ internal sealed class OneBotInboundEvents
     private readonly Action<QqPokeEvent> _poked;
     private readonly Action<QqRecallEvent> _messageRecalled;
     private readonly Action<string> _log;
+    public const int InboundChannelCapacity = 512;
     private const long SyntheticNoticeIdFloor = 4_000_000_000_000L;
     private static readonly TimeSpan FileNoticeDedupWindow = TimeSpan.FromSeconds(15);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _recentFileKeys = new(StringComparer.Ordinal);
+    private readonly object _queueGate = new();
+    private Channel<string>? _inboundChannel;
+    private Task? _consumerTask;
+    private long _inboundChannelDropped;
+
+    public long InboundChannelDropped => Interlocked.Read(ref _inboundChannelDropped);
 
     public OneBotInboundEvents(
         OneBotActionClient client,
@@ -61,6 +69,27 @@ internal sealed class OneBotInboundEvents
         _log = log;
     }
 
+    public void Start() => EnsureInboundChannel();
+
+    public async Task StopAndDrainAsync()
+    {
+        Channel<string>? channel;
+        Task? consumer;
+        lock (_queueGate)
+        {
+            channel = _inboundChannel;
+            consumer = _consumerTask;
+            _inboundChannel = null;
+            _consumerTask = null;
+        }
+
+        channel?.Writer.TryComplete();
+        if (consumer is not null)
+        {
+            await consumer.ConfigureAwait(false);
+        }
+    }
+
     public void HandleTransportText(string json)
     {
         if (!_operations.IsActive) return;
@@ -80,36 +109,81 @@ internal sealed class OneBotInboundEvents
         }
 
         var postType = root["post_type"]?.GetValue<string>();
-        if (postType is not null)
+        if (postType is null)
         {
-            if (postType == "message")
+            // Action RPC responses bypass the inbound event queue so heartbeats/actions never stall behind bursts.
+            var echo = root["echo"]?.GetValue<string>();
+            if (echo is not null)
             {
-                // 有合并转发时要去发 get_forward_msg 取内容，这一步必须异步 ——
-                // 在接收线程上同步阻塞会死锁：动作响应要回到同一条接收泵才能读到。
-                // 但**普通消息绝不能异步**：线程池调度顺序 ≠ 到达顺序，
-                // 实测会把“第6句”排在“第11句”后面（会话序号、上下文全跟着乱）。
-                // 所以只有带转发的消息才丢到后台去，其余照旧同步处理（其中不含任何 await 动作）。
-                if (OneBotInboundParser.HasForwardSegment(root))
-                {
-                    _ = Task.Run(() => HandleMessageEventAsync(root));
-                }
-                else
-                {
-                    HandleMessageEventCoreAsync(root).GetAwaiter().GetResult();
-                }
+                _client.Complete(echo, root);
             }
-            else if (postType == "notice")
-            {
-                HandleNoticeEvent(root);
-            }
-
             return;
         }
 
-        var echo = root["echo"]?.GetValue<string>();
-        if (echo is not null)
+        if (postType is not ("message" or "notice"))
         {
-            _client.Complete(echo, root);
+            return;
+        }
+
+        EnsureInboundChannel().Writer.TryWrite(json);
+    }
+
+    private Channel<string> EnsureInboundChannel()
+    {
+        lock (_queueGate)
+        {
+            if (_inboundChannel is not null) return _inboundChannel;
+            var channel = Channel.CreateBounded<string>(
+                new BoundedChannelOptions(InboundChannelCapacity)
+                {
+                    FullMode = BoundedChannelFullMode.DropOldest,
+                    SingleReader = true,
+                    SingleWriter = false,
+                    AllowSynchronousContinuations = false
+                },
+                itemDropped: _ => Interlocked.Increment(ref _inboundChannelDropped));
+            _inboundChannel = channel;
+            _consumerTask = Task.Run(() => ConsumeLoopAsync(channel.Reader));
+            return channel;
+        }
+    }
+
+    private async Task ConsumeLoopAsync(ChannelReader<string> reader)
+    {
+        while (await reader.WaitToReadAsync().ConfigureAwait(false))
+        {
+            while (reader.TryRead(out var json))
+            {
+                JsonNode? root;
+                try
+                {
+                    root = JsonNode.Parse(json);
+                }
+                catch
+                {
+                    continue;
+                }
+
+                if (root is null) continue;
+                var postType = root["post_type"]?.GetValue<string>();
+                if (postType == "message")
+                {
+                    // Single consumer preserves strict FIFO order for normal messages without blocking WS recv;
+                    // forward messages still run detached so a slow get_forward_msg does not HOL-block other chats.
+                    if (OneBotInboundParser.HasForwardSegment(root))
+                    {
+                        _ = Task.Run(() => HandleMessageEventAsync(root));
+                    }
+                    else
+                    {
+                        await HandleMessageEventAsync(root).ConfigureAwait(false);
+                    }
+                }
+                else if (postType == "notice")
+                {
+                    HandleNoticeEvent(root);
+                }
+            }
         }
     }
 

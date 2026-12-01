@@ -5,6 +5,7 @@ using BotAgent.Domain.Platforms;
 using BotAgent.Domain.Messaging;
 using BotAgent.Services.OneBot;
 using BotAgent.Services.Qq;
+using BotAgent.Services.Reply;
 
 namespace BotAgent.Services.Memory;
 
@@ -15,15 +16,12 @@ namespace BotAgent.Services.Memory;
 /// </summary>
 public sealed class MemoryUseScope : IDisposable
 {
-    private static readonly AsyncLocal<MemoryUseScope?> Ambient = new();
+    private static MemoryUseScope? CurrentScope => TurnExecutionContext.Current?.MemoryScope;
     private readonly MemoryUseScope? _parent;
     private readonly object _gate;
     private readonly List<Func<Action, bool>> _receipts = new();
-    private readonly List<Destination> _destinations = new();
+    private readonly List<MemoryOutboundDestination> _destinations = new();
     private MemorySensitivityTier _maxTier;
-    private static readonly AsyncLocal<Destination?> Outbound = new();
-    private static readonly AsyncLocal<bool> CommandResponse = new();
-    private sealed record Destination(DriverKey Driver, ConversationId Conversation);
     private bool _disposed;
 
     private MemoryUseScope(MemoryUseScope? parent)
@@ -36,21 +34,17 @@ public sealed class MemoryUseScope : IDisposable
     /// their parent's receipts; starting a child must never wash away consumed memory.</summary>
     public static MemoryUseScope Begin()
     {
-        var scope = new MemoryUseScope(Ambient.Value);
-        Ambient.Value = scope;
+        var scope = new MemoryUseScope(CurrentScope);
+        TurnExecutionContext.SetMemoryScope(scope);
         return scope;
     }
 
     /// <summary>Capture the shared receipt set, not a validity snapshot. Task.Run flows
     /// it automatically; custom queues must capture/enter it or use Bind.</summary>
-    public static MemoryUseScope? Capture() => Ambient.Value;
+    public static MemoryUseScope? Capture() => CurrentScope;
 
     public static IDisposable Enter(MemoryUseScope? scope)
-    {
-        var previous = Ambient.Value;
-        Ambient.Value = scope;
-        return new Restore(previous);
-    }
+        => TurnExecutionContext.EnterMemoryScope(scope);
 
     /// <summary>Register before providing facts to a model. The callback must invoke
     /// commit synchronously and exactly once if authorized, otherwise not at all.
@@ -62,7 +56,7 @@ public sealed class MemoryUseScope : IDisposable
         if (tier <= MemorySensitivityTier.None || !Enum.IsDefined(tier))
             throw new ArgumentOutOfRangeException(nameof(tier));
         ArgumentNullException.ThrowIfNull(tryUse);
-        var scope = Ambient.Value ?? throw new InvalidOperationException("memory_use_scope_required");
+        var scope = CurrentScope ?? throw new InvalidOperationException("memory_use_scope_required");
         lock (scope._gate)
         {
             if (tier > scope._maxTier) scope._maxTier = tier;
@@ -72,23 +66,14 @@ public sealed class MemoryUseScope : IDisposable
 
     public static bool CanUse => TryUse(static () => { });
 
-    public static MemorySensitivityTier MaxTier => Ambient.Value?.ReadMaxTier() ?? MemorySensitivityTier.None;
+    public static MemorySensitivityTier MaxTier => CurrentScope?.ReadMaxTier() ?? MemorySensitivityTier.None;
 
     public static bool AllowsEgress(ToolEgressClass egress) => MemoryTaintPolicy.Allows(MaxTier, egress);
 
-    public static bool IsCommandResponse => CommandResponse.Value;
+    public static bool IsCommandResponse => TurnExecutionContext.Current?.IsCommandResponse == true;
 
     public static IDisposable EnterCommandResponse()
-    {
-        var previous = CommandResponse.Value;
-        CommandResponse.Value = true;
-        return new RestoreCommandResponse(previous);
-    }
-
-    private sealed class RestoreCommandResponse(bool previous) : IDisposable
-    {
-        public void Dispose() => CommandResponse.Value = previous;
-    }
+        => TurnExecutionContext.EnterCommandResponseFlag();
 
     /// <summary>Atomically validate all receipts and initiate a synchronous commit.
     /// The commit may return a task through Use; it must not wait for external work.
@@ -97,7 +82,7 @@ public sealed class MemoryUseScope : IDisposable
     public static bool TryUse(Action commit)
     {
         ArgumentNullException.ThrowIfNull(commit);
-        var scope = Ambient.Value;
+        var scope = CurrentScope;
         if (scope is null)
         {
             commit();
@@ -128,13 +113,13 @@ public sealed class MemoryUseScope : IDisposable
         return result;
     }
 
-    public static bool HasMemory => Ambient.Value?.HasReceipts() == true;
+    public static bool HasMemory => CurrentScope?.HasReceipts() == true;
 
     /// <summary>Memory may only leave through the exact conversation and driver in
     /// which it was read. Tool permissions cannot widen this disclosure boundary.</summary>
     public static void RestrictDestination(DriverKey driver, ConversationId conversation)
     {
-        var scope = Ambient.Value ?? throw new InvalidOperationException("memory_use_scope_required");
+        var scope = CurrentScope ?? throw new InvalidOperationException("memory_use_scope_required");
         lock (scope._gate) scope._destinations.Add(new(driver, conversation));
     }
 
@@ -160,8 +145,8 @@ public sealed class MemoryUseScope : IDisposable
         var delivered = false;
         TryUse(() =>
         {
-            var scope = Ambient.Value;
-            if (scope?.HasReceipts() == true && !scope.Allows(Outbound.Value)) return;
+            var scope = CurrentScope;
+            if (scope?.HasReceipts() == true && !scope.Allows(TurnExecutionContext.Current?.OutboundDestination)) return;
             delivered = true;
             commit();
         });
@@ -190,7 +175,7 @@ public sealed class MemoryUseScope : IDisposable
         }
     }
 
-    private bool Allows(Destination? destination)
+    private bool Allows(MemoryOutboundDestination? destination)
     {
         if (destination is null) return false;
         lock (_gate)
@@ -200,17 +185,8 @@ public sealed class MemoryUseScope : IDisposable
         }
     }
 
-    private static IDisposable SetDestination(Destination? destination)
-    {
-        var previous = Outbound.Value;
-        Outbound.Value = destination;
-        return new RestoreDestination(previous);
-    }
-
-    private sealed class RestoreDestination(Destination? previous) : IDisposable
-    {
-        public void Dispose() => Outbound.Value = previous;
-    }
+    private static IDisposable SetDestination(MemoryOutboundDestination? destination)
+        => TurnExecutionContext.EnterOutboundDestination(destination);
 
     public static void ThrowIfInvalid()
     {
@@ -267,19 +243,8 @@ public sealed class MemoryUseScope : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        Ambient.Value = _parent;
+        TurnExecutionContext.SetMemoryScope(_parent);
         // Captured/background work retains the receipts after the caller leaves.
-    }
-
-    private sealed class Restore(MemoryUseScope? previous) : IDisposable
-    {
-        private bool _disposed;
-        public void Dispose()
-        {
-            if (_disposed) return;
-            _disposed = true;
-            Ambient.Value = previous;
-        }
     }
 }
 

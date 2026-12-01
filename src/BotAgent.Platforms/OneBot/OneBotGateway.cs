@@ -59,6 +59,7 @@ public sealed class OneBotGateway : IQqChatSource, IPlatformHistorySource, IQqAc
     public event Action<bool>? ConnectionChanged;
 
     public bool IsConnected { get; private set; }
+    public long InboundChannelDropped => _inbound.InboundChannelDropped;
 
     public OneBotGateway(
         IPlatformSettingsBox box,
@@ -114,6 +115,7 @@ public sealed class OneBotGateway : IQqChatSource, IPlatformHistorySource, IQqAc
             if (_transport is not null) return;
             ct.ThrowIfCancellationRequested();
             _operations.Start();
+            _inbound.Start();
             _cts = new CancellationTokenSource();
             var transport = _transportFactory?.Invoke(_settings) ?? CreateTransport(_settings);
             _transport = transport;
@@ -154,6 +156,7 @@ public sealed class OneBotGateway : IQqChatSource, IPlatformHistorySource, IQqAc
             transport.Dispose();
         }
         _actionsClient.CancelAll();
+        await _inbound.StopAndDrainAsync().ConfigureAwait(false);
         await ownedRequests.ConfigureAwait(false);
         lifetime?.Dispose();
         SetConnected(false);

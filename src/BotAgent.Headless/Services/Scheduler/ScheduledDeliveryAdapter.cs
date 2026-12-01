@@ -245,8 +245,8 @@ public sealed class ScheduledDeliveryAdapter : IScheduledDeliveryPort
         if (!TryResolveTarget(scopeKey, router, out var isGroup, out var targetId))
             return new(false, ScheduledDeliveryStatus.Failed, "invalid_target");
 
-        using var leaseScope = PlatformSourceExecution.Enter(lease);
-        using var commandScope = BotAgent.Services.Memory.MemoryUseScope.EnterCommandResponse();
+        using var turnScope = BotAgent.Services.Reply.TurnExecutionContext.EnterCommandResponse(
+            lease, cancellationToken: ct);
         await ReplyCommitBoundary.BeforeEffectAsync().ConfigureAwait(false);
         var sent = await _source.SendTextAsync(isGroup, targetId, body, ct).ConfigureAwait(false);
         if (sent.Ok)

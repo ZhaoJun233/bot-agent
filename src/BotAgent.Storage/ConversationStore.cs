@@ -1,5 +1,6 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using BotAgent.Services;
 using BotAgent.Domain.Conversation;
 using BotAgent.Domain.Ports;
@@ -16,9 +17,30 @@ namespace BotAgent.Adapters.Persistence;
 ///   • 撤回只是把 <c>recalled</c> 改成 1（不删行），符合“内容保留但标出来”的语义。
 /// 对外 API 保持原样（LoadAsync / RequestSave），上层不用改。
 /// </summary>
-public class ConversationStore : IConversationRepository
+public class ConversationStore : IConversationRepository, IConversationBatchRepository
 {
     private const string DeleteMessagesSql = "DELETE FROM messages WHERE source_key = $key";
+    private const string DeleteConversationSql = "DELETE FROM conversations WHERE source_key = $key";
+    private const string UpsertConversationSql = """
+        INSERT INTO conversations(id, source_key, kind, name, avatar_text, avatar_url, avatar_index,
+                                  last_time_unix, unread_count, history_loaded, max_messages, next_seq, updated_unix)
+        VALUES($id, $key, $kind, $name, $at, $au, $ai, $lt, $uc, 0, 500, $next, $now)
+        ON CONFLICT(source_key) DO UPDATE SET
+            name = excluded.name, avatar_text = excluded.avatar_text, avatar_url = excluded.avatar_url,
+            avatar_index = excluded.avatar_index, last_time_unix = excluded.last_time_unix,
+            unread_count = excluded.unread_count, next_seq = excluded.next_seq,
+            updated_unix = excluded.updated_unix
+        """;
+    private const string UpsertMessageSql = """
+        INSERT INTO messages(source_key, seq, role, text, time_unix, sender_name, sender_id,
+                             qq_message_id, recalled, images, archived)
+        VALUES($key, $seq, $role, $text, $t, $sn, $sid, $mid, $rec, $img, 0)
+        ON CONFLICT(source_key, seq) DO UPDATE SET
+            role = excluded.role, text = excluded.text, time_unix = excluded.time_unix,
+            sender_name = excluded.sender_name, sender_id = excluded.sender_id,
+            qq_message_id = excluded.qq_message_id, recalled = excluded.recalled,
+            images = excluded.images
+        """;
     private readonly SemaphoreSlim _lock = new(1, 1);
 
     /// <summary>加载全部会话（不含归档消息；归档由面板的 /api/archive 单独查）。</summary>
@@ -94,87 +116,93 @@ public class ConversationStore : IConversationRepository
     }
 
     /// <summary>
-    /// 请求保存。
-    ///
-    /// 这里故意同步等待存储锁：调用方是注册表的后台保存循环，只有等这次快照真正写完，
-    /// 清空/删除操作才能在后续拿到同一把锁并保证不会被旧快照重新写回来。
+    /// 同步保存（保留旧端口契约，供单测与兼容调用方直接落库）。
     /// </summary>
     public void RequestSave(IEnumerable<ConversationRecord> records)
     {
-        SaveCoreAsync(records.ToList()).GetAwaiter().GetResult();
-    }
-
-    /// <summary>
-    /// 写库（同步，但跑在线程池上）。
-    /// 这里**不做 1 秒节流延迟**：上层 BotAgentHost.SaveLoopAsync 已经有 150ms 合并窗口，
-    /// 而额外那 1 秒会把“刚写进来的消息”拖到进程可能已经被杀之后 ——
-    /// 线上/测试都验过：重启后活动消息丢空，然后序号从 0 重开、把老消息覆盖掉。
-    /// </summary>
-    private async Task SaveCoreAsync(List<ConversationRecord> records)
-    {
-        await _lock.WaitAsync();
+        var batch = new ConversationDirtyBatch(records.ToList(), Array.Empty<string>(), Array.Empty<string>());
         try
         {
-            await AppDatabase.WriteAsync(conn =>
-            {
-                foreach (var c in records)
-                {
-                    var key = string.IsNullOrWhiteSpace(c.SourceKey) ? $"local:{c.Id}" : c.SourceKey!;
-                    AppDatabase.Exec(conn, """
-                        INSERT INTO conversations(id, source_key, kind, name, avatar_text, avatar_url, avatar_index,
-                                                  last_time_unix, unread_count, history_loaded, max_messages, next_seq, updated_unix)
-                        VALUES($id, $key, $kind, $name, $at, $au, $ai, $lt, $uc, 0, 500, $next, $now)
-                        ON CONFLICT(source_key) DO UPDATE SET
-                            name = excluded.name, avatar_text = excluded.avatar_text, avatar_url = excluded.avatar_url,
-                            avatar_index = excluded.avatar_index, last_time_unix = excluded.last_time_unix,
-                            unread_count = excluded.unread_count, next_seq = excluded.next_seq,
-                            updated_unix = excluded.updated_unix
-                        """,
-                        ("$id", string.IsNullOrWhiteSpace(c.Id) ? Guid.NewGuid().ToString("N") : c.Id!),
-                        ("$key", key),
-                        ("$kind", c.Kind),
-                        ("$name", c.Name ?? string.Empty),
-                        ("$at", c.AvatarText),
-                        ("$au", c.AvatarUrl),
-                        ("$ai", c.AvatarIndex),
-                        ("$lt", c.LastTimeUnix),
-                        ("$uc", c.UnreadCount),
-                        ("$next", c.NextSeq),
-                        ("$now", Clock.Now.ToUnixTimeSeconds()));
-
-                    // 消息：**只 upsert，不删**。
-                    // 为什么：保存是异步的、快照可能比另一次保存旧（“较晚入队、较早执行”），
-                    // 一旦按快照做 DELETE，就会把对方刚写进去的新消息删掉 —— 线上验过：
-                    // 重启后整会话的活消息被清空（陈旧快照里消息少）。
-                    // 从活动列表里“消失”的语义由 archived 标记表达（滚动窗口淘汰 → AppendArchive），
-                    // 真要删就走 DeleteConversation（面板删会话）。
-                    foreach (var m in c.Messages)
-                    {
-                        AppDatabase.Exec(conn, """
-                            INSERT INTO messages(source_key, seq, role, text, time_unix, sender_name, sender_id,
-                                                 qq_message_id, recalled, images, archived)
-                            VALUES($key, $seq, $role, $text, $t, $sn, $sid, $mid, $rec, $img, 0)
-                            ON CONFLICT(source_key, seq) DO UPDATE SET
-                                role = excluded.role, text = excluded.text, time_unix = excluded.time_unix,
-                                sender_name = excluded.sender_name, sender_id = excluded.sender_id,
-                                qq_message_id = excluded.qq_message_id, recalled = excluded.recalled,
-                                images = excluded.images
-                            """,
-                            ("$key", key), ("$seq", m.Seq), ("$role", m.Role), ("$text", m.Text),
-                            ("$t", m.TimeUnix), ("$sn", m.SenderName), ("$sid", m.SenderId),
-                            ("$mid", m.QqMessageId), ("$rec", m.Recalled ? 1 : 0),
-                            ("$img", m.ImageUrls is { Count: > 0 } ? JsonSerializer.Serialize(m.ImageUrls) : null));
-                    }
-                }
-            });
+            SaveBatch(batch);
         }
         catch (Exception ex)
         {
             FileLog.Warn("Store", "保存会话失败：" + ex.Message);
         }
+    }
+
+    /// <summary>异步增量批量落库：单事务执行删会话、清消息与脏会话/脏消息 UPSERT（零同步阻塞）。</summary>
+    public async Task SaveBatchAsync(ConversationDirtyBatch batch, CancellationToken ct = default)
+    {
+        await _lock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await AppDatabase.WriteAsync(conn => WriteBatchCore(conn, batch)).ConfigureAwait(false);
+        }
         finally
         {
             _lock.Release();
+        }
+    }
+
+    /// <summary>同步增量批量落库：供面板显式改名/清空/删除即刻持久化。</summary>
+    public void SaveBatch(ConversationDirtyBatch batch)
+    {
+        _lock.Wait();
+        try
+        {
+            AppDatabase.Write(conn => WriteBatchCore(conn, batch));
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    private static void WriteBatchCore(SqliteConnection conn, ConversationDirtyBatch batch)
+    {
+        for (var i = 0; i < batch.DeletedKeys.Count; i++)
+        {
+            var key = batch.DeletedKeys[i];
+            if (string.IsNullOrWhiteSpace(key)) continue;
+            AppDatabase.Exec(conn, DeleteMessagesSql, ("$key", key));
+            AppDatabase.Exec(conn, DeleteConversationSql, ("$key", key));
+        }
+
+        for (var i = 0; i < batch.ClearedMessageKeys.Count; i++)
+        {
+            var key = batch.ClearedMessageKeys[i];
+            if (string.IsNullOrWhiteSpace(key)) continue;
+            AppDatabase.Exec(conn, DeleteMessagesSql, ("$key", key));
+        }
+
+        var now = Clock.Now.ToUnixTimeSeconds();
+        for (var i = 0; i < batch.Upserts.Count; i++)
+        {
+            var c = batch.Upserts[i];
+            var key = string.IsNullOrWhiteSpace(c.SourceKey) ? $"local:{c.Id}" : c.SourceKey!;
+            AppDatabase.Exec(conn, UpsertConversationSql,
+                ("$id", string.IsNullOrWhiteSpace(c.Id) ? Guid.NewGuid().ToString("N") : c.Id!),
+                ("$key", key),
+                ("$kind", c.Kind),
+                ("$name", c.Name ?? string.Empty),
+                ("$at", c.AvatarText),
+                ("$au", c.AvatarUrl),
+                ("$ai", c.AvatarIndex),
+                ("$lt", c.LastTimeUnix),
+                ("$uc", c.UnreadCount),
+                ("$next", c.NextSeq),
+                ("$now", now));
+
+            // 消息只 upsert 不删：淘汰走 archived=1，显式清空/删会话走 ClearedMessageKeys/DeletedKeys。
+            foreach (var m in c.Messages)
+            {
+                AppDatabase.Exec(conn, UpsertMessageSql,
+                    ("$key", key), ("$seq", m.Seq), ("$role", m.Role), ("$text", m.Text),
+                    ("$t", m.TimeUnix), ("$sn", m.SenderName), ("$sid", m.SenderId),
+                    ("$mid", m.QqMessageId), ("$rec", m.Recalled ? 1 : 0),
+                    ("$img", m.ImageUrls is { Count: > 0 } ? JsonSerializer.Serialize(m.ImageUrls) : null));
+            }
         }
     }
 
@@ -192,7 +220,7 @@ public class ConversationStore : IConversationRepository
             AppDatabase.Write(conn =>
             {
                 AppDatabase.Exec(conn, DeleteMessagesSql, ("$key", sourceKey));
-                AppDatabase.Exec(conn, "DELETE FROM conversations WHERE source_key = $key", ("$key", sourceKey));
+                AppDatabase.Exec(conn, DeleteConversationSql, ("$key", sourceKey));
             });
         }
         finally

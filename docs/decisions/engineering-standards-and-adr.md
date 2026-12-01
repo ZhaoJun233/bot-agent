@@ -123,6 +123,7 @@ flowchart LR
 | **ADR-0005** | 记忆敏感度分级与工具流出面共存矩阵 | 取代粗粒度布尔禁用锁，按 `MemorySensitivityTier`（`None`/`SameScopeProfile`/`StylePreference`/`PersonalFact`/`LegacyProfile`）× `ToolEgressClass`（0–4）执行二维 Fail-Closed 裁决；同源本会话画像按 L1 保守只读放行，L2 严禁外网检索，L3 全拒 | [0005-memory-tool-coexistence-taint-tiers.md](0005-memory-tool-coexistence-taint-tiers.md) |
 | **ADR-0006** | 可选的显式跨平台本人身份关联边界 | 默认关闭；禁止昵称/ID 推测合并；仅限两端可信私聊经 120s 内存 HMAC 挑战绑定 `CanonicalPersonId`；绝不共享聊天记录、RBAC、审批或管理员权 | [0006-optional-cross-platform-identity-linking.md](0006-optional-cross-platform-identity-linking.md) |
 | **ADR-0007** | 写工具审批闭环、社区插件能力开关与 Stage 2 ABI 兼容策略 | `knowledge` 写工具入 `realApprovableIds`、防伪造 `reply` 确认与低适合度误杀、建单前冻结参数校验；放行插件自定义非保留 `FeatureKey`；保持 `ToolCategory` 7 值及 19 契约 ABI SHA-256 不变（推迟 `KnowledgeWrite` 至 Stage 6） | [0007-write-tool-approval-and-plugin-capability-policy.md](0007-write-tool-approval-and-plugin-capability-policy.md) |
+| **ADR-0008** | SQLite 增量持久化、IO 隔离抗压、显式轮次上下文与逆序停机 | 登记 `AppDatabase.cs` 7 组职责清单；引入 `IConversationBatchRepository` 增量写与 WAL 上限/checkpoint、OneBot `Channel(512, DropOldest)` 与 `echo` 直通、轨迹 256 异步队与 SSE 32/64/5s 背压、不可变 `TurnExecutionContext` 及 `IHostedComponent` 6 阶段逆序停机；零改 `SharedContracts` 与既有断言 | [0008-incremental-persistence-io-isolation-and-turn-context.md](0008-incremental-persistence-io-isolation-and-turn-context.md) |
 
 ### 新增 ADR 约定
 

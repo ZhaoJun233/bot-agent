@@ -179,8 +179,7 @@ public sealed class PersonalTodoCommandService
         try
         {
             if (lease is not null && !lease.IsCurrent) return;
-            using var scope = PlatformSourceExecution.Enter(lease);
-            using var cmdScope = Memory.MemoryUseScope.EnterCommandResponse();
+            using var turnScope = Reply.TurnExecutionContext.EnterCommandResponse(lease, msg.Envelope);
             if (msg.Envelope is { } env && _source is IPlatformSourceRouter router)
             {
                 var target = router.CompatibilityTarget(ConversationIdCodec.Encode(env.Message.Ref.Conversation));

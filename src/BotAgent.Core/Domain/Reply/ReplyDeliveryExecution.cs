@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using BotAgent.Domain.Messaging;
 using BotAgent.Services.Qq;
+using BotAgent.Services.Reply;
 
 namespace BotAgent.Domain.Reply;
 
@@ -25,28 +26,14 @@ public sealed class ReplyDeliveryBinding
     public override string ToString() => "ReplyDeliveryBinding";
 }
 
-/// <summary>An explicit empty binding prevents borrowing an earlier trigger. Queues still own source capture.</summary>
+/// <summary>An explicit empty binding prevents borrowing an earlier trigger. Backed by <see cref="TurnExecutionContext" />.</summary>
 public static class ReplyDeliveryExecution
 {
-    private static readonly AsyncLocal<ReplyDeliveryBinding?> Ambient = new();
-    public static ReplyDeliveryBinding? Current => Ambient.Value;
+    public static ReplyDeliveryBinding? Current => TurnExecutionContext.Current?.DeliveryBinding;
 
     public static IDisposable Enter(PlatformSourceLease? source, MessageRef? trigger)
     {
         var binding = new ReplyDeliveryBinding(source, trigger);
-        var previous = Ambient.Value;
-        Ambient.Value = binding;
-        return new Restore(previous);
-    }
-
-    private sealed class Restore(ReplyDeliveryBinding? previous) : IDisposable
-    {
-        private bool _disposed;
-        public void Dispose()
-        {
-            if (_disposed) return;
-            _disposed = true;
-            Ambient.Value = previous;
-        }
+        return TurnExecutionContext.EnterDeliveryBinding(binding);
     }
 }

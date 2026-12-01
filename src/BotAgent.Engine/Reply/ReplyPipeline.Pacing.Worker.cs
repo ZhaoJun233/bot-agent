@@ -1,3 +1,4 @@
+using BotAgent.Domain.Messaging;
 using BotAgent.Domain.Reply;
 using BotAgent.Engine.Runtime;
 using BotAgent.Services.Qq;
@@ -11,8 +12,19 @@ public sealed partial class ReplyPipeline
     private async Task RunPacedWorkAsync(PacedReplyWork work)
     {
         await Task.Yield(); // Never run model code inline on the ingress or policy-update call stack.
-        using var sourceScope = PlatformSourceExecution.Enter(work.Owner.Source);
         var cancellation = work.Cancellation.Token;
+        PlatformInboundEnvelope? inboundEnvelope = null;
+        if (work.Owner.Source is { } ownerSource) _memoryInbound.TryGetValue(ownerSource, out inboundEnvelope);
+        ConversationId? conversationId = ConversationIdCodec.TryParse(work.Owner.Conversation.SourceKey, out var parsed)
+            ? parsed : null;
+        using var turnScope = TurnExecutionContext.Enter(
+            (TurnExecutionContext.Current ?? TurnExecutionContext.Empty) with
+            {
+                SourceLease = work.Owner.Source,
+                InboundEnvelope = inboundEnvelope,
+                ConversationId = conversationId,
+                CancellationToken = cancellation,
+            });
         try
         {
             while (true)

@@ -9,6 +9,7 @@ namespace BotAgent.Adapters.Persistence;
 /// <summary>慢/异常轨迹的结构化归档。正文、提示词、模型响应和参数值永远不进入归档。</summary>
 public sealed class TraceArchiveStore : ITraceArchive
 {
+    public const int SnapshotLimit = 2000;
     private readonly object _gate = new();
     private readonly List<int> _fallbackDurations = new();
     private int _fallbackCount;
@@ -83,7 +84,7 @@ public sealed class TraceArchiveStore : ITraceArchive
                 _fallbackCacheWriteTokens = (int)Math.Clamp((long)(_fallbackCacheWriteTokens ?? 0) + Math.Max(0, written), 0, int.MaxValue);
             }
             _fallbackDurations.Add(trace.TotalMs);
-            if (_fallbackDurations.Count > 5000)
+            if (_fallbackDurations.Count > SnapshotLimit)
             {
                 _fallbackDurations.RemoveAt(0);
             }
@@ -99,7 +100,8 @@ public sealed class TraceArchiveStore : ITraceArchive
                        cached_prompt_tokens, cache_usage_unknown, cache_write_tokens
                 FROM trace_archive
                 WHERE created_at >= datetime('now', '-7 days')
-                ORDER BY total_ms;
+                ORDER BY created_at DESC
+                LIMIT 2000;
                 """, r => new ArchiveRow(
                     r.GetInt32(0),
                     r.GetInt64(1),
@@ -112,7 +114,7 @@ public sealed class TraceArchiveStore : ITraceArchive
             var cachedKnown = rows.Where(row => row.CachedPromptTokens is not null).ToList();
             return new TraceArchiveSummary(
                 rows.Count,
-                rows.Select(row => row.TotalMs).ToArray(),
+                rows.Select(row => row.TotalMs).OrderBy(x => x).ToArray(),
                 checked((int)Math.Clamp(rows.Sum(row => row.PromptTokens), 0, int.MaxValue)),
                 checked((int)Math.Clamp(rows.Sum(row => row.CompletionTokens), 0, int.MaxValue)),
                 cachedKnown.Count == 0

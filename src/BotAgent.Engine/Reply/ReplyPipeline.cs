@@ -252,8 +252,8 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
     /// background work (production wires one in CompositionRoot; tests that do not need
     /// background paths simply never reach here).
     ///
-    /// 队列 worker 的执行上下文与入队方不同（<see cref="PlatformSourceExecution" /> 是 AsyncLocal）：
-    /// 入队时显式捕获来源租约、在作业里恢复。少了这一步，发送会走通道路由的默认源回退，
+    /// 队列 worker 的执行上下文与入队方不同（<see cref="TurnExecutionContext" /> 为 AsyncLocal）：
+    /// 入队时显式捕获轮次上下文、在作业里恢复。少了这一步，发送会走通道路由的默认源回退，
     /// 等于绕过“来源已退休”的拒绝（协议端实例换代后仍往旧源/默认源发）。
     /// </summary>
     private bool QueueBackground(string jobId, string dedupKey, Func<CancellationToken, Task> work)
@@ -264,7 +264,8 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
             return false;
         }
 
-        var source = PlatformSourceExecution.Current;
+        var capturedTurn = TurnExecutionContext.Capture();
+        var source = capturedTurn?.SourceLease;
         if (_hooks.IsDisposed() || source is { IsCurrent: false }) return false;
         if (_source is IPlatformSourceRouter router
             && (source is null || !ReferenceEquals(source.Owner, router)))
@@ -273,14 +274,12 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
             return false;
         }
 
-        var memoryUse = BotAgent.Services.Memory.MemoryUseScope.Capture();
         if (!_background.TryEnqueue(jobId, dedupKey, async ct =>
             {
-                using var sourceScope = PlatformSourceExecution.Enter(source);
-                using var memoryScope = BotAgent.Services.Memory.MemoryUseScope.Enter(memoryUse);
+                using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, source?.Lifetime ?? default);
+                using var turnScope = TurnExecutionContext.Enter(TurnExecutionContext.ForBackground(capturedTurn, lifetime.Token));
                 if (!BotAgent.Services.Memory.MemoryUseScope.CanUse) return;
                 if (_hooks.IsDisposed() || source is { IsCurrent: false } || ct.IsCancellationRequested) return;
-                using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, source?.Lifetime ?? default);
                 await work(lifetime.Token);
             }))
         {
@@ -484,7 +483,7 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
                 return; // 重复事件：已经标过了，也不再评论
             }
 
-            target.Recalled = true;
+            conversation.MarkRecalled(target);
             _registry.Save();
 
             var sender = target.SenderName ?? ResolveDisplayName(conversation, recall.UserId);            var byOther = recall.OperatorId > 0 && recall.OperatorId != recall.UserId

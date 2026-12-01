@@ -8,25 +8,24 @@ using BotAgent.Services.Qq;
 namespace BotAgent.Services.Reply;
 
 /// <summary>Ephemeral, transport-attested memory input. No history keys or model-provided identities.</summary>
-public sealed class UnifiedMemoryTurn : IDisposable
+public sealed class UnifiedMemoryTurn : ITurnMemorySession
 {
-    private static readonly AsyncLocal<UnifiedMemoryTurn?> Ambient = new();
-    private readonly UnifiedMemoryTurn? _previous;
+    private readonly IDisposable _turnScope;
     private readonly MemoryUseScope _use;
     private readonly IUnifiedMemory? _memory;
     private readonly PlatformSourceLease? _source;
+    private bool _disposed;
     public UnifiedMemoryContext? Context { get; }
     public bool HasUnifiedFacts { get; private set; }
-    public static UnifiedMemoryTurn? Current => Ambient.Value;
+    public static UnifiedMemoryTurn? Current => TurnExecutionContext.Current?.MemoryTurn as UnifiedMemoryTurn;
 
     private UnifiedMemoryTurn(IUnifiedMemory? memory, PlatformInboundEnvelope? envelope)
     {
-        _previous = Ambient.Value;
         _use = MemoryUseScope.Begin();
         _memory = memory;
         _source = PlatformSourceExecution.Current;
         Context = AttestedContext(envelope);
-        Ambient.Value = this;
+        _turnScope = TurnExecutionContext.EnterMemoryTurn(this, envelope);
     }
 
     public static UnifiedMemoryTurn Begin(IUnifiedMemory? memory, PlatformInboundEnvelope? envelope)
@@ -91,7 +90,9 @@ public sealed class UnifiedMemoryTurn : IDisposable
 
     public void Dispose()
     {
-        Ambient.Value = _previous;
+        if (_disposed) return;
+        _disposed = true;
+        _turnScope.Dispose();
         _use.Dispose();
     }
 }

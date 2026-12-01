@@ -632,35 +632,67 @@ public sealed partial class WebUiServer : IDisposable
     private async Task HandleSseAsync(HttpListenerContext context, CancellationToken ct)
     {
         var response = context.Response;
+        SseClient? client = null;
+        var capacityExceeded = false;
+        lock (_loginGate)
+        {
+            var authorization = SseAuthorization(context);
+            lock (_clientsGate)
+            {
+                if (_clients.Count >= MaxSseClients)
+                {
+                    capacityExceeded = true;
+                }
+                else
+                {
+                    client = new SseClient(response.OutputStream, authorization, _loginGate);
+                    _clients.Add(client);
+                }
+            }
+        }
+
+        if (capacityExceeded || client is null)
+        {
+            await WriteJsonAsync(context, 503, new JsonObject
+            {
+                ["error"] = "sse_client_limit_reached",
+                ["maxClients"] = MaxSseClients
+            });
+            try { response.Close(); } catch { /* ignore */ }
+            return;
+        }
+
         response.StatusCode = 200;
         response.ContentType = "text/event-stream; charset=utf-8";
         response.Headers["Cache-Control"] = "no-cache";
         response.Headers["X-Accel-Buffering"] = "no";
         response.SendChunked = true;
 
-        SseClient client;
-        lock (_loginGate)
-        {
-            client = new SseClient(response.OutputStream, SseAuthorization(context), _loginGate);
-            lock (_clientsGate) _clients.Add(client);
-        }
-
+        Task? pump = null;
         try
         {
+            pump = client.RunPumpAsync(ct);
             // 首帧：完整状态，前端据此渲染
-            await client.SendAsync("state", BuildState().ToJsonString(Json));
+            if (!client.TryEnqueueEvent("state", BuildState().ToJsonString(Json)))
+            {
+                return;
+            }
 
             // 心跳，避免代理/浏览器掐断空闲连接
             var ticks = 0;
-            while (!ct.IsCancellationRequested && client.IsAuthorized)
+            using var loopCts = CancellationTokenSource.CreateLinkedTokenSource(ct, client.ClosedToken);
+            while (!loopCts.IsCancellationRequested && !pump.IsCompleted && client.IsAuthorized)
             {
-                await Task.Delay(1000, ct);
-                if (++ticks % 15 == 0) await client.SendCommentAsync("ping");
+                await Task.Delay(1000, loopCts.Token);
+                if (++ticks % 15 == 0 && !client.TryEnqueueComment("ping"))
+                {
+                    break;
+                }
             }
         }
         catch
         {
-            // 客户端断开
+            // 客户端断开或慢写超时
         }
         finally
         {
@@ -669,6 +701,10 @@ public sealed partial class WebUiServer : IDisposable
                 _clients.Remove(client);
             }
             client.Dispose();
+            if (pump is not null)
+            {
+                try { await pump; } catch { /* disconnected */ }
+            }
 
             try
             {
@@ -683,27 +719,37 @@ public sealed partial class WebUiServer : IDisposable
 
     private void Broadcast(string @event, JsonNode payload)
     {
-        var json = payload.ToJsonString(Json);
         List<SseClient> targets;
         lock (_clientsGate)
         {
+            if (_clients.Count == 0) return;
             targets = _clients.ToList();
         }
 
+        var json = payload.ToJsonString(Json);
+        List<SseClient>? evicted = null;
         foreach (var client in targets)
         {
-            _ = client.SendAsync(@event, json).ContinueWith(t =>
+            if (!client.TryEnqueueEvent(@event, json))
             {
-                if (t.IsFaulted)
-                {
-                    lock (_clientsGate)
-                    {
-                        _clients.Remove(client);
-                    }
-                    client.Dispose();
-                }
-            }, TaskScheduler.Default);
+                evicted ??= new List<SseClient>();
+                evicted.Add(client);
+            }
         }
+
+        if (evicted is null) return;
+        lock (_clientsGate)
+        {
+            foreach (var client in evicted)
+            {
+                _clients.Remove(client);
+            }
+        }
+        foreach (var client in evicted)
+        {
+            client.Dispose();
+        }
+        Interlocked.Add(ref _sseClientsEvicted, evicted.Count);
     }
 
     private void OnMessageAdded(string key, ChatMessage message)

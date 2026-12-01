@@ -1,11 +1,17 @@
 using System.Net;
 using System.Text;
+using System.Threading.Channels;
 
 namespace BotAgent.Adapters.Panel;
 
 public sealed partial class WebUiServer
 {
+    internal const int MaxSseClients = 32;
+    internal const int SseClientQueueCapacity = 64;
+    internal static readonly TimeSpan SseWriteTimeout = TimeSpan.FromSeconds(5);
+
     private long _sseAuthGeneration;
+    private long _sseClientsEvicted;
 
     private Func<bool> SseAuthorization(HttpListenerContext context)
     {
@@ -34,36 +40,102 @@ public sealed partial class WebUiServer
         private readonly Stream _stream;
         private readonly Func<bool> _authorized;
         private readonly object _authorizationGate;
+        private readonly TimeSpan _writeTimeout;
         private readonly SemaphoreSlim _writeGate = new(1, 1);
         private readonly CancellationTokenSource _closed = new();
+        private readonly Channel<string> _queue;
+        private int _overflowed;
         private int _disposed;
 
-        public SseClient(Stream stream, Func<bool> authorized) : this(stream, authorized, new object()) { }
-        public SseClient(Stream stream, Func<bool> authorized, object authorizationGate)
-        { _stream = stream; _authorized = authorized; _authorizationGate = authorizationGate; }
+        public SseClient(Stream stream, Func<bool> authorized) : this(stream, authorized, new object(), SseWriteTimeout) { }
+        public SseClient(Stream stream, Func<bool> authorized, object authorizationGate) : this(stream, authorized, authorizationGate, SseWriteTimeout) { }
+        internal SseClient(Stream stream, Func<bool> authorized, object authorizationGate, TimeSpan writeTimeout)
+        {
+            _stream = stream;
+            _authorized = authorized;
+            _authorizationGate = authorizationGate;
+            _writeTimeout = writeTimeout > TimeSpan.Zero ? writeTimeout : SseWriteTimeout;
+            _queue = Channel.CreateBounded<string>(
+                new BoundedChannelOptions(SseClientQueueCapacity)
+                {
+                    FullMode = BoundedChannelFullMode.DropWrite,
+                    SingleReader = true,
+                    SingleWriter = false,
+                    AllowSynchronousContinuations = false
+                },
+                itemDropped: _ => Interlocked.Exchange(ref _overflowed, 1));
+        }
+
+        public CancellationToken ClosedToken => _closed.Token;
         public bool IsAuthorized => Volatile.Read(ref _disposed) == 0 && _authorized();
+        public bool IsEvicted => Volatile.Read(ref _overflowed) != 0;
+
         public Task SendAsync(string @event, string data) => WriteRawAsync($"event: {@event}\ndata: {data}\n\n");
         public Task SendCommentAsync(string comment) => WriteRawAsync($": {comment}\n\n");
+
+        public bool TryEnqueueEvent(string @event, string data) => TryEnqueueRaw($"event: {@event}\ndata: {data}\n\n");
+        public bool TryEnqueueComment(string comment) => TryEnqueueRaw($": {comment}\n\n");
+
+        private bool TryEnqueueRaw(string payload)
+        {
+            if (Volatile.Read(ref _disposed) != 0 || Volatile.Read(ref _overflowed) != 0) return false;
+            var accepted = _queue.Writer.TryWrite(payload);
+            if (!accepted || Volatile.Read(ref _overflowed) != 0 || Volatile.Read(ref _disposed) != 0)
+            {
+                // Overflow or concurrent close: evict slow client outside Channel's internal lock.
+                Dispose();
+                return false;
+            }
+            return true;
+        }
+
+        public async Task RunPumpAsync(CancellationToken ct)
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token, ct);
+            var reader = _queue.Reader;
+            try
+            {
+                while (await reader.WaitToReadAsync(linked.Token).ConfigureAwait(false))
+                {
+                    while (reader.TryRead(out var payload))
+                    {
+                        await WriteRawAsync(payload).ConfigureAwait(false);
+                    }
+                }
+            }
+            catch
+            {
+                Dispose();
+            }
+        }
 
         private async Task WriteRawAsync(string payload)
         {
             await _writeGate.WaitAsync(_closed.Token);
             try
             {
+                using var writeCts = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token);
+                writeCts.CancelAfter(_writeTimeout);
+                var token = writeCts.Token;
                 ValueTask write;
                 lock (_authorizationGate)
                 {
                     if (!IsAuthorized) { Dispose(); throw new UnauthorizedAccessException("sse_session_revoked"); }
-                    write = _stream.WriteAsync(Encoding.UTF8.GetBytes(payload), _closed.Token);
+                    write = _stream.WriteAsync(Encoding.UTF8.GetBytes(payload), token);
                 }
                 await write;
                 Task flush;
                 lock (_authorizationGate)
                 {
                     if (!IsAuthorized) { Dispose(); throw new UnauthorizedAccessException("sse_session_revoked"); }
-                    flush = _stream.FlushAsync(_closed.Token);
+                    flush = _stream.FlushAsync(token);
                 }
                 await flush;
+            }
+            catch (OperationCanceledException) when (!_closed.IsCancellationRequested)
+            {
+                Dispose();
+                throw new TimeoutException("sse_write_timeout");
             }
             finally { _writeGate.Release(); }
         }
@@ -71,6 +143,7 @@ public sealed partial class WebUiServer
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            _queue.Writer.TryComplete();
             _closed.Cancel();
             try { _stream.Dispose(); } catch { /* disconnected */ }
             // Writers may still release the gate; disposing it here races in-flight frames.

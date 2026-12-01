@@ -107,8 +107,9 @@ public sealed partial class ReplyPipeline
 
     private UnifiedMemoryTurn? BeginMemoryTurn()
     {
-        BotAgent.Domain.Messaging.PlatformInboundEnvelope? memoryEnvelope = null;
-        if (PlatformSourceExecution.Current is { } memorySource) _memoryInbound.TryGetValue(memorySource, out memoryEnvelope);
+        var memoryEnvelope = TurnExecutionContext.Current?.InboundEnvelope;
+        if (memoryEnvelope is null && PlatformSourceExecution.Current is { } memorySource)
+            _memoryInbound.TryGetValue(memorySource, out memoryEnvelope);
         return _unifiedMemory is null ? null : UnifiedMemoryTurn.Begin(_unifiedMemory, memoryEnvelope);
     }
 
