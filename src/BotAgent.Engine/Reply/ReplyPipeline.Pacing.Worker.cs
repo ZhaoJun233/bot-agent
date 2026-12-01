@@ -9,12 +9,14 @@ public sealed partial class ReplyPipeline
 {
     private static readonly TimeSpan PacingPoll = TimeSpan.FromMilliseconds(50);
 
+    partial void ResolveTurnInboundEnvelope(PlatformSourceLease source, ref PlatformInboundEnvelope? envelope);
+
     private async Task RunPacedWorkAsync(PacedReplyWork work)
     {
         await Task.Yield(); // Never run model code inline on the ingress or policy-update call stack.
         var cancellation = work.Cancellation.Token;
         PlatformInboundEnvelope? inboundEnvelope = null;
-        if (work.Owner.Source is { } ownerSource) _memoryInbound.TryGetValue(ownerSource, out inboundEnvelope);
+        if (work.Owner.Source is { } ownerSource) ResolveTurnInboundEnvelope(ownerSource, ref inboundEnvelope);
         ConversationId? conversationId = ConversationIdCodec.TryParse(work.Owner.Conversation.SourceKey, out var parsed)
             ? parsed : null;
         using var turnScope = TurnExecutionContext.Enter(

@@ -106,6 +106,9 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<PlatformSourceLease, BotAgent.Domain.Messaging.PlatformInboundEnvelope> _memoryInbound = new();
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<ChatMessage, BotAgent.Domain.Messaging.PlatformInboundEnvelope> _messageEnvelopes = new();
 
+    partial void ResolveTurnInboundEnvelope(PlatformSourceLease source, ref BotAgent.Domain.Messaging.PlatformInboundEnvelope? envelope)
+        => _memoryInbound.TryGetValue(source, out envelope);
+
     public ReplyPipeline(
         ISettingsBox box,
         IQqChatSource source,
