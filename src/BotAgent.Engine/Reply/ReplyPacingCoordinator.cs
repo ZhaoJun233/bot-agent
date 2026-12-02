@@ -91,6 +91,7 @@ public sealed class ReplyPacingGeneration
 public sealed class ReplyPacingCoordinator : IDisposable
 {
     public const int DefaultCapacity = 256;
+    private const int MaxSpeakerSequencesPerConversation = 256;
     public static readonly TimeSpan SoftDraftWait = TimeSpan.FromSeconds(12);
     private static readonly TimeSpan SchedulingDelay = TimeSpan.FromMilliseconds(50);
     private readonly object _gate = new();
@@ -112,6 +113,7 @@ public sealed class ReplyPacingCoordinator : IDisposable
         internal long OpportunitySequence = long.MinValue;
         internal ReplyPacingTurn? LastOpportunity;
         internal DateTime CooldownUntil;
+        internal DateTime LastActivity;
         internal ReplyPacingGeneration? Busy;
     }
 
@@ -155,6 +157,7 @@ public sealed class ReplyPacingCoordinator : IDisposable
             if (_stopped || !_enabled) return Unavailable();
             var now = _utcNow();
             var conversation = GetConversation(key);
+            conversation.LastActivity = now;
             if (conversation.SpeakerSequences.TryGetValue(speakerId, out var seen) && sequence <= seen)
             {
                 if (sequence == seen && isExplicit && conversation.Latest.TryGetValue(speakerId, out var current) &&
@@ -179,8 +182,8 @@ public sealed class ReplyPacingCoordinator : IDisposable
                 }
                 return Observation(null, ReplyPacingObservationKind.Terminal, ReplyPacingReason.DuplicateOpportunity);
             }
-            Prune(conversation, now);
             conversation.SpeakerSequences[speakerId] = sequence;
+            Prune(conversation, now, protectedSpeakerId: speakerId);
             conversation.OpportunitySequence = Math.Max(conversation.OpportunitySequence, sequence);
             isExplicit |= !isGroup;
             conversation.Latest.TryGetValue(speakerId, out var previous);
@@ -229,6 +232,7 @@ public sealed class ReplyPacingCoordinator : IDisposable
             if (!_conversations.TryGetValue(key, out var conversation))
                 return Observation(null, ReplyPacingObservationKind.Terminal, ReplyPacingReason.Ineligible);
             var now = _utcNow();
+            conversation.LastActivity = now;
             if (conversation.SpeakerSequences.TryGetValue(speakerId, out var seen) && sequence <= seen)
                 return Observation(null, ReplyPacingObservationKind.Terminal, ReplyPacingReason.DuplicateOpportunity);
             ReplyPacingTurn? effects = null;
@@ -278,8 +282,11 @@ public sealed class ReplyPacingCoordinator : IDisposable
         lock (_gate)
         {
             if (_stopped || !_enabled) return Unavailable();
-            return Create(GetConversation(key), key, 0, contextSequence, null, true, isGroup,
-                false, options, ticket, null, _utcNow(), independent: true);
+            var now = _utcNow();
+            var conversation = GetConversation(key);
+            conversation.LastActivity = now;
+            return Create(conversation, key, 0, contextSequence, null, true, isGroup,
+                false, options, ticket, null, now, independent: true);
         }
     }
 
@@ -296,8 +303,11 @@ public sealed class ReplyPacingCoordinator : IDisposable
         lock (_gate)
         {
             if (_stopped || !_enabled) return Unavailable();
-            return Create(GetConversation(key), key, 0, contextSequence, null, !isGroup, isGroup,
-                false, options, ticket, null, _utcNow(), independent: true);
+            var now = _utcNow();
+            var conversation = GetConversation(key);
+            conversation.LastActivity = now;
+            return Create(conversation, key, 0, contextSequence, null, !isGroup, isGroup,
+                false, options, ticket, null, now, independent: true);
         }
     }
 
@@ -313,6 +323,7 @@ public sealed class ReplyPacingCoordinator : IDisposable
             if (_stopped || !_enabled) return Unavailable();
             var now = _utcNow();
             var conversation = GetConversation(key);
+            conversation.LastActivity = now;
             Prune(conversation, now);
             if (humanSequence <= conversation.OpportunitySequence)
                 return Observation(conversation.LastOpportunity, ReplyPacingObservationKind.Terminal, ReplyPacingReason.DuplicateOpportunity);
@@ -363,7 +374,9 @@ public sealed class ReplyPacingCoordinator : IDisposable
             state.Generation = generation;
             state.SoftAttempted |= soft;
             state.ImmediateRetry = false;
-            GetConversation(state.Key).Busy = generation;
+            var conversation = GetConversation(state.Key);
+            conversation.Busy = generation;
+            conversation.LastActivity = now;
             return true;
         }
     }
@@ -416,10 +429,12 @@ public sealed class ReplyPacingCoordinator : IDisposable
             var state = State(turn);
             if (state.Completed || state.Terminal) return;
             state.Completed = true;
+            var now = _utcNow();
+            var conversation = GetConversation(state.Key);
+            conversation.LastActivity = now;
             if (fullChatSend && state.Group && state.FirstSend && !_stopped)
             {
-                var conversation = GetConversation(state.Key);
-                var until = _utcNow() + state.Options.GroupInterjectionCooldown;
+                var until = now + state.Options.GroupInterjectionCooldown;
                 if (until > conversation.CooldownUntil) conversation.CooldownUntil = until;
             }
             Finish(turn, fullChatSend ? ReplyPacingReason.Completed : ReplyPacingReason.NotSent);
@@ -462,6 +477,68 @@ public sealed class ReplyPacingCoordinator : IDisposable
                 foreach (var turn in conversation.Active.ToArray()) Finish(turn, ReplyPacingReason.Stopped);
         }
     }
+    public int TrackedConversationCount
+    {
+        get { lock (_gate) return _conversations.Count; }
+    }
+
+    /// <summary>遗忘已删除会话的空闲节奏记录；保留仍在执行副作用或发送中的条目。</summary>
+    public void ForgetConversation(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return;
+        lock (_gate)
+        {
+            if (!_conversations.TryGetValue(key, out var conversation)) return;
+            foreach (var turn in conversation.Active.ToArray())
+            {
+                if (!turn.State.Effects && !turn.State.FirstSend)
+                    Finish(turn, ReplyPacingReason.Stopped);
+            }
+            if (conversation.Active.Count == 0 && conversation.Busy is null)
+                _conversations.Remove(key);
+        }
+    }
+
+    /// <summary>按空闲 TTL 与容量上限回收非活跃会话状态；跳过仍有在途轮次或处于冷却期的会话。</summary>
+    public int PruneIdle(DateTime now, TimeSpan idleTtl, int maxConversations = 512)
+    {
+        if (idleTtl < TimeSpan.Zero) idleTtl = TimeSpan.Zero;
+        if (maxConversations < 1) maxConversations = 1;
+        lock (_gate)
+        {
+            var removed = 0;
+            foreach (var pair in _conversations.ToArray())
+            {
+                var conv = pair.Value;
+                Prune(conv, now);
+                if (conv.Active.Count > 0 || conv.Busy is not null || now < conv.CooldownUntil)
+                    continue;
+                if (now - conv.LastActivity >= idleTtl)
+                {
+                    _conversations.Remove(pair.Key);
+                    removed++;
+                }
+            }
+
+            if (_conversations.Count > maxConversations)
+            {
+                var evictable = _conversations
+                    .Where(kv => kv.Value.Active.Count == 0 && kv.Value.Busy is null && now >= kv.Value.CooldownUntil)
+                    .OrderBy(kv => kv.Value.LastActivity)
+                    .Take(_conversations.Count - maxConversations)
+                    .Select(kv => kv.Key)
+                    .ToArray();
+                foreach (var key in evictable)
+                {
+                    _conversations.Remove(key);
+                    removed++;
+                }
+            }
+
+            return removed;
+        }
+    }
+
     public void Dispose() => Stop();
 
     private ReplyPacingObservation Create(Conversation conversation, string key, long speakerId, long sequence,
@@ -612,12 +689,30 @@ public sealed class ReplyPacingCoordinator : IDisposable
         return conversation;
     }
 
-    private static void Prune(Conversation conversation, DateTime now)
+    private static void Prune(Conversation conversation, DateTime now, long? protectedSpeakerId = null)
     {
         foreach (var pair in conversation.Latest.ToArray())
             // Latest refusals remain addressable for same-sequence asynchronous quote confirmation.
             if (pair.Value.State.Terminal && !IsUnsentRefusal(pair.Value.State) && now >= pair.Value.State.LastInput + QuietWait(pair.Value.State))
                 conversation.Latest.Remove(pair.Key);
+
+        if (conversation.SpeakerSequences.Count <= MaxSpeakerSequencesPerConversation)
+            return;
+
+        var protectedSpeakers = new HashSet<long>();
+        if (protectedSpeakerId is long currentSpeaker) protectedSpeakers.Add(currentSpeaker);
+        foreach (var active in conversation.Active) protectedSpeakers.Add(active.State.SpeakerId);
+        foreach (var speaker in conversation.Latest.Keys) protectedSpeakers.Add(speaker);
+
+        var overflow = conversation.SpeakerSequences.Count - MaxSpeakerSequencesPerConversation;
+        var evictable = conversation.SpeakerSequences
+            .Where(kv => !protectedSpeakers.Contains(kv.Key))
+            .OrderBy(kv => kv.Value)
+            .Take(overflow)
+            .Select(kv => kv.Key)
+            .ToArray();
+        foreach (var speaker in evictable)
+            conversation.SpeakerSequences.Remove(speaker);
     }
 
     private ReplyPacingObservation Unavailable() => Observation(null, ReplyPacingObservationKind.Disabled,

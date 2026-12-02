@@ -535,7 +535,7 @@ internal sealed class OneBotInboundEvents
 
             try
             {
-                var result = await _client.SendAsync("get_forward_msg", $"{{\"id\":\"{id}\"}}", ct);
+                var result = await _client.SendAsync("get_forward_msg", JsonSerializer.Serialize(new { id }), ct);
                 // 注意：动作通道返回的是整个响应（status/retcode/data），内容在 data 里
                 var count = (result?["data"]?["messages"] as JsonArray)?.Count ?? 0;
                 records[id] = result?["data"];

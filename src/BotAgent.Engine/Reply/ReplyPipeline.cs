@@ -296,6 +296,7 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
     /// <summary>切换「AI 正在思考」并把状态推给面板（实现在 <see cref="IPanelNotifier.SetThinking" />）。</summary>
     private void SetThinking(BotConversation conversation, bool thinking) => _ui.SetThinking(conversation, thinking);
 
+    private const int MaxHistoryRequestedEntries = 512;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _historyRequested = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _inFlight = new();
     private readonly ResizableReplyGate _replyGate;
@@ -658,7 +659,9 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
         }
 
         // 审批台账周期清理（V3 §9.4：台账要有界，10 分钟节流也在用例里）
-        _approvals.PruneIfDue(EngineClock.Now);
+        var now = EngineClock.Now;
+        _approvals.PruneIfDue(now);
+        PruneIdleState(now);
 
         foreach (var conversation in _registry.Snapshot())
         {
@@ -672,6 +675,33 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
         }
 
         TryProactiveSpeak();
+    }
+
+    private void PruneIdleState(DateTimeOffset now)
+    {
+        var recallCutoff = now - TimeSpan.FromSeconds(RecallCommentCooldownSeconds * 2);
+        foreach (var pair in _lastRecallAt)
+        {
+            if (pair.Value <= recallCutoff)
+            {
+                _lastRecallAt.TryRemove(pair);
+            }
+        }
+
+        _turnContext.PruneExpiredRecalls(EngineClock.TickCount);
+        PrunePacingState(now.UtcDateTime);
+
+        if (_historyRequested.Count > MaxHistoryRequestedEntries)
+        {
+            var liveKeys = new HashSet<string>(_registry.Snapshot().Select(c => c.SourceKey), StringComparer.Ordinal);
+            foreach (var key in _historyRequested.Keys)
+            {
+                if (!liveKeys.Contains(key))
+                {
+                    _historyRequested.TryRemove(key, out _);
+                }
+            }
+        }
     }
     private static IReadOnlyList<ITurnContextContributor> CombineContributors(
         IReadOnlyList<ITurnContextContributor>? pluginContributors,

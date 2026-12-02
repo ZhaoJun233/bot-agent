@@ -180,6 +180,7 @@ internal static class Program
             await RunAsync("forward ws concurrent send serialization", ForwardWsConcurrencyAsync);
             await RunAsync("step 2.2 host fixes", () => Step22HostTests.RunAsync(Check));
             await RunAsync("stage 3 refactor invariants", () => Stage3RefactorTests.RunAsync(Check));
+            await RunAsync("stage 4 hardening invariants", () => Stage4HardeningTests.RunAsync(Check));
             Console.WriteLine($"Passed {_passed}; failed {_failed}");
             return _failed == 0 ? 0 : 1;
         }

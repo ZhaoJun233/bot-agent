@@ -106,7 +106,8 @@ test('retired input rejects the whole structured or legacy save without advancin
       changes: { behavior: { groupInterjectionProbability: { kind: 1, value: 75 }, [key]: { kind: 1, value } } }, secrets: []
     } })
     expect(response.status(), key).toBe(400)
-    const legacy = await request.post('http://127.0.0.1:18127/api/settings', {
+    const hostPort = Number(process.env.BOTAGENT_WEB_HOST_PORT ?? 18127)
+    const legacy = await request.post(`http://127.0.0.1:${hostPort}/api/settings`, {
       headers: { 'X-Panel-Token': 'synthetic-web-panel-token' },
       data: { groupInterjectionProbability: 75, [key]: value }
     })

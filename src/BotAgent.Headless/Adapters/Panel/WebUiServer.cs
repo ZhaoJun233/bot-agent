@@ -367,7 +367,7 @@ public sealed partial class WebUiServer : IDisposable
                 }
             }
 
-            if (!isFeishuWebhook && string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase) && !IsSameOrigin(context))
+            if (!isFeishuWebhook && IsUnsafeHttpMethod(method) && !IsSameOrigin(context))
             {
                 await WriteJsonAsync(context, 403, new JsonObject { ["error"] = "cross-origin request rejected" });
                 context.Response.Close();
@@ -494,6 +494,12 @@ public sealed partial class WebUiServer : IDisposable
 
         return uri.Port == port;
     }
+
+    public static bool IsUnsafeHttpMethod(string? method) =>
+        string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(method, "PUT", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(method, "PATCH", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(method, "DELETE", StringComparison.OrdinalIgnoreCase);
 
     private static int DefaultPort(string scheme) =>
         string.Equals(scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ? 443 : 80;

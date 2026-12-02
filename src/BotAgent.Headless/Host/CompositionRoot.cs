@@ -123,6 +123,7 @@ internal sealed record AppGraph(
             yield return DelegateHostedComponent.Async("turn-trace-flush", HostedShutdownOrder.PersistenceFlush, ct => Traces.FlushAsync(ct));
         yield return DelegateHostedComponent.Sync("sqlite-wal-truncate", HostedShutdownOrder.DatabaseShutdown, () => AppDatabase.CheckpointWal(truncate: true));
         yield return DelegateHostedComponent.Sync("sqlite-clear-pools", HostedShutdownOrder.DatabaseShutdown, () => Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools());
+        yield return DelegateHostedComponent.Async("file-log-flush", HostedShutdownOrder.DatabaseShutdown, ct => FileLog.FlushAsync(ct));
     }
 }
 

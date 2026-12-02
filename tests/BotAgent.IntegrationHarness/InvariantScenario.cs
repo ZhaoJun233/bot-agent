@@ -212,7 +212,7 @@ public static partial class Program
 
         var mark = protocol.ActionsReceived.Count;
         await protocol.SendGroupMessageAsync(groupId, 30001, "群友A", "这个报错怎么修", msgA, ct: cts.Token);
-        await Task.Delay(300);
+        await WaitUntilAsync(() => openAi.Requests.Count >= 1, TimeSpan.FromSeconds(15));
         await protocol.SendGroupMessageAsync(groupId, 30002, "群友B", "域名要配 DNS 解析的", msgB, ct: cts.Token);
 
         await WaitUntilAsync(

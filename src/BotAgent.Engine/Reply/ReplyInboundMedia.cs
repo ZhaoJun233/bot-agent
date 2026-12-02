@@ -90,6 +90,12 @@ internal sealed class ReplyInboundMedia
     public string? TakeLinkNote(string sourceKey) =>
         _linkNotes.TryRemove(sourceKey, out var note) ? note : null;
 
+    public void ForgetSession(string sourceKey)
+    {
+        _linkTasks.TryRemove(sourceKey, out _);
+        _linkNotes.TryRemove(sourceKey, out _);
+    }
+
     public IReadOnlyList<MusicShare>? Register(BotConversation conversation, QqChatMessage msg, ChatMessage appended)
         => RegisterWithHold(conversation, msg, appended, out _);
 
@@ -197,12 +203,15 @@ internal sealed class ReplyInboundMedia
             catch (Exception ex) { _hooks.Log($"[Link] 预览失败: {ex.Message}"); }
             finally
             {
-                _linkTasks.TryRemove(key, out _);
+                _linkTasks.TryRemove(new KeyValuePair<string, Task>(key, pending.Task));
                 pending.TrySetResult();
             }
         });
         if (!accepted)
+        {
+            _linkTasks.TryRemove(new KeyValuePair<string, Task>(key, pending.Task));
             pending.TrySetResult();
+        }
     }
 
     private bool TryQueueVoiceStt(

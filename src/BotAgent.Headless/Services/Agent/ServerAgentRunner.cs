@@ -41,6 +41,22 @@ public sealed class ServerAgentRunner : BotAgent.Services.Tools.IToolExecutor
     internal IReadOnlyList<string> GetTaskMcpToolNames()
         => _mcp?.Tools.Select(tool => tool.QualifiedName).ToArray() ?? [];
 
+    /// <summary>Ensure initial MCP discovery populates tool snapshot before TaskApprovalGate pins ToolScope.</summary>
+    internal async Task EnsureMcpCatalogReadyAsync(CancellationToken ct = default)
+    {
+        if (_mcp is not { Enabled: true, ToolCount: 0 }) return;
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
+        try
+        {
+            await RefreshMcpAsync(timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // Fail-closed: discovery timeout leaves empty MCP catalog for TaskApprovalGate.
+        }
+    }
+
     internal IReadOnlyList<string> GetTaskReadOnlyMcpToolNames()
         => _mcp?.Tools.Where(t => !t.IsLocalProcess && t.ReadOnlyConfirmed).Select(t => t.QualifiedName).ToArray() ?? [];
 

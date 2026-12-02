@@ -19,8 +19,8 @@ const headlessDll = process.env.BOTAGENT_HEADLESS_DLL
   ?? path.join(repoRoot, 'src/BotAgent.Headless/bin/Release/net10.0/BotAgent.Headless.dll')
 const viteBin = path.join(webRoot, 'node_modules/vite/bin/vite.js')
 
-const HOST_PORT = 18129
-const WS_PORT = 13078
+const HOST_PORT = Number(process.env.BOTAGENT_WEB_HOST_PORT ?? 18127) + 2
+const WS_PORT = Number(process.env.BOTAGENT_WEB_WS_PORT ?? 13076) + 2
 const PREVIEW_PORT = Number(process.env.BOTAGENT_WEB_TEST_PORT ?? 4174) + 2
 const PREVIEW_URL = `http://127.0.0.1:${PREVIEW_PORT}`
 const ADMIN_TOKEN = 'synthetic-web-admin-token'

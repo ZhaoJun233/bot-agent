@@ -90,8 +90,31 @@ internal static class ProtocolEndpoint
         foreach (var suffix in new[] { ":generateContent", ":streamGenerateContent" })
             if (path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) return path[..^suffix.Length] + operation;
         if (string.IsNullOrWhiteSpace(model)) throw new ModelFault("model_route_unavailable");
-        if (model.StartsWith("models/", StringComparison.Ordinal)) model = model[7..];
-        return Append(path, "/models") + "/" + Uri.EscapeDataString(model) + operation;
+        var normalized = model.Trim();
+        if (normalized.StartsWith("models/", StringComparison.Ordinal)) normalized = normalized[7..];
+        if (!TryEncodeGeminiModelPath(normalized, out var encoded))
+            throw new ModelFault("model_route_unavailable");
+        return Append(path, "/models") + "/" + encoded + operation;
+    }
+
+    /// <summary>按段校验并编码 Gemini 模型路径，保留合法 <c>/</c> 分隔符，拒绝目录穿越与控制/查询字符。</summary>
+    internal static bool TryEncodeGeminiModelPath(string model, out string encoded)
+    {
+        encoded = string.Empty;
+        if (string.IsNullOrWhiteSpace(model)) return false;
+        var segments = model.Trim().Split('/');
+        if (segments.Length is 0 or > 6) return false;
+        var escaped = new string[segments.Length];
+        for (var i = 0; i < segments.Length; i++)
+        {
+            var seg = segments[i];
+            if (seg.Length == 0 || seg is "." or ".."
+                || seg.Any(c => char.IsControl(c) || c is '\\' or '?' or '#' or '%'))
+                return false;
+            escaped[i] = Uri.EscapeDataString(seg);
+        }
+        encoded = string.Join('/', escaped);
+        return true;
     }
 
     private static void AddQuery(UriBuilder uri, string name, string value, bool replace)

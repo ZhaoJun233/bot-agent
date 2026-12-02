@@ -99,6 +99,24 @@ internal sealed class ReplyTurnContext
     /// <summary>记下“刚有人撤回了一条消息”，下一轮交给模型（取走即清，过期作废）。</summary>
     public void RememberRecall(string sourceKey, string note) => _recallNotes[sourceKey] = (note, EngineClock.TickCount);
 
+    public void ForgetSession(string sourceKey) => _recallNotes.TryRemove(sourceKey, out _);
+
+    public int PruneExpiredRecalls(long nowTickMs)
+    {
+        var ttlMs = (long)RecallNoteTtl.TotalMilliseconds;
+        var removed = 0;
+        foreach (var pair in _recallNotes)
+        {
+            var elapsedMs = nowTickMs - pair.Value.RecordedTickMs;
+            if (elapsedMs < 0 || elapsedMs > ttlMs)
+            {
+                if (_recallNotes.TryRemove(new KeyValuePair<string, (string Note, long RecordedTickMs)>(pair.Key, pair.Value)))
+                    removed++;
+            }
+        }
+        return removed;
+    }
+
     private string? TakeValidRecallNote(string sourceKey)
     {
         if (!_recallNotes.TryRemove(sourceKey, out var pendingRecall))

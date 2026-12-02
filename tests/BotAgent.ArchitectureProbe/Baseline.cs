@@ -213,8 +213,9 @@ internal static class Baseline
     /// v12 任务台账（#116）：138 → 141（agent_tasks 建表语句 + 迁移分支；DAO 三条语句在 Adapters/Persistence）。
     /// v13 轨迹归档缓存用量（#135）：141 → 145（trace_archive DDL 从 CreateSchema 抽成独立方法 + 三条 ALTER 补列）。
     /// 功能插件迁出：TokenQuota 包外迁后全 src 实测 SQL 字面量从 141 降至 140。
+    /// Stage 4 Batch 4C 收紧：全 src 实测 SQL 字面量已降至 139，同步下调基线（只降不升）。
     /// </summary>
-    public const int SqlLiteralTotal = 140;
+    public const int SqlLiteralTotal = 139;
 
     // ── R3：直接文件 IO 只允许出现在 Adapters/** 与下列具名例外 ──
     public const string FileIoAllowedPrefix = "src/BotAgent.Headless/Adapters/";

@@ -15,13 +15,13 @@ if (!fs.existsSync(headlessDll)) {
   throw new Error(`Headless DLL not found: ${headlessDll}. Build BotAgent.Headless Release first.`)
 }
 
-// Override preview ports on hosts where Windows reserves the default range.
+// Override preview/host/ws ports for parallel shard isolation or Windows reserved ranges.
 const previewPort = Number(process.env.BOTAGENT_WEB_TEST_PORT ?? 4174)
 const noTokenPreviewPort = previewPort + 1
-const hostPort = 18127
-const wsPort = 13076
-const noTokenHostPort = 18128
-const noTokenWsPort = 13077
+const hostPort = Number(process.env.BOTAGENT_WEB_HOST_PORT ?? 18127)
+const wsPort = Number(process.env.BOTAGENT_WEB_WS_PORT ?? 13076)
+const noTokenHostPort = hostPort + 1
+const noTokenWsPort = wsPort + 1
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'botagent-web-s1-'))
 const noTokenDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'botagent-web-s1-no-token-'))
 if (process.env.BOTAGENT_WEB_TEST_RECOVERY === '1') seedOperationRecovery(dataDir)

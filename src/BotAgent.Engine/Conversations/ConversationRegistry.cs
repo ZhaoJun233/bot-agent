@@ -100,6 +100,8 @@ public sealed class ConversationRegistry
         if (key is null) { _log("conversation_origin_rejected"); return null; }
         _source.RegisterTarget(channel, msg.IsGroup, msg.IsGroup ? msg.GroupId : msg.UserId);
 
+        BotConversation conversation;
+        string createdName;
         lock (_gate)
         {
             var existing = _conversations.FirstOrDefault(c => c.SourceKey == key);
@@ -108,25 +110,26 @@ public sealed class ConversationRegistry
                 return existing;
             }
 
-            var name = msg.IsGroup
+            createdName = msg.IsGroup
                 ? $"{Channels.Tag(channel)}群聊 {msg.GroupId}"
                 : (msg.SenderName ?? msg.UserId.ToString());
-            var conversation = new BotConversation
+            conversation = new BotConversation
             {
                 SourceKey = key,
                 TargetResolver = _source is IPlatformSourceRouter targetRouter ? () => targetRouter.CompatibilityTarget(key) : null,
                 Kind = msg.IsGroup ? ConversationKind.GroupChat : ConversationKind.PrivateChat,
-                Name = name,
+                Name = createdName,
                 MaxMessages = _settings.MaxMessagesPerConversation
             };
             conversation.OnEvicted = ArchiveEvicted;
             conversation.MarkMetadataDirty();
             _deletedKeyVersions.Remove(key);
             _conversations.Add(conversation);
-            _log($"新建会话 {name} ({key})");
-            Changed?.Invoke();
-            return conversation;
         }
+
+        _log($"新建会话 {createdName} ({key})");
+        Changed?.Invoke();
+        return conversation;
     }
 
     /// <summary>更新活跃时间并重排（最近活跃在前）。</summary>

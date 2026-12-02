@@ -172,25 +172,32 @@ public sealed partial class ReplyPipeline
         var caps = _approvals.CapabilitiesFor(snapshot, convSettings);
 
         using var memoryTurn = BeginMemoryTurn();
-        var turn = await _turnContext.BuildAsync(conversation, snapshot, caps, platformPolicy, proactive, pacing, convSettings);
-        if (turn is null)
+        try
         {
-            return;
+            var turn = await _turnContext.BuildAsync(conversation, snapshot, caps, platformPolicy, proactive, pacing, convSettings);
+            if (turn is null)
+            {
+                return;
+            }
+            (caps, turn) = ApplyMemoryTaintCaps(caps, turn, convSettings, Services.Platforms.ConversationProfileResolver.IsGroupConversationKey(conversation.SourceKey));
+            _traces.Node(conversation.SourceKey, TurnNodeKind.Context, "ok", count: turn.Context.Count);
+
+            // 自然对话驱动 agent（默认关）：够资格且会话工具档位允许才在提示词里出现 action=agent 这条路（见 ReplyPipeline.NaturalAgent.cs）。
+            var naturalTrigger = NaturalAgentTrigger(conversation, triggerMessageId, proactive,
+                snapshot.EnableNaturalAgent && !textOnly && convSettings.AllowsNaturalAgent, pacing?.IsExplicit);
+            var naturalAgent = !MemoryUseScope.HasMemory && naturalTrigger is not null;
+
+            if (await ExecuteTurnLoopAsync(conversation, turn, caps, proactive, naturalAgent, pacing, ct) is not { } outcome)
+            {
+                return;
+            }
+
+            await DeliverTurnOutcomeAsync(conversation, turn, triggerMessageId, naturalTrigger, textOnly, outcome, pacing);
         }
-        (caps, turn) = ApplyMemoryTaintCaps(caps, turn, convSettings, Services.Platforms.ConversationProfileResolver.IsGroupConversationKey(conversation.SourceKey));
-        _traces.Node(conversation.SourceKey, TurnNodeKind.Context, "ok", count: turn.Context.Count);
-
-        // 自然对话驱动 agent（默认关）：够资格且会话工具档位允许才在提示词里出现 action=agent 这条路（见 ReplyPipeline.NaturalAgent.cs）。
-        var naturalTrigger = NaturalAgentTrigger(conversation, triggerMessageId, proactive,
-            snapshot.EnableNaturalAgent && !textOnly && convSettings.AllowsNaturalAgent, pacing?.IsExplicit);
-        var naturalAgent = !MemoryUseScope.HasMemory && naturalTrigger is not null;
-
-        if (await ExecuteTurnLoopAsync(conversation, turn, caps, proactive, naturalAgent, pacing, ct) is not { } outcome)
+        finally
         {
-            return;
+            SetThinking(conversation, false);
         }
-
-        await DeliverTurnOutcomeAsync(conversation, turn, triggerMessageId, naturalTrigger, textOnly, outcome, pacing);
     }
 
     private async Task DeliverTurnOutcomeAsync(

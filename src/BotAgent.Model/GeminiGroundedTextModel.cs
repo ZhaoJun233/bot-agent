@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using BotAgent.Domain.Ports;
 using BotAgent.Model.Net;
+using BotAgent.Model.Protocols;
 
 namespace BotAgent.Model;
 
@@ -42,7 +43,7 @@ public sealed class GeminiGroundedTextModel(IModelHttpFetcher http, Func<ModelOp
             {
                 Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json")
             };
-            message.Headers.TryAddWithoutValidation("Authorization", $"Bearer {settings.ApiKey.Trim()}");
+            ApplyAuthentication(message, uri, settings.ApiKey.Trim());
             using var response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
                 return Failure(ModelFault.StatusError(response.StatusCode), (int)response.StatusCode);
@@ -58,23 +59,91 @@ public sealed class GeminiGroundedTextModel(IModelHttpFetcher http, Func<ModelOp
         JsonNode? root;
         try { root = JsonNode.Parse(body); }
         catch (JsonException) { return Failure("model_malformed_response"); }
-        var candidate = root?["candidates"]?[0];
+        if (root is not JsonObject rootObj) return Failure("model_malformed_response");
+
+        if (rootObj.TryGetPropertyValue("candidates", out var candidatesNode) && candidatesNode is not null)
+        {
+            if (candidatesNode is not JsonArray candidates) return Failure("model_malformed_response");
+            if (candidates.Count == 0) return new(null, [], []);
+            if (candidates[0] is not JsonObject candidate) return Failure("model_malformed_response");
+            return ParseCandidate(candidate);
+        }
+
+        return new(null, [], []);
+    }
+
+    private static GroundedTextResult ParseCandidate(JsonObject candidate)
+    {
         var text = new StringBuilder();
-        if (candidate?["content"]?["parts"]?.AsArray() is { } parts)
+        if (candidate["content"] is JsonObject content && content["parts"] is JsonArray parts)
+        {
             foreach (var part in parts)
-                if (part?["text"]?.GetValue<string>() is { } value && !string.IsNullOrWhiteSpace(value))
+            {
+                if (part is not JsonObject partObj || IsThoughtPart(partObj)) continue;
+                if (TryReadString(partObj["text"], out var value) && !string.IsNullOrWhiteSpace(value))
                     text.Append(value.Trim()).Append('\n');
+            }
+        }
+
         var sources = ImmutableArray.CreateBuilder<GroundedTextSource>();
-        if (candidate?["groundingMetadata"]?["groundingChunks"]?.AsArray() is { } chunks)
-            foreach (var chunk in chunks)
-                if (chunk?["web"] is { } web)
-                    sources.Add(new(web["title"]?.GetValue<string>(), web["uri"]?.GetValue<string>()));
         var queries = ImmutableArray.CreateBuilder<string>();
-        if (candidate?["groundingMetadata"]?["webSearchQueries"]?.AsArray() is { } searchQueries)
-            foreach (var query in searchQueries)
-                if (query?.GetValue<string>() is { } value && !string.IsNullOrWhiteSpace(value)) queries.Add(value);
+        if (candidate["groundingMetadata"] is JsonObject metadata)
+        {
+            if (metadata["groundingChunks"] is JsonArray chunks)
+            {
+                foreach (var chunk in chunks)
+                {
+                    if (chunk is JsonObject chunkObj && chunkObj["web"] is JsonObject web)
+                    {
+                        TryReadString(web["title"], out var title);
+                        TryReadString(web["uri"], out var uri);
+                        sources.Add(new(title, uri));
+                    }
+                }
+            }
+
+            if (metadata["webSearchQueries"] is JsonArray searchQueries)
+            {
+                foreach (var query in searchQueries)
+                {
+                    if (TryReadString(query, out var value) && !string.IsNullOrWhiteSpace(value))
+                        queries.Add(value);
+                }
+            }
+        }
+
         var answer = text.ToString().Trim();
         return new(answer.Length == 0 ? null : answer, sources.ToImmutable(), queries.ToImmutable());
+    }
+
+    private static void ApplyAuthentication(HttpRequestMessage message, Uri uri, string apiKey)
+    {
+        if (IsNativeGoogleHost(uri))
+        {
+            message.Headers.TryAddWithoutValidation("x-goog-api-key", apiKey);
+            return;
+        }
+
+        message.Headers.TryAddWithoutValidation("Authorization", $"Bearer {apiKey}");
+    }
+
+    private static bool IsNativeGoogleHost(Uri uri)
+        => string.Equals(uri.Host, "generativelanguage.googleapis.com", StringComparison.OrdinalIgnoreCase)
+           || uri.Host.EndsWith(".googleapis.com", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsThoughtPart(JsonObject part)
+        => part["thought"] is JsonValue val && val.TryGetValue<bool>(out var isThought) && isThought;
+
+    private static bool TryReadString(JsonNode? node, out string? value)
+    {
+        if (node is JsonValue jsonValue && jsonValue.TryGetValue<string>(out var text))
+        {
+            value = text;
+            return true;
+        }
+
+        value = null;
+        return false;
     }
 
     private static Uri? BuildUri(ModelOptions settings)
@@ -83,30 +152,12 @@ public sealed class GeminiGroundedTextModel(IModelHttpFetcher http, Func<ModelOp
         var model = settings.Model?.Trim();
         if (string.IsNullOrWhiteSpace(baseUrl) || string.IsNullOrWhiteSpace(model)
             || string.IsNullOrWhiteSpace(settings.ApiKey)) return null;
-        if (!TryEncodeModelPath(model, out var modelPath)) return null;
+        if (!ProtocolEndpoint.TryEncodeGeminiModelPath(model, out var modelPath)) return null;
         var trimmed = baseUrl.TrimEnd('/');
         if (trimmed.EndsWith("/v1", StringComparison.OrdinalIgnoreCase)) trimmed = trimmed[..^3];
         return Uri.TryCreate($"{trimmed}/v1beta/models/{modelPath}:generateContent",
             UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
             && uri.UserInfo.Length == 0 && uri.Fragment.Length == 0 ? uri : null;
-    }
-
-    private static bool TryEncodeModelPath(string model, out string encoded)
-    {
-        encoded = string.Empty;
-        var segments = model.Split('/');
-        if (segments.Length is 0 or > 4) return false;
-        var escaped = new string[segments.Length];
-        for (var i = 0; i < segments.Length; i++)
-        {
-            var seg = segments[i];
-            if (seg.Length == 0 || seg is "." or ".."
-                || seg.Any(c => char.IsControl(c) || c is '\\' or '?' or '#' or '%'))
-                return false;
-            escaped[i] = Uri.EscapeDataString(seg);
-        }
-        encoded = string.Join('/', escaped);
-        return true;
     }
 
     private static GroundedTextResult Failure(string code, int? status = null) => new(null, [], [], code, status);
