@@ -1,5 +1,3 @@
-using System.Net;
-using System.Net.WebSockets;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -7,6 +5,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BotAgent.Domain.Conversation;
+using BotAgent.Domain.Ports;
 using BotAgent.Services;
 using BotAgent.Services.Agent;
 using BotAgent.Services.NapCat;
@@ -20,7 +19,7 @@ namespace BotAgent.Adapters.Panel;
 
 public sealed partial class WebUiServer
 {
-    private async Task HandleConversationAsync(HttpListenerContext context, string rest, string method)
+    private async Task HandleConversationAsync(IInboundHttpContext context, string rest, string method)
     {
         var parts = rest.Split('/', 2);
         var key = Uri.UnescapeDataString(parts[0]);
@@ -37,7 +36,7 @@ public sealed partial class WebUiServer
                     return;
                 }
 
-                var limit = int.TryParse(context.Request.QueryString["limit"], out var n)
+                var limit = int.TryParse(context.Request.GetQuery("limit"), out var n)
                     ? Math.Clamp(n, 1, 2000)
                     : 300;
 

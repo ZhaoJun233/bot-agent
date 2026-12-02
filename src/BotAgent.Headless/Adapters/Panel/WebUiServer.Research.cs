@@ -1,7 +1,7 @@
-using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BotAgent.Domain.Plugins;
+using BotAgent.Domain.Ports;
 using BotAgent.Services.Net;
 
 namespace BotAgent.Adapters.Panel;
@@ -10,7 +10,7 @@ public sealed partial class WebUiServer
 {
     private static readonly PluginHttpBinding<IResearchDiagnostics> ResearchHttp = ResearchHttpContract.Bind<IResearchDiagnostics>(value => value);
 
-    private async Task HandleSearchTestAsync(HttpListenerContext context, string method)
+    private async Task HandleSearchTestAsync(IInboundHttpContext context, string method)
     {
         if (method != ResearchHttp.Description.Routes[0].Method)
         {

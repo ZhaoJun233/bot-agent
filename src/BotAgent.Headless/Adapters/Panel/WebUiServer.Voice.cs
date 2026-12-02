@@ -1,5 +1,3 @@
-using System.Net;
-using System.Net.WebSockets;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -7,6 +5,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BotAgent.Domain.Conversation;
+using BotAgent.Domain.Ports;
 using BotAgent.Services;
 using BotAgent.Services.Agent;
 using BotAgent.Services.NapCat;
@@ -25,7 +24,7 @@ public sealed partial class WebUiServer
     /// 音色/语速可以带参数（面板改了还没保存也能试听）；服务地址一律用已保存的设置 ——
     /// 面板不足以成为“拿任意 URL 去访问”的入口（跟白名单/密码一个道理）。
     /// </summary>
-    private async Task HandleVoiceTestAsync(HttpListenerContext context, string method)
+    private async Task HandleVoiceTestAsync(IInboundHttpContext context, string method)
     {
         if (method != "POST")
         {
@@ -67,12 +66,12 @@ public sealed partial class WebUiServer
             return;
         }
 
-        context.Response.Headers["Cache-Control"] = "no-store";
+        context.Response.SetHeader("Cache-Control", "no-store");
         await WriteBytesAsync(context, 200, "audio/wav", data);
     }
 
     /// <summary>/api/voice/clones：列出云端已复刻的音色（面板点一下就填进「音色」格）。</summary>
-    private async Task HandleVoiceClonesAsync(HttpListenerContext context)
+    private async Task HandleVoiceClonesAsync(IInboundHttpContext context)
     {
         if (!_voice.IsPluginAvailable)
         {
@@ -98,13 +97,13 @@ public sealed partial class WebUiServer
 
     /// <summary>
     /// POST /api/voice/clone：音色复刻（上传样本 → 建克隆）。
-    /// 面板把选中的音频读成 base64 一起发上来：HttpListener 里解 multipart 纯属自找麻烦。
+    /// 面板把选中的音频读成 base64 一起发上来：直接 JSON 传参比 multipart 更简单。
     /// 两种请求体都收：
     ///   • 单段：<c>{"audioBase64":"…","fileName":"a.mp3","voiceId":"example_voice_01"}</c>
     ///   • 多段（自动拼接）：<c>{"samples":[{"audioBase64":"…","fileName":"1.mp3"},…],"voiceId":"…"}</c>
     /// 多段是为了“手上只有 5 秒切片”的情况 —— 官方主样本要求 ≥ 10 秒，服务端把几段拼成一段再传。
     /// </summary>
-    private async Task HandleVoiceCloneAsync(HttpListenerContext context, string method)
+    private async Task HandleVoiceCloneAsync(IInboundHttpContext context, string method)
     {
         if (method != "POST")
         {
@@ -196,7 +195,7 @@ public sealed partial class WebUiServer
     }
 
     /// <summary>POST /api/voice/clone/delete：删掉一个自己复刻的音色（请求体 {"voiceId":"…"}）。</summary>
-    private async Task HandleVoiceCloneDeleteAsync(HttpListenerContext context, string method)
+    private async Task HandleVoiceCloneDeleteAsync(IInboundHttpContext context, string method)
     {
         if (method != "POST")
         {
@@ -244,7 +243,7 @@ public sealed partial class WebUiServer
     }
 
     /// <summary>/api/voice/health：把 TTS 服务自己的 /health 透传给面板（活着吗、有哪些音色）。</summary>
-    private async Task HandleVoiceHealthAsync(HttpListenerContext context)
+    private async Task HandleVoiceHealthAsync(IInboundHttpContext context)
     {
         if (!_voice.IsPluginAvailable)
         {

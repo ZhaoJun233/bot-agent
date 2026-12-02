@@ -1,5 +1,5 @@
-using System.Net;
 using System.Text.Json.Nodes;
+using BotAgent.Domain.Ports;
 using BotAgent.Services.Permissions;
 
 namespace BotAgent.Adapters.Panel;
@@ -53,7 +53,7 @@ public sealed partial class WebUiServer
         };
     }
 
-    private async Task HandleApprovalDecideAsync(HttpListenerContext context)
+    private async Task HandleApprovalDecideAsync(IInboundHttpContext context)
     {
         var s = _box.Current;
 

@@ -1,5 +1,3 @@
-using System.Net;
-using System.Net.WebSockets;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -7,6 +5,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BotAgent.Domain.Conversation;
+using BotAgent.Domain.Ports;
 using BotAgent.Services;
 using BotAgent.Services.Agent;
 using BotAgent.Services.NapCat;
@@ -45,14 +44,14 @@ public sealed partial class WebUiServer
         ConfigurationResultCode.NotFound => 404,
         _ => 409,
     };
-    private Task ConfigurationError(HttpListenerContext context, int status, string error,
+    private Task ConfigurationError(IInboundHttpContext context, int status, string error,
         ConfigurationResultCode code = ConfigurationResultCode.ValidationFailed, bool refresh = false)
         => WriteJsonAsync(context, status, new JsonObject { ["error"] = error, ["code"] = (int)code, ["refreshRequired"] = refresh });
-    private async Task HandleSettingsSaveAsync(HttpListenerContext context)
+    private async Task HandleSettingsSaveAsync(IInboundHttpContext context)
     {
         if (!IsAuthorized(context) || !IsSameOrigin(context))
         { await ConfigurationError(context, 403, "forbidden", ConfigurationResultCode.Forbidden); return; }
-        var operations = context.Request.QueryString.GetValues("configuration");
+        var operations = context.Request.GetQueryValues("configuration");
         var caller = new ConfigurationCaller("headless-panel", "panel-administrator", "bot",
             ConfigurationAccess.ReadOverview | ConfigurationAccess.ReadEditable | ConfigurationAccess.SaveConfiguration | ConfigurationAccess.EditAllowedSecrets);
         using var scope = _settingsHotReload.ConfigurationAuthorization.Enter(caller, () => IsAuthorized(context) && IsSameOrigin(context));
@@ -73,7 +72,7 @@ public sealed partial class WebUiServer
                 : plan.ErrorCode ?? "invalid_configuration", plan.Code, refresh); return;
         }
         ConfigurationOperationKey? key = null;
-        var supplied = context.Request.Headers.GetValues("X-BotAgent-Configuration-Key");
+        var supplied = context.Request.GetHeaderValues("X-BotAgent-Configuration-Key");
         if (supplied is not null)
         {
             try
@@ -108,7 +107,7 @@ public sealed partial class WebUiServer
         payload["legacyVerification"] = expectedVersion is null ? "legacy_unverified" : "verified";
         await WriteJsonAsync(context, ConfigurationHttpStatus(result.Code), payload);
     }
-    private async Task HandleConfigurationRequestAsync(HttpListenerContext context, string operation)
+    private async Task HandleConfigurationRequestAsync(IInboundHttpContext context, string operation)
     {
         if (!await ConfigurationParseAdmission.WaitAsync(0))
         { await ConfigurationError(context, 429, "configuration_parse_busy", ConfigurationResultCode.CapacityExceeded); return; }
@@ -117,13 +116,13 @@ public sealed partial class WebUiServer
         try
         {
             const int maximum = 1048576;
-            if (context.Request.ContentLength64 > maximum)
+            if (context.Request.ContentLength > maximum)
             { await ConfigurationError(context, 413, "configuration_body_too_large", ConfigurationResultCode.CapacityExceeded); return; }
             using var buffer = new MemoryStream(); var chunk = new byte[8192];
             try
             {
                 int size;
-                while ((size = await context.Request.InputStream.ReadAsync(chunk)) != 0)
+                while ((size = await context.Request.Body.ReadAsync(chunk)) != 0)
                 {
                     if (buffer.Length + size > maximum)
                     { await ConfigurationError(context, 413, "configuration_body_too_large", ConfigurationResultCode.CapacityExceeded); return; }

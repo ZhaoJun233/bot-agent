@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
+using BotAgent.Domain.Ports;
 using BotAgent.Services;
 
 namespace BotAgent.Adapters.Panel;
@@ -21,9 +22,9 @@ public sealed partial class WebUiServer
         public DateTimeOffset BlockedUntil;
     }
 
-    private Task HandleAuthStatusAsync(HttpListenerContext context)
+    private Task HandleAuthStatusAsync(IInboundHttpContext context)
     {
-        context.Response.Headers["Cache-Control"] = "no-store";
+        context.Response.SetHeader("Cache-Control", "no-store");
         return WriteJsonAsync(context, 200, new JsonObject
         {
             ["authenticated"] = IsAuthorized(context),
@@ -33,9 +34,9 @@ public sealed partial class WebUiServer
         });
     }
 
-    private async Task HandleAuthLoginAsync(HttpListenerContext context)
+    private async Task HandleAuthLoginAsync(IInboundHttpContext context)
     {
-        context.Response.Headers["Cache-Control"] = "no-store";
+        context.Response.SetHeader("Cache-Control", "no-store");
         if (!_panelPassword.IsConfigured)
         {
             SetPanelSession(context);
@@ -91,9 +92,9 @@ public sealed partial class WebUiServer
         await WriteJsonAsync(context, 200, new JsonObject { ["mustChangePassword"] = _panelPassword.MustChange });
     }
 
-    private async Task HandleAuthChangeAsync(HttpListenerContext context)
+    private async Task HandleAuthChangeAsync(IInboundHttpContext context)
     {
-        context.Response.Headers["Cache-Control"] = "no-store";
+        context.Response.SetHeader("Cache-Control", "no-store");
         var body = await ReadAuthBodyAsync(context);
         if (body is not JsonObject change || !TryReadAuthString(change, "newPassword", out var next) ||
             next is null || next.Length < 8 || next.Length > 200 || string.IsNullOrWhiteSpace(next))
@@ -144,7 +145,7 @@ public sealed partial class WebUiServer
         await WriteJsonAsync(context, 200, new JsonObject { ["ok"] = true });
     }
 
-    private void SetPanelSession(HttpListenerContext context)
+    private void SetPanelSession(IInboundHttpContext context)
     {
         lock (_loginGate)
         {
@@ -155,8 +156,8 @@ public sealed partial class WebUiServer
             var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
             _panelSessions[token] = now.Add(PanelSessionLifetime);
             var secure = context.Request.IsSecureConnection ||
-                string.Equals(context.Request.Headers["X-Forwarded-Proto"], "https", StringComparison.OrdinalIgnoreCase);
-            context.Response.Headers.Add("Set-Cookie", $"panel_session={token}; Path=/; Max-Age=43200; HttpOnly; SameSite=Strict{(secure ? "; Secure" : "")}");
+                string.Equals(context.Request.GetHeader("X-Forwarded-Proto"), "https", StringComparison.OrdinalIgnoreCase);
+            context.Response.AddHeader("Set-Cookie", $"panel_session={token}; Path=/; Max-Age=43200; HttpOnly; SameSite=Strict{(secure ? "; Secure" : "")}");
         }
     }
 
@@ -219,15 +220,15 @@ public sealed partial class WebUiServer
         }
     }
 
-    private static string GetClientKey(HttpListenerContext context)
+    private static string GetClientKey(IInboundHttpContext context)
     {
-        var remote = context.Request.RemoteEndPoint?.Address;
+        var remote = context.Request.RemoteAddress;
         if (remote is not null && !IPAddress.IsLoopback(remote))
             return "remote:" + remote;
 
         foreach (var headerName in new[] { "X-Forwarded-For", "X-Real-IP" })
         {
-            var forwarded = context.Request.Headers[headerName];
+            var forwarded = context.Request.GetHeader(headerName);
             var first = forwarded?.Split(',', 2)[0].Trim();
             if (!string.IsNullOrEmpty(first) && first.Length <= 128)
                 return "forwarded:" + first;
@@ -265,10 +266,10 @@ public sealed partial class WebUiServer
         }
     }
 
-    private bool TryGetValidPanelSession(HttpListenerContext context, DateTimeOffset now)
+    private bool TryGetValidPanelSession(IInboundHttpContext context, DateTimeOffset now)
     {
         CleanupExpiredPanelSessions(now);
-        var session = context.Request.Cookies["panel_session"]?.Value;
+        var session = context.Request.GetCookie("panel_session");
         return session is not null && _panelSessions.TryGetValue(session, out var expires) && expires > now;
     }
 
@@ -279,14 +280,14 @@ public sealed partial class WebUiServer
             node is JsonValue scalar && scalar.TryGetValue<string>(out value);
     }
 
-    private static async Task<JsonNode?> ReadAuthBodyAsync(HttpListenerContext context)
+    private static async Task<JsonNode?> ReadAuthBodyAsync(IInboundHttpContext context)
     {
-        if (context.Request.ContentLength64 > 4096) return null;
+        if (context.Request.ContentLength > 4096) return null;
         var buffer = new byte[4097];
         var count = 0;
         while (count < buffer.Length)
         {
-            var read = await context.Request.InputStream.ReadAsync(buffer.AsMemory(count));
+            var read = await context.Request.Body.ReadAsync(buffer.AsMemory(count), context.RequestAborted);
             if (read == 0) break;
             count += read;
         }
@@ -295,6 +296,6 @@ public sealed partial class WebUiServer
         catch { return null; }
     }
 
-    private static Task AuthErrorAsync(HttpListenerContext context, int status, string message) =>
+    private static Task AuthErrorAsync(IInboundHttpContext context, int status, string message) =>
         WriteJsonAsync(context, status, new JsonObject { ["error"] = message });
 }

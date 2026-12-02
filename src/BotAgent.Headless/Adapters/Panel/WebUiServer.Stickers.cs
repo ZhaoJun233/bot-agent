@@ -1,5 +1,3 @@
-using System.Net;
-using System.Net.WebSockets;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -7,6 +5,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BotAgent.Domain.Conversation;
+using BotAgent.Domain.Ports;
 using BotAgent.Services;
 using BotAgent.Services.Agent;
 using BotAgent.Services.NapCat;
@@ -28,7 +27,7 @@ public sealed partial class WebUiServer
     ///   POST /api/stickers/curate          立即让机器人巡检一遍（自己决定删哪些）
     ///   POST /api/stickers/import          从 QQ 收藏表情导入（机器人自己“添加”）
     /// </summary>
-    private async Task HandleStickersAsync(HttpListenerContext context, string path, string method)
+    private async Task HandleStickersAsync(IInboundHttpContext context, string path, string method)
     {
         var store = _stickers.Store;
         var rest = path.Length > "/api/stickers".Length ? path["/api/stickers/".Length..] : string.Empty;
@@ -89,7 +88,7 @@ public sealed partial class WebUiServer
                 "webp" => "image/webp",
                 _ => "image/png"
             };
-            context.Response.Headers["Cache-Control"] = "no-store";
+            context.Response.SetHeader("Cache-Control", "no-store");
             await WriteBytesAsync(context, 200, type, bytes);
             return;
         }

@@ -27,7 +27,7 @@ public sealed partial class WebUiServer
     /// 先回 200 再退进程，否则浏览器只会看到一个断掉的请求；容器带着 restart 策略会自己回来，
     /// 面板那边按跟“一键部署”同一个办法——轮询 <c>/healthz</c> 等它回来。
     /// </summary>
-    private async Task HandleRestartAsync(HttpListenerContext context, string method)
+    private async Task HandleRestartAsync(IInboundHttpContext context, string method)
     {
         if (method != "POST")
         {
@@ -212,7 +212,7 @@ public sealed partial class WebUiServer
     /// POST /api/backup：立刻热备一份（升级前手动留个点；也是恢复演练的触发器）。
     /// 与定时器走同一处 <see cref="DatabaseBackupService.RunNowAsync" />，成功/失败都落 meta。
     /// </summary>
-    private async Task HandleBackupAsync(HttpListenerContext context)
+    private async Task HandleBackupAsync(IInboundHttpContext context)
     {
         if (_backups is null)
         {
@@ -261,7 +261,7 @@ public sealed partial class WebUiServer
     /// <c>{"mode":"send"}</c>（默认）现在真发一条到私聊。
     /// 面板两个按钮走这里；两个都要能被当成“当场验收”，所以返回正文与失败原因。
     /// </summary>
-    private async Task HandleHealthReportAsync(HttpListenerContext context)
+    private async Task HandleHealthReportAsync(IInboundHttpContext context)
     {
         if (_healthReports is null)
         {

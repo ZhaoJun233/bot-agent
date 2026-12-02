@@ -1,5 +1,3 @@
-using System.Net;
-using System.Net.WebSockets;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -7,6 +5,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BotAgent.Domain.Conversation;
+using BotAgent.Domain.Ports;
 using BotAgent.Services;
 using BotAgent.Services.Agent;
 using BotAgent.Services.NapCat;
@@ -26,7 +25,7 @@ public sealed partial class WebUiServer
     /// 为什么放在面板里：手机号/密码登录要暴露账号密码，扫码最干净；
     /// 而且登录态是存在自建 API 那边的，面板只是把二维码拿过来展示、帮忙轮询。
     /// </summary>
-    private async Task HandleNeteaseQrAsync(HttpListenerContext context, string path, string method)
+    private async Task HandleNeteaseQrAsync(IInboundHttpContext context, string path, string method)
     {
         if (method != "POST")
         {
@@ -142,7 +141,7 @@ public sealed partial class WebUiServer
     }
 
     /// <summary>/api/music/test：把“听音乐”链路真跑一遍（搜歌 → 歌词 → 低码率音源 → 波形分析）。</summary>
-    private async Task HandleMusicTestAsync(HttpListenerContext context, string method)
+    private async Task HandleMusicTestAsync(IInboundHttpContext context, string method)
     {
         if (method != "POST")
         {

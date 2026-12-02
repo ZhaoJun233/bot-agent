@@ -1,7 +1,7 @@
 using System.Diagnostics;
-using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
+using BotAgent.Domain.Ports;
 using BotAgent.Services;
 
 namespace BotAgent.Adapters.Panel;
@@ -36,7 +36,7 @@ public sealed partial class WebUiServer
     private const string DeployLog = DeployDir + "/deploy.last.log";
     private const string DeployExit = DeployDir + "/deploy.last.exit";
 
-    private async Task HandlePanelDeployAsync(HttpListenerContext context, string path, string method)
+    private async Task HandlePanelDeployAsync(IInboundHttpContext context, string path, string method)
     {
         if (method != "POST")
         {
@@ -114,13 +114,13 @@ public sealed partial class WebUiServer
 
     // ───────────────────────── 上传 → 部署 ─────────────────────────
 
-    private async Task PanelDeployUploadAsync(HttpListenerContext context)
+    private async Task PanelDeployUploadAsync(IInboundHttpContext context)
     {
-        if (context.Request.ContentLength64 > DeployMaxBytes)
+        if (context.Request.ContentLength > DeployMaxBytes)
         {
             await WriteJsonAsync(context, 400, new JsonObject
             {
-                ["error"] = $"太大：{context.Request.ContentLength64} 字节（上限 {DeployMaxBytes / 1024 / 1024}MB）"
+                ["error"] = $"太大：{context.Request.ContentLength} 字节（上限 {DeployMaxBytes / 1024 / 1024}MB）"
             });
             return;
         }
@@ -135,7 +135,7 @@ public sealed partial class WebUiServer
                 long total = 0;
                 var checkedMagic = false;
                 int read;
-                while ((read = await context.Request.InputStream.ReadAsync(buffer)) > 0)
+                while ((read = await context.Request.Body.ReadAsync(buffer)) > 0)
                 {
                     total += read;
                     if (total > DeployMaxBytes)
@@ -204,7 +204,7 @@ public sealed partial class WebUiServer
         await WriteJsonAsync(context, started.Ok ? 200 : 500, started.Payload);
     }
 
-    private async Task PanelDeployFromUrlAsync(HttpListenerContext context)
+    private async Task PanelDeployFromUrlAsync(IInboundHttpContext context)
     {
         var body = await ReadJsonAsync(context);
         var url = (body?["url"]?.GetValue<string>() ?? _settings.PanelDeployUrl ?? string.Empty).Trim();
@@ -276,7 +276,7 @@ public sealed partial class WebUiServer
         await WriteJsonAsync(context, started.Ok ? 200 : 500, started.Payload);
     }
 
-    private async Task PanelDeployRollbackAsync(HttpListenerContext context)
+    private async Task PanelDeployRollbackAsync(IInboundHttpContext context)
     {
         var prev = await RunDockerAsync("inspect --format \"{{.Id}}\" qqchat-agent:prev", 15);
         if (!prev.Ok || prev.Output.Trim().Length == 0)

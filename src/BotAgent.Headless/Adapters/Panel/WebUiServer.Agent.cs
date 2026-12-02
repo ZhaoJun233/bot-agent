@@ -1,7 +1,7 @@
-using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BotAgent.Domain.Conversation;
+using BotAgent.Domain.Ports;
 using BotAgent.Services;
 using BotAgent.Services.Agent;
 
@@ -10,7 +10,7 @@ namespace BotAgent.Adapters.Panel;
 public sealed partial class WebUiServer
 {
     /// <summary>模型列表：cfg-0.3.3 起只问服务器 agent 自己的接口（GET &lt;AgentServerBaseUrl&gt;/models）。</summary>
-    private async Task HandleAgentModelsAsync(HttpListenerContext context, string method)
+    private async Task HandleAgentModelsAsync(IInboundHttpContext context, string method)
     {
         var baseUrl = string.IsNullOrWhiteSpace(_settings.AgentServerBaseUrl)
             ? _settings.ModelBaseUrl
@@ -88,9 +88,9 @@ public sealed partial class WebUiServer
     }
 
     /// <summary>Agent 会话管理：cfg-0.3.3 起只列/只改服务器会话；host 历史只读留存。</summary>
-    private async Task HandleAgentSessionsAsync(HttpListenerContext context, string method)
+    private async Task HandleAgentSessionsAsync(IInboundHttpContext context, string method)
     {
-        var key = context.Request.QueryString["key"];
+        var key = context.Request.GetQuery("key");
 
         if (method != "POST")
         {
@@ -219,7 +219,7 @@ public sealed partial class WebUiServer
     }
 
     /// <summary>面板里的“试一条”：直接把一句提示词送到服务器内置 agent。</summary>
-    private async Task HandleAgentTestAsync(HttpListenerContext context)
+    private async Task HandleAgentTestAsync(IInboundHttpContext context)
     {
         var body = await ReadJsonAsync(context);
         if (!TryValidatePanelAgentTarget(body, out var targetError))

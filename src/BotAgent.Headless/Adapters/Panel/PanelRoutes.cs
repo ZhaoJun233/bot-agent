@@ -1,6 +1,6 @@
-using System.Net;
 using System.Text.Json.Nodes;
 using BotAgent.Adapters.Persistence;
+using BotAgent.Domain.Ports;
 
 namespace BotAgent.Adapters.Panel;
 
@@ -22,7 +22,7 @@ internal enum PanelMatch
 /// <param name="Path">原始路径。</param>
 /// <param name="Method">大写的 HTTP 方法。</param>
 /// <param name="Rest">Prefix 命中时"去掉前缀"的剩余部分；否则为空串。</param>
-internal sealed record PanelRequest(HttpListenerContext Context, string Path, string Method, string Rest);
+internal sealed record PanelRequest(IInboundHttpContext Context, string Path, string Method, string Rest);
 
 /// <summary>一条路由：方法 + 匹配方式 + 路径 + 处理函数。</summary>
 internal readonly record struct PanelRoute(string Method, PanelMatch Match, string Path, Func<PanelRequest, Task> Handler)
@@ -159,7 +159,7 @@ new("GET", PanelMatch.Exact, "/metrics", (r) => WriteMetricsAsync(r.Context)),
         // 一轮一条：六个节点（参与 / 上下文 / 模型 / 闸门 / 执行 / 发送），只有形状、没有正文。
         new("GET", PanelMatch.Exact, "/api/traces", (r) =>
         {
-            var limit = int.TryParse(r.Context.Request.QueryString["limit"], out var n) ? Math.Clamp(n, 1, 50) : 20;
+            var limit = int.TryParse(r.Context.Request.GetQuery("limit"), out var n) ? Math.Clamp(n, 1, 50) : 20;
             return WriteJsonAsync(r.Context, 200, BuildTracesPayload(limit));
         }),
 
@@ -178,9 +178,8 @@ new("GET", PanelMatch.Exact, "/metrics", (r) => WriteMetricsAsync(r.Context)),
         new("GET", PanelMatch.Exact, "/api/local", (r) => WriteJsonAsync(r.Context, 200, BuildLocalChannelPayload())),
         new("POST", PanelMatch.Exact, "/api/local/message", (r) => HandleLocalMessageAsync(r.Context)),
 
-        // ─────────── 多平台注册表与飞书 Webhook（多平台演进 · 阶段 2/4）───────────
+        // ─────────── 多平台注册表（平台 Webhook 由 IPlatformWebhookRegistry 声明式挂载）───────────
         new("GET", PanelMatch.Exact, "/api/platforms", (r) => HandlePlatformsAsync(r.Context)),
-        new("POST", PanelMatch.Exact, "/api/webhooks/feishu", (r) => HandleFeishuWebhookAsync(r.Context)),
 
         // ─────────── AI 总开关 ───────────
         new("POST", PanelMatch.Exact, "/api/ai-mode", HandleAiModeAsync),
@@ -196,8 +195,8 @@ new("GET", PanelMatch.Exact, "/metrics", (r) => WriteMetricsAsync(r.Context)),
         })),
         new("GET", PanelMatch.Exact, "/api/archive", (r) =>
         {
-            var key = r.Context.Request.QueryString["key"] ?? string.Empty;
-            var limit = int.TryParse(r.Context.Request.QueryString["limit"], out var n) ? Math.Clamp(n, 1, 2000) : 200;
+            var key = r.Context.Request.GetQuery("key") ?? string.Empty;
+            var limit = int.TryParse(r.Context.Request.GetQuery("limit"), out var n) ? Math.Clamp(n, 1, 2000) : 200;
             return WriteJsonAsync(r.Context, 200, ReadArchive(key, limit));
         }),
 
@@ -227,7 +226,7 @@ new("GET", PanelMatch.Exact, "/metrics", (r) => WriteMetricsAsync(r.Context)),
     };
 
     /// <summary>按表分派；一条都不命中就是 404（与改造前同一句）。</summary>
-    private async Task RouteAsync(HttpListenerContext context, string path, string method)
+    private async Task RouteAsync(IInboundHttpContext context, string path, string method)
     {
         foreach (var route in Routes)
         {

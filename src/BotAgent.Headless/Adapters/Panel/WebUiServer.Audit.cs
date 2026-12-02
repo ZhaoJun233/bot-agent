@@ -1,12 +1,12 @@
-using System.Net;
 using System.Text.Json.Nodes;
+using BotAgent.Domain.Ports;
 using BotAgent.Services.Ops;
 
 namespace BotAgent.Adapters.Panel;
 
 public sealed partial class WebUiServer
 {
-    private Task HandleAuditVerifyAsync(HttpListenerContext context)
+    private Task HandleAuditVerifyAsync(IInboundHttpContext context)
     {
         if (_auditChain is null)
         {

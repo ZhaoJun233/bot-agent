@@ -1,15 +1,15 @@
 using System;
-using System.Net;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using BotAgent.Domain.Jargon;
+using BotAgent.Domain.Ports;
 using BotAgent.Services;
 
 namespace BotAgent.Adapters.Panel;
 
 public sealed partial class WebUiServer
 {
-    private async Task HandleJargonsAsync(HttpListenerContext context, string path, string method)
+    private async Task HandleJargonsAsync(IInboundHttpContext context, string path, string method)
     {
         var sub = path.Length > "/api/jargons".Length
             ? path["/api/jargons".Length..].TrimStart('/')
@@ -19,8 +19,8 @@ public sealed partial class WebUiServer
         {
             if (method.Equals("GET", StringComparison.OrdinalIgnoreCase))
             {
-                var scope = context.Request.QueryString["scope"] ?? "global";
-                var statusStr = context.Request.QueryString["status"];
+                var scope = context.Request.GetQuery("scope") ?? "global";
+                var statusStr = context.Request.GetQuery("status");
                 JargonStatus? status = Enum.TryParse<JargonStatus>(statusStr, true, out var parsedStatus)
                     ? parsedStatus
                     : null;

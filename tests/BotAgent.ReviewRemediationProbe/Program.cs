@@ -185,6 +185,7 @@ internal static class Program
             await RunAsync("stage 4 hardening invariants", () => Stage4HardeningTests.RunAsync(Check));
             await RunAsync("stage 5a platform trunk invariants", () => Stage5APlatformTrunkTests.RunAsync(Check));
             await RunAsync("stage 5b message segment invariants", () => Stage5BMessageSegmentTests.RunAsync(Check));
+            await RunAsync("stage 5c inbound transport invariants", () => Stage5CInboundTransportTests.RunAsync(Check));
             Console.WriteLine($"Passed {_passed}; failed {_failed}");
             return _failed == 0 ? 0 : 1;
         }

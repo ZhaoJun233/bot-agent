@@ -1,12 +1,12 @@
 using System.Globalization;
-using System.Net;
 using System.Text;
+using BotAgent.Domain.Ports;
 
 namespace BotAgent.Adapters.Panel;
 
 public sealed partial class WebUiServer
 {
-    private Task WriteMetricsAsync(HttpListenerContext context)
+    private Task WriteMetricsAsync(IInboundHttpContext context)
     {
         var summary = _traceArchive?.Snapshot();
         var durations = summary?.Durations ?? Array.Empty<int>();

@@ -1,4 +1,3 @@
-using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -9,19 +8,19 @@ namespace BotAgent.Adapters.Panel;
 
 public sealed partial class WebUiServer
 {
-    private async Task HandleQuotaGetAsync(HttpListenerContext context)
+    private async Task HandleQuotaGetAsync(IInboundHttpContext context)
     {
-        await QuotaResponseAsync(context, () => _quotas.LegacyGet(context.Request.QueryString["tenant"],
+        await QuotaResponseAsync(context, () => _quotas.LegacyGet(context.Request.GetQuery("tenant"),
             key => _registry.Find(key) is not null, () => Clock.UtcNow));
     }
-    private async Task HandleQuotaSaveAsync(HttpListenerContext context)
+    private async Task HandleQuotaSaveAsync(IInboundHttpContext context)
     {
         var body = await ReadJsonAsync(context);
         var value = body is null ? default : JsonSerializer.SerializeToElement(body);
         await QuotaResponseAsync(context, () => _quotas.LegacySave(value, key => _registry.Find(key) is not null,
             key => _dto.Mask(key), PanelAuditActor(context), _auditChain is null ? null : audit => _auditChain.Append(audit), () => Clock.UtcNow));
     }
-    private async Task QuotaResponseAsync(HttpListenerContext context, Func<QuotaLegacyResponse> operation)
+    private async Task QuotaResponseAsync(IInboundHttpContext context, Func<QuotaLegacyResponse> operation)
     {
         try
         {
@@ -34,11 +33,11 @@ public sealed partial class WebUiServer
         { await WriteJsonAsync(context, 503, new JsonObject { ["error"] = "quota_management_unavailable" }); }
     }
 
-    private static string PanelAuditActor(HttpListenerContext context)
+    private static string PanelAuditActor(IInboundHttpContext context)
     {
-        var presented = context.Request.Cookies["panel_session"]?.Value
-            ?? context.Request.Headers["X-Panel-Token"]
-            ?? context.Request.QueryString["token"];
+        var presented = context.Request.GetCookie("panel_session")
+            ?? context.Request.GetHeader("X-Panel-Token")
+            ?? context.Request.GetQuery("token");
         if (string.IsNullOrWhiteSpace(presented))
         {
             return "panel:unknown";

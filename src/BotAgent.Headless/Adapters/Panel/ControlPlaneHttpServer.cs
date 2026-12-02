@@ -1,19 +1,19 @@
-using System.Net;
 using System.Text;
 using BotAgent.Adapters.Persistence;
 using BotAgent.Domain.Configuration;
+using BotAgent.Domain.Ports;
 using BotAgent.Panel;
 using BotAgent.Services;
 
 namespace BotAgent.Adapters.Panel;
 
 /// <summary>The listener and ZBA authentication exist before a business request handler can be attached.</summary>
-internal sealed class ControlPlaneHttpServer : IDisposable
+internal sealed class ControlPlaneHttpServer : IAsyncDisposable, IDisposable
 {
     private readonly ZbaEndpoint _endpoint;
-    private readonly PanelHttpListener _transport;
+    private readonly KestrelInboundHttpServer _transport;
     private readonly CancellationTokenSource _shutdown = new();
-    private Func<HttpListenerContext, Task>? _business;
+    private Func<IInboundHttpContext, Task>? _business;
     private int _disposed;
 
     internal ControlPlaneHttpServer(int port, ZbaEndpoint endpoint)
@@ -26,11 +26,15 @@ internal sealed class ControlPlaneHttpServer : IDisposable
     }
 
     internal string? ListeningOn => _transport.ListeningOn;
+    internal IInboundHttpServer Server => _transport;
+    internal IPlatformWebhookRegistry Webhooks => _transport.Webhooks;
+
     internal void Start() => _transport.Start();
 
     internal void AttachBusiness(WebUiServer web)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        web.AttachWebhookRegistry(_transport.Registry);
         web.StartRoutes();
         if (Interlocked.CompareExchange(ref _business, web.DispatchAsync, null) is not null)
             throw new InvalidOperationException("business_http_already_attached");
@@ -38,29 +42,48 @@ internal sealed class ControlPlaneHttpServer : IDisposable
 
     internal void DetachBusiness() => Interlocked.Exchange(ref _business, null);
 
-    private async Task DispatchAsync(HttpListenerContext context)
+    private async Task DispatchAsync(IInboundHttpContext context)
     {
-        var path = context.Request.Url?.AbsolutePath ?? "/";
+        var path = context.Request.Path;
         if (path.StartsWith("/zba/", StringComparison.OrdinalIgnoreCase))
         {
-            var maxBodyBytes = _endpoint.MaxBodyBytesFor(context.Request.HttpMethod, path);
-            try { await ZbaHttpListenerAdapter.HandleAsync(context, _endpoint, maxBodyBytes, _shutdown.Token); }
+            var maxBodyBytes = _endpoint.MaxBodyBytesFor(context.Request.Method, path);
+            try { await ZbaInboundHttpAdapter.HandleAsync(context, _endpoint, maxBodyBytes, _shutdown.Token); }
             finally { context.Response.Close(); }
             return;
         }
+
+        if (_transport.Registry.TryMatchWebSocket(path, out var wsRegistration) && wsRegistration is not null)
+        {
+            await _transport.Registry.DispatchWebSocketAsync(context, wsRegistration, _shutdown.Token).ConfigureAwait(false);
+            return;
+        }
+
         var business = Volatile.Read(ref _business);
         if (business is not null) { await business(context); return; }
-        var health = path.Equals("/healthz", StringComparison.OrdinalIgnoreCase) && context.Request.HttpMethod == "GET";
+
+        var health = path.Equals("/healthz", StringComparison.OrdinalIgnoreCase) && context.Request.Method == "GET";
         var body = health ? "{\"status\":\"degraded\",\"ready\":false,\"managementReady\":true}"
             : "{\"error\":\"business_unavailable\"}";
         context.Response.StatusCode = health ? 200 : 503;
         context.Response.ContentType = "application/json; charset=utf-8";
-        context.Response.Headers["Cache-Control"] = "no-store";
+        context.Response.SetHeader("Cache-Control", "no-store");
         var bytes = Encoding.UTF8.GetBytes(body);
-        context.Response.ContentLength64 = bytes.Length;
-        try { await context.Response.OutputStream.WriteAsync(bytes, _shutdown.Token); }
+        context.Response.ContentLength = bytes.Length;
+        try { await context.Response.Body.WriteAsync(bytes, _shutdown.Token); }
         finally { context.Response.Close(); }
     }
+
+    public async Task StopAsync(CancellationToken ct = default)
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        DetachBusiness();
+        _shutdown.Cancel();
+        await _transport.StopAsync(ct).ConfigureAwait(false);
+        _shutdown.Dispose();
+    }
+
+    public ValueTask DisposeAsync() => new(StopAsync());
 
     public void Dispose()
     {

@@ -126,7 +126,8 @@ public sealed partial class WebUiServer : IDisposable
     private readonly object _clientsGate = new();
     private readonly List<SseClient> _clients = new();
 
-    private PanelHttpListener? _transport;
+    private KestrelInboundHttpServer? _transport;
+    private PlatformWebhookRegistry _webhooks = new();
     private int _routesStarted;
     private int _disposed;
     private int _convBroadcastPending;
@@ -135,6 +136,14 @@ public sealed partial class WebUiServer : IDisposable
 
     /// <summary>由组合根在管理面建好后挂上；ZBA 自带 Bearer 认证，不复用旧面板的 Cookie 会话。</summary>
     public void AttachZba(ZbaEndpoint endpoint) => _zba = endpoint ?? throw new ArgumentNullException(nameof(endpoint));
+
+    internal IPlatformWebhookRegistry Webhooks => _webhooks;
+
+    internal void AttachWebhookRegistry(PlatformWebhookRegistry registry)
+    {
+        _webhooks = registry ?? throw new ArgumentNullException(nameof(registry));
+        MountPlatformWebhooks();
+    }
 
     public WebUiServer(
         int port,
@@ -263,7 +272,6 @@ public sealed partial class WebUiServer : IDisposable
     private readonly Func<IReadOnlyList<Domain.Ops.CircuitStatusSnapshot>>? _circuitStatusProvider;
     private readonly IPlatformRegistry? _platformRegistry;
     private readonly PlatformPolicyResolver? _platformPolicies;
-    private readonly SemaphoreSlim _feishuWebhookSlots = new(16, 16);
 
     private bool IsPlatformConnected(string platformId)
         => _platformRegistry is not null
@@ -274,8 +282,6 @@ public sealed partial class WebUiServer : IDisposable
         => _platformRegistry?.Adapters.FirstOrDefault(a => PlatformId.Normalize(a.Context.PlatformId) == PlatformId.Normalize(platformId));
 
     private ILocalPlatformIngress? LocalIngress => _platformRegistry?.GetCapability<ILocalPlatformIngress>();
-
-    private IPlatformWebhookHandler? FeishuWebhook => FindAdapter(PlatformId.Feishu)?.GetCapability<IPlatformWebhookHandler>();
 
     private long InboundChannelDroppedCount
     {
@@ -295,7 +301,7 @@ public sealed partial class WebUiServer : IDisposable
     public void Start()
     {
         StartRoutes();
-        _transport ??= new PanelHttpListener(_port, _bind, DispatchAsync, message => FileLog.Write("Web", message));
+        _transport ??= new KestrelInboundHttpServer(_port, _bind, DispatchAsync, message => FileLog.Write("Web", message), _webhooks);
         _transport.Start();
     }
 
@@ -303,6 +309,7 @@ public sealed partial class WebUiServer : IDisposable
     {
         // A listener must never open before the unique configuration coordinator is bound.
         _ = _settingsHotReload.ConfigurationAuthorization;
+        MountPlatformWebhooks();
         if (Interlocked.Exchange(ref _routesStarted, 1) != 0) return;
 
         // 订阅面板事件（订阅写法一字未改：事件本体本来就在 PanelNotifier 上，以前只是 BotAgentHost 转发了一层）
@@ -328,37 +335,55 @@ public sealed partial class WebUiServer : IDisposable
 
     // ══════════════ HTTP ══════════════
 
-    internal async Task DispatchAsync(HttpListenerContext context)
+    internal async Task DispatchAsync(IInboundHttpContext context)
     {
         try
         {
-            var path = context.Request.Url?.AbsolutePath ?? "/";
-            var method = context.Request.HttpMethod;
+            var path = context.Request.Path;
+            var method = context.Request.Method;
 
             // ZBA 是独立的 Bearer 边界：不走旧面板的 Cookie/同源判定，也不继承旧面板的免密回环规则。
             if (_zba is not null && path.StartsWith("/zba/", StringComparison.OrdinalIgnoreCase))
             {
                 try
                 {
-                    await ZbaHttpListenerAdapter.HandleAsync(context, _zba, _zba.MaxBodyBytes, _cts.Token);
+                    await ZbaInboundHttpAdapter.HandleAsync(context, _zba, _zba.MaxBodyBytes, _cts.Token);
                 }
                 finally
                 {
-                    try
-                    {
-                        context.Response.Close();
-                    }
-                    catch
-                    {
-                        // 客户端已断开
-                    }
+                    context.Response.Close();
                 }
 
                 return;
             }
 
-            var isFeishuWebhook = path.Equals("/api/webhooks/feishu", StringComparison.OrdinalIgnoreCase);
-            var publicPath = isFeishuWebhook ||
+            if (_webhooks.TryMatchWebSocket(path, out var wsRegistration) && wsRegistration is not null)
+            {
+                await _webhooks.DispatchWebSocketAsync(context, wsRegistration, _cts.Token);
+                return;
+            }
+
+            if (_webhooks.TryMatchWebhook(method, path, out var webhookRegistration) && webhookRegistration is not null)
+            {
+                await _webhooks.DispatchWebhookAsync(context, webhookRegistration, _cts.Token);
+                return;
+            }
+
+            if (string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase) &&
+                path.StartsWith("/api/webhooks/", StringComparison.OrdinalIgnoreCase))
+            {
+                var slug = path["/api/webhooks/".Length..].Trim('/');
+                var prefix = string.IsNullOrWhiteSpace(slug) ? "platform" : slug.Split('/')[0].ToLowerInvariant();
+                await WriteJsonAsync(context, 503, new JsonObject
+                {
+                    ["error"] = $"{prefix}_gateway_not_loaded",
+                    ["reason"] = "restart_required",
+                });
+                context.Response.Close();
+                return;
+            }
+
+            var publicPath =
                 path.Equals("/healthz", StringComparison.OrdinalIgnoreCase) ||
                 path.Equals("/readyz", StringComparison.OrdinalIgnoreCase) ||
                 path.Equals("/metrics", StringComparison.OrdinalIgnoreCase) ||
@@ -379,7 +404,7 @@ public sealed partial class WebUiServer : IDisposable
                 }
             }
 
-            if (!isFeishuWebhook && IsUnsafeHttpMethod(method) && !IsSameOrigin(context))
+            if (IsUnsafeHttpMethod(method) && !IsSameOrigin(context))
             {
                 await WriteJsonAsync(context, 403, new JsonObject { ["error"] = "cross-origin request rejected" });
                 context.Response.Close();
@@ -424,7 +449,7 @@ public sealed partial class WebUiServer : IDisposable
         }
     }
 
-    private bool IsAuthorized(HttpListenerContext context)
+    private bool IsAuthorized(IInboundHttpContext context)
     {
         // 免密只对“既没密码、也没配置令牌”的本机面板成立。
         // 配了令牌而没配密码时必须校验令牌，否则隧道把远端请求转成回环后就能绕过令牌（Issue #78）。
@@ -435,15 +460,15 @@ public sealed partial class WebUiServer : IDisposable
         return TryGetValidPanelSession(context, now) && !_panelPassword.MustChange;
     }
 
-    private bool IsLegacyAuthorized(HttpListenerContext context)
+    private bool IsLegacyAuthorized(IInboundHttpContext context)
     {
         var expected = _settings.PanelToken?.Trim();
-        var provided = context.Request.Headers["X-Panel-Token"] ?? context.Request.QueryString["token"];
+        var provided = context.Request.GetHeader("X-Panel-Token") ?? context.Request.GetQuery("token");
         return !string.IsNullOrEmpty(expected) && !string.IsNullOrEmpty(provided) &&
             CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(provided), Encoding.UTF8.GetBytes(expected));
     }
 
-    private bool HasPendingSession(HttpListenerContext context)
+    private bool HasPendingSession(IInboundHttpContext context)
     {
         return TryGetValidPanelSession(context, Clock.Now) && _panelPassword.MustChange;
     }
@@ -453,12 +478,12 @@ public sealed partial class WebUiServer : IDisposable
     /// 浏览器发 POST 必定带 Origin；只有源自面板自身的 Origin 才放行。
     /// 无 Origin/Referer = 非浏览器客户端（curl、脚本），不适用 CSRF 场景，放行。
     /// </summary>
-    private static bool IsSameOrigin(HttpListenerContext context)
+    private static bool IsSameOrigin(IInboundHttpContext context)
     {
-        var origin = context.Request.Headers["Origin"];
+        var origin = context.Request.GetHeader("Origin");
         if (string.IsNullOrWhiteSpace(origin))
         {
-            origin = context.Request.Headers["Referer"];
+            origin = context.Request.GetHeader("Referer");
         }
 
         if (string.IsNullOrWhiteSpace(origin))
@@ -482,7 +507,7 @@ public sealed partial class WebUiServer : IDisposable
         // client choose its own origin.  The panel is reachable through Caddy on the
         // same host, where the source address is loopback.
         var scheme = request.Scheme;
-        var forwarded = context.Request.Headers["X-Forwarded-Proto"]?.Trim();
+        var forwarded = context.Request.GetHeader("X-Forwarded-Proto")?.Trim();
         if (context.Request.IsLocal &&
             (string.Equals(forwarded, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
              string.Equals(forwarded, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
@@ -496,10 +521,8 @@ public sealed partial class WebUiServer : IDisposable
             return false;
         }
 
-        // HttpListener reports its own listening port when the Host header has no
-        // port.  Behind Caddy that is the internal port, while the browser's origin
-        // is the public default port for the forwarded scheme.
-        var hostHeader = context.Request.Headers["Host"];
+        // Behind Caddy the internal listener port differs from the public default port for the forwarded scheme.
+        var hostHeader = context.Request.GetHeader("Host");
         var port = HostHeaderHasPort(hostHeader) || string.IsNullOrWhiteSpace(hostHeader)
             ? request.Port
             : DefaultPort(scheme);
@@ -549,7 +572,7 @@ public sealed partial class WebUiServer : IDisposable
     /// <summary>QQ 登录二维码信息（面板内扫码）。</summary>
     private async Task HandleQqLoginAsync(PanelRequest r)
     {
-        var refresh = IsTruthy(r.Context.Request.QueryString["refresh"]);
+        var refresh = IsTruthy(r.Context.Request.GetQuery("refresh"));
         var snapshot = await _loginQr.SnapshotAsync(refresh, _cts.Token);
         await WriteJsonAsync(r.Context, 200, new JsonObject
         {
@@ -569,7 +592,7 @@ public sealed partial class WebUiServer : IDisposable
     /// <summary>二维码图片本体（&lt;img&gt; 不能带自定义头，所以路由也支持 ?token=）。</summary>
     private async Task HandleQqLoginSvgAsync(PanelRequest r)
     {
-        var refresh = IsTruthy(r.Context.Request.QueryString["refresh"]);
+        var refresh = IsTruthy(r.Context.Request.GetQuery("refresh"));
         var snapshot = await _loginQr.SnapshotAsync(refresh, _cts.Token);
         var svg = snapshot.Ok ? _loginQr.Svg() : null;
         if (svg is null)
@@ -583,7 +606,7 @@ public sealed partial class WebUiServer : IDisposable
         }
 
         // 图随二维码变，缓存会让用户扫到已失效的旧图
-        r.Context.Response.Headers["Cache-Control"] = "no-store, must-revalidate";
+        r.Context.Response.SetHeader("Cache-Control", "no-store, must-revalidate");
         await WriteBytesAsync(r.Context, 200, "image/svg+xml; charset=utf-8", Encoding.UTF8.GetBytes(svg));
     }
 
@@ -591,7 +614,7 @@ public sealed partial class WebUiServer : IDisposable
     /// 以前日志只活在浏览器内存里 —— 一刷新页面就"被清空"，只有之后的新行（管理员反馈）。</summary>
     private async Task HandleLogsAsync(PanelRequest r)
     {
-        var raw = r.Context.Request.QueryString["limit"];
+        var raw = r.Context.Request.GetQuery("limit");
         var limit = int.TryParse(raw, out var parsed) ? Math.Clamp(parsed, 1, FileLog.RecentCapacity) : 300;
         var lines = new JsonArray();
         foreach (var (time, text) in FileLog.RecentLines(limit))
@@ -647,7 +670,7 @@ public sealed partial class WebUiServer : IDisposable
 
     // ══════════════ SSE ══════════════
 
-    private async Task HandleSseAsync(HttpListenerContext context, CancellationToken ct)
+    private async Task HandleSseAsync(IInboundHttpContext context, CancellationToken ct)
     {
         var response = context.Response;
         SseClient? client = null;
@@ -663,7 +686,7 @@ public sealed partial class WebUiServer : IDisposable
                 }
                 else
                 {
-                    client = new SseClient(response.OutputStream, authorization, _loginGate);
+                    client = new SseClient(response.Body, authorization, _loginGate);
                     _clients.Add(client);
                 }
             }
@@ -682,14 +705,16 @@ public sealed partial class WebUiServer : IDisposable
 
         response.StatusCode = 200;
         response.ContentType = "text/event-stream; charset=utf-8";
-        response.Headers["Cache-Control"] = "no-cache";
-        response.Headers["X-Accel-Buffering"] = "no";
+        response.SetHeader("Cache-Control", "no-cache");
+        response.SetHeader("X-Accel-Buffering", "no");
         response.SendChunked = true;
 
         Task? pump = null;
         try
         {
-            pump = client.RunPumpAsync(ct);
+            using var loopCts = CancellationTokenSource.CreateLinkedTokenSource(ct, context.RequestAborted, client.ClosedToken);
+            await response.FlushAsync(loopCts.Token).ConfigureAwait(false);
+            pump = client.RunPumpAsync(loopCts.Token);
             // 首帧：完整状态，前端据此渲染
             if (!client.TryEnqueueEvent("state", BuildState().ToJsonString(Json)))
             {
@@ -698,7 +723,6 @@ public sealed partial class WebUiServer : IDisposable
 
             // 心跳，避免代理/浏览器掐断空闲连接
             var ticks = 0;
-            using var loopCts = CancellationTokenSource.CreateLinkedTokenSource(ct, client.ClosedToken);
             while (!loopCts.IsCancellationRequested && !pump.IsCompleted && client.IsAuthorized)
             {
                 await Task.Delay(1000, loopCts.Token);
@@ -859,43 +883,49 @@ public sealed partial class WebUiServer : IDisposable
             value.Equals("true", StringComparison.OrdinalIgnoreCase) ||
             value.Equals("yes", StringComparison.OrdinalIgnoreCase));
 
-    private static async Task WriteJsonAsync(HttpListenerContext context, int status, JsonNode payload)
+    private static async Task WriteJsonAsync(IInboundHttpContext context, int status, JsonNode payload)
         => await WriteBytesAsync(context, status, "application/json; charset=utf-8",
             Encoding.UTF8.GetBytes(payload.ToJsonString(Json)));
 
-    private static async Task WriteBytesAsync(HttpListenerContext context, int status, string contentType, byte[] bytes)
+    private static async Task WriteBytesAsync(IInboundHttpContext context, int status, string contentType, byte[] bytes)
     {
         context.Response.StatusCode = status;
-        context.Response.ContentType = contentType;
+        if (bytes.Length > 0 || status is not (204 or 304))
+        {
+            context.Response.ContentType = contentType;
+        }
 
         // 网站传输性能优化：支持 GZip 压缩 (传输体积锐减 70% 以上)
         if (bytes.Length > 512 && ShouldGzip(context.Request, contentType))
         {
-            context.Response.Headers["Content-Encoding"] = "gzip";
+            context.Response.SetHeader("Content-Encoding", "gzip");
             using var ms = new MemoryStream();
             using (var gzip = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true))
             {
                 gzip.Write(bytes, 0, bytes.Length);
             }
             var compressed = ms.ToArray();
-            context.Response.ContentLength64 = compressed.Length;
+            context.Response.ContentLength = compressed.Length;
             if (compressed.Length > 0)
             {
-                await context.Response.OutputStream.WriteAsync(compressed);
+                await context.Response.Body.WriteAsync(compressed);
             }
             return;
         }
 
-        context.Response.ContentLength64 = bytes.Length;
+        if (bytes.Length > 0 || status is not (204 or 304))
+        {
+            context.Response.ContentLength = bytes.Length;
+        }
         if (bytes.Length > 0)
         {
-            await context.Response.OutputStream.WriteAsync(bytes);
+            await context.Response.Body.WriteAsync(bytes);
         }
     }
 
-    private static bool ShouldGzip(HttpListenerRequest request, string contentType)
+    private static bool ShouldGzip(IInboundHttpRequest request, string contentType)
     {
-        var accept = request.Headers["Accept-Encoding"];
+        var accept = request.GetHeader("Accept-Encoding");
         if (string.IsNullOrEmpty(accept) || !accept.Contains("gzip", StringComparison.OrdinalIgnoreCase))
             return false;
 
@@ -908,20 +938,21 @@ public sealed partial class WebUiServer : IDisposable
 
     // ══════════════ 服务器健康日报（定时私聊推送） ══════════════
 
-    private static async Task<JsonNode?> ReadJsonAsync(HttpListenerContext context, int maxBytes = 1024 * 1024)
+    private static async Task<JsonNode?> ReadJsonAsync(IInboundHttpContext context, int maxBytes = 1024 * 1024)
     {
         try
         {
-            if (context.Request.ContentLength64 > maxBytes)
+            if (context.Request.ContentLength > maxBytes)
                 return null;
 
-            using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(30));
             using var buffer = new MemoryStream(Math.Min(maxBytes, 8192));
             var chunk = new byte[8192];
             long total = 0;
             while (true)
             {
-                var read = await context.Request.InputStream.ReadAsync(chunk.AsMemory(0, chunk.Length), timeoutCts.Token)
+                var read = await context.Request.Body.ReadAsync(chunk.AsMemory(0, chunk.Length), timeoutCts.Token)
                     .ConfigureAwait(false);
                 if (read <= 0) break;
                 total += read;
@@ -940,36 +971,35 @@ public sealed partial class WebUiServer : IDisposable
         }
     }
 
+    public async Task StopAsync(CancellationToken ct = default)
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        UnsubscribeUi();
+        _cts.Cancel();
+        DisconnectSseClients();
+        if (_transport is not null)
+        {
+            await _transport.StopAsync(ct).ConfigureAwait(false);
+        }
+    }
+
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        UnsubscribeUi();
+        _cts.Cancel();
+        DisconnectSseClients();
+        try { _transport?.Dispose(); }
+        catch { /* ignore */ }
+    }
+
+    private void UnsubscribeUi()
+    {
         _ui.MessageAdded -= OnMessageAdded;
         _ui.ConversationsChanged -= OnConversationsChanged;
         _ui.StateChanged -= OnStateChanged;
         _ui.ThinkingChanged -= OnThinkingChanged;
         FileLog.LineWritten -= OnFileLogLine;
-
-        _cts.Cancel();
-        lock (_clientsGate)
-        {
-            foreach (var c in _clients)
-            {
-                c.Dispose();
-            }
-
-            _clients.Clear();
-        }
-
-        try
-        {
-            _transport?.Dispose();
-        }
-        catch
-        {
-            // 忽略
-        }
-
-        _feishuWebhookSlots.Dispose();
     }
 
 }

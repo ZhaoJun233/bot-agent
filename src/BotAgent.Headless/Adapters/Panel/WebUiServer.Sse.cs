@@ -1,6 +1,6 @@
-using System.Net;
 using System.Text;
 using System.Threading.Channels;
+using BotAgent.Domain.Ports;
 
 namespace BotAgent.Adapters.Panel;
 
@@ -13,7 +13,7 @@ public sealed partial class WebUiServer
     private long _sseAuthGeneration;
     private long _sseClientsEvicted;
 
-    private Func<bool> SseAuthorization(HttpListenerContext context)
+    private Func<bool> SseAuthorization(IInboundHttpContext context)
     {
         lock (_loginGate)
         {

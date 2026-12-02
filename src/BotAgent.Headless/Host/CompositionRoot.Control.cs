@@ -54,7 +54,7 @@ internal static partial class CompositionRoot
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             DetachBusiness();
-            Server.Dispose();
+            await Server.StopAsync().ConfigureAwait(false);
             await Assembly.PluginRuntime.DisposeAsync().ConfigureAwait(false);
         }
     }
@@ -97,7 +97,7 @@ internal static partial class CompositionRoot
     private static IEnumerable<BotAgent.Domain.Ports.IHostedComponent> BuildIncompleteShutdownComponents(Assembly a)
     {
         if (a.Web is not null)
-            yield return DelegateHostedComponent.Sync("web-surface", BotAgent.Domain.Ports.HostedShutdownOrder.WebSurface, () => a.Web.Dispose());
+            yield return DelegateHostedComponent.Async("web-surface", BotAgent.Domain.Ports.HostedShutdownOrder.WebSurface, ct => a.Web.StopAsync(ct));
         if (a.Management is not null)
         {
             yield return DelegateHostedComponent.Async("management-stop", BotAgent.Domain.Ports.HostedShutdownOrder.InboundIngress, _ => a.Management.StopAsync());

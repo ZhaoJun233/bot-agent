@@ -1,5 +1,5 @@
-using System.Net;
 using System.Text.Json.Nodes;
+using BotAgent.Domain.Ports;
 using BotAgent.Domain.Qq;
 using BotAgent.Services.Local;
 
@@ -52,7 +52,7 @@ public sealed partial class WebUiServer
         };
     }
 
-    private async Task HandleLocalMessageAsync(HttpListenerContext context)
+    private async Task HandleLocalMessageAsync(IInboundHttpContext context)
     {
         var s = _box.Current;
         var local = LocalIngress;

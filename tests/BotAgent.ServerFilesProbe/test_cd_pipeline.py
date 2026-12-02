@@ -228,7 +228,7 @@ def _make_synthetic_repo(root: Path, version: str = '1.5.0') -> tuple[Path, Path
     (root / 'build').mkdir(parents=True, exist_ok=True)
     (root / 'Directory.Build.props').write_text(f'<Project><PropertyGroup><Version>{version}</Version></PropertyGroup></Project>\n', encoding='utf-8')
     (root / 'CHANGELOG.md').write_text(f'# Changelog\n\n## [Unreleased]\n\n## [{version}] - 2026-11-27\n\n- Test release.\n', encoding='utf-8')
-    (root / 'Dockerfile.app').write_text('FROM mcr.microsoft.com/dotnet/runtime:10.0@sha256:' + ('0' * 64) + '\n', encoding='utf-8')
+    (root / 'Dockerfile.app').write_text('FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:' + ('0' * 64) + '\n', encoding='utf-8')
     shutil.copyfile(REPO_ROOT / 'build' / 'release-install.template.md', root / 'build' / 'release-install.template.md')
 
     app_dir = root / 'prebuilt-app'
@@ -710,6 +710,25 @@ class CdPipelineTests(unittest.TestCase):
                     os.environ.pop('BOTAGENT_DOCKER_BIN', None)
                 else:
                     os.environ['BOTAGENT_DOCKER_BIN'] = old_env_bin
+
+
+    def test_dockerfiles_use_pinned_aspnet_and_crlf_healthcheck(self) -> None:
+        import re
+
+        from_pattern = re.compile(
+            r'^FROM mcr\.microsoft\.com/dotnet/aspnet:10\.0@sha256:[0-9a-f]{64}(?:\s+AS\s+runtime)?\s*$',
+            re.MULTILINE,
+        )
+        old_pattern = re.compile(r'^FROM mcr\.microsoft\.com/dotnet/runtime:10\.0', re.MULTILINE)
+        for path in [REPO_ROOT / 'Dockerfile.app', REPO_ROOT / 'src' / 'BotAgent.Headless' / 'Dockerfile']:
+            text = path.read_text(encoding='utf-8')
+            self.assertRegex(text, from_pattern, msg=f'Expected pinned aspnet:10.0 base image in {path}')
+            self.assertNotRegex(text, old_pattern, msg=f'Unexpected runtime:10.0 base image remaining in {path}')
+            cmd_match = re.search(r'^\s*CMD\s+(\[.+\])\s*$', text, re.MULTILINE)
+            self.assertIsNotNone(cmd_match, msg=f'Missing HEALTHCHECK CMD array in {path}')
+            cmd = json.loads(cmd_match.group(1))
+            self.assertEqual(cmd[:2], ['bash', '-c'])
+            self.assertIn(r'GET /healthz HTTP/1.0\r\nHost: 127.0.0.1:%s\r\n\r\n', cmd[2])
 
 
 if __name__ == '__main__':

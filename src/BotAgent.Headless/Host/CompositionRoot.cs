@@ -89,7 +89,7 @@ internal sealed record AppGraph(
 
     private IEnumerable<IHostedComponent> BuildShutdownComponents()
     {
-        yield return DelegateHostedComponent.Sync("web-surface", HostedShutdownOrder.WebSurface, () => Web.Dispose());
+        yield return DelegateHostedComponent.Async("web-surface", HostedShutdownOrder.WebSurface, ct => Web.StopAsync(ct));
         yield return DelegateHostedComponent.Async("management-stop", HostedShutdownOrder.InboundIngress, _ => Management.StopAsync());
         yield return DelegateHostedComponent.Async("platform-drivers-drain", HostedShutdownOrder.InboundIngress, ct => DriverOperations.StopAllAsync(ct));
         yield return new DelegateHostedComponent("management-dispose", HostedShutdownOrder.InboundIngress, _ => Management.DisposeAsync());
