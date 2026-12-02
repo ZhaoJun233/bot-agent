@@ -23,6 +23,12 @@ public interface IPlatformAdapter
     event Action<InboundMessage>? InboundReceived;
 
     event Action<bool>? ConnectionChanged;
+
+    /// <summary>Strongly typed unified platform event stream.</summary>
+    event Action<PlatformEvent>? EventReceived { add { } remove { } }
+
+    /// <summary>Resolves an optional typed capability port implemented by this adapter or its underlying driver.</summary>
+    T? GetCapability<T>() where T : class => this as T;
 }
 
 /// <summary>
@@ -105,4 +111,25 @@ public interface IPlatformRegistry
             && (context.InstanceId.Length == 0 || !string.IsNullOrWhiteSpace(context.InstanceId));
 
     IReadOnlyList<PlatformStatusSnapshot> GetSnapshots();
+
+    /// <summary>Returns the first registered adapter capability implementing <typeparamref name="T" />.</summary>
+    T? GetCapability<T>() where T : class
+    {
+        foreach (var adapter in Adapters)
+        {
+            if (adapter.GetCapability<T>() is { } capability) return capability;
+        }
+        return null;
+    }
+
+    /// <summary>Returns all registered adapter capabilities implementing <typeparamref name="T" />.</summary>
+    IReadOnlyList<T> GetCapabilities<T>() where T : class
+    {
+        var list = new List<T>();
+        foreach (var adapter in Adapters)
+        {
+            if (adapter.GetCapability<T>() is { } capability) list.Add(capability);
+        }
+        return list;
+    }
 }

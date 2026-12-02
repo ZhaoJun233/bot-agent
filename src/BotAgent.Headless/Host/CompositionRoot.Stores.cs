@@ -125,8 +125,9 @@ internal static partial class CompositionRoot
         // 共享状态先建：登录号 / 收摊标记 / 事件聚合 / 白名单闸门（其余组件都要问它们）
         a.Identity = new BotIdentity();
         a.Lifetime = new BotLifetime();
+        var feishuMaps = a.PlatformRegistry.GetCapabilities<BotAgent.Platforms.IFeishuTargetMap>();
         a.Whitelist = new WhitelistGate(a.Box, a.PlatformPolicies,
-            a.Feishu is null ? null : a.Feishu.AllowsMappedTarget);
+            feishuMaps.Count == 0 ? null : (isGroup, alias) => feishuMaps.Any(m => m.AllowsMappedTarget(isGroup, alias)));
 
         if (a.Source is ChannelRouter router)
             router.BindOutboundAuthorization((context, isGroup, targetId, feature) =>

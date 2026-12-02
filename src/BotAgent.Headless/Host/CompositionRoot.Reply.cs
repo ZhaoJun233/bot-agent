@@ -165,7 +165,7 @@ internal static partial class CompositionRoot
         // （**只在这里接一次** —— 它与配置无关，不再是"每次保存设置都重接一遍"）
         a.Brain.RefreshImageUrls = (messageId, ct) => a.Source.RefreshImageUrlsAsync(messageId, ct);
 
-        a.Agent = new BotAgentHost(a.Source, a.Brain, a.Ui, a.Registry, a.Reply, a.Scheduler, a.Poke, a.Stickers,
+        a.Agent = new BotAgentHost(a.EventBus, a.Brain, a.Ui, a.Registry, a.Reply, a.Scheduler, a.Poke, a.Stickers,
             a.Identity, a.Lifetime);
 
         // 启动自述（"AI=开/关、两份名单、模型、表情包库…"）：它读的就是上面这些件

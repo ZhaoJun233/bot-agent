@@ -26,7 +26,7 @@ namespace BotAgent.Services.Qq;
 /// 事件方向则相反：入站消息会在 <see cref="QqChatMessage.Channel"/> 上打标，
 /// 上层用 <see cref="Channels.Key"/> 拼会话 key —— 会话隔离就是这么落地的。
 /// </summary>
-public sealed class ChannelRouter : IQqChatSource, IPlatformHistorySource, IChannelRegistry, IPlatformSourceOwner, IPlatformSourceRouter, IDisposable
+public sealed class ChannelRouter : IQqChatSource, IPlatformHistorySource, IChannelRegistry, IPlatformSourceOwner, IPlatformSourceRouter, IPlatformEventBus, IDisposable
 {
     private readonly List<IQqChatSource> _sources;
     private readonly Action<string>? _log;
@@ -93,6 +93,28 @@ public sealed class ChannelRouter : IQqChatSource, IPlatformHistorySource, IChan
     public event Action<QqRecallEvent>? MessageRecalled;
 
     public event Action<bool>? ConnectionChanged;
+
+    public event Action<PlatformEvent>? EventReceived;
+
+    public IPlatformRegistry Registry => _platformRegistry ?? new PlatformRegistry(Array.Empty<IPlatformAdapter>(), Array.Empty<IPlatformMessenger>());
+
+    public IPlatformMessenger? ResolveMessenger(ConversationId conversation)
+    {
+        if (conversation is null || _platformRegistry is null) return null;
+        var platform = PlatformId.Normalize(conversation.PlatformId);
+        if (PlatformSourceExecution.Current is { IsCurrent: true } lease
+            && ReferenceEquals(lease.Owner, this)
+            && PlatformId.Normalize(lease.Context.PlatformId) == platform)
+        {
+            if (_platformRegistry.GetMessenger(lease.Context) is { } scoped) return scoped;
+        }
+        var matches = _platformRegistry.Adapters
+            .Where(a => PlatformId.Normalize(a.Context.PlatformId) == platform
+                && (string.Equals(a.Context.AccountScope, conversation.AccountScope, StringComparison.Ordinal)
+                    || conversation.AccountScope == AccountScope.Legacy))
+            .Take(2).ToArray();
+        return matches.Length == 1 ? _platformRegistry.GetMessenger(matches[0].Context) : null;
+    }
 
     /// <summary>至少一路在线（面板/健康检查用）。</summary>
     public bool IsConnected => _sources.Any(s => s.IsConnected);
@@ -249,12 +271,55 @@ public sealed class ChannelRouter : IQqChatSource, IPlatformHistorySource, IChan
             using var scope = PlatformSourceExecution.Enter(lease);
             MessageRecalled?.Invoke(value with { Channel = source.Channel, Origin = lease.Origin, SourceLifetime = lease.Lifetime });
         }
+        void DispatchPlatformEvent(PlatformEvent evt)
+        {
+            switch (evt)
+            {
+                case ConnectionStateEvent conn:
+                    EventReceived?.Invoke(conn);
+                    break;
+                case MessageReceivedEvent msgEvt:
+                {
+                    var lease = Capture(source, msgEvt.Message.Ref);
+                    if (lease is null) return;
+                    if (lease.Origin.Driver.PlatformId == PlatformId.QqOfficial && !msgEvt.IsReliableIdentity) return;
+                    var channel = Channels.Declared(source.Channel);
+                    if (string.IsNullOrEmpty(channel) || !lease.IsCurrent) return;
+                    var envelope = new PlatformInboundEnvelope(lease.Origin, msgEvt.Message, msgEvt.IsReliableIdentity);
+                    var conv = msgEvt.Message.Ref.Conversation;
+                    var compat = msgEvt.CompatibilityMessage is { } rawCompat
+                        ? rawCompat with { Channel = channel, Envelope = envelope, SourceLifetime = lease.Lifetime }
+                        : null;
+                    if (compat is not null)
+                        Learn(channel, compat.IsGroup, compat.IsGroup ? compat.GroupId : compat.UserId);
+                    else if (long.TryParse(conv.NativeTargetId, System.Globalization.CultureInfo.InvariantCulture, out var tid))
+                        Learn(channel, conv.Kind == ConversationKind.GroupChat, tid);
+                    using var scope = PlatformSourceExecution.Enter(lease);
+                    EventReceived?.Invoke(msgEvt with
+                    {
+                        SourceLifetime = lease.Lifetime,
+                        CompatibilityMessage = compat
+                    });
+                    break;
+                }
+                default:
+                {
+                    var lease = Capture(source);
+                    if (lease is null) return;
+                    using var scope = PlatformSourceExecution.Enter(lease);
+                    EventReceived?.Invoke(evt with { SourceLifetime = lease.Lifetime });
+                    break;
+                }
+            }
+        }
         rich.RichInboundReceived += Message;
         source.Poked += Poke;
         source.MessageRecalled += Recall;
         source.ConnectionChanged += OnConnection;
+        bound.Adapter.EventReceived += DispatchPlatformEvent;
         _detachTrusted.Add(() => { rich.RichInboundReceived -= Message; source.Poked -= Poke;
-            source.MessageRecalled -= Recall; source.ConnectionChanged -= OnConnection; });
+            source.MessageRecalled -= Recall; source.ConnectionChanged -= OnConnection;
+            bound.Adapter.EventReceived -= DispatchPlatformEvent; });
     }
 
     private void OnMessage(QqChatMessage msg)

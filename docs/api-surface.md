@@ -124,7 +124,7 @@
 | `POST` | `/api/auth/login` | Exact | 面板口令登录，成功后写入会话 Cookie |
 | `POST` | `/api/auth/change-password` | Exact | 修改面板口令（初始化后写入 `secrets` 表的哈希） |
 | `GET` | `/healthz` | Exact | 存活探针：**始终 200**，容器 HEALTHCHECK 用它 |
-| `GET` | `/readyz` | Exact | 就绪探针：已连上协议端 200，否则 **503** |
+| `GET` | `/readyz` | Exact | 就绪探针：聚合所有已启用平台驱动连接状态，全部就绪返回 200（`ready`/`onebot`/`platforms`），否则 **503** |
 | `GET` | `/status` | Exact | 宿主运行状态摘要（需面板令牌） |
 | `GET` | `/metrics` | Exact | 进程内计数器文本（队列、延迟、错误数等） |
 | `GET` | `/api/audit/verify` | Exact | 校验 `security_audit_log` 的追加链完整性 |

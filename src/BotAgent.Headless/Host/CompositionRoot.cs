@@ -56,8 +56,6 @@ internal sealed record AppGraph(
     AppSettings Settings,
     SettingsBox SettingsBox,
     IQqChatSource Source,
-    OneBotGateway Gateway,
-    OfficialBotGateway? Official,
     OpenAiClient Brain,
     BotAgentHost Agent,
     BootReport BootReport,
@@ -93,7 +91,7 @@ internal sealed record AppGraph(
     {
         yield return DelegateHostedComponent.Sync("web-surface", HostedShutdownOrder.WebSurface, () => Web.Dispose());
         yield return DelegateHostedComponent.Async("management-stop", HostedShutdownOrder.InboundIngress, _ => Management.StopAsync());
-        yield return DelegateHostedComponent.Async("onebot-inbound-drain", HostedShutdownOrder.InboundIngress, ct => Gateway.StopAsync(ct));
+        yield return DelegateHostedComponent.Async("platform-drivers-drain", HostedShutdownOrder.InboundIngress, ct => DriverOperations.StopAllAsync(ct));
         yield return new DelegateHostedComponent("management-dispose", HostedShutdownOrder.InboundIngress, _ => Management.DisposeAsync());
         yield return DelegateHostedComponent.Async("background-evaluator", HostedShutdownOrder.BackgroundWorkers, _ => Background.StopAsync());
         if (ScheduledJobs is not null)
@@ -237,12 +235,12 @@ internal static partial class CompositionRoot
         public ProtocolRiskBackoff RiskBackoff { get; set; } = null!;
         public FeishuWebhookDedupStore InboundDedup { get; set; } = null!;
 
-        // ② AssembleChannels：协议端与平台策略
-        public OneBotGateway Gateway { get; set; } = null!;
+        // ② AssembleChannels：统一平台驱动绑定与策略（零具体网关字段）
         public IQqChatSource Source { get; set; } = null!;
-        public OfficialBotGateway? Official { get; set; }
-        public LocalChannelSource? Local { get; set; }
-        public FeishuBotGateway? Feishu { get; set; }
+        public IPlatformEventBus EventBus { get; set; } = null!;
+        public IPlatformDriverConfigSource PlatformConfigSource { get; set; } = null!;
+        public IPlatformRuntimeFactory PlatformFactory { get; set; } = null!;
+        public IReadOnlyList<IPlatformDriverBinding> PlatformBindings { get; set; } = Array.Empty<IPlatformDriverBinding>();
         public IPlatformRegistry PlatformRegistry { get; set; } = null!;
         public PlatformDriverOperations DriverOperations { get; set; } = null!;
         public PlatformPolicyResolver PlatformPolicies { get; set; } = null!;
@@ -349,8 +347,8 @@ internal static partial class CompositionRoot
             Require(Configuration, "Core.Configuration");
             Require(RiskBackoff, "Core.RiskBackoff");
             Require(InboundDedup, "Core.InboundDedup");
-            Require(Gateway, "Channels.Gateway");
             Require(Source, "Channels.Source");
+            Require(EventBus, "Channels.EventBus");
             Require(PlatformRegistry, "Channels.PlatformRegistry");
             Require(DriverOperations, "Channels.DriverOperations");
             Require(PlatformPolicies, "Channels.PlatformPolicies");
@@ -401,7 +399,7 @@ internal static partial class CompositionRoot
             Require(CircuitStatus, "Surface.CircuitStatus");
             Require(Web, "Surface.Web");
             Require(Management, "Surface.Management");
-            return new AppGraph(Settings, Box, Source, Gateway, Official, Brain, Agent, BootReport, LoginQr,
+            return new AppGraph(Settings, Box, Source, Brain, Agent, BootReport, LoginQr,
                 HealthReports, Backups, Web, PluginRuntime, Background, DriverOperations, Management, Mcp.Runtime, Zba, TaskRuntime, Mcp.UseCase, ScheduledJobs)
             {
                 OwnedTransports = OwnedTransports.ToArray(),

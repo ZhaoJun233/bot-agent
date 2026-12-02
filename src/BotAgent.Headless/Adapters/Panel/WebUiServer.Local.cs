@@ -23,19 +23,20 @@ public sealed partial class WebUiServer
     {
         var s = _box.Current;
         var switches = Services.Platforms.PlatformSwitchSettings.Read(s, Domain.Platforms.PlatformId.Local, Domain.Platforms.AccountScope.Legacy);
-        var enabled = switches.Enabled && !string.IsNullOrWhiteSpace(s.LocalChannelIds) && _localChannel is not null;
+        var local = LocalIngress;
+        var enabled = switches.Enabled && !string.IsNullOrWhiteSpace(s.LocalChannelIds) && local is not null;
         var outbox = new JsonArray();
 
-        if (_localChannel is not null)
+        if (local is not null)
         {
-            foreach (var item in _localChannel.Outbox.TakeLast(20))
+            foreach (var item in local.ReadOutbox(20))
             {
                 outbox.Add(new JsonObject
                 {
                     ["id"] = item.MessageId,
                     // 会话 key 走面板既有的显示层脱敏（本地 id 一般很短，脱敏规则会原样放行 —— 这是刻意的）
                     ["key"] = _dto.Mask(item.SourceKey),
-                    ["length"] = item.Text.Length,
+                    ["length"] = item.TextLength,
                     ["sentAt"] = item.SentAt.ToUnixTimeMilliseconds(),
                 });
             }
@@ -43,7 +44,7 @@ public sealed partial class WebUiServer
 
         return new JsonObject
         {
-            ["available"] = _localChannel is not null,
+            ["available"] = local is not null,
             ["enabled"] = enabled,
             ["tokenConfigured"] = !string.IsNullOrWhiteSpace(s.PanelToken),
             ["canInject"] = enabled && !string.IsNullOrWhiteSpace(s.PanelToken),
@@ -54,9 +55,10 @@ public sealed partial class WebUiServer
     private async Task HandleLocalMessageAsync(HttpListenerContext context)
     {
         var s = _box.Current;
+        var local = LocalIngress;
 
         if (!Services.Platforms.PlatformSwitchSettings.Read(s, Domain.Platforms.PlatformId.Local, Domain.Platforms.AccountScope.Legacy).Enabled
-            || string.IsNullOrWhiteSpace(s.LocalChannelIds) || _localChannel is null)
+            || string.IsNullOrWhiteSpace(s.LocalChannelIds) || local is null)
         {
             await WriteJsonAsync(context, 403, new JsonObject
             {
@@ -91,10 +93,10 @@ public sealed partial class WebUiServer
             return;
         }
 
-        // 配置里写的是短 id（1、2、1001…），这里换算成本地号段的**内部目标号**；
-        // 换算失败（<=0 或超上限）就拒绝 —— 宁可 400，也不让它撞进 QQ / 官方号段（那会串台）。
-        var id = Channels.LocalTarget(configuredId);
-        if (id <= 0)
+        var mentioned = body?["mentioned"]?.GetValue<bool>();
+        var replyTo = body?["replyTo"]?.GetValue<long>();
+        var injected = local.InjectText(isGroup, configuredId, sender, text, mentioned, replyTo);
+        if (!injected.Accepted)
         {
             await WriteJsonAsync(context, 400, new JsonObject
             {
@@ -104,15 +106,11 @@ public sealed partial class WebUiServer
             return;
         }
 
-        // 注入 = 与协议端推上来的是同一种东西；收不收由白名单闸门说了算（这里不判）。
-        var mentioned = body?["mentioned"]?.GetValue<bool>();
-        var replyTo = body?["replyTo"]?.GetValue<long>();
-        var msg = _localChannel.Inject(isGroup, id, sender, text, mentioned: mentioned, replyToMessageId: replyTo);
         await WriteJsonAsync(context, 202, new JsonObject
         {
             ["accepted"] = true,
-            ["key"] = _dto.Mask(Channels.Key(Channels.Local, isGroup, id)),
-            ["messageId"] = msg.MessageId,
+            ["key"] = _dto.Mask(injected.Key),
+            ["messageId"] = injected.MessageId,
         });
     }
 }

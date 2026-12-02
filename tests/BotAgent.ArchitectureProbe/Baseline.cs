@@ -94,12 +94,12 @@ internal static class Baseline
     /// 2026-09-23 R9 收口如实登记：242 → **243**（+1 = `using BotAgent.Domain.Ports;`，
     /// 它现在吃的是 <c>IModelClient</c> 而不是具体的 `OpenAiClient`）。DoD：≤ 400 ✅
     /// </summary>
-    public const int BotAgentHostLines = 241;                  // DoD：≤ 400 ✅
+    public const int BotAgentHostLines = 172;                  // Stage 5A 收紧：241 → 172（只降不升）
     // ⚠ 2026-09-23 口径修正：字段类型里以前不许有括号，于是 `ConcurrentDictionary<string, (long A, DateTimeOffset B)>`
     //    这种**元组状态**在计数里凭空消失（本文件当时漏数 3 条）。修正后 HEAD 实测 96，本批（戳一戳用例）95。
     public const int BotAgentHostFields = 10;                  // 只数实例字段；DoD：≤ 10 ✅
-    public const int BotAgentHostMethods = 10;                 // DoD：≤ 25 ✅
-    public const int LongestMethodLines = 30;              // DoD：≤ 200（SendAsBotAsync —— 代发那一路留在它身上）
+    public const int BotAgentHostMethods = 9;                  // Stage 5A 收紧：10 → 9（只降不升）
+    public const int LongestMethodLines = 26;                  // Stage 5A 收紧：30 → 26（RefreshSelfIdAsync）
 
     /// <summary>
     /// **全 src** 最长方法（DoD §8.3：≤ 200 行）。只钉 BotAgentHost 是不够的 —— 那些大方法

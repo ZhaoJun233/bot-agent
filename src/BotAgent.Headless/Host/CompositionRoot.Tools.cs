@@ -162,7 +162,7 @@ internal static partial class CompositionRoot
                 SelfId: () => a.Identity.SelfId,
                 IsOfficialUserAllowed: a.Whitelist.IsOfficialPrivateExplicit,
                 SendPlainAsync: a.Plain.SendPlainAsync),
-             actionGateway: a.Gateway,
+             actionGateway: a.PlatformRegistry.GetCapability<IQqActions>(),
              platformPolicies: a.PlatformPolicies,
              pluginAllows: a.PluginGate.Allows, unifiedMemory: a.UnifiedMemory, plugins: a.Plugins);
 

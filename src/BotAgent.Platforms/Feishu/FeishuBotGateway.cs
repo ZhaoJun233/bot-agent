@@ -22,7 +22,8 @@ public sealed record FeishuOutboxItem(long MessageId, string SourceKey, string T
 /// <summary>
 /// 飞书平台网关与适配器（Phase 2 全功能版：Webhook + pbbp2 长连接、AES 解密、富媒体、话题回复与 Markdown 卡片）。
 /// </summary>
-public sealed partial class FeishuBotGateway : IQqChatSource, IPlatformAdapter, IPlatformMessenger, IPlatformInboundChatSource, IFeishuTargetMap, IStagedReplyChatSource, IDisposable
+public sealed partial class FeishuBotGateway : IQqChatSource, IPlatformAdapter, IPlatformMessenger, IPlatformInboundChatSource, IFeishuTargetMap, IStagedReplyChatSource,
+    IPlatformDriverConfigurationState, IPlatformWebhookHandler, IPlatformMediaResolver, IPlatformProfileSubjectResolver, IPlatformSettingsSync, IDisposable
 {
     private const int OutboxCapacity = 200;
     private const int SeenCapacity = 500;
@@ -62,7 +63,8 @@ public sealed partial class FeishuBotGateway : IQqChatSource, IPlatformAdapter, 
         FeishuIdMap? ids,
         IWebhookDedupStore? dedupStore,
         Func<IReadOnlyDictionary<string, JsonElement>?>? readPluginSettings,
-        Func<Uri, CancellationToken, Task<IFeishuWsSession>>? wsConnect = null)
+        Func<Uri, CancellationToken, Task<IFeishuWsSession>>? wsConnect = null,
+        PlatformContext? context = null)
     {
         _box = box ?? throw new ArgumentNullException(nameof(box));
         _http = http ?? throw new ArgumentNullException(nameof(http));
@@ -72,7 +74,7 @@ public sealed partial class FeishuBotGateway : IQqChatSource, IPlatformAdapter, 
         _readPluginSettings = readPluginSettings;
         _wsConnect = wsConnect;
 
-        Context = new PlatformContext(PlatformId.Feishu, AccountScope.Default, "feishu-main");
+        Context = context ?? new PlatformContext(PlatformId.Feishu, AccountScope.Default, "feishu-main");
         Capabilities = PlatformCapabilities.Feishu;
     }
 
@@ -101,6 +103,41 @@ public sealed partial class FeishuBotGateway : IQqChatSource, IPlatformAdapter, 
     }
 
     public bool IsConfigured => Configured(_box.Current);
+    public bool CredentialsConfigured => IsConfigured;
+    string IPlatformWebhookHandler.PlatformId => PlatformId.Feishu;
+    string IPlatformWebhookHandler.RoutePath => "/api/webhooks/feishu";
+
+    public Task<(bool Accepted, int StatusCode, string ResponseBody)> HandleWebhookAsync(
+        string body,
+        IReadOnlyDictionary<string, string?> headers,
+        CancellationToken ct = default)
+    {
+        string? Header(string name)
+        {
+            if (headers.TryGetValue(name, out var exact)) return exact;
+            foreach (var pair in headers)
+                if (string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase)) return pair.Value;
+            return null;
+        }
+        return HandleWebhookAsync(
+            body,
+            Header("X-Lark-Signature"),
+            Header("X-Lark-Request-Timestamp"),
+            Header("X-Lark-Request-Nonce"),
+            Header("X-Lark-Verification-Token"),
+            ct);
+    }
+
+    public bool CanResolve(string mediaUri)
+        => !string.IsNullOrWhiteSpace(mediaUri) && mediaUri.StartsWith("feishu-media://", StringComparison.OrdinalIgnoreCase);
+
+    public string? ResolveProfileSubject(long alias, ConversationId? conversation) => OriginalOf(alias);
+
+    bool IPlatformSettingsSync.ApplyLiveSettings()
+    {
+        ReconcileTransportMode();
+        return true;
+    }
 
     private bool Configured(PlatformOptions settings)
     {
@@ -120,6 +157,29 @@ public sealed partial class FeishuBotGateway : IQqChatSource, IPlatformAdapter, 
     public event Action<QqPokeEvent>? Poked { add { } remove { } }
     public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
     public event Action<bool>? ConnectionChanged;
+    public event Action<PlatformEvent>? EventReceived;
+
+    private void NotifyConnectionStateChanged(bool? connectedOverride = null)
+    {
+        var connected = connectedOverride ?? IsConnected;
+        ConnectionChanged?.Invoke(connected);
+        EventReceived?.Invoke(new ConnectionStateEvent(Context, Clock.UtcNow, connected, LastErrorCode));
+    }
+
+    private void EmitInbound(QqChatMessage qqMsg, InboundMessage inMsg, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        RichInboundReceived?.Invoke(qqMsg, inMsg);
+        ct.ThrowIfCancellationRequested();
+        MessageReceived?.Invoke(qqMsg);
+        ct.ThrowIfCancellationRequested();
+        InboundReceived?.Invoke(inMsg);
+        ct.ThrowIfCancellationRequested();
+        EventReceived?.Invoke(new MessageReceivedEvent(Context, inMsg.Timestamp, inMsg, qqMsg.IsReliableIdentity ?? true)
+        {
+            CompatibilityMessage = qqMsg
+        });
+    }
 
     public long AliasFor(string original) => _ids.AliasFor(CurrentAppId(), "participant", original);
     public string? OriginalOf(long alias) => _ids.OriginalOf(alias, CurrentAppId(), "participant");
@@ -432,12 +492,7 @@ public sealed partial class FeishuBotGateway : IQqChatSource, IPlatformAdapter, 
         };
 
         _log?.Invoke($"[飞书] 收到入站消息（type={messageTypeValue ?? "text"}，字数={parsed.Text.Length}）");
-        ct.ThrowIfCancellationRequested();
-        RichInboundReceived?.Invoke(qqMsg, inMsg);
-        ct.ThrowIfCancellationRequested();
-        MessageReceived?.Invoke(qqMsg);
-        ct.ThrowIfCancellationRequested();
-        InboundReceived?.Invoke(inMsg);
+        EmitInbound(qqMsg, inMsg, ct);
         return (true, 200, "{\"code\":0}");
     }
 
@@ -531,10 +586,7 @@ public sealed partial class FeishuBotGateway : IQqChatSource, IPlatformAdapter, 
                 new ParticipantId(PlatformId.Feishu, AccountScope.Default, operatorOpenId),
                 apSenderName, approvalCmd, Clock.Now, IsMentioned: true);
 
-            ct.ThrowIfCancellationRequested();
-            RichInboundReceived?.Invoke(apQqMsg, apInMsg);
-            MessageReceived?.Invoke(apQqMsg);
-            InboundReceived?.Invoke(apInMsg);
+            EmitInbound(apQqMsg, apInMsg, ct);
             return (true, 200, "{\"toast\":{\"type\":\"success\",\"content\":\"已提交审批指令\"}}");
         }
 
@@ -574,10 +626,7 @@ public sealed partial class FeishuBotGateway : IQqChatSource, IPlatformAdapter, 
             new ParticipantId(PlatformId.Feishu, AccountScope.Default, operatorOpenId),
             displaySender, memoryCmd!, Clock.Now, IsMentioned: true);
 
-        ct.ThrowIfCancellationRequested();
-        RichInboundReceived?.Invoke(qqMsg, inMsg);
-        MessageReceived?.Invoke(qqMsg);
-        InboundReceived?.Invoke(inMsg);
+        EmitInbound(qqMsg, inMsg, ct);
         return (true, 200, "{\"toast\":{\"type\":\"success\",\"content\":\"已提交处理\"}}");
     }
 
@@ -632,7 +681,7 @@ public sealed partial class FeishuBotGateway : IQqChatSource, IPlatformAdapter, 
             ObjectDisposedException.ThrowIf(_disposed, this);
             _operations.Start();
             StartWsIfConfigured();
-            ConnectionChanged?.Invoke(IsConnected);
+            NotifyConnectionStateChanged();
         }
         finally
         {
@@ -647,7 +696,7 @@ public sealed partial class FeishuBotGateway : IQqChatSource, IPlatformAdapter, 
         {
             await StopWsAsync().ConfigureAwait(false);
             await _operations.StopAsync().ConfigureAwait(false);
-            ConnectionChanged?.Invoke(false);
+            NotifyConnectionStateChanged(false);
         }
         finally
         {

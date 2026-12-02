@@ -1,9 +1,12 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
+using BotAgent.Domain.Conversation;
 using BotAgent.Domain.Messaging;
+using BotAgent.Domain.Platforms;
 using BotAgent.Domain.Ports;
 using System.Text.Json.Nodes;
 using BotAgent.Services.Music;
@@ -38,6 +41,7 @@ internal sealed class OneBotInboundEvents
     private readonly Action<QqPokeEvent> _poked;
     private readonly Action<QqRecallEvent> _messageRecalled;
     private readonly Action<string> _log;
+    private readonly Action<PlatformEvent>? _platformEvent;
     public const int InboundChannelCapacity = 512;
     private const long SyntheticNoticeIdFloor = 4_000_000_000_000L;
     private static readonly TimeSpan FileNoticeDedupWindow = TimeSpan.FromSeconds(15);
@@ -58,6 +62,20 @@ internal sealed class OneBotInboundEvents
         Action<QqPokeEvent> poked,
         Action<QqRecallEvent> messageRecalled,
         Action<string> log)
+        : this(client, operations, selfId, selfIdHint, messageReceived, poked, messageRecalled, log, null)
+    {
+    }
+
+    public OneBotInboundEvents(
+        OneBotActionClient client,
+        PlatformOperationLifetime operations,
+        Func<long> selfId,
+        Func<long> selfIdHint,
+        Action<QqChatMessage> messageReceived,
+        Action<QqPokeEvent> poked,
+        Action<QqRecallEvent> messageRecalled,
+        Action<string> log,
+        Action<PlatformEvent>? platformEvent)
     {
         _client = client;
         _operations = operations;
@@ -67,6 +85,7 @@ internal sealed class OneBotInboundEvents
         _poked = poked;
         _messageRecalled = messageRecalled;
         _log = log;
+        _platformEvent = platformEvent;
     }
 
     public void Start() => EnsureInboundChannel();
@@ -451,25 +470,33 @@ internal sealed class OneBotInboundEvents
             return;
 
         var size = OneBotInboundParser.ReadLong(fileObj["size"]);
-        var time = root["time"]?.GetValue<long>() ?? Clock.Now.ToUnixTimeSeconds();
+        var time = OneBotInboundParser.ReadLong(root, "time");
+        if (time <= 0) time = Clock.Now.ToUnixTimeSeconds();
         var digest = SHA256.HashData(Encoding.UTF8.GetBytes($"upload:{groupId}:{userId}:{time}:{encodedId ?? url ?? fileName}"));
         var syntheticMessageId = SyntheticNoticeIdFloor + (long)(BitConverter.ToUInt64(digest, 0) & 0x0000_00FF_FFFF_FFFFUL);
         var attachment = new InboundFileAttachment(fileName, url, encodedId, size > 0 ? size : null);
+        var targetId = isGroup ? groupId : userId;
+        var origin = new PlatformContext(PlatformId.QqPrivate, AccountScope.Legacy);
+        var conversation = new ConversationId(
+            PlatformId.QqPrivate,
+            AccountScope.Legacy,
+            isGroup ? ConversationKind.GroupChat : ConversationKind.PrivateChat,
+            targetId.ToString(CultureInfo.InvariantCulture));
+        var uploader = new ParticipantId(
+            PlatformId.QqPrivate,
+            AccountScope.Legacy,
+            userId.ToString(CultureInfo.InvariantCulture));
+        var senderName = isGroup ? $"成员 {userId}" : userId.ToString(CultureInfo.InvariantCulture);
 
-        _messageReceived(new QqChatMessage(
-            syntheticMessageId,
-            isGroup,
-            userId,
-            groupId,
-            isGroup ? $"成员 {userId}" : userId.ToString(),
-            $"[文件:{fileName}]",
+        _platformEvent?.Invoke(new FileUploadedNoticeEvent(
+            origin,
             SafeUnixTime(time),
-            MentionedSelf: !isGroup)
-        {
-            AllowsCommands = false,
-            FileAttachments = [attachment],
-            IsPassiveNotice = isGroup
-        });
+            conversation,
+            uploader,
+            senderName,
+            attachment,
+            NativeMessageId: syntheticMessageId.ToString(CultureInfo.InvariantCulture),
+            SuppressAutoReply: isGroup));
     }
 
     private static string BuildFileDedupKey(bool isGroup, long groupId, long userId, string discriminator)

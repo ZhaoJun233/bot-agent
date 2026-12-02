@@ -234,6 +234,29 @@ public sealed class PlatformDriverOperations
 
         return driver.DispatchAsync(command, ct);
     }
+
+    /// <summary>Stops and drains all registered platform driver instances during host shutdown.</summary>
+    public async Task StopAllAsync(CancellationToken ct = default)
+    {
+        List<Exception>? failures = null;
+        foreach (var driver in _drivers.Values.Reverse())
+        {
+            try
+            {
+                await driver.DispatchAsync(DriverCommand.Stop, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                failures ??= [];
+                failures.Add(ex);
+            }
+        }
+
+        if (failures is { Count: 1 })
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failures[0]).Throw();
+        if (failures is { Count: > 1 })
+            throw new AggregateException("platform_drivers_stop_incomplete", failures);
+    }
 }
 
 /// <summary>Counts owned requests so a stopped driver cannot leave requests or callbacks running.</summary>

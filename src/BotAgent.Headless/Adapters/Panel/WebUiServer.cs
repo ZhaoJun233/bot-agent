@@ -15,11 +15,9 @@ using BotAgent.Services.Evaluation;
 using BotAgent.Services.Music;
 using BotAgent.Services.NapCat;
 using BotAgent.Services.Net;
-using BotAgent.Services.OneBot;
 using BotAgent.Services.Ops;
 using BotAgent.Services.Panel;
 using BotAgent.Services.Participation;
-using BotAgent.Services.Local;
 using BotAgent.Services.Permissions;
 using BotAgent.Services.Qq;
 using BotAgent.Services.Reply;
@@ -28,6 +26,7 @@ using BotAgent.Services.Stickers;
 using BotAgent.Services.Platforms;
 using BotAgent.Services.Voice;
 using BotAgent.Adapters.Persistence;
+using BotAgent.Domain.Platforms;
 using BotAgent.Domain.Ports;
 using BotAgent.Panel;
 using BotAgent.Services.Ports;
@@ -85,7 +84,6 @@ public sealed partial class WebUiServer : IDisposable
     private int _globalLoginFailures;
     private DateTimeOffset _globalLoginFailureWindowStarted;
     private DateTimeOffset _globalLoginBlockedUntil;
-    private readonly OneBotGateway _gateway;
 
     /// <summary>上行通道（多通道部署时是聚合器）：面板只拿它当通道台账用（见 <see cref="BuildChannelStatus" />）。</summary>
     private readonly IQqChatSource _source;
@@ -141,7 +139,6 @@ public sealed partial class WebUiServer : IDisposable
     public WebUiServer(
         int port,
         SettingsBox box,
-        OneBotGateway gateway,
         IQqChatSource source,
         BotAgentHost agent,
         LoginQrService loginQr,
@@ -169,14 +166,12 @@ public sealed partial class WebUiServer : IDisposable
         TurnTraceStore? traces = null,
         IHostFacts? hostFacts = null,
         BotAgent.Services.Ops.DatabaseBackupService? backups = null,
-         IAuditChain? audit = null,
+        IAuditChain? audit = null,
         ApprovalUseCase? approvals = null,
-        LocalChannelSource? localChannel = null,
         Action? onRestart = null,
         Func<IReadOnlyList<Domain.Ops.CircuitStatusSnapshot>>? circuitStatusProvider = null,
         IPlatformRegistry? platformRegistry = null,
-        Platforms.Feishu.FeishuBotGateway? feishuGateway = null,
-         PlatformPolicyResolver? platformPolicies = null,
+        PlatformPolicyResolver? platformPolicies = null,
         IJargonRepository? jargons = null,
         Domain.Plugins.IPluginRegistry? plugins = null,
         BackgroundEvaluatorQueue? background = null,
@@ -185,7 +180,6 @@ public sealed partial class WebUiServer : IDisposable
         _port = port;
         _box = box;
         _panelPassword = new PanelPasswordStore(Path.Combine(AppPaths.DataDir, "panel-password"));
-        _gateway = gateway;
         _source = source;
         _agent = agent;
         _loginQr = loginQr;
@@ -218,11 +212,9 @@ public sealed partial class WebUiServer : IDisposable
         _hostFacts = hostFacts;
         _backups = backups;
         _approvals = approvals;
-        _localChannel = localChannel;
         _onRestart = onRestart;
         _circuitStatusProvider = circuitStatusProvider;
         _platformRegistry = platformRegistry;
-        _feishuGateway = feishuGateway;
         _platformPolicies = platformPolicies;
         _plugins = plugins;
         _background = background;
@@ -261,9 +253,6 @@ public sealed partial class WebUiServer : IDisposable
     /// <summary>审批用例（批次 I 的面板审批卡）：测试环境里可以是 null（那时端点报 available=false）。</summary>
     private readonly ApprovalUseCase? _approvals;
 
-    /// <summary>本地通道（批次 F）：没开时为 null（那时两个端点都报 available=false / 403）。</summary>
-    private readonly LocalChannelSource? _localChannel;
-
     /// <summary>
     /// 面板「一键重启」：改完需要重启才生效的设置（官方通道 appid/secret、容器级的挂载与端口…）
     /// 不用再开 SSH。实现是**退出进程**——容器带着 <c>restart: unless-stopped</c>，Docker 会把它拉起来；
@@ -273,9 +262,32 @@ public sealed partial class WebUiServer : IDisposable
     private readonly Action? _onRestart;
     private readonly Func<IReadOnlyList<Domain.Ops.CircuitStatusSnapshot>>? _circuitStatusProvider;
     private readonly IPlatformRegistry? _platformRegistry;
-    private readonly Platforms.Feishu.FeishuBotGateway? _feishuGateway;
     private readonly PlatformPolicyResolver? _platformPolicies;
     private readonly SemaphoreSlim _feishuWebhookSlots = new(16, 16);
+
+    private bool IsPlatformConnected(string platformId)
+        => _platformRegistry is not null
+            ? _platformRegistry.Adapters.Any(a => PlatformId.Normalize(a.Context.PlatformId) == PlatformId.Normalize(platformId) && a.IsConnected)
+            : platformId == PlatformId.QqPrivate && _source.IsConnected;
+
+    private IPlatformAdapter? FindAdapter(string platformId)
+        => _platformRegistry?.Adapters.FirstOrDefault(a => PlatformId.Normalize(a.Context.PlatformId) == PlatformId.Normalize(platformId));
+
+    private ILocalPlatformIngress? LocalIngress => _platformRegistry?.GetCapability<ILocalPlatformIngress>();
+
+    private IPlatformWebhookHandler? FeishuWebhook => FindAdapter(PlatformId.Feishu)?.GetCapability<IPlatformWebhookHandler>();
+
+    private long InboundChannelDroppedCount
+    {
+        get
+        {
+            if (_platformRegistry is null) return 0;
+            long total = 0;
+            foreach (var diag in _platformRegistry.GetCapabilities<IPlatformDiagnosticsProvider>())
+                total += diag.InboundChannelDropped;
+            return total;
+        }
+    }
 
     /// <summary>实际监听的前缀（启动失败为 null）。</summary>
     public string? ListeningOn => _transport?.ListeningOn;

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using BotAgent.Domain.Ports;
 using BotAgent.Services;
 using BotAgent.Services.Platforms;
 
@@ -81,9 +82,11 @@ public sealed partial class WebUiServer
             });
         }
 
-        var feishuLoaded = _feishuGateway is not null;
+        var feishuAdapter = FindAdapter(Domain.Platforms.PlatformId.Feishu);
+        var feishuConfig = feishuAdapter?.GetCapability<IPlatformDriverConfigurationState>();
+        var feishuLoaded = feishuAdapter is not null;
         var feishuEnabled = ResolveFeishuPolicyEnabled(settings);
-        var feishuConfigured = _feishuGateway?.IsConfigured
+        var feishuConfigured = feishuConfig?.IsConfigured
             ?? (!string.IsNullOrWhiteSpace(_box.Current.FeishuAppId)
                 && !string.IsNullOrWhiteSpace(_box.Current.FeishuAppSecret)
                 && (!string.IsNullOrWhiteSpace(_box.Current.FeishuEncryptKey)
@@ -96,8 +99,8 @@ public sealed partial class WebUiServer
             ["loaded"] = feishuLoaded,
             ["effectiveEnabled"] = feishuEnabled && feishuLoaded,
             ["restartRequired"] = feishuRestartRequired,
-            ["connected"] = _feishuGateway?.IsConnected ?? false,
-            ["outboxCount"] = _feishuGateway?.Outbox.Count ?? 0,
+            ["connected"] = feishuAdapter?.IsConnected ?? false,
+            ["outboxCount"] = 0,
         };
 
         await WriteJsonAsync(context, 200, new JsonObject
@@ -130,7 +133,8 @@ public sealed partial class WebUiServer
 
     private async Task HandleFeishuWebhookAsync(HttpListenerContext context)
     {
-        if (_feishuGateway is null)
+        var webhook = FeishuWebhook;
+        if (webhook is null)
         {
             await WriteJsonAsync(context, 503, new JsonObject
             {
@@ -188,12 +192,15 @@ public sealed partial class WebUiServer
                 return;
             }
 
-            var sig = context.Request.Headers["X-Lark-Signature"];
-            var ts = context.Request.Headers["X-Lark-Request-Timestamp"];
-            var nonce = context.Request.Headers["X-Lark-Request-Nonce"];
-            var verificationToken = context.Request.Headers["X-Lark-Verification-Token"];
-            var (_, statusCode, responseBody) = await _feishuGateway.HandleWebhookAsync(
-                body, sig, ts, nonce, verificationToken, _cts.Token).ConfigureAwait(false);
+            var headers = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["X-Lark-Signature"] = context.Request.Headers["X-Lark-Signature"],
+                ["X-Lark-Request-Timestamp"] = context.Request.Headers["X-Lark-Request-Timestamp"],
+                ["X-Lark-Request-Nonce"] = context.Request.Headers["X-Lark-Request-Nonce"],
+                ["X-Lark-Verification-Token"] = context.Request.Headers["X-Lark-Verification-Token"],
+            };
+            var (_, statusCode, responseBody) = await webhook.HandleWebhookAsync(
+                body, headers, _cts.Token).ConfigureAwait(false);
             context.Response.StatusCode = statusCode;
             context.Response.ContentType = "application/json; charset=utf-8";
             var bytes = System.Text.Encoding.UTF8.GetBytes(responseBody);

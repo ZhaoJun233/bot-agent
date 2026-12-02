@@ -220,7 +220,7 @@ public sealed partial class FeishuBotGateway
             }
 
             Volatile.Write(ref _tokenCache, new FeishuTokenCache(settings, token, Clock.Now.AddSeconds(Math.Max(60, (expire ?? 7200) - 300))));
-            ConnectionChanged?.Invoke(IsConnected);
+            NotifyConnectionStateChanged();
             return token;
         }
         finally

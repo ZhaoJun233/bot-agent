@@ -1,9 +1,12 @@
 using BotAgent.Engine.Runtime;
 using BotAgent.Domain.Conversation;
+using BotAgent.Domain.Messaging;
+using BotAgent.Domain.Platforms;
 using BotAgent.Domain.Ports;
 using BotAgent.Domain.Qq;
 using BotAgent.Services.OneBot;
 using BotAgent.Services.Qq;
+using System.Globalization;
 
 namespace BotAgent.Services.Conversations;
 
@@ -130,6 +133,64 @@ public sealed class ConversationRegistry
         _log($"新建会话 {createdName} ({key})");
         Changed?.Invoke();
         return conversation;
+    }
+
+    /// <summary>按平台中立 <see cref="ConversationId"/> 取会话（没有就新建），供通知/撤回事件使用而无需构造假消息。</summary>
+    public BotConversation? GetOrCreateByConversation(ConversationId conversation, string? fallbackDisplayName = null)
+    {
+        if (conversation is null || string.IsNullOrWhiteSpace(conversation.PlatformId)
+            || string.IsNullOrWhiteSpace(conversation.AccountScope) || string.IsNullOrWhiteSpace(conversation.NativeTargetId))
+            return null;
+
+        var key = ConversationIdCodec.Encode(conversation);
+        if (!ConversationIdCodec.TryParse(key, out _)) return null;
+
+        var isGroup = conversation.Kind == ConversationKind.GroupChat;
+        var channel = Channels.ChannelOf(key);
+        if (long.TryParse(conversation.NativeTargetId, CultureInfo.InvariantCulture, out var numericTarget) && numericTarget > 0)
+            _source.RegisterTarget(string.IsNullOrEmpty(channel) ? Channels.Private : channel, isGroup, numericTarget);
+
+        BotConversation? created;
+        lock (_gate)
+        {
+            var existing = _conversations.FirstOrDefault(c => c.SourceKey == key);
+            if (existing is not null)
+                return existing;
+
+            if (!string.IsNullOrEmpty(channel) && _source is IPlatformSourceRouter router)
+            {
+                foreach (var candidate in _conversations)
+                {
+                    if (Channels.ChannelOf(candidate.SourceKey) == channel && candidate.Kind == conversation.Kind)
+                    {
+                        var compat = router.CompatibilityTarget(candidate.SourceKey);
+                        if (compat.IsGroup == isGroup && compat.Id.ToString(CultureInfo.InvariantCulture) == conversation.NativeTargetId)
+                            return candidate;
+                    }
+                }
+            }
+
+            var tag = string.IsNullOrEmpty(channel) ? string.Empty : Channels.Tag(channel);
+            var createdName = isGroup
+                ? $"{tag}群聊 {conversation.NativeTargetId}"
+                : (string.IsNullOrWhiteSpace(fallbackDisplayName) ? conversation.NativeTargetId : fallbackDisplayName.Trim());
+            created = new BotConversation
+            {
+                SourceKey = key,
+                TargetResolver = _source is IPlatformSourceRouter targetRouter ? () => targetRouter.CompatibilityTarget(key) : null,
+                Kind = conversation.Kind,
+                Name = createdName,
+                MaxMessages = _settings.MaxMessagesPerConversation
+            };
+            created.OnEvicted = ArchiveEvicted;
+            created.MarkMetadataDirty();
+            _deletedKeyVersions.Remove(key);
+            _conversations.Add(created);
+        }
+
+        _log($"新建会话 {created.Name} ({key})");
+        Changed?.Invoke();
+        return created;
     }
 
     /// <summary>更新活跃时间并重排（最近活跃在前）。</summary>

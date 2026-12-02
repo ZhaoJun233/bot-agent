@@ -49,7 +49,7 @@ public sealed partial class WebUiServer
         {
             ["uptimeSeconds"] = (int)(Clock.Now - _startedAt).TotalSeconds,
             ["aiMode"] = s.AiModeEnabled,
-            ["onebot"] = _gateway.IsConnected,
+            ["onebot"] = IsPlatformConnected(Domain.Platforms.PlatformId.QqPrivate),
             ["accountOnline"] = _scheduler.AccountOnline,
             ["conversations"] = _registry.Snapshot().Count,
             ["inFlight"] = _reply.InFlightReplies,

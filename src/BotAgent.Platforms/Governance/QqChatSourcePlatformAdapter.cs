@@ -38,7 +38,11 @@ public sealed class QqChatSourcePlatformAdapter : IPlatformAdapter, IPlatformMes
         Tag = tag;
 
         _source.MessageReceived += OnMessageReceived;
+        _source.Poked += OnPoked;
+        _source.MessageRecalled += OnMessageRecalled;
         _source.ConnectionChanged += OnConnectionChanged;
+        if (_source is IPlatformEventSource eventSource)
+            eventSource.PlatformEventReceived += OnPlatformEvent;
     }
 
     public PlatformContext Context { get; }
@@ -59,6 +63,10 @@ public sealed class QqChatSourcePlatformAdapter : IPlatformAdapter, IPlatformMes
     public event Action<QqChatMessage, InboundMessage>? RichInboundReceived;
 
     public event Action<bool>? ConnectionChanged;
+
+    public event Action<PlatformEvent>? EventReceived;
+
+    public T? GetCapability<T>() where T : class => (this as T) ?? (_source as T);
 
     public async Task<DeliveryResult> SendAsync(
         PlatformContext context,
@@ -217,16 +225,97 @@ public sealed class QqChatSourcePlatformAdapter : IPlatformAdapter, IPlatformMes
             SenderName: msg.SenderName,
             Text: msg.Text,
             Timestamp: msg.Time,
-            ReplyToMessageId: msg.ReplyToMessageId?.ToString(),
+            ReplyToMessageId: msg.ReplyToMessageId?.ToString(CultureInfo.InvariantCulture),
             IsMentioned: msg.MentionedSelf,
             ImageUrls: msg.ImageUrls is null ? null : Array.AsReadOnly(msg.ImageUrls.ToArray()))
         {
             AllowsCommands = msg.AllowsCommands,
             VoiceAttachments = msg.VoiceAttachments is null ? null : Array.AsReadOnly(msg.VoiceAttachments.ToArray()),
-            FileAttachments = msg.FileAttachments is null ? null : Array.AsReadOnly(msg.FileAttachments.ToArray())
+            FileAttachments = msg.FileAttachments is null ? null : Array.AsReadOnly(msg.FileAttachments.ToArray()),
+            ReplyToPreviewText = msg.ReplyToPreviewText,
+            ReplyToSenderId = msg.ReplyToSenderId?.ToString(CultureInfo.InvariantCulture),
+            SenderRole = msg.SenderRole,
+            SenderTitle = msg.SenderTitle,
+            MusicShares = msg.MusicShares is null ? null : Array.AsReadOnly(msg.MusicShares.ToArray()),
         };
         RichInboundReceived?.Invoke(msg, inbound);
         InboundReceived?.Invoke(inbound);
+        EventReceived?.Invoke(new MessageReceivedEvent(Context, msg.Time, inbound, msg.IsReliableIdentity ?? true)
+        {
+            SourceLifetime = msg.SourceLifetime,
+            CompatibilityMessage = msg
+        });
+    }
+
+    private void OnPoked(QqPokeEvent poke)
+    {
+        using var lease = _operations.TryEnter(CancellationToken.None);
+        if (IsDisposed || lease is null) return;
+        var targetId = poke.IsGroup ? poke.GroupId : poke.UserId;
+        if (targetId <= 0 || poke.UserId <= 0 || poke.TargetId <= 0) return;
+        var convId = new ConversationId(
+            Context.PlatformId,
+            Context.AccountScope,
+            poke.IsGroup ? ConversationKind.GroupChat : ConversationKind.PrivateChat,
+            targetId.ToString(CultureInfo.InvariantCulture));
+        var actor = new ParticipantId(Context.PlatformId, Context.AccountScope, poke.UserId.ToString(CultureInfo.InvariantCulture));
+        var target = new ParticipantId(Context.PlatformId, Context.AccountScope, poke.TargetId.ToString(CultureInfo.InvariantCulture));
+        EventReceived?.Invoke(new PokeNoticeEvent(Context, poke.Time, convId, actor, target, poke.IsSelfPoked)
+        {
+            SourceLifetime = poke.SourceLifetime
+        });
+    }
+
+    private void OnMessageRecalled(QqRecallEvent recall)
+    {
+        using var lease = _operations.TryEnter(CancellationToken.None);
+        if (IsDisposed || lease is null || recall.MessageId <= 0) return;
+        var targetId = recall.IsGroup ? recall.GroupId : recall.UserId;
+        if (targetId <= 0) return;
+        var convId = new ConversationId(
+            Context.PlatformId,
+            Context.AccountScope,
+            recall.IsGroup ? ConversationKind.GroupChat : ConversationKind.PrivateChat,
+            targetId.ToString(CultureInfo.InvariantCulture));
+        var op = recall.OperatorId > 0
+            ? new ParticipantId(Context.PlatformId, Context.AccountScope, recall.OperatorId.ToString(CultureInfo.InvariantCulture))
+            : null;
+        var author = recall.UserId > 0
+            ? new ParticipantId(Context.PlatformId, Context.AccountScope, recall.UserId.ToString(CultureInfo.InvariantCulture))
+            : null;
+        EventReceived?.Invoke(new MessageRecalledNoticeEvent(
+            Context,
+            recall.Time,
+            convId,
+            recall.MessageId.ToString(CultureInfo.InvariantCulture),
+            op,
+            author)
+        {
+            SourceLifetime = recall.SourceLifetime
+        });
+    }
+
+    private void OnPlatformEvent(PlatformEvent evt)
+    {
+        using var lease = _operations.TryEnter(CancellationToken.None);
+        if (IsDisposed || lease is null || evt is null) return;
+        PlatformEvent normalized = evt switch
+        {
+            FileUploadedNoticeEvent file => file with
+            {
+                Origin = Context,
+                Conversation = file.Conversation with { PlatformId = Context.PlatformId, AccountScope = Context.AccountScope },
+                Uploader = file.Uploader with { PlatformId = Context.PlatformId, AccountScope = Context.AccountScope }
+            },
+            MemberChangedNoticeEvent member => member with
+            {
+                Origin = Context,
+                Conversation = member.Conversation with { PlatformId = Context.PlatformId, AccountScope = Context.AccountScope },
+                Member = member.Member with { PlatformId = Context.PlatformId, AccountScope = Context.AccountScope }
+            },
+            _ => evt with { Origin = Context }
+        };
+        EventReceived?.Invoke(normalized);
     }
 
     private void OnConnectionChanged(bool connected)
@@ -234,6 +323,13 @@ public sealed class QqChatSourcePlatformAdapter : IPlatformAdapter, IPlatformMes
         using var lease = _operations.TryEnter(CancellationToken.None);
         if (IsDisposed || lease is null) return;
         ConnectionChanged?.Invoke(connected);
+        EventReceived?.Invoke(new ConnectionStateEvent(Context, SafeUtcNow(), connected, LastErrorCode));
+    }
+
+    private static DateTimeOffset SafeUtcNow()
+    {
+        try { return Clock.UtcNow; }
+        catch (InvalidOperationException) { return DateTimeOffset.UnixEpoch; }
     }
 
     public void Dispose()
@@ -257,7 +353,11 @@ public sealed class QqChatSourcePlatformAdapter : IPlatformAdapter, IPlatformMes
             if (!_attached)
             {
                 _source.MessageReceived += OnMessageReceived;
+                _source.Poked += OnPoked;
+                _source.MessageRecalled += OnMessageRecalled;
                 _source.ConnectionChanged += OnConnectionChanged;
+                if (_source is IPlatformEventSource eventSource)
+                    eventSource.PlatformEventReceived += OnPlatformEvent;
                 _attached = true;
             }
         }
@@ -272,7 +372,11 @@ public sealed class QqChatSourcePlatformAdapter : IPlatformAdapter, IPlatformMes
             if (_attached)
             {
                 _source.MessageReceived -= OnMessageReceived;
+                _source.Poked -= OnPoked;
+                _source.MessageRecalled -= OnMessageRecalled;
                 _source.ConnectionChanged -= OnConnectionChanged;
+                if (_source is IPlatformEventSource eventSource)
+                    eventSource.PlatformEventReceived -= OnPlatformEvent;
                 _attached = false;
             }
             stopped = _operations.StopAsync();

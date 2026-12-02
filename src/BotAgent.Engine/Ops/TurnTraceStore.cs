@@ -4,7 +4,11 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
+using BotAgent.Domain.Conversation;
+using BotAgent.Domain.Messaging;
 using BotAgent.Domain.Ops;
+using BotAgent.Domain.Platforms;
+using BotAgent.Domain.Ports;
 using BotAgent.Engine.Runtime;
 
 namespace BotAgent.Services.Ops;
@@ -19,7 +23,7 @@ namespace BotAgent.Services.Ops;
 ///
 /// 时序由台账自己算（<c>Begin</c> 与每次 <c>Node</c> 之间的间隔），所以调用点只要一行，不必各自计时。
 /// </summary>
-public sealed class TurnTraceStore
+public sealed class TurnTraceStore : IPlatformOutboundObserver
 {
     /// <summary>最多留多少条已完成的轨迹。</summary>
     public const int Capacity = 50;
@@ -63,6 +67,19 @@ public sealed class TurnTraceStore
                 itemDropped: _ => Interlocked.Increment(ref _archiveDroppedTotal));
             _archiveWorker = Task.Run(() => RunArchiveLoopAsync(_archiveChannel.Reader, _archive));
         }
+    }
+
+    public void RecordOutboundDelivery(
+        PlatformContext context,
+        OutboundMessage message,
+        DeliveryResult result,
+        TimeSpan elapsed)
+    {
+        var key = !string.IsNullOrWhiteSpace(message.SourceKey)
+            ? message.SourceKey
+            : ConversationIdCodec.Encode(message.Target);
+        Node(key, TurnNodeKind.Outbound, result.IsSuccess ? "sent" : "failed",
+            reasonCode: result.ReasonCode, count: (int)Math.Max(0, elapsed.TotalMilliseconds));
     }
 
     /// <summary>新的一轮开始（同一会话重复调用 = 上一轮没收尾，按新的一轮覆盖）。</summary>

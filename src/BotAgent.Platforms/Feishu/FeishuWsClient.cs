@@ -114,7 +114,7 @@ public sealed partial class FeishuBotGateway
                             StartWsIfConfigured();
                         else
                             await StopWsAsync().ConfigureAwait(false);
-                        ConnectionChanged?.Invoke(IsConnected);
+                        NotifyConnectionStateChanged();
                     }
                     finally
                     {
@@ -167,7 +167,7 @@ public sealed partial class FeishuBotGateway
     {
         if (_wsConnected == connected) return;
         _wsConnected = connected;
-        ConnectionChanged?.Invoke(IsConnected);
+        NotifyConnectionStateChanged();
     }
 
     private async Task RunLongConnectionLoopAsync(CancellationToken ct)

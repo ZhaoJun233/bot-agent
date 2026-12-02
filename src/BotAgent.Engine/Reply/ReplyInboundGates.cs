@@ -1,8 +1,10 @@
 using BotAgent.Domain.Conversation;
+using BotAgent.Domain.Messaging;
 using BotAgent.Domain.Platforms;
 using BotAgent.Domain.Ports;
 using BotAgent.Domain.Qq;
 using BotAgent.Engine.Runtime;
+using System.Globalization;
 using BotAgent.Services.OneBot;
 using BotAgent.Services.Participation;
 using BotAgent.Services.Platforms;
@@ -169,6 +171,45 @@ internal sealed class ReplyInboundGates
         }
 
         return new InboundHead(asideOnly, msg);
+    }
+
+    internal bool InspectFileUpload(FileUploadedNoticeEvent evt)
+    {
+        var source = PlatformSourceExecution.Current;
+        if (_source is IPlatformSourceRouter && (source is null || !source.IsCurrent)) return false;
+        var channel = Channels.ChannelOf(ConversationIdCodec.Encode(evt.Conversation));
+        var platformPolicy = source is null ? _platformPolicies.ResolveForChannel(channel) : _platformPolicies.Resolve(source.Context);
+        if (!platformPolicy.Registered || !platformPolicy.Connected || !platformPolicy.Enabled || !platformPolicy.ChatEnabled)
+            return false;
+
+        var isGroup = evt.Conversation.Kind == ConversationKind.GroupChat;
+        var hasNumericTarget = long.TryParse(evt.Conversation.NativeTargetId, CultureInfo.InvariantCulture, out var numericTarget);
+        if (hasNumericTarget && !(source is null
+                ? _whitelist.AllowsKey(ConversationIdCodec.Encode(evt.Conversation))
+                : _whitelist.AllowsSource(source.Context, isGroup, numericTarget)))
+            return false;
+
+        if (_hooks.SelfId() != 0
+            && long.TryParse(evt.Uploader.NativeUserId, CultureInfo.InvariantCulture, out var uploaderId)
+            && uploaderId == _hooks.SelfId())
+            return false;
+
+        if (source is not null && !string.IsNullOrWhiteSpace(evt.NativeMessageId))
+        {
+            if (_inboundDedup is null) { _hooks.Log("dedup_store_unavailable"); return false; }
+            var id = evt.Conversation;
+            var fields = new[] { id.PlatformId, id.AccountScope, ((int)id.Kind).ToString(CultureInfo.InvariantCulture),
+                id.NativeTargetId, id.ThreadId ?? string.Empty, evt.NativeMessageId };
+            var key = "platform-file:v1:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                Encoding.UTF8.GetBytes(System.Text.Json.JsonSerializer.Serialize(fields))));
+            try
+            {
+                if (!_inboundDedup.TryRegister(new[] { key }, EngineClock.Now, TimeSpan.FromMinutes(10))) return false;
+            }
+            catch (Exception) { return false; }
+        }
+
+        return true;
     }
 }
 

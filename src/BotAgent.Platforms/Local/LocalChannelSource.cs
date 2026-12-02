@@ -1,5 +1,6 @@
 using BotAgent.Services.Memory;
 using System.Collections.Concurrent;
+using BotAgent.Domain.Ports;
 using BotAgent.Domain.Qq;
 using BotAgent.Services.OneBot;
 using BotAgent.Services.Qq;
@@ -24,7 +25,7 @@ namespace BotAgent.Services.Local;
 ///   · **自带白名单**：只有名单里的本地 id 收（空 = 全拦，与官方的"空 = 全收"故意不同）；
 ///   · **不越权**：它只是又一条上行 —— 工具、审批、预算、脱敏一概复用，没有任何"本地专用"的例外。
 /// </summary>
-public sealed class LocalChannelSource : IQqChatSource, IDisposable
+public sealed class LocalChannelSource : IQqChatSource, ILocalPlatformIngress, IPlatformDriverConfigurationState, IDisposable
 {
     /// <summary>出箱最多留多少条（内存台账要有界）。</summary>
     public const int OutboxCapacity = 200;
@@ -56,6 +57,24 @@ public sealed class LocalChannelSource : IQqChatSource, IDisposable
 
     /// <summary>出箱（新的在后）：发出去的东西只记形状与长度，供面板与 harness 读。</summary>
     public IReadOnlyList<LocalMessage> Outbox => _outbox.ToArray();
+
+    public bool IsConfigured => true;
+    public bool IsLongConnectionMode => false;
+    public bool CredentialsConfigured => false;
+
+    public IReadOnlyList<LocalOutboxEntry> ReadOutbox(int maxCount)
+        => _outbox.TakeLast(Math.Max(0, maxCount))
+            .Select(m => new LocalOutboxEntry(m.MessageId, m.SourceKey, m.Text.Length, m.SentAt))
+            .ToArray();
+
+    public (bool Accepted, string Key, long MessageId) InjectText(
+        bool isGroup, long targetId, string senderName, string text, bool? mentioned, long? replyToMessageId)
+    {
+        var internalId = Channels.LocalTarget(targetId);
+        if (internalId <= 0) return (false, string.Empty, 0);
+        var msg = Inject(isGroup, internalId, senderName, text, mentioned: mentioned, replyToMessageId: replyToMessageId);
+        return (true, Channels.Key(Channels.Local, isGroup, internalId), msg.MessageId);
+    }
 
     /// <summary>没有"目标台账"要注册（本地通道按 id 直发），留着满足接口。</summary>
     public void RegisterTarget(string channel, bool isGroup, long id)

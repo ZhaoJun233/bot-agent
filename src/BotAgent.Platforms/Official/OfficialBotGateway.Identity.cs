@@ -44,8 +44,9 @@ public sealed partial class OfficialBotGateway
         => new(_applicationId, isGroup ? OfficialIdentityKind.Group : OfficialIdentityKind.C2cUser);
 
     /// <summary>Preserves existing scoped profile keys after verifying the participant's current app and conversation.</summary>
-    public string? ResolveProfileSubject(long alias, ConversationId conversation)
+    public string? ResolveProfileSubject(long alias, ConversationId? conversation)
     {
+        if (conversation is null) return null;
         if (conversation.PlatformId != PlatformId.QqOfficial || conversation.AccountScope != AccountScope.Legacy
             || conversation.Kind is not (ConversationKind.GroupChat or ConversationKind.PrivateChat)
             || !string.IsNullOrEmpty(conversation.ThreadId)

@@ -1,4 +1,5 @@
 using BotAgent.Domain.Conversation;
+using BotAgent.Services.Music;
 
 namespace BotAgent.Domain.Messaging;
 
@@ -45,6 +46,12 @@ public sealed record InboundMessage(
     public IReadOnlyList<InboundVoiceAttachment>? VoiceAttachments { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<InboundFileAttachment>? FileAttachments { get; init; }
+    public string? ReplyToPreviewText { get; init; }
+    public string? ReplyToSenderId { get; init; }
+    public string? SenderRole { get; init; }
+    public string? SenderTitle { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<MusicShare>? MusicShares { get; init; }
 }
 
 /// <summary>
@@ -56,4 +63,11 @@ public sealed record OutboundMessage(
     string? ReplyToMessageId = null,
     byte[]? ImageData = null,
     string? VoiceUrl = null,
-    string? ImageDescription = null);
+    string? ImageDescription = null)
+{
+    public bool AllowLocalPaths { get; init; }
+    public bool SkipDlpCheck { get; init; }
+    public bool DirectAddress { get; init; }
+    public string? SourceKey { get; init; }
+    public string? AuditTag { get; init; }
+}

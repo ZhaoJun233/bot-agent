@@ -1,4 +1,5 @@
 using System.Text.Json;
+using BotAgent.Domain.Messaging;
 using BotAgent.Domain.Ports;
 using BotAgent.Domain.Reply;
 using System.Text.Json.Nodes;
@@ -22,7 +23,8 @@ public enum GatewayState
 /// 账号登录方案（NapCat / Lagrange / LLOneBot 等协议端）通过此网关接入，
 /// 同时实现统一消息源接口 IQqChatSource。
 /// </summary>
-public sealed class OneBotGateway : IQqChatSource, IPlatformHistorySource, IQqActions, IStagedReplyChatSource, IDisposable
+public sealed class OneBotGateway : IQqChatSource, IPlatformHistorySource, IQqActions, IStagedReplyChatSource, IPlatformEventSource,
+    IPlatformSelfIdentityProvider, IPlatformDiagnosticsProvider, IPlatformDriverConfigurationState, IDisposable
 {
     /// <summary>
     /// 这条路是私域通道（自建协议端 NapCat / OneBot）。
@@ -58,8 +60,14 @@ public sealed class OneBotGateway : IQqChatSource, IPlatformHistorySource, IQqAc
     /// <summary>连接状态（IQqChatSource 统一事件）。</summary>
     public event Action<bool>? ConnectionChanged;
 
+    /// <summary>强类型平台事件补充流（如群文件上传通知）。</summary>
+    public event Action<PlatformEvent>? PlatformEventReceived;
+
     public bool IsConnected { get; private set; }
     public long InboundChannelDropped => _inbound.InboundChannelDropped;
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(_settings.OneBotAddress);
+    public bool IsLongConnectionMode => false;
+    public bool CredentialsConfigured => !string.IsNullOrWhiteSpace(_settings.OneBotToken);
 
     public OneBotGateway(
         IPlatformSettingsBox box,
@@ -82,7 +90,8 @@ public sealed class OneBotGateway : IQqChatSource, IPlatformHistorySource, IQqAc
             message => MessageReceived?.Invoke(message),
             poke => Poked?.Invoke(poke),
             recall => MessageRecalled?.Invoke(recall),
-            Log);
+            Log,
+            evt => PlatformEventReceived?.Invoke(evt));
     }
 
     /// <summary>
@@ -270,6 +279,9 @@ public sealed class OneBotGateway : IQqChatSource, IPlatformHistorySource, IQqAc
     /// <summary>询问协议端：QQ 账号是否在线。null = 没给明确答复，调用方应保持原状态。</summary>
     public Task<bool?> GetAccountOnlineAsync(CancellationToken ct = default)
         => _queries.GetAccountOnlineAsync(ct);
+
+    Task<bool?> IPlatformSelfIdentityProvider.CheckAccountOnlineAsync(CancellationToken ct)
+        => GetAccountOnlineAsync(ct);
 
     /// <summary>按消息 id 查一条消息的正文与发送者（get_msg）。</summary>
     public Task<(string? Text, long SenderId)> GetMessageInfoAsync(long messageId, CancellationToken ct = default)

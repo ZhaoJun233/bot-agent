@@ -2,6 +2,7 @@ using BotAgent.Services.Plugins;
 using BotAgent.Services.Evaluation;
 using BotAgent.Engine.Runtime;
 using BotAgent.Domain.Conversation;
+using BotAgent.Domain.Messaging;
 using BotAgent.Domain.Ports;
 using BotAgent.Domain.Qq;
 using BotAgent.Domain.Ops;
@@ -27,6 +28,7 @@ using BotAgent.Services.Resilience;
 using BotAgent.Services.Stickers;
 using BotAgent.Services.Voice;
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text;
 
 namespace BotAgent.Services.Reply;
@@ -303,6 +305,99 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
     private long _lastGenerationMs;
     /// <summary>日志节流：同一来源的“忽略”类日志最多每分钟一条（否则忙群里会刷爆）。</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _noisyLogAt = new();
+    /// <summary>平台中立事件统一入口（强类型 <see cref="PlatformEvent" />，不构造假消息）。</summary>
+    public void HandlePlatformEvent(PlatformEvent evt)
+    {
+        ArgumentNullException.ThrowIfNull(evt);
+        switch (evt)
+        {
+            case MessageReceivedEvent msgEvent:
+                HandleInbound(msgEvent.CompatibilityMessage ?? ToCompatibilityMessage(msgEvent));
+                break;
+            case FileUploadedNoticeEvent fileEvent:
+                HandleFileUploaded(fileEvent);
+                break;
+            case MessageRecalledNoticeEvent recallEvent:
+                HandleMessageRecalled(recallEvent);
+                break;
+        }
+    }
+
+    private static QqChatMessage ToCompatibilityMessage(MessageReceivedEvent evt)
+    {
+        var inbound = evt.Message;
+        var conv = inbound.Ref.Conversation;
+        var isGroup = conv.Kind == ConversationKind.GroupChat;
+        long.TryParse(inbound.Ref.NativeMessageId, CultureInfo.InvariantCulture, out var messageId);
+        long.TryParse(inbound.Sender.NativeUserId, CultureInfo.InvariantCulture, out var userId);
+        long.TryParse(conv.NativeTargetId, CultureInfo.InvariantCulture, out var targetId);
+        long? replyToId = long.TryParse(inbound.ReplyToMessageId, CultureInfo.InvariantCulture, out var rid) ? rid : null;
+        long? replySenderId = long.TryParse(inbound.ReplyToSenderId, CultureInfo.InvariantCulture, out var rsid) ? rsid : null;
+        var channel = conv.PlatformId switch
+        {
+            PlatformId.QqOfficial => Channels.Official,
+            PlatformId.Feishu => Channels.Feishu,
+            PlatformId.Local => Channels.Local,
+            _ => Channels.Private
+        };
+        var lease = PlatformSourceExecution.Current;
+        var envelope = lease is not null && lease.IsCurrent && lease.Origin.Trigger == inbound.Ref
+            ? new PlatformInboundEnvelope(lease.Origin, inbound, evt.IsReliableIdentity)
+            : null;
+        return new QqChatMessage(
+            messageId,
+            isGroup,
+            userId,
+            isGroup ? targetId : 0,
+            inbound.SenderName,
+            inbound.Text,
+            inbound.Timestamp,
+            inbound.IsMentioned,
+            inbound.ImageUrls,
+            inbound.MusicShares,
+            inbound.SenderRole,
+            inbound.SenderTitle,
+            replyToId,
+            inbound.ReplyToPreviewText,
+            replySenderId,
+            channel)
+        {
+            Envelope = envelope,
+            IsReliableIdentity = evt.IsReliableIdentity,
+            SourceLifetime = evt.SourceLifetime,
+            AllowsCommands = inbound.AllowsCommands,
+            VoiceAttachments = inbound.VoiceAttachments,
+            FileAttachments = inbound.FileAttachments,
+        };
+    }
+
+    private void HandleFileUploaded(FileUploadedNoticeEvent evt)
+    {
+        if (!_inboundGates.InspectFileUpload(evt)) return;
+        var conversation = _registry.GetOrCreateByConversation(evt.Conversation, evt.UploaderName);
+        if (conversation is null) return;
+        long.TryParse(evt.Uploader.NativeUserId, CultureInfo.InvariantCulture, out var uploaderId);
+        long.TryParse(evt.NativeMessageId, CultureInfo.InvariantCulture, out var messageId);
+        var appended = new ChatMessage
+        {
+            Role = MessageRole.Peer,
+            SenderName = evt.Conversation.Kind == ConversationKind.GroupChat ? evt.UploaderName : null,
+            SenderId = uploaderId,
+            Text = $"[文件:{evt.File.FileName}]",
+            Timestamp = evt.Timestamp,
+            QqMessageId = messageId,
+            DirectToBot = !evt.SuppressAutoReply,
+            MentionedBot = !evt.SuppressAutoReply,
+            AllowsCommands = false,
+        };
+        conversation.Append(appended);
+        conversation.HasPendingReply = !evt.SuppressAutoReply;
+        _registry.Touch(conversation);
+        _ui.NotifyMessageAdded(conversation.SourceKey, appended);
+        _registry.Save();
+        _inboundMedia.RegisterFileUploadNotice(conversation, evt, appended);
+    }
+
     public void HandleInbound(QqChatMessage msg)
     {
         RefreshPacingPolicy();
@@ -463,22 +558,51 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
     /// </summary>
     public void OnMessageRecalled(QqRecallEvent recall)
     {
+        var platform = recall.Channel switch
+        {
+            Channels.Official => PlatformId.QqOfficial,
+            Channels.Feishu => PlatformId.Feishu,
+            Channels.Local => PlatformId.Local,
+            _ => PlatformId.QqPrivate
+        };
+        var scope = recall.Origin?.Driver.AccountScope ?? AccountScope.Legacy;
+        var origin = recall.Origin?.Driver is { } driver
+            ? new PlatformContext(driver.PlatformId, driver.AccountScope, driver.InstanceId)
+            : new PlatformContext(platform, scope);
+        var target = recall.IsGroup ? recall.GroupId : recall.UserId;
+        var conv = new ConversationId(platform, scope, recall.IsGroup ? ConversationKind.GroupChat : ConversationKind.PrivateChat,
+            target.ToString(CultureInfo.InvariantCulture));
+        var op = recall.OperatorId > 0 ? new ParticipantId(platform, scope, recall.OperatorId.ToString(CultureInfo.InvariantCulture)) : null;
+        var author = recall.UserId > 0 ? new ParticipantId(platform, scope, recall.UserId.ToString(CultureInfo.InvariantCulture)) : null;
+        HandleMessageRecalled(new MessageRecalledNoticeEvent(
+            origin,
+            recall.Time,
+            conv,
+            recall.MessageId.ToString(CultureInfo.InvariantCulture),
+            op,
+            author)
+        { SourceLifetime = recall.SourceLifetime });
+    }
+
+    private void HandleMessageRecalled(MessageRecalledNoticeEvent evt)
+    {
         try
         {
-            // 撤回事件不带昵称，先用它给的身份把会话找到（没有就新建，与戳一戳同一套）
-            var conversation = _registry.GetOrCreate(new QqChatMessage(
-                0, recall.IsGroup, recall.UserId, recall.GroupId, string.Empty, string.Empty, recall.Time, false));
+            var conversation = _registry.GetOrCreateByConversation(evt.Conversation);
             if (conversation is null)
             {
                 return;
             }
 
+            long.TryParse(evt.NativeMessageId, CultureInfo.InvariantCulture, out var recallMessageId);
+            long.TryParse(evt.MessageAuthor?.NativeUserId, CultureInfo.InvariantCulture, out var authorId);
+            long.TryParse(evt.Operator?.NativeUserId, CultureInfo.InvariantCulture, out var operatorId);
+
             var key = conversation.SourceKey;
-            var target = conversation.Messages.FirstOrDefault(m => m.QqMessageId == recall.MessageId);
+            var target = conversation.Messages.FirstOrDefault(m => m.QqMessageId == recallMessageId);
             if (target is null)
             {
-                // 常见于：那条消息已经被滚动窗口/归档挤掉了 —— 没什么要改的，也不值得评论
-                _hooks.Log($"[Recall] {conversation.Name}：有一条消息被撤回（id={recall.MessageId}），但它不在当前上下文里");
+                _hooks.Log($"[Recall] {conversation.Name}：有一条消息被撤回（id={evt.NativeMessageId}），但它不在当前上下文里");
                 return;
             }
 
@@ -490,8 +614,9 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
             conversation.MarkRecalled(target);
             _registry.Save();
 
-            var sender = target.SenderName ?? ResolveDisplayName(conversation, recall.UserId);            var byOther = recall.OperatorId > 0 && recall.OperatorId != recall.UserId
-                ? $"（由 {ResolveDisplayName(conversation, recall.OperatorId)} 撤回）"
+            var sender = target.SenderName ?? ResolveDisplayName(conversation, authorId);
+            var byOther = operatorId > 0 && operatorId != authorId
+                ? $"（由 {ResolveDisplayName(conversation, operatorId)} 撤回）"
                 : string.Empty;
             _hooks.Log($"[Recall] {conversation.Name}：{sender} 撤回了一条消息{byOther} —— 原内容（已标进上下文）：{TextRules.Shorten(target.Text, 40)}");
 
@@ -505,8 +630,6 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
 
             _lastRecallAt[key] = now;
 
-            // 手误更正：撤回后同一个人又发了新消息（实测：把“固定bpc”改成“固定npc”）——
-            // 这种时候去点评“撤回了啥”很尴尬（群里实测被怼过）。人类的做法是当没看见。
             var corrected = conversation.Messages.Any(m =>
                 m.Role == MessageRole.Peer &&
                 m.SenderId == target.SenderId &&

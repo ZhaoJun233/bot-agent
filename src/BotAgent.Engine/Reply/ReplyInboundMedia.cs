@@ -146,9 +146,6 @@ internal sealed class ReplyInboundMedia
         if (TryQueueVoiceStt(conversation, msg, appended, policy))
             holdImmediateReply = true;
 
-        if (msg.IsPassiveNotice)
-            holdImmediateReply = true;
-
         if (docsEnabled && TryQueueDocumentInbound(conversation, msg, appended, policy))
             holdImmediateReply = true;
 
@@ -349,7 +346,37 @@ internal sealed class ReplyInboundMedia
 
         if (shouldTriggerReply)
             conversation.HasPendingReply = false;
-        return shouldTriggerReply || msg.IsPassiveNotice;
+        return shouldTriggerReply;
+    }
+
+    internal void RegisterFileUploadNotice(
+        BotConversation conversation,
+        FileUploadedNoticeEvent evt,
+        ChatMessage appended)
+    {
+        var policy = _platformPolicies.Resolve(evt.Origin);
+        var effective = ConversationProfileResolver.Resolve(_settings, policy, conversation.SourceKey);
+        var docsEnabled = effective.FeatureEnabled("documents") && _allowsFeature(PluginGate.DocumentsCapability);
+        var isGroup = evt.Conversation.Kind == ConversationKind.GroupChat;
+        var hasNumericTarget = long.TryParse(evt.Conversation.NativeTargetId, System.Globalization.CultureInfo.InvariantCulture, out var numericTarget);
+        var hasNumericMsgId = long.TryParse(evt.NativeMessageId, System.Globalization.CultureInfo.InvariantCulture, out var numericMsgId);
+
+        if (docsEnabled && _documents is not null && hasNumericTarget)
+        {
+            var shouldTriggerReply = !evt.SuppressAutoReply && appended.DirectToBot;
+            var requestReply = shouldTriggerReply ? _captureReply(conversation, appended) : null;
+            var msgId = hasNumericMsgId ? numericMsgId : 0;
+            var jobId = $"doc-inbound:{conversation.SourceKey}:{(string.IsNullOrWhiteSpace(evt.NativeMessageId) ? evt.File.FileName : evt.NativeMessageId)}";
+            if (_queueBackground(jobId, jobId, ct =>
+                    HandleDocumentsAsync(conversation, isGroup, numericTarget, msgId, appended, [evt.File], policy, requestReply, ct))
+                && shouldTriggerReply)
+            {
+                conversation.HasPendingReply = false;
+            }
+        }
+
+        if (isGroup && hasNumericTarget)
+            _ensureGroupContext(conversation, numericTarget);
     }
 
     private async Task HandleDocumentsAsync(

@@ -7,6 +7,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BotAgent.Domain.Conversation;
+using BotAgent.Domain.Ports;
 using BotAgent.Services;
 using BotAgent.Services.Agent;
 using BotAgent.Services.NapCat;
@@ -83,6 +84,60 @@ public sealed partial class WebUiServer
     private JsonObject OpsFacts() => PanelStatusFacts.Build(_backups, _hostFacts,
         () => BotAgent.Adapters.Persistence.AppDatabase.FilePath, Clock.Now);
 
+    public static (bool Ready, JsonObject Payload) BuildReadyzPayload(
+        IPlatformRegistry? platformRegistry,
+        IQqChatSource? fallbackSource = null)
+    {
+        if (platformRegistry is null)
+        {
+            var fallbackReady = fallbackSource?.IsConnected ?? false;
+            return (fallbackReady, new JsonObject
+            {
+                ["ready"] = fallbackReady,
+                ["onebot"] = fallbackReady ? "connected" : "disconnected",
+                ["platforms"] = new JsonObject(),
+            });
+        }
+
+        var enabled = platformRegistry.GetSnapshots().Where(s => s.Enabled).ToList();
+        var ready = enabled.Count > 0 && enabled.All(s => s.Connected);
+
+        var qqSnapshots = enabled.Where(s => string.Equals(
+            Domain.Platforms.PlatformId.Normalize(s.PlatformId),
+            Domain.Platforms.PlatformId.QqPrivate,
+            StringComparison.OrdinalIgnoreCase)).ToList();
+        var onebotStatus = qqSnapshots.Count == 0
+            ? "disabled"
+            : qqSnapshots.All(s => s.Connected) ? "connected" : "disconnected";
+
+        var platforms = new JsonObject();
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var snap in enabled)
+        {
+            var pid = Domain.Platforms.PlatformId.Normalize(snap.PlatformId);
+            counts[pid] = counts.GetValueOrDefault(pid) + 1;
+        }
+        foreach (var snap in enabled)
+        {
+            var pid = Domain.Platforms.PlatformId.Normalize(snap.PlatformId);
+            var key = counts[pid] > 1 && !string.IsNullOrEmpty(snap.InstanceId)
+                ? $"{pid}:{snap.AccountScope}:{snap.InstanceId}"
+                : pid;
+            platforms[key] = new JsonObject
+            {
+                ["connected"] = snap.Connected,
+                ["lastErrorCode"] = snap.LastErrorCode,
+            };
+        }
+
+        return (ready, new JsonObject
+        {
+            ["ready"] = ready,
+            ["onebot"] = onebotStatus,
+            ["platforms"] = platforms,
+        });
+    }
+
     private JsonObject BuildStatus() => new()
     {
         ["status"] = "running",
@@ -90,7 +145,7 @@ public sealed partial class WebUiServer
         ["startedAt"] = _startedAt.ToString("O"),
         ["onebot"] = new JsonObject
         {
-            ["connected"] = _gateway.IsConnected,
+            ["connected"] = IsPlatformConnected(Domain.Platforms.PlatformId.QqPrivate),
             ["protocol"] = _settings.OneBotProtocol,
             ["address"] = _settings.OneBotAddress
         },

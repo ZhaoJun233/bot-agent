@@ -1,9 +1,13 @@
 using BotAgent.Engine.Runtime;
+using BotAgent.Domain.Messaging;
+using BotAgent.Domain.Platforms;
+using BotAgent.Domain.Qq;
 using BotAgent.Services.OneBot;
 using BotAgent.Domain.Conversation;
 using BotAgent.Services.Conversations;
 using BotAgent.Services.Plugins;
 using System.Collections.Concurrent;
+using System.Globalization;
 
 namespace BotAgent.Services.Poke;
 
@@ -41,6 +45,27 @@ public sealed class PokeUseCase
     private IPokePolicy? CurrentPolicy
         => _directPolicy ?? (_plugins is not null && _plugins.TryGetContribution<IPokePolicy>(ProviderId, out var policy)
             ? policy : null);
+
+    /// <summary>收到强类型戳一戳事件（由平台事件总线直接分派）。</summary>
+    public void OnPokeNotice(PokeNoticeEvent evt)
+    {
+        if (evt is null) return;
+        var isGroup = evt.Conversation.Kind == ConversationKind.GroupChat;
+        long.TryParse(evt.Conversation.NativeTargetId, CultureInfo.InvariantCulture, out var convTarget);
+        long.TryParse(evt.Actor.NativeUserId, CultureInfo.InvariantCulture, out var userId);
+        long.TryParse(evt.Target.NativeUserId, CultureInfo.InvariantCulture, out var targetId);
+        var channel = evt.Origin.PlatformId switch
+        {
+            PlatformId.QqOfficial => Channels.Official,
+            PlatformId.Feishu => Channels.Feishu,
+            PlatformId.Local => Channels.Local,
+            _ => Channels.Private
+        };
+        OnPoked(new QqPokeEvent(isGroup, isGroup ? convTarget : 0, userId, targetId, evt.TargetsSelf, evt.Timestamp, channel)
+        {
+            SourceLifetime = evt.SourceLifetime
+        });
+    }
 
     /// <summary>收到戳一戳（在协议端线程上跑）：异常不许逃出去 —— 处理不了顶多是不回，不能带崩接收循环。</summary>
     public void OnPoked(QqPokeEvent poke)

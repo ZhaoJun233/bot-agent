@@ -5,7 +5,6 @@ using BotAgent.Domain.Ports;
 using BotAgent.Domain.Qq;
 using BotAgent.Services.Agent;
 using BotAgent.Services.Memory;
-using BotAgent.Services.OneBot;
 using BotAgent.Services.Panel;
 using BotAgent.Services.Plugins;
 using BotAgent.Services.Profiles;
@@ -216,9 +215,14 @@ public sealed class BotScheduler
     /// </summary>
     public async Task CheckAccountOnlineAsync()
     {
-        var gateway = _source as OneBotGateway
-            ?? (_source as IChannelRegistry)?.Get(Channels.Private) as OneBotGateway;
-        if (_hooks.IsDisposed() || gateway is null || !gateway.IsConnected)
+        var eventBus = _source as IPlatformEventBus;
+        var provider = eventBus?.Registry.GetCapability<IPlatformSelfIdentityProvider>()
+            ?? _source as IPlatformSelfIdentityProvider
+            ?? (_source as IChannelRegistry)?.Get(Channels.Private) as IPlatformSelfIdentityProvider;
+        var connected = eventBus is not null
+            ? eventBus.Registry.Adapters.Any(a => ReferenceEquals(a.GetCapability<IPlatformSelfIdentityProvider>(), provider) && a.IsConnected)
+            : _source.IsConnected;
+        if (_hooks.IsDisposed() || provider is null || !connected)
         {
             return;
         }
@@ -230,7 +234,7 @@ public sealed class BotScheduler
 
         try
         {
-            var online = await gateway.GetAccountOnlineAsync();
+            var online = await provider.CheckAccountOnlineAsync();
             if (online is null)
             {
                 return;

@@ -157,7 +157,7 @@ internal static partial class CompositionRoot
         SettingsBox settingsBox,
         PlatformPolicyResolver platformPolicies,
         AppSettings settings,
-        FeishuBotGateway? feishu,
+        IReadOnlyList<IPlatformDriverBinding> bindings,
         IPlatformRegistry platformRegistry,
         Func<IReadOnlyList<PersistedModelProvider>> capturedProviders,
         BotAgent.Domain.Management.IManagedAuthorization? managedAuthorization,
@@ -170,23 +170,20 @@ internal static partial class CompositionRoot
             if (driverOperations.ShouldEnforceContributions && driverOperations.ResolveContribution(key.PlatformId) is null)
                 return false;
             var adapter = platformRegistry.GetAdapter(new(key.PlatformId, key.AccountScope, key.InstanceId));
-            if (adapter is null || !DriverIdentityMatches(settings, settingsBox.Current, key.PlatformId)) return false;
-            return key.PlatformId switch
-            {
-                PlatformId.Feishu => feishu?.IsConfigured == true,
-                PlatformId.QqOfficial => !string.IsNullOrWhiteSpace(settingsBox.Current.OfficialAppId)
-                    && !string.IsNullOrWhiteSpace(settingsBox.Current.OfficialAppSecret),
-                PlatformId.QqPrivate => !string.IsNullOrWhiteSpace(settingsBox.Current.OneBotAddress),
-                PlatformId.Local => true,
-                _ => false
-            };
+            if (adapter is null) return false;
+            var binding = bindings.FirstOrDefault(b => ReferenceEquals(b.Adapter, adapter));
+            if (binding is null || !binding.IdentityMatchesCurrent()) return false;
+            return adapter.GetCapability<IPlatformDriverConfigurationState>()?.IsConfigured == true;
         }
+        var feishuLongConnection = platformRegistry.Adapters
+            .Any(adapter => PlatformId.Normalize(adapter.Context.PlatformId) == PlatformId.Feishu
+                && adapter.GetCapability<IPlatformDriverConfigurationState>()?.IsLongConnectionMode == true);
         var providerTestHttp = new HttpFetcher(TimeSpan.FromSeconds(15), _ => { }, "provider-test", allowAutoRedirect: false);
         var providerTester = new BotAgent.Model.ProviderConnectionTester(providerTestHttp);
         return new ManagedCapabilityBinding(configuration, authorization, driverOperations,
             () => settingsBox.Current.DeclaredPlatformDrivers,
             key => platformPolicies.Resolve(new(key.PlatformId, key.AccountScope, key.InstanceId)).Enabled,
-            key => DriverCredentialConfigured(key, settingsBox.Current, feishu?.IsLongConnectionMode == true), DriverReady,
+            key => DriverCredentialConfigured(key, settingsBox.Current, feishuLongConnection), DriverReady,
             () => ManagedProviderDescriptors(capturedProviders(), settingsBox.Current),
             async (command, ct) =>
             {
@@ -206,7 +203,6 @@ internal static partial class CompositionRoot
     private static WebUiServer BuildWebUiServer(
         AppSettings settings,
         SettingsBox settingsBox,
-        OneBotGateway gateway,
         IQqChatSource source,
         BotAgentHost agent,
         LoginQrService loginQr,
@@ -234,9 +230,7 @@ internal static partial class CompositionRoot
         HostMetrics hostFacts,
         AuditLogStore audit,
         ApprovalUseCase approvals,
-        LocalChannelSource? local,
-        OfficialBotGateway? official,
-        FeishuBotGateway? feishu,
+        IReadOnlyList<IPlatformDriverBinding> bindings,
         IPlatformRegistry platformRegistry,
         PlatformPolicyResolver platformPolicies,
         Func<IReadOnlyList<Domain.Ops.CircuitStatusSnapshot>> circuitStatusProvider,
@@ -251,7 +245,7 @@ internal static partial class CompositionRoot
         registerTransport?.Invoke(panelHttp);
         registerTransport?.Invoke(neteaseHttp);
 
-        return new WebUiServer(settings.HealthPort, settingsBox, gateway, source, agent, loginQr, panelHttp, neteaseHttp,
+        return new WebUiServer(settings.HealthPort, settingsBox, source, agent, loginQr, panelHttp, neteaseHttp,
             settingsHotReload, ui, stickers, mood, voice, music, research, registry, profiles, secrets, settingsStore, identity, scheduler,
             reply, participation, agentCmds, quotas, healthReports,
             backups: backups,
@@ -260,15 +254,14 @@ internal static partial class CompositionRoot
             hostFacts: hostFacts,
             audit: audit,
             approvals: approvals,
-            localChannel: local,
             onRestart: () =>
             {
                 FileLog.Write("Host", "一键重启：即将退出，让 Docker 把容器重新拉起来…");
-                foreach (var svc in new IDisposable?[] { official, feishu })
+                foreach (var binding in bindings)
                 {
                     try
                     {
-                        svc?.Dispose();
+                        binding.DisposeAsync().AsTask().GetAwaiter().GetResult();
                     }
                     catch (Exception)
                     {
@@ -280,7 +273,6 @@ internal static partial class CompositionRoot
             },
             circuitStatusProvider: circuitStatusProvider,
             platformRegistry: platformRegistry,
-            feishuGateway: feishu,
             platformPolicies: platformPolicies,
             plugins: plugins,
             background: background,
@@ -307,7 +299,7 @@ internal static partial class CompositionRoot
         var healthHttp = new HttpFetcher(TimeSpan.FromSeconds(6), msg => FileLog.Write("Net", msg), "health");
         a.OwnedTransports.Add(healthHttp);
         a.HealthReports = new HealthReportService(a.Box, a.Registry, a.Reply, a.Identity, a.Scheduler, a.Voice,
-            a.Gateway, healthHttp,
+            a.PlatformRegistry.GetCapability<IQqChatSource>() ?? a.Source, healthHttp,
             a.HostFacts, a.Backups, plugins: a.Plugins);
         a.PluginServices.RegisterForPlugin<IHealthReportHostPorts>("system.health-reporting", a.HealthReports.CreateHostPorts());
         a.HotReload.BindConfiguration(a.Configuration, a.Authorization, a.SettingsStore.LoadCommittedRuntimeSnapshot,
@@ -316,23 +308,23 @@ internal static partial class CompositionRoot
             version => InspectModelProjectionWithPlugins(version, a.ModelRegistry, a.Box, a.Secrets, a.PluginRuntime.HasStarted ? a.Plugins : null),
             () => a.PluginRuntime.ReloadAsync());
         a.CircuitStatus = BuildCircuitStatusProvider(a.Brain, a.TtsBreaker, a.SttBreaker, a.SearchBreaker, a.RiskBackoff);
-        a.Web = BuildWebUiServer(a.Settings, a.Box, a.Gateway, a.Source, a.Agent, a.LoginQr,
+        a.Web = BuildWebUiServer(a.Settings, a.Box, a.Source, a.Agent, a.LoginQr,
             a.HotReload, a.Ui, a.Stickers, a.Mood, a.Voice, a.Music, a.Research, a.Registry, a.Profiles,
             a.Secrets, a.SettingsStore, a.Identity, a.Scheduler, a.Reply, a.Participation, a.AgentCmds, a.Quotas,
-            a.HealthReports, a.Backups, a.SessionPolicies, a.Traces, a.HostFacts, a.Audit, a.Approvals, a.Local,
-            a.Official, a.Feishu, a.PlatformRegistry, a.PlatformPolicies, a.CircuitStatus, a.Background, a.Plugins, a.Mcp.UseCase,
+            a.HealthReports, a.Backups, a.SessionPolicies, a.Traces, a.HostFacts, a.Audit, a.Approvals,
+            a.PlatformBindings, a.PlatformRegistry, a.PlatformPolicies, a.CircuitStatus, a.Background, a.Plugins, a.Mcp.UseCase,
             a.OwnedTransports.Add);
 
         a.Management = BuildManagedCapabilityBinding(a.Configuration, a.Authorization, a.DriverOperations, a.Box,
-            a.PlatformPolicies, a.Settings, a.Feishu, a.PlatformRegistry, () => a.ModelRegistry.Captured,
+            a.PlatformPolicies, a.Settings, a.PlatformBindings, a.PlatformRegistry, () => a.ModelRegistry.Captured,
             managedAuthorization, plugins: a.PluginRuntime.Describe, pluginManager: a.Plugins,
             isPluginRuntimeStarted: () => a.PluginRuntime.HasStarted);
         RegisterLiveSettingsConsumers(a);
         a.Zba = BuildZba(a.Box, a.HotReload, a.Management, a.Sessions, a.AgentCmds, a.Approvals,
             a.Plugins, a.Registry, a.Web, BotConfig.HadStoredSettingsAtLoad, a.PluginRuntime, a.Backups,
             () => a.ModelRegistry.Captured, a.Traces, a.PlatformPolicies, a.ControlPlane,
-            officialRuntimeState: () => a.Official is { } off
-                ? (off.EnableInteractiveMarkdown, off.IsMarkdownPermissionDenied)
+            officialRuntimeState: () => FindSettingsSync(a, PlatformId.QqOfficial) is { } off
+                ? (off.IsInteractiveMarkdownEnabled, off.IsMarkdownPermissionDenied)
                 : (ReadDeclaredBool(a.PluginRuntime.TryReadEffectiveValues("system.platform-qq-official"), "enableInteractiveMarkdown"), false),
             memoryGovernance: () => (a.UnifiedMemory.GetGovernanceSummary(), a.MemoryAdminConfigured),
             sharedTaskRuntime: a.TaskRuntime,
@@ -386,17 +378,13 @@ internal static partial class CompositionRoot
             return a.PluginRuntime.Registry.IsReady("preset.feature.profiles");
         });
         a.PluginRuntime.RegisterLiveSettingsConsumer("system.platform-feishu", _ =>
-        {
-            if (a.Feishu is null) return false;
-            a.Feishu.ReconcileTransportMode();
-            return true;
-        });
+            FindSettingsSync(a, PlatformId.Feishu)?.ApplyLiveSettings() == true);
         a.PluginRuntime.RegisterLiveSettingsConsumer("system.platform-qq-official", _ =>
-        {
-            if (a.Official is null) return false;
-            var previousIntents = a.Official.CurrentIdentifyIntents;
-            a.Official.NotifyPluginSettingsChanged();
-            return !a.Official.IsConnected || a.Official.CurrentIdentifyIntents == previousIntents;
-        });
+            FindSettingsSync(a, PlatformId.QqOfficial)?.ApplyLiveSettings() == true);
     }
+
+    private static IPlatformSettingsSync? FindSettingsSync(Assembly a, string platformId)
+        => a.PlatformRegistry.Adapters
+            .FirstOrDefault(adapter => PlatformId.Normalize(adapter.Context.PlatformId) == PlatformId.Normalize(platformId))
+            ?.GetCapability<IPlatformSettingsSync>();
 }

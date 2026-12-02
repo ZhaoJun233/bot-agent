@@ -58,7 +58,7 @@ public sealed partial class WebUiServer
                 await WriteJsonAsync(context, ok ? 200 : 400, new JsonObject
                 {
                     ["ok"] = ok,
-                    ["error"] = ok ? null : (_gateway.IsConnected ? "发送失败" : "QQ 未连接")
+                    ["error"] = ok ? null : (IsPlatformConnected(Domain.Platforms.PlatformId.QqPrivate) ? "发送失败" : "QQ 未连接")
                 });
                 return;
             }
@@ -166,13 +166,14 @@ public sealed partial class WebUiServer
 
         var sBox = _box.Current;
         var chanReg = _source as IChannelRegistry;
-        var offConnected = chanReg?.Get(Domain.Qq.Channels.Official)?.IsConnected ?? false;
+        var offConnected = chanReg?.Get(Domain.Qq.Channels.Official)?.IsConnected
+            ?? IsPlatformConnected(Domain.Platforms.PlatformId.QqOfficial);
         var standardChannels = new (string PlatformId, string DisplayName, string Tag, bool Enabled, bool Connected)[]
         {
-            (Domain.Platforms.PlatformId.QqPrivate, "QQ私域", "私域", true, _gateway.IsConnected),
+            (Domain.Platforms.PlatformId.QqPrivate, "QQ私域", "私域", true, IsPlatformConnected(Domain.Platforms.PlatformId.QqPrivate)),
             (Domain.Platforms.PlatformId.QqOfficial, "QQ官方", "官方", sBox.OfficialEnabled, offConnected),
-            (Domain.Platforms.PlatformId.Feishu, "飞书", "飞书", sBox.FeishuEnabled, _feishuGateway?.IsConnected ?? false),
-            (Domain.Platforms.PlatformId.Local, "本地通道", "本地", !string.IsNullOrWhiteSpace(sBox.LocalChannelIds), _localChannel is not null),
+            (Domain.Platforms.PlatformId.Feishu, "飞书", "飞书", sBox.FeishuEnabled, IsPlatformConnected(Domain.Platforms.PlatformId.Feishu)),
+            (Domain.Platforms.PlatformId.Local, "本地通道", "本地", !string.IsNullOrWhiteSpace(sBox.LocalChannelIds), LocalIngress is not null),
         };
 
         var switchesResolver = _platformPolicies ?? new Services.Platforms.PlatformPolicyResolver(_box, _platformRegistry);

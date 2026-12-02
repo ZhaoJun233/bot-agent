@@ -99,12 +99,8 @@ public sealed partial class WebUiServer
         })),
         new("GET", PanelMatch.Exact, "/readyz", (r) =>
         {
-            var ready = _gateway.IsConnected;
-            return WriteJsonAsync(r.Context, ready ? 200 : 503, new JsonObject
-            {
-                ["ready"] = ready,
-                ["onebot"] = _gateway.IsConnected ? "connected" : "disconnected"
-            });
+            var (ready, payload) = BuildReadyzPayload(_platformRegistry, _source);
+            return WriteJsonAsync(r.Context, ready ? 200 : 503, payload);
         }),
         new("GET", PanelMatch.Exact, "/status", (r) => WriteJsonAsync(r.Context, 200, BuildStatus())),
 new("GET", PanelMatch.Exact, "/metrics", (r) => WriteMetricsAsync(r.Context)),

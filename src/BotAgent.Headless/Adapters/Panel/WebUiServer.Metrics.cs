@@ -64,7 +64,7 @@ public sealed partial class WebUiServer
             .Append("botagent_prompt_cache_unknown_total ").AppendLine((_traces?.CacheUnknownTurnsTotal ?? 0).ToString(CultureInfo.InvariantCulture))
             .AppendLine("# HELP botagent_onebot_inbound_channel_dropped_total Inbound OneBot events dropped when the bounded ingress channel reached capacity.")
             .AppendLine("# TYPE botagent_onebot_inbound_channel_dropped_total counter")
-            .Append("botagent_onebot_inbound_channel_dropped_total ").AppendLine((_gateway?.InboundChannelDropped ?? 0).ToString(CultureInfo.InvariantCulture))
+            .Append("botagent_onebot_inbound_channel_dropped_total ").AppendLine(InboundChannelDroppedCount.ToString(CultureInfo.InvariantCulture))
             .AppendLine("# HELP botagent_trace_archive_dropped_total Archived slow or abnormal traces dropped when the bounded async archive queue reached capacity.")
             .AppendLine("# TYPE botagent_trace_archive_dropped_total counter")
             .Append("botagent_trace_archive_dropped_total ").AppendLine((_traces?.ArchiveDroppedTotal ?? 0).ToString(CultureInfo.InvariantCulture))
