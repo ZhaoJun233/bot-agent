@@ -43,7 +43,8 @@ namespace BotAgent.Services.Official;
 /// 这样两条通道的行为才一致。
 /// </summary>
 public sealed partial class OfficialBotGateway : IQqChatSource, IStagedReplyChatSource,
-    IPlatformDriverConfigurationState, IPlatformProfileSubjectResolver, IPlatformSettingsSync, IDisposable
+    IPlatformDriverConfigurationState, IPlatformProfileSubjectResolver, IPlatformSettingsSync,
+    BotAgent.Platforms.IOfficialTargetMap, IDisposable
 {
     /// <summary>小组件：群与单聊事件都在这一个位里（GROUP_AND_C2C_EVENT = 1 &lt;&lt; 25）。</summary>
     private const int IntentsGroupAndC2C = 1 << 25;
@@ -734,7 +735,14 @@ public sealed partial class OfficialBotGateway : IQqChatSource, IStagedReplyChat
             MentionedSelf: mentioned,
             ImageUrls: media.Images,
             Channel: Channels.Official, ReplyToMessageId: quote.Alias, ReplyToPreviewText: quote.Preview)
-            { IsReliableIdentity = true, OfficialRole = role, AllowsCommands = media.AllowsCommands, VoiceAttachments = media.Voices, FileAttachments = media.Files });
+            {
+                IsReliableIdentity = true,
+                OfficialRole = role,
+                AllowsCommands = media.AllowsCommands,
+                VoiceAttachments = media.Voices,
+                FileAttachments = media.Files,
+                Segments = PrependOfficialQuote(media.Segments, quote)
+            });
     }
 
     // 身份只能来自完整的字符串字段；拒绝发生在去重、别名分配和上层副作用之前。
@@ -780,7 +788,29 @@ public sealed partial class OfficialBotGateway : IQqChatSource, IStagedReplyChat
             ImageUrls: media.Images,
             MentionedSelf: true, // 单聊本来就是一对一
             Channel: Channels.Official, ReplyToMessageId: quote.Alias, ReplyToPreviewText: quote.Preview)
-            { IsReliableIdentity = true, AllowsCommands = media.AllowsCommands, VoiceAttachments = media.Voices, FileAttachments = media.Files });
+            {
+                IsReliableIdentity = true,
+                AllowsCommands = media.AllowsCommands,
+                VoiceAttachments = media.Voices,
+                FileAttachments = media.Files,
+                Segments = PrependOfficialQuote(media.Segments, quote)
+            });
+    }
+
+    private static IReadOnlyList<MessageSegment>? PrependOfficialQuote(
+        IReadOnlyList<MessageSegment>? segments,
+        (long? Alias, string? Preview) quote)
+    {
+        if (quote.Alias is null && string.IsNullOrWhiteSpace(quote.Preview))
+            return segments;
+
+        var list = new List<MessageSegment>
+        {
+            new ReplyRefSegment(quote.Alias?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                QuotedPreviewText: quote.Preview, IsResolved: !string.IsNullOrWhiteSpace(quote.Preview))
+        };
+        if (segments is { Count: > 0 }) list.AddRange(segments);
+        return list.AsReadOnly();
     }
 
     private void SetConnected(bool connected)

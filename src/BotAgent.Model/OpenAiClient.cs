@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BotAgent.Domain.Conversation;
+using BotAgent.Domain.Messaging;
 using BotAgent.Domain.Reply;
 using BotAgent.Services.Model;
 using BotAgent.Domain.Model;
@@ -160,7 +161,7 @@ public class OpenAiClient : IModelClient
         for (var i = lastSelfIndex + 1; i < window.Count; i++)
         {
             var msg = window[i];
-            if (msg.Role == MessageRole.Peer && !msg.Recalled && !MessageMarkers.IsAside(msg.Text))
+            if (msg.Role == MessageRole.Peer && !msg.Recalled && !MessageSegmentProjector.IsAsideOnly(msg))
             {
                 trailing.Add(msg);
             }
@@ -250,7 +251,7 @@ public class OpenAiClient : IModelClient
         // 撤回的消息不在此列：引用一条群里已经看不到的消息，群友看到的就是莫名其妙。
         var quotableIds = new HashSet<long>(
             window.Where(m => m.Role == MessageRole.Peer && !m.Recalled && m.QqMessageId is > 0 &&
-                              !MessageMarkers.IsAside(m.Text))   // 整条旁白（“（笑）”）不是一句话，不给编号
+                              !MessageSegmentProjector.IsAsideOnly(m))   // 整条旁白（“（笑）”）不是一句话，不给编号
                   .TakeLast(16)
                   .Select(m => m.QqMessageId!.Value));
 

@@ -41,11 +41,14 @@ public sealed class OwnMessageLedgerMessengerDecorator : IPlatformMessenger
         ArgumentNullException.ThrowIfNull(message);
 
         var result = await _inner.SendAsync(context, message, ct).ConfigureAwait(false);
-        if (result.IsSuccess && !string.IsNullOrWhiteSpace(result.MessageId) && !string.IsNullOrWhiteSpace(message.Text))
+        var ledgerText = !string.IsNullOrWhiteSpace(message.Text)
+            ? message.Text
+            : MessageSegmentProjector.ExtractAuditText(message);
+        if (result.IsSuccess && !string.IsNullOrWhiteSpace(result.MessageId) && !string.IsNullOrWhiteSpace(ledgerText))
         {
             try
             {
-                _ledger()?.Remember(new MessageRef(message.Target, result.MessageId), message.Text, _now());
+                _ledger()?.Remember(new MessageRef(message.Target, result.MessageId), ledgerText, _now());
             }
             catch
             {

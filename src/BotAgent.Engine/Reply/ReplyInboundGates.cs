@@ -154,12 +154,16 @@ internal sealed class ReplyInboundGates
         var asideOnly = false;
         if (_box.Current.IgnoreBracketMessages)
         {
-            var (isAsideOnly, annotated) = ReplyAnnotations.AnnotateBracketAsides(msg);
+            var (isAsideOnly, annotated, asideSegments) = ReplyAnnotations.AnnotateBracketAsideSegments(msg);
             asideOnly = isAsideOnly;
 
-            if (annotated.Length > 0 && annotated != msg.Text)
+            if (annotated.Length > 0 && (annotated != msg.Text || !ReferenceEquals(asideSegments, msg.Segments)))
             {
-                msg = msg with { Text = annotated };   // 落库与上下文都用标注后的文本
+                msg = msg with
+                {
+                    Text = annotated,
+                    Segments = asideSegments ?? msg.Segments
+                };   // 落库兼容文本与结构化段同步更新
             }
 
             if (asideOnly)

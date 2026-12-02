@@ -527,7 +527,14 @@ public static class AppDatabase
         CreateAgentTaskLedger(conn);
         CreateTraceArchive(conn);
         ApplyMigrations(conn, version);
+        EnsureMessageSegmentsColumn(conn);
         if (version < 15) Write(TokenUsageMigration.Apply);
+    }
+
+    private static void EnsureMessageSegmentsColumn(SqliteConnection conn)
+    {
+        if (!HasLegacyColumn(conn, "messages", "segments_json", false))
+            Write(conn2 => Exec(conn2, "ALTER TABLE messages ADD COLUMN segments_json TEXT;"));
     }
 
     private static long SchemaVersion() => Scalar<long>("PRAGMA user_version");
@@ -592,6 +599,7 @@ public static class AppDatabase
               qq_message_id INTEGER,
               recalled      INTEGER NOT NULL DEFAULT 0,
               images        TEXT,
+              segments_json TEXT,
               archived      INTEGER NOT NULL DEFAULT 0,
               PRIMARY KEY (source_key, seq)
             );
@@ -865,7 +873,7 @@ public static class AppDatabase
     private static bool HasLegacyColumn(SqliteConnection connection, string table, string column, bool primaryKeyOnly)
     {
         // v10 加入 model_providers：列内省复用这一条语句，别再复制一份 SELECT pragma_table_info。
-        if (table is not ("conversations" or "member_messages" or "member_roles" or "stickers" or "member_summaries" or "model_providers" or "trace_archive"))
+        if (table is not ("conversations" or "messages" or "member_messages" or "member_roles" or "stickers" or "member_summaries" or "model_providers" or "trace_archive"))
             throw new ArgumentException("invalid_legacy_table");
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT COUNT(1) FROM pragma_table_info($table) WHERE name=$column AND ($pk=0 OR pk>0)";
@@ -973,9 +981,7 @@ public static class AppDatabase
             if (!hasOverride)
             {
                 Write(conn2 => Exec(conn2,
-                    "-- add override_text and evidence_json\n" +
-                    "ALTER TABLE member_summaries ADD COLUMN override_text TEXT NOT NULL DEFAULT '';\n" +
-                    "ALTER TABLE member_summaries ADD COLUMN evidence_json TEXT NOT NULL DEFAULT '';"));
+                    "ALTER TABLE member_summaries ADD COLUMN override_text TEXT NOT NULL DEFAULT '';\nALTER TABLE member_summaries ADD COLUMN evidence_json TEXT NOT NULL DEFAULT '';"));
             }
 
             Write(conn2 => SetSchemaVersion(conn2, 9));

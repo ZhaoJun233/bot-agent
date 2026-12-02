@@ -1,5 +1,6 @@
 using System.Text;
 using BotAgent.Domain.Conversation;
+using BotAgent.Domain.Messaging;
 using BotAgent.Services.OneBot;
 
 namespace BotAgent.Services.Reply;
@@ -71,6 +72,63 @@ internal static (bool AsideOnly, string Text) AnnotateBracketAsides(QqChatMessag
     return (false, leading + rest + string.Concat(trailing));
 }
 
+internal static (bool AsideOnly, string Text, IReadOnlyList<MessageSegment>? Segments) AnnotateBracketAsideSegments(QqChatMessage msg)
+{
+    var text = msg.Text?.Trim() ?? string.Empty;
+    if (!msg.IsGroup || msg.MentionedSelf || msg.ImageUrls is { Count: > 0 } || text.Length == 0)
+    {
+        return (false, text, msg.Segments);
+    }
+
+    var leadingInner = new List<string>();
+    var rest = text;
+    while (TextRules.TryTakeLeadingBracket(rest, out var afterLead, out var inner))
+    {
+        leadingInner.Add(inner);
+        rest = afterLead;
+    }
+
+    var trailingInner = new List<string>();
+    while (TextRules.TryTakeTrailingBracket(rest, out var afterTail, out var inner))
+    {
+        trailingInner.Add(inner);
+        rest = afterTail;
+    }
+
+    if (leadingInner.Count == 0 && trailingInner.Count == 0)
+    {
+        return (false, text, msg.Segments);
+    }
+
+    trailingInner.Reverse();
+    var segments = new List<MessageSegment>();
+    if (msg.Segments is { Count: > 0 })
+    {
+        foreach (var existing in msg.Segments)
+        {
+            if (existing is ReplyRefSegment) segments.Add(existing);
+        }
+    }
+
+    foreach (var inner in leadingInner) segments.Add(new TextSegment(inner, IsAside: true));
+
+    rest = rest.Trim();
+    var asideOnly = rest.Length == 0 || TextRules.IsOnlyDecoration(rest);
+    if (!asideOnly)
+    {
+        segments.Add(new TextSegment(rest, IsAside: false));
+    }
+
+    foreach (var inner in trailingInner) segments.Add(new TextSegment(inner, IsAside: true));
+
+    var compat = new StringBuilder();
+    foreach (var inner in leadingInner) compat.Append(MessageMarkers.AsAside(inner));
+    if (!asideOnly) compat.Append(rest);
+    foreach (var inner in trailingInner) compat.Append(MessageMarkers.AsAside(inner));
+
+    return (asideOnly, compat.ToString(), segments.AsReadOnly());
+}
+
 /// <summary>
 /// 把“引用回复”拼成给模型看的标注：`[回复 老王「你昨天说的那个 bug」]`。
 /// 为什么要把原话也带上：群聊里一句“我也是”全靠引用的那条才能懂 —— 上下文里虽然也有那条，
@@ -78,28 +136,5 @@ internal static (bool AsideOnly, string Text) AnnotateBracketAsides(QqChatMessag
 /// 引的是机器人自己那句就用“你”（模型才分得清是跟它说话）。
 /// </summary>
 internal static string BuildReplyAnnotation(string name, string quotedText)
-{
-    name = MessageMarkers.EscapeExternalControlTags(name);
-    if (string.IsNullOrEmpty(name) && string.IsNullOrWhiteSpace(quotedText))
-    {
-        return "[回复一条更早的消息（我这边已经看不到原文了）]";
-    }
-    var text = (quotedText ?? string.Empty).Replace('\n', ' ').Trim();
-    // 引用的那条自己可能也是回复（“[回复 你「…」] xxx”）：嵌套引号只会变成噪音，剥一层
-    if (text.StartsWith("[回复", StringComparison.Ordinal))
-    {
-        var close = text.IndexOf(']');
-        if (close > 0)
-        {
-            text = text[(close + 1)..].Trim();
-        }
-    }
-
-    text = MessageMarkers.EscapeExternalControlTags(text);
-    if (text.Length == 0)
-    {
-        return $"[回复 {name}（引用的内容我这边取不到）]";
-    }
-    return $"[回复 {name}「{TextRules.Shorten(text, 40)}」]";
-}
+    => MessageSegmentProjector.BuildReplyAnnotation(name, quotedText);
 }

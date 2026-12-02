@@ -1,4 +1,5 @@
 using BotAgent.Domain.Conversation;
+using BotAgent.Domain.Messaging;
 using BotAgent.Engine.Runtime;
 
 namespace BotAgent.Services;
@@ -207,6 +208,10 @@ public sealed class BotConversation
     /// 那条已经被裁出窗口就返回 false。
     /// </summary>
     public bool RewriteText(ChatMessage message, string newText)
+        => RewriteMessage(message, newText, message.Segments);
+
+    /// <summary>就地改写消息正文与结构化段并标脏（引用补齐/语音转写/文档预览同步落盘）。</summary>
+    public bool RewriteMessage(ChatMessage message, string newText, IReadOnlyList<MessageSegment>? newSegments)
     {
         lock (_gate)
         {
@@ -217,6 +222,7 @@ public sealed class BotConversation
             }
 
             message.Text = newText;
+            message.Segments = newSegments;
             _dirtySeqVersions[message.Seq] = ++_dirtyVersion;
             return true;
         }
@@ -495,6 +501,7 @@ public sealed class BotConversation
         ImageUrls = m.ImageUrls is { Count: > 0 } ? m.ImageUrls.ToList() : null,
         QqMessageId = m.QqMessageId,
         Recalled = m.Recalled,
+        SegmentsJson = MessageSegmentCodec.Serialize(m.Segments),
         Seq = m.Seq
     };
 
@@ -524,7 +531,11 @@ public sealed class BotConversation
         var restored = new List<ChatMessage>();
         foreach (var msg in record.Messages)
         {
-            if (string.IsNullOrEmpty(msg.Text))
+            var restoredSegments = MessageSegmentCodec.DeserializeOrFallback(msg.SegmentsJson, msg.Text, msg.ImageUrls);
+            var restoredText = string.IsNullOrEmpty(msg.Text)
+                ? (restoredSegments is { Count: > 0 } ? MessageSegmentProjector.RenderForPrompt(restoredSegments) : string.Empty)
+                : msg.Text;
+            if (string.IsNullOrEmpty(restoredText) && restoredSegments is not { Count: > 0 })
             {
                 continue;
             }
@@ -535,13 +546,14 @@ public sealed class BotConversation
                 Role = restoredRole,
                 SenderName = msg.SenderName,
                 SenderId = msg.SenderId,
-                Text = msg.Text,
+                Text = restoredText,
                 Timestamp = DateTimeOffset.FromUnixTimeSeconds(msg.TimeUnix),
-                ImageUrls = msg.ImageUrls,
+                ImageUrls = msg.ImageUrls ?? MessageSegmentCodec.ExtractImageUrls(restoredSegments),
                 QqMessageId = msg.QqMessageId,
                 Recalled = msg.Recalled,
                 Seq = msg.Seq,
-                AllowsCommands = restoredRole == MessageRole.Peer ? !IsUntrustedDerivedText(msg.Text) : true
+                Segments = restoredSegments,
+                AllowsCommands = restoredRole == MessageRole.Peer ? !IsUntrustedDerivedText(restoredText) : true
             });
         }
 

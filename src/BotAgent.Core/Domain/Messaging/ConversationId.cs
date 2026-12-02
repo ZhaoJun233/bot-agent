@@ -52,6 +52,7 @@ public sealed record InboundMessage(
     public string? SenderTitle { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<MusicShare>? MusicShares { get; init; }
+    public IReadOnlyList<MessageSegment>? Segments { get; init; }
 }
 
 /// <summary>
@@ -70,4 +71,5 @@ public sealed record OutboundMessage(
     public bool DirectAddress { get; init; }
     public string? SourceKey { get; init; }
     public string? AuditTag { get; init; }
+    public IReadOnlyList<MessageSegment>? Segments { get; init; }
 }

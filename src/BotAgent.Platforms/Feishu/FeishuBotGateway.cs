@@ -456,6 +456,18 @@ public sealed partial class FeishuBotGateway : IQqChatSource, IPlatformAdapter, 
         var displaySender = ResolveCachedSenderName(snapshot.AppId, senderOpenId);
         TryWarmSenderNameBackground(snapshot, senderOpenId);
 
+        var inboundSegments = parsed.Segments;
+        if (!string.IsNullOrWhiteSpace(rawReplyParent))
+        {
+            var withReply = new List<MessageSegment>
+            {
+                new ReplyRefSegment(rawReplyParent, IsResolved: false)
+            };
+            if (inboundSegments is { Count: > 0 })
+                withReply.AddRange(inboundSegments);
+            inboundSegments = withReply.AsReadOnly();
+        }
+
         var qqMsg = new QqChatMessage(
             MessageId: internalMsgId,
             IsGroup: isGroup,
@@ -472,7 +484,8 @@ public sealed partial class FeishuBotGateway : IQqChatSource, IPlatformAdapter, 
             AllowsCommands = parsed.AllowsCommands,
             VoiceAttachments = parsed.Voices,
             FileAttachments = parsed.Files,
-            IsReliableIdentity = hasReliableSender ? null : false
+            IsReliableIdentity = hasReliableSender ? null : false,
+            Segments = inboundSegments
         };
 
         var convId = new ConversationId(PlatformId.Feishu, AccountScope.Default, isGroup ? ConversationKind.GroupChat : ConversationKind.PrivateChat, targetRaw);
@@ -488,7 +501,8 @@ public sealed partial class FeishuBotGateway : IQqChatSource, IPlatformAdapter, 
         {
             AllowsCommands = parsed.AllowsCommands,
             VoiceAttachments = parsed.Voices,
-            FileAttachments = parsed.Files
+            FileAttachments = parsed.Files,
+            Segments = inboundSegments
         };
 
         _log?.Invoke($"[飞书] 收到入站消息（type={messageTypeValue ?? "text"}，字数={parsed.Text.Length}）");

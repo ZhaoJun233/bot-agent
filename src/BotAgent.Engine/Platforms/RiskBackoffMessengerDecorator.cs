@@ -39,11 +39,18 @@ public sealed class RiskBackoffMessengerDecorator : IPlatformMessenger
 
         if (backoff is not null && !string.IsNullOrWhiteSpace(key) && backoff.IsActive(key))
         {
-            var decision = backoff.EvaluateText(key, message.DirectAddress, message.Text);
+            var rawText = MessageSegmentProjector.ExtractAuditText(message);
+            var decision = backoff.EvaluateText(key, message.DirectAddress, rawText);
             if (!decision.Allowed)
                 return DeliveryResult.Rejected("risk_backoff", decision.ReasonCode);
-            if (!string.Equals(decision.Text, message.Text, StringComparison.Ordinal))
-                message = message with { Text = decision.Text };
+            if (!string.Equals(decision.Text, rawText, StringComparison.Ordinal))
+            {
+                message = message with
+                {
+                    Text = decision.Text,
+                    Segments = message.Segments is { Count: > 0 } ? [new TextSegment(decision.Text)] : null
+                };
+            }
         }
 
         var result = await _inner.SendAsync(context, message, ct).ConfigureAwait(false);

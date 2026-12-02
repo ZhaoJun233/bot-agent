@@ -1,6 +1,8 @@
+using System.Globalization;
 using BotAgent.Domain.Messaging;
 using BotAgent.Domain.Platforms;
 using BotAgent.Domain.Reply;
+using BotAgent.Platforms;
 using BotAgent.Services.Conversations;
 using BotAgent.Services.Qq;
 
@@ -14,9 +16,15 @@ public sealed partial class ReplyPipeline
         MessageRef? trigger = null;
         if (source?.Origin.Driver.PlatformId == PlatformId.QqOfficial
             && !proactive && messageId is > 0 && source.Origin.Trigger is { } original
-            && ConversationIdCodec.TryParse(conversation.SourceKey, out var target)
-            && original.Conversation == target)
-            trigger = new(target, messageId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            && ConversationIdCodec.TryParse(conversation.SourceKey, out var target))
+        {
+            if (original.Conversation == target)
+                trigger = new(target, messageId.Value.ToString(CultureInfo.InvariantCulture));
+            else if (source.Source is IOfficialTargetMap official
+                && official.TryGetTargetAlias(target, out var alias)
+                && original.Conversation == target with { AccountScope = AccountScope.Legacy, NativeTargetId = alias.ToString(CultureInfo.InvariantCulture) })
+                trigger = new(original.Conversation, messageId.Value.ToString(CultureInfo.InvariantCulture));
+        }
         return ReplyDeliveryExecution.Enter(source, trigger);
     }
 }

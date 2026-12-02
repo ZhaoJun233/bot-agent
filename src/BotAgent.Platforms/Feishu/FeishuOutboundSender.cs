@@ -192,10 +192,26 @@ public sealed partial class FeishuBotGateway
             return DeliveryResult.Rejected(postAuthError);
         }
 
+        var hasSegmentedBody = message.Segments is { Count: > 0 };
+        var plan = hasSegmentedBody
+            ? MessageSegmentDegrader.Plan(message, Capabilities)
+            : null;
+        if (plan is not null)
+        {
+            message = message with
+            {
+                Text = plan.Text,
+                ReplyToMessageId = plan.ReplyToMessageId,
+                ImageData = plan.ImageData,
+                ImageDescription = plan.ImageDescription,
+                VoiceUrl = plan.VoiceUrl
+            };
+        }
+
         if (message.ImageData is { Length: > 0 })
         {
             var imgResult = await DispatchImageAndOptionalTextAsync(message, settings, token, isGroup, rawTarget, ct).ConfigureAwait(false);
-            return imgResult;
+            return ApplyFeishuPlanDegradation(imgResult, plan);
         }
 
         if (!isGroup && EnableInteractiveCards && MemoryUseScope.IsCommandResponse
@@ -204,8 +220,8 @@ public sealed partial class FeishuBotGateway
             var cardPrimary = await PostRawFeishuMessageAsync(
                 message, settings, token, isGroup, rawTarget, "interactive", memoryCardJson, message.Text, ct).ConfigureAwait(false);
             if (ShouldFallbackFromInteractiveCard(cardPrimary))
-                return await PostOutboundPayloadAsync(message, settings, token, isGroup, rawTarget, useInteractiveCard: false, ct).ConfigureAwait(false);
-            return cardPrimary;
+                cardPrimary = await PostOutboundPayloadAsync(message, settings, token, isGroup, rawTarget, useInteractiveCard: false, ct).ConfigureAwait(false);
+            return ApplyFeishuPlanDegradation(cardPrimary, plan);
         }
 
         if (EnableInteractiveCards && BotAgent.Domain.Permissions.ApprovalOutboundScope.IsSystemAnnouncement
@@ -214,18 +230,23 @@ public sealed partial class FeishuBotGateway
             var cardPrimary = await PostRawFeishuMessageAsync(
                 message, settings, token, isGroup, rawTarget, "interactive", approvalCardJson, message.Text, ct).ConfigureAwait(false);
             if (ShouldFallbackFromInteractiveCard(cardPrimary))
-                return await PostOutboundPayloadAsync(message, settings, token, isGroup, rawTarget, useInteractiveCard: false, ct).ConfigureAwait(false);
-            return cardPrimary;
+                cardPrimary = await PostOutboundPayloadAsync(message, settings, token, isGroup, rawTarget, useInteractiveCard: false, ct).ConfigureAwait(false);
+            return ApplyFeishuPlanDegradation(cardPrimary, plan);
         }
 
-        var useCard = EnableInteractiveCards && ShouldRenderInteractiveCard(message.Text);
+        var useCard = EnableInteractiveCards && (plan?.HasMarkdown == true || ShouldRenderInteractiveCard(message.Text));
         var primary = await PostOutboundPayloadAsync(message, settings, token, isGroup, rawTarget, useCard, ct).ConfigureAwait(false);
         if (useCard && ShouldFallbackFromInteractiveCard(primary))
         {
-            return await PostOutboundPayloadAsync(message, settings, token, isGroup, rawTarget, useInteractiveCard: false, ct).ConfigureAwait(false);
+            primary = await PostOutboundPayloadAsync(message, settings, token, isGroup, rawTarget, useInteractiveCard: false, ct).ConfigureAwait(false);
         }
-        return primary;
+        return ApplyFeishuPlanDegradation(primary, plan);
     }
+
+    private static DeliveryResult ApplyFeishuPlanDegradation(DeliveryResult result, OutboundSegmentPlan? plan)
+        => plan is { IsDegraded: true } && result.IsSuccess
+            ? DeliveryResult.Degraded(result.MessageId, string.Join(",", plan.DegradationReasons))
+            : result;
 
     private bool ShouldFallbackFromInteractiveCard(DeliveryResult result)
         => !result.IsSuccess
@@ -250,12 +271,23 @@ public sealed partial class FeishuBotGateway
             return "context_mismatch";
         }
 
-        if (!string.IsNullOrWhiteSpace(message.VoiceUrl))
-            return "unsupported_media";
-        if (message.ImageData is { Length: > MaxOutboundImageBytes })
-            return "media_size_invalid";
-        if (message.ImageData is not { Length: > 0 } && string.IsNullOrWhiteSpace(message.Text))
-            return "empty_content";
+        if (message.Segments is { Count: > 0 })
+        {
+            var segPlan = MessageSegmentDegrader.Plan(message, Capabilities);
+            if (segPlan.ImageData is { Length: > MaxOutboundImageBytes })
+                return "media_size_invalid";
+            if (segPlan.ImageData is not { Length: > 0 } && string.IsNullOrWhiteSpace(segPlan.Text))
+                return segPlan.IsDegraded ? segPlan.DegradationReasons[0] : "empty_content";
+        }
+        else
+        {
+            if (!string.IsNullOrWhiteSpace(message.VoiceUrl))
+                return "unsupported_media";
+            if (message.ImageData is { Length: > MaxOutboundImageBytes })
+                return "media_size_invalid";
+            if (message.ImageData is not { Length: > 0 } && string.IsNullOrWhiteSpace(message.Text))
+                return "empty_content";
+        }
 
         if (!string.IsNullOrEmpty(message.Target.ThreadId)
             && string.IsNullOrWhiteSpace(ResolveThreadReplyMessageId(message)))

@@ -59,4 +59,7 @@ public sealed class ChatMessage
 
     /// <summary>外部转写/附件/卡片衍生消息置 false，禁止触发显式命令、审批与自然 Agent 派活。</summary>
     public bool AllowsCommands { get; init; } = true;
+
+    /// <summary>Ordered structured segments; when present, quote/aside markers are projected at render time.</summary>
+    public IReadOnlyList<BotAgent.Domain.Messaging.MessageSegment>? Segments { get; set; }
 }

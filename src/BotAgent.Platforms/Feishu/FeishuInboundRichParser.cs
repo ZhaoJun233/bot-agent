@@ -12,7 +12,8 @@ internal sealed record FeishuParsedInbound(
     bool AllowsCommands,
     IReadOnlyList<string>? ImageUrls,
     IReadOnlyList<InboundVoiceAttachment>? Voices,
-    IReadOnlyList<InboundFileAttachment>? Files);
+    IReadOnlyList<InboundFileAttachment>? Files,
+    IReadOnlyList<MessageSegment>? Segments = null);
 
 /// <summary>
 /// 飞书入站消息内容解析器：支持 <c>text</c>、<c>post</c>、<c>image</c>、<c>file</c>、<c>audio</c>、<c>interactive</c>，
@@ -31,6 +32,7 @@ internal static class FeishuInboundRichParser
         var images = new List<string>();
         var voices = new List<InboundVoiceAttachment>();
         var files = new List<InboundFileAttachment>();
+        var segments = new List<MessageSegment>();
         var postMentionedBot = false;
         var allowsCommands = true;
         string text;
@@ -39,29 +41,36 @@ internal static class FeishuInboundRichParser
         {
             case "text":
                 text = ParseTextContent(contentJson);
+                AppendTextAndMentionSegments(text, mentions, botOpenId, segments);
                 break;
 
             case "post":
-                text = ParsePostContent(contentJson, messageId, mentions, botOpenId, images, out postMentionedBot);
+                text = ParsePostContent(contentJson, messageId, mentions, botOpenId, images, segments, out postMentionedBot);
                 break;
 
             case "image":
                 text = ParseImageContent(contentJson, messageId, images);
+                segments.Add(new ImageSegment(Url: images.FirstOrDefault()));
                 break;
 
             case "file":
                 text = ParseFileContent(contentJson, messageId, files);
                 allowsCommands = false;
+                if (files.FirstOrDefault() is { } f)
+                    segments.Add(new FileSegment(f.FileName, f.DownloadUrl, f.PlatformFileId, f.SizeBytes));
                 break;
 
             case "audio":
                 text = ParseAudioContent(contentJson, messageId, voices);
                 allowsCommands = false;
+                if (voices.FirstOrDefault() is { } v)
+                    segments.Add(new VoiceSegment(v.WavUrl, v.PlatformAudioRef, v.DurationSeconds, v.Transcript));
                 break;
 
             default:
                 text = ParseCardOrFallbackContent(kind, contentJson);
                 allowsCommands = false;
+                if (!string.IsNullOrEmpty(text)) segments.Add(new TextSegment(text));
                 break;
         }
 
@@ -73,7 +82,8 @@ internal static class FeishuInboundRichParser
             allowsCommands,
             images.Count > 0 ? images.AsReadOnly() : null,
             voices.Count > 0 ? voices.AsReadOnly() : null,
-            files.Count > 0 ? files.AsReadOnly() : null);
+            files.Count > 0 ? files.AsReadOnly() : null,
+            segments.Count > 0 ? segments.AsReadOnly() : null);
     }
 
     public static string ParseQuotedSummary(string? messageType, string contentJson)
@@ -159,6 +169,7 @@ internal static class FeishuInboundRichParser
         JsonArray? mentions,
         string? botOpenId,
         List<string> images,
+        List<MessageSegment> segments,
         out bool mentionedBot)
     {
         mentionedBot = false;
@@ -175,7 +186,10 @@ internal static class FeishuInboundRichParser
             var sb = new StringBuilder();
             var title = postObj["title"]?.GetValue<string>()?.Trim();
             if (!string.IsNullOrEmpty(title))
+            {
                 sb.AppendLine(title);
+                segments.Add(new TextSegment(title));
+            }
 
             if (postObj["content"] is JsonArray paragraphs)
             {
@@ -184,7 +198,7 @@ internal static class FeishuInboundRichParser
                     var line = new StringBuilder();
                     foreach (var elem in para.OfType<JsonObject>())
                     {
-                        RenderPostElement(elem, messageId, mentionOpenIdByKey, botOpenId, images, line, ref mentionedBot);
+                        RenderPostElement(elem, messageId, mentionOpenIdByKey, botOpenId, images, segments, line, ref mentionedBot);
                     }
                     if (line.Length > 0)
                         sb.AppendLine(line.ToString().TrimEnd());
@@ -235,6 +249,7 @@ internal static class FeishuInboundRichParser
         IReadOnlyDictionary<string, (string? OpenId, string? Name)> mentionMap,
         string? botOpenId,
         List<string> images,
+        List<MessageSegment> segments,
         StringBuilder line,
         ref bool mentionedBot)
     {
@@ -242,18 +257,29 @@ internal static class FeishuInboundRichParser
         switch (tag)
         {
             case "text":
-                line.Append(elem["text"]?.GetValue<string>());
+                var t = elem["text"]?.GetValue<string>();
+                line.Append(t);
+                if (!string.IsNullOrEmpty(t)) segments.Add(new TextSegment(t));
                 break;
             case "md":
-                line.Append(elem["text"]?.GetValue<string>());
+                var md = elem["text"]?.GetValue<string>();
+                line.Append(md);
+                if (!string.IsNullOrEmpty(md)) segments.Add(new TextSegment(md));
                 break;
             case "a":
                 var linkText = elem["text"]?.GetValue<string>()?.Trim();
                 var href = elem["href"]?.GetValue<string>()?.Trim();
                 if (!string.IsNullOrEmpty(linkText) && !string.IsNullOrEmpty(href))
+                {
                     line.Append(linkText).Append(" (").Append(href).Append(')');
+                    segments.Add(new TextSegment($"{linkText} ({href})"));
+                }
                 else
-                    line.Append(href ?? linkText);
+                {
+                    var link = href ?? linkText;
+                    line.Append(link);
+                    if (!string.IsNullOrEmpty(link)) segments.Add(new TextSegment(link));
+                }
                 break;
             case "at":
                 var uid = elem["user_id"]?.GetValue<string>()?.Trim();
@@ -264,31 +290,85 @@ internal static class FeishuInboundRichParser
                     || string.Equals(uid, "@_all", StringComparison.OrdinalIgnoreCase))
                 {
                     line.Append("@所有人 ");
+                    segments.Add(new MentionSegment("all", "全体成员", IsSelf: true, IsAll: true));
                 }
                 else if (!string.IsNullOrEmpty(botOpenId) && string.Equals(effectiveOpenId, botOpenId, StringComparison.Ordinal))
                 {
                     mentionedBot = true;
+                    segments.Add(new MentionSegment(effectiveOpenId ?? uid ?? string.Empty, uname, IsSelf: true));
                 }
                 else
                 {
                     line.Append('@').Append(uname).Append(' ');
+                    segments.Add(new MentionSegment(effectiveOpenId ?? uid ?? string.Empty, uname, IsSelf: false));
                 }
                 break;
             case "img":
                 var imgKey = elem["image_key"]?.GetValue<string>()?.Trim();
+                string? mediaUri = null;
                 if (FeishuBotGateway.IsSafeFeishuToken(messageId) && FeishuBotGateway.IsSafeFeishuToken(imgKey) && images.Count < 8)
-                    images.Add($"feishu-media://{messageId}/{imgKey}");
+                {
+                    mediaUri = $"feishu-media://{messageId}/{imgKey}";
+                    images.Add(mediaUri);
+                }
                 line.Append("[图片]");
+                segments.Add(new ImageSegment(Url: mediaUri));
                 break;
             case "code_block":
                 var lang = elem["language"]?.GetValue<string>()?.Trim() ?? string.Empty;
                 var code = elem["text"]?.GetValue<string>() ?? string.Empty;
-                line.Append('\n').Append("```").AppendLine(lang).AppendLine(code).Append("```");
+                var block = $"\n```{lang}\n{code}\n```";
+                line.Append(block);
+                segments.Add(new MarkdownSegment(block.TrimStart('\n')));
                 break;
             case "media":
                 line.Append("[视频]");
+                segments.Add(new TextSegment("[视频]"));
                 break;
         }
+    }
+
+    private static void AppendTextAndMentionSegments(
+        string text,
+        JsonArray? mentions,
+        string? botOpenId,
+        List<MessageSegment> segments)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        if (mentions is not { Count: > 0 })
+        {
+            segments.Add(new TextSegment(text.Trim()));
+            return;
+        }
+
+        var map = BuildMentionOpenIdMap(mentions);
+        var last = 0;
+        foreach (Match match in Regex.Matches(text, @"@_user_\d+(?!\d)|@_all\b"))
+        {
+            if (match.Index > last)
+                segments.Add(new TextSegment(text[last..match.Index]));
+
+            var key = match.Value;
+            var isAll = string.Equals(key, "@_all", StringComparison.OrdinalIgnoreCase);
+            if (isAll)
+            {
+                segments.Add(new MentionSegment("all", "全体成员", IsSelf: true, IsAll: true));
+            }
+            else if (map.TryGetValue(key, out var info))
+            {
+                var isSelf = !string.IsNullOrEmpty(info.OpenId)
+                    ? !string.IsNullOrEmpty(botOpenId) && string.Equals(info.OpenId, botOpenId, StringComparison.Ordinal)
+                    : string.IsNullOrEmpty(botOpenId);
+                segments.Add(new MentionSegment(info.OpenId ?? key, info.Name ?? key, IsSelf: isSelf));
+            }
+            else
+            {
+                segments.Add(new TextSegment(key));
+            }
+            last = match.Index + match.Length;
+        }
+        if (last < text.Length)
+            segments.Add(new TextSegment(text[last..]));
     }
 
     private static string ParseCardOrFallbackContent(string kind, string contentJson)

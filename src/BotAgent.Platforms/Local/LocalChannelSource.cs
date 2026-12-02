@@ -90,6 +90,12 @@ public sealed class LocalChannelSource : IQqChatSource, ILocalPlatformIngress, I
     {
         using var operation = _operations.TryEnter(CancellationToken.None);
         if (_disposed || operation is null) throw new InvalidOperationException("source_unavailable");
+        var localSegments = new List<BotAgent.Domain.Messaging.MessageSegment>();
+        if (replyToMessageId is long replyId)
+            localSegments.Add(new BotAgent.Domain.Messaging.ReplyRefSegment(replyId.ToString(), IsResolved: false));
+        if (!string.IsNullOrEmpty(text))
+            localSegments.Add(new BotAgent.Domain.Messaging.TextSegment(text));
+
         var msg = new QqChatMessage(
             MessageId: messageId ?? Interlocked.Increment(ref _nextMessageId),
             IsGroup: isGroup,
@@ -101,7 +107,10 @@ public sealed class LocalChannelSource : IQqChatSource, ILocalPlatformIngress, I
             MentionedSelf: mentioned ?? true,
             ReplyToMessageId: replyToMessageId,
             SenderRole: "member",
-            Channel: Channels.Local);
+            Channel: Channels.Local)
+        {
+            Segments = localSegments.Count > 0 ? localSegments.AsReadOnly() : null
+        };
 
         _log?.Invoke($"[本地] 收到一条（{Channels.Key(Channels.Local, isGroup, id)}，{msg.Text.Length} 字）");
         MessageReceived?.Invoke(msg);

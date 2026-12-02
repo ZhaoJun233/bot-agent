@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using BotAgent.Services;
 using BotAgent.Domain.Conversation;
+using BotAgent.Domain.Messaging;
 using BotAgent.Domain.Ports;
 
 namespace BotAgent.Adapters.Persistence;
@@ -33,13 +34,13 @@ public class ConversationStore : IConversationRepository, IConversationBatchRepo
         """;
     private const string UpsertMessageSql = """
         INSERT INTO messages(source_key, seq, role, text, time_unix, sender_name, sender_id,
-                             qq_message_id, recalled, images, archived)
-        VALUES($key, $seq, $role, $text, $t, $sn, $sid, $mid, $rec, $img, 0)
+                             qq_message_id, recalled, images, segments_json, archived)
+        VALUES($key, $seq, $role, $text, $t, $sn, $sid, $mid, $rec, $img, $segs, 0)
         ON CONFLICT(source_key, seq) DO UPDATE SET
             role = excluded.role, text = excluded.text, time_unix = excluded.time_unix,
             sender_name = excluded.sender_name, sender_id = excluded.sender_id,
             qq_message_id = excluded.qq_message_id, recalled = excluded.recalled,
-            images = excluded.images
+            images = excluded.images, segments_json = excluded.segments_json
         """;
     private readonly SemaphoreSlim _lock = new(1, 1);
 
@@ -83,7 +84,7 @@ public class ConversationStore : IConversationRepository, IConversationBatchRepo
 
             // 消息一次查完再按会话分：避免“会话数 × 一次查询”的 N+1
             var byKey = AppDatabase.Query("""
-                SELECT source_key, seq, role, text, time_unix, sender_name, sender_id, qq_message_id, recalled, images
+                SELECT source_key, seq, role, text, time_unix, sender_name, sender_id, qq_message_id, recalled, images, segments_json
                 FROM messages
                 WHERE archived = 0
                 ORDER BY source_key, seq
@@ -99,7 +100,8 @@ public class ConversationStore : IConversationRepository, IConversationBatchRepo
                         SenderId = AppDatabase.LongOrNull(r, "sender_id"),
                         QqMessageId = AppDatabase.LongOrNull(r, "qq_message_id"),
                         Recalled = AppDatabase.Bool(r, "recalled"),
-                        ImageUrls = ParseImages(AppDatabase.Str(r, "images"))
+                        ImageUrls = ParseImages(AppDatabase.Str(r, "images")),
+                        SegmentsJson = AppDatabase.Str(r, "segments_json")
                     })).ToLookup(x => x.Key, x => x.Msg);
 
             foreach (var conversation in conversations)
@@ -201,7 +203,8 @@ public class ConversationStore : IConversationRepository, IConversationBatchRepo
                     ("$key", key), ("$seq", m.Seq), ("$role", m.Role), ("$text", m.Text),
                     ("$t", m.TimeUnix), ("$sn", m.SenderName), ("$sid", m.SenderId),
                     ("$mid", m.QqMessageId), ("$rec", m.Recalled ? 1 : 0),
-                    ("$img", m.ImageUrls is { Count: > 0 } ? JsonSerializer.Serialize(m.ImageUrls) : null));
+                    ("$img", m.ImageUrls is { Count: > 0 } ? JsonSerializer.Serialize(m.ImageUrls) : null),
+                    ("$segs", m.SegmentsJson));
             }
         }
     }
@@ -246,14 +249,15 @@ public class ConversationStore : IConversationRepository, IConversationBatchRepo
                 {
                     AppDatabase.Exec(conn, """
                         INSERT INTO messages(source_key, seq, role, text, time_unix, sender_name, sender_id,
-                                             qq_message_id, recalled, images, archived)
-                        VALUES($key, $seq, $role, $text, $t, $sn, $sid, $mid, $rec, $img, 1)
-                        ON CONFLICT(source_key, seq) DO UPDATE SET archived = 1
+                                             qq_message_id, recalled, images, segments_json, archived)
+                        VALUES($key, $seq, $role, $text, $t, $sn, $sid, $mid, $rec, $img, $segs, 1)
+                        ON CONFLICT(source_key, seq) DO UPDATE SET archived = 1, segments_json = excluded.segments_json
                         """,
                         ("$key", sourceKey), ("$seq", SeqOf(m)), ("$role", m.Role.ToString()), ("$text", m.Text),
                         ("$t", m.Timestamp.ToUnixTimeSeconds()), ("$sn", m.SenderName), ("$sid", m.SenderId),
                         ("$mid", m.QqMessageId), ("$rec", m.Recalled ? 1 : 0),
-                        ("$img", m.ImageUrls is { Count: > 0 } ? JsonSerializer.Serialize(m.ImageUrls) : null));
+                        ("$img", m.ImageUrls is { Count: > 0 } ? JsonSerializer.Serialize(m.ImageUrls) : null),
+                        ("$segs", MessageSegmentCodec.Serialize(m.Segments)));
                 }
             });
         }

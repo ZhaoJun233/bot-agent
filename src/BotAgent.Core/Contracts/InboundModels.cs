@@ -63,6 +63,7 @@ public sealed record QqChatMessage(
     [JsonIgnore] public bool AllowsCommands { get; init; } = true;
     [JsonIgnore] public IReadOnlyList<InboundVoiceAttachment>? VoiceAttachments { get; init; }
     [JsonIgnore] public IReadOnlyList<InboundFileAttachment>? FileAttachments { get; init; }
+    [JsonIgnore] public IReadOnlyList<MessageSegment>? Segments { get; init; }
 }
 
 /// <summary>

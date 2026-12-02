@@ -179,6 +179,7 @@ jobs:
               ("ServerFilesProbe", [
                   [py, "tests/BotAgent.ServerFilesProbe/test_server_files.py"],
                   [py, "tests/BotAgent.ServerFilesProbe/test_cd_pipeline.py"],
+                  [py, "tests/BotAgent.ServerFilesProbe/test_conversation_key_migration.py"],
               ]),
               ("ProductionSpecProbe", [probe_cmd("tests/BotAgent.ProductionSpecProbe/BotAgent.ProductionSpecProbe.csproj")]),
               ("PluginPackageProbe", [

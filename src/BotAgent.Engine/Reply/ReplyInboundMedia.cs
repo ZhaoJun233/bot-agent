@@ -309,7 +309,8 @@ internal sealed class ReplyInboundMedia
                     : current == "[语音]"
                         ? $"[语音消息（外部不可信转写）] {joined}"
                         : $"{current}\n[语音转写（外部不可信内容）]: {joined}";
-                rewritten = conversation.RewriteText(appended, updated);
+                var nextSegments = UpdateVoiceSegments(appended.Segments, joined, current, updated);
+                rewritten = conversation.RewriteMessage(appended, updated, nextSegments);
             }
 
             if (rewritten)
@@ -436,10 +437,12 @@ internal sealed class ReplyInboundMedia
             lock (_rewriteGate)
             {
                 var current = appended.Text ?? string.Empty;
-                var updated = current.Length == 0
+                var appendedSuffix = current.Length == 0
                     ? string.Join("\n\n", previews)
-                    : current + "\n" + string.Join("\n\n", previews);
-                rewritten = conversation.RewriteText(appended, updated);
+                    : "\n" + string.Join("\n\n", previews);
+                var updated = current + appendedSuffix;
+                var nextSegments = AppendDocumentPreviewSegments(appended.Segments, appendedSuffix);
+                rewritten = conversation.RewriteMessage(appended, updated, nextSegments);
             }
 
             if (rewritten)
@@ -547,5 +550,45 @@ internal sealed class ReplyInboundMedia
         }
 
         return enabled;
+    }
+
+    private static IReadOnlyList<MessageSegment>? UpdateVoiceSegments(
+        IReadOnlyList<MessageSegment>? existing,
+        string transcript,
+        string previousText,
+        string updatedText)
+    {
+        if (existing is not { Count: > 0 }) return existing;
+        var updated = new List<MessageSegment>(existing.Count);
+        var updatedVoice = false;
+        foreach (var seg in existing)
+        {
+            if (!updatedVoice && seg is VoiceSegment voice)
+            {
+                updated.Add(voice with { Transcript = transcript });
+                updatedVoice = true;
+            }
+            else if (seg is TextSegment t && t.Text == previousText)
+            {
+                updated.Add(t with { Text = updatedText });
+                updatedVoice = true;
+            }
+            else
+            {
+                updated.Add(seg);
+            }
+        }
+        return updated.AsReadOnly();
+    }
+
+    private static IReadOnlyList<MessageSegment>? AppendDocumentPreviewSegments(
+        IReadOnlyList<MessageSegment>? existing,
+        string suffix)
+    {
+        if (existing is not { Count: > 0 } || string.IsNullOrEmpty(suffix)) return existing;
+        var updated = new List<MessageSegment>(existing.Count + 1);
+        updated.AddRange(existing);
+        updated.Add(new TextSegment(suffix));
+        return updated.AsReadOnly();
     }
 }

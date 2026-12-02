@@ -42,9 +42,10 @@ public sealed class AuditAndMaskMessengerDecorator : IPlatformMessenger
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(message);
 
-        if (!message.SkipDlpCheck && !string.IsNullOrEmpty(message.Text))
+        var auditText = MessageSegmentProjector.ExtractAuditText(message);
+        if (!message.SkipDlpCheck && !string.IsNullOrEmpty(auditText))
         {
-            var verdict = ReplyAuditRules.Judge(message.Text, message.AllowLocalPaths);
+            var verdict = ReplyAuditRules.Judge(auditText, message.AllowLocalPaths);
             if (verdict != ReplyAuditVerdict.Allow)
             {
                 var rawKey = !string.IsNullOrWhiteSpace(message.SourceKey)

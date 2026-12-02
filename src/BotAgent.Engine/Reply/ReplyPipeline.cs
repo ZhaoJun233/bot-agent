@@ -368,6 +368,7 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
             AllowsCommands = inbound.AllowsCommands,
             VoiceAttachments = inbound.VoiceAttachments,
             FileAttachments = inbound.FileAttachments,
+            Segments = inbound.Segments,
         };
     }
 
@@ -389,6 +390,7 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
             DirectToBot = !evt.SuppressAutoReply,
             MentionedBot = !evt.SuppressAutoReply,
             AllowsCommands = false,
+            Segments = [new FileSegment(evt.File.FileName, evt.File.DownloadUrl, evt.File.PlatformFileId, evt.File.SizeBytes)],
         };
         conversation.Append(appended);
         conversation.HasPendingReply = !evt.SuppressAutoReply;
@@ -441,11 +443,20 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
         // 2026-09-19：引自己那句的判定不再只看内存表（重启就清空）—— 见 ReplyQuoteContext.Resolve 的 IsSelf。
         var quotedIsSelf = false;
         var quotedResolved = true;
+        var messageSegments = msg.Segments;
         if (msg.ReplyToMessageId is not null || msg.ReplyToPreviewText is { Length: > 0 })
         {
             var (quotedName, quotedText, hit, isSelf) = _quotes.Resolve(conversation, msg);
             quotedIsSelf = isSelf;
             quotedResolved = hit;
+            var replySeg = new ReplyRefSegment(
+                msg.ReplyToMessageId?.ToString(CultureInfo.InvariantCulture),
+                string.IsNullOrEmpty(quotedName) ? null : quotedName,
+                string.IsNullOrEmpty(quotedText) ? null : quotedText,
+                msg.ReplyToSenderId?.ToString(CultureInfo.InvariantCulture),
+                isSelf,
+                hit);
+            messageSegments = BuildReplySegments(messageSegments, replySeg, msg.Text);
             var annot = ReplyAnnotations.BuildReplyAnnotation(quotedName, quotedText);
             if (annot.Length > 0 && !msg.Text.StartsWith(annot, StringComparison.Ordinal))
             {
@@ -472,6 +483,7 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
             // 协议风控退避只认可明确 @；普通引用仍可参与正常对话，但不能绕过退避。
             MentionedBot = msg.MentionedSelf,
             AllowsCommands = msg.AllowsCommands,
+            Segments = messageSegments,
         };
         if (msg.Envelope is { } rawEnvelope) _messageEnvelopes.AddOrUpdate(appended, rawEnvelope);
         conversation.Append(appended);
@@ -898,7 +910,11 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
                     }
 
                     var annot = ReplyAnnotations.BuildReplyAnnotation(isSelf ? "你" : "某人", text);
-                    rewritten = conversation.RewriteText(appended, body.Length > 0 ? annot + " " + body : annot);
+                    var resolvedSegments = ResolveReplySegment(appended.Segments, isSelf ? "你" : "某人", text, isSelf);
+                    rewritten = conversation.RewriteMessage(
+                        appended,
+                        body.Length > 0 ? annot + " " + body : annot,
+                        resolvedSegments);
                 }
 
                 if (!rewritten)
@@ -934,6 +950,60 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
     }
 
     private readonly object _quoteEnrichLock = new();
+
+    private static IReadOnlyList<MessageSegment> BuildReplySegments(
+        IReadOnlyList<MessageSegment>? existing,
+        ReplyRefSegment replySegment,
+        string? rawText)
+    {
+        var list = new List<MessageSegment> { replySegment };
+        if (existing is { Count: > 0 })
+        {
+            foreach (var seg in existing)
+            {
+                if (seg is ReplyRefSegment) continue;
+                if (seg is TextSegment t && !t.IsAside && string.IsNullOrWhiteSpace(t.Text)) continue;
+                list.Add(seg);
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(rawText))
+        {
+            list.Add(new TextSegment(rawText.Trim()));
+        }
+
+        return list.AsReadOnly();
+    }
+
+    private static IReadOnlyList<MessageSegment>? ResolveReplySegment(
+        IReadOnlyList<MessageSegment>? existing,
+        string senderName,
+        string quotedText,
+        bool isSelf)
+    {
+        if (existing is not { Count: > 0 }) return existing;
+        var updated = new List<MessageSegment>(existing.Count);
+        var replaced = false;
+        foreach (var seg in existing)
+        {
+            if (!replaced && seg is ReplyRefSegment r)
+            {
+                updated.Add(r with
+                {
+                    QuotedSenderName = senderName,
+                    QuotedPreviewText = quotedText,
+                    IsSelf = isSelf,
+                    IsResolved = true
+                });
+                replaced = true;
+            }
+            else
+            {
+                updated.Add(seg);
+            }
+        }
+
+        return updated.AsReadOnly();
+    }
 }
 
 /// <summary>

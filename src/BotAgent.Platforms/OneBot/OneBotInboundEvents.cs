@@ -372,6 +372,8 @@ internal sealed class OneBotInboundEvents
             OneBotInboundParser.ParseMediaAttachments(root["message"] as JsonArray, raw);
         var (replyToId, replyPreview, replySenderId) =
             OneBotInboundParser.ParseReply(root["message"] as JsonArray, raw);
+        var parsedSegments =
+            OneBotInboundSegmentParser.Parse(root["message"] as JsonArray, raw, selfId, forwards);
 
         var senderName = sender is null
             ? (isGroup ? $"成员 {userId}" : userId.ToString())
@@ -434,7 +436,8 @@ internal sealed class OneBotInboundEvents
         {
             AllowsCommands = voices.Count == 0 && files.Count == 0 && !hasExternalCardOrForward,
             VoiceAttachments = voices.Count > 0 ? voices : null,
-            FileAttachments = files.Count > 0 ? files : null
+            FileAttachments = files.Count > 0 ? files : null,
+            Segments = parsedSegments
         });
     }
 

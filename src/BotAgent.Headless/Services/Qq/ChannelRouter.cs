@@ -192,6 +192,8 @@ public sealed class ChannelRouter : IQqChatSource, IPlatformHistorySource, IChan
         if (source is IFeishuTargetMap native && conversation.AccountScope == AccountScope.Legacy
             && long.TryParse(conversation.NativeTargetId, out var alias))
             return native.TryGetTargetConversation(conversation.Kind == ConversationKind.GroupChat, alias, out _);
+        if (source is IOfficialTargetMap official && official.TryGetTargetAlias(conversation, out _))
+            return true;
         return string.Equals(context.AccountScope, conversation.AccountScope, StringComparison.Ordinal);
     }
 
@@ -230,6 +232,10 @@ public sealed class ChannelRouter : IQqChatSource, IPlatformHistorySource, IChan
             if (conversation.AccountScope == AccountScope.Legacy && long.TryParse(conversation.NativeTargetId, out var oldAlias)
                 && native.TryGetTargetConversation(isGroup, oldAlias, out _)) return (isGroup, oldAlias);
             return native.TryGetTargetAlias(conversation, out var alias) ? (isGroup, alias) : (false, 0);
+        }
+        if (lease.Source is IOfficialTargetMap official)
+        {
+            return official.TryGetTargetAlias(conversation, out var offAlias) ? (isGroup, offAlias) : (false, 0);
         }
         return long.TryParse(conversation.NativeTargetId, out var id) && id > 0 ? (isGroup, id) : (false, 0);
     }

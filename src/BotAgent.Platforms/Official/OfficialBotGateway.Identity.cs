@@ -47,17 +47,66 @@ public sealed partial class OfficialBotGateway
     public string? ResolveProfileSubject(long alias, ConversationId? conversation)
     {
         if (conversation is null) return null;
-        if (conversation.PlatformId != PlatformId.QqOfficial || conversation.AccountScope != AccountScope.Legacy
+        if (conversation.PlatformId != PlatformId.QqOfficial
+            || (conversation.AccountScope != AccountScope.Legacy && !string.Equals(conversation.AccountScope, _applicationId, StringComparison.Ordinal))
             || conversation.Kind is not (ConversationKind.GroupChat or ConversationKind.PrivateChat)
             || !string.IsNullOrEmpty(conversation.ThreadId)
-            || !long.TryParse(conversation.NativeTargetId, System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture, out var targetAlias)) return null;
+            || string.IsNullOrWhiteSpace(conversation.NativeTargetId)) return null;
         var group = conversation.Kind == ConversationKind.GroupChat;
-        var target = ResolveTarget(group, targetAlias);
-        if (target is null || !group && alias != targetAlias) return null;
+        string? target;
+        if (long.TryParse(conversation.NativeTargetId, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var targetAlias))
+        {
+            target = ResolveTarget(group, targetAlias);
+            if (target is null || !group && alias != targetAlias) return null;
+        }
+        else
+        {
+            if (!TryLoadIdentities()) return null;
+            target = conversation.NativeTargetId.Trim();
+            if (!_ids.Value.TryGetAlias(TargetIdentity(group, target), out var resolvedAlias) || resolvedAlias <= 0) return null;
+            if (!group && alias != resolvedAlias) return null;
+        }
         var scope = group ? new OfficialIdentityScope(_applicationId, OfficialIdentityKind.GroupMember, NativeConversation(true, target))
             : TargetScope(false);
         return _ids.Value.OriginalOf(alias, scope);
+    }
+
+    public bool TryGetTargetConversation(bool isGroup, long alias, out ConversationId? target)
+    {
+        target = null;
+        if (alias <= 0) return false;
+        var native = ResolveTarget(isGroup, alias);
+        if (string.IsNullOrWhiteSpace(native)) return false;
+        target = new ConversationId(
+            PlatformId.QqOfficial,
+            AccountScope.Legacy,
+            isGroup ? ConversationKind.GroupChat : ConversationKind.PrivateChat,
+            native);
+        return true;
+    }
+
+    public bool TryGetTargetAlias(ConversationId conversation, out long alias)
+    {
+        alias = 0;
+        if (conversation is null
+            || PlatformId.Normalize(conversation.PlatformId) != PlatformId.QqOfficial
+            || conversation.Kind is not (ConversationKind.GroupChat or ConversationKind.PrivateChat)
+            || !string.IsNullOrEmpty(conversation.ThreadId)
+            || string.IsNullOrWhiteSpace(conversation.NativeTargetId))
+            return false;
+
+        var isGroup = conversation.Kind == ConversationKind.GroupChat;
+        if (long.TryParse(conversation.NativeTargetId, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var parsed) && parsed > 0)
+        {
+            if (ResolveTarget(isGroup, parsed) is null) return false;
+            alias = parsed;
+            return true;
+        }
+
+        if (!TryLoadIdentities()) return false;
+        return _ids.Value.TryGetAlias(TargetIdentity(isGroup, conversation.NativeTargetId.Trim()), out alias) && alias > 0;
     }
 
     private OfficialIdentityKey TargetIdentity(bool isGroup, string nativeId) => new(TargetScope(isGroup), nativeId);
