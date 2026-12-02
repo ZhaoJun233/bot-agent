@@ -220,18 +220,52 @@ internal static class Stage5BMessageSegmentTests
             ["raw_message"] = "[CQ:reply,id=9002]你好[CQ:at,qq=10001][CQ:image,url=https://example.com/2.png]"
         }.ToJsonString();
 
+        var shareCardFrame = new JsonObject
+        {
+            ["post_type"] = "message",
+            ["message_type"] = "group",
+            ["self_id"] = 10001L,
+            ["group_id"] = 10005L,
+            ["user_id"] = 10002L,
+            ["message_id"] = 9103L,
+            ["time"] = 1_700_000_110L,
+            ["sender"] = new JsonObject { ["user_id"] = 10002L, ["nickname"] = "群友A" },
+            ["message"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["type"] = "json",
+                    ["data"] = new JsonObject
+                    {
+                        ["data"] = new JsonObject
+                        {
+                            ["meta"] = new JsonObject
+                            {
+                                ["news"] = new JsonObject
+                                {
+                                    ["title"] = "合成新闻标题",
+                                    ["jumpUrl"] = "https://example.com/news/1"
+                                }
+                            }
+                        }.ToJsonString()
+                    }
+                }
+            }
+        }.ToJsonString();
+
         obTransport.EmitText(arrayMsgFrame);
         obTransport.EmitText(cqMsgFrame);
+        obTransport.EmitText(shareCardFrame);
         for (var i = 0; i < 60; i++)
         {
-            lock (obInbound) { if (obInbound.Count >= 2) break; }
+            lock (obInbound) { if (obInbound.Count >= 3) break; }
             await Task.Delay(25);
         }
         await obGateway.StopAsync();
 
         List<InboundMessage> capturedOb;
         lock (obInbound) capturedOb = [.. obInbound];
-        check(capturedOb.Count == 2
+        check(capturedOb.Count == 3
             && capturedOb[0].Segments is { Count: 7 }
             && capturedOb[0].Segments![0] is ReplyRefSegment { NativeMessageId: "9001", IsSelf: true }
             && capturedOb[0].Segments![1] is MentionSegment { TargetUserId: "10002", DisplayName: "群友A" }
@@ -242,13 +276,20 @@ internal static class Stage5BMessageSegmentTests
             && capturedOb[0].Segments![6] is MusicCardSegment { SongId: "888" },
             "OneBotGateway preserves exact segment ordering across all 7 inbound segment types");
 
-        check(capturedOb.Count == 2
+        check(capturedOb.Count == 3
             && capturedOb[1].Segments is { Count: 4 }
             && capturedOb[1].Segments![0] is ReplyRefSegment { NativeMessageId: "9002" }
             && capturedOb[1].Segments![1] is TextSegment { Text: "你好" }
             && capturedOb[1].Segments![2] is MentionSegment { IsSelf: true }
             && capturedOb[1].Segments![3] is ImageSegment { Url: "https://example.com/2.png" },
             "OneBotGateway preserves exact arrival ordering for CQ codes");
+
+        check(capturedOb.Count == 3
+            && capturedOb[2].Segments is { Count: 1 }
+            && capturedOb[2].Segments![0] is TextSegment { Text: var cardText }
+            && cardText.Contains("[分享卡片:合成新闻标题]", StringComparison.Ordinal)
+            && cardText.Contains("https://example.com/news/1", StringComparison.Ordinal),
+            "OneBotGateway retains share card title and jumpUrl inside TextSegment for prompt projection");
 
         var root = Path.Combine(Path.GetTempPath(), "botagent-5b-feishu-in-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);

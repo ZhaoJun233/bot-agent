@@ -71,7 +71,9 @@ public static class MessageSegmentProjector
                     sb.Append($"[文件:{(string.IsNullOrWhiteSpace(file.FileName) ? "未命名" : file.FileName)}]");
                     break;
                 case MusicCardSegment music:
-                    sb.Append($"[音乐分享:{music.Title ?? music.SongId}]");
+                    var musicLabel = !string.IsNullOrEmpty(music.Title) ? music.Title
+                        : !string.IsNullOrEmpty(music.SongId) ? music.SongId : music.Platform;
+                    sb.Append($"[音乐分享:{musicLabel}]");
                     break;
                 case MarkdownSegment md:
                     sb.Append(md.Markdown);
@@ -113,7 +115,9 @@ public static class MessageSegmentProjector
                     sb.Append($"[文件:{(string.IsNullOrWhiteSpace(file.FileName) ? "未命名" : file.FileName)}]");
                     break;
                 case MusicCardSegment music:
-                    sb.Append($"[音乐分享:{music.Title ?? music.SongId}]");
+                    var musicLabel = !string.IsNullOrEmpty(music.Title) ? music.Title
+                        : !string.IsNullOrEmpty(music.SongId) ? music.SongId : music.Platform;
+                    sb.Append($"[音乐分享:{musicLabel}]");
                     break;
                 case MarkdownSegment md:
                     sb.Append(md.Markdown);

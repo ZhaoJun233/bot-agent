@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json.Nodes;
 using BotAgent.Domain.Messaging;
 using BotAgent.Services.Music;
@@ -112,15 +113,28 @@ internal static class OneBotInboundSegmentParser
             case "music":
             case "json":
             {
-                if (seg is not null && MusicShareParser.TryParseSegment(seg) is { } share && OneBotInboundParser.IsMusicShare(share))
+                if (seg is not null && MusicShareParser.TryParseSegment(seg) is { } share)
                 {
-                    list.Add(new MusicCardSegment(
-                        share.Platform,
-                        share.SongId ?? string.Empty,
-                        share.Title,
-                        share.Artist,
-                        share.PageUrl,
-                        share.DirectAudioUrl));
+                    if (OneBotInboundParser.IsMusicShare(share))
+                    {
+                        list.Add(new MusicCardSegment(
+                            share.Platform,
+                            share.SongId ?? string.Empty,
+                            share.Title,
+                            share.Artist,
+                            share.PageUrl,
+                            share.DirectAudioUrl));
+                    }
+                    else
+                    {
+                        var card = new StringBuilder("[分享卡片:").Append(share.Title ?? "未命名");
+                        if (!string.IsNullOrWhiteSpace(share.Artist))
+                            card.Append(' ').Append(share.Artist);
+                        card.Append(']');
+                        if (!string.IsNullOrWhiteSpace(share.PageUrl))
+                            card.Append(' ').Append(share.PageUrl);
+                        list.Add(new TextSegment(card.ToString()));
+                    }
                 }
                 else
                 {
