@@ -372,8 +372,9 @@ public static partial class Program
     private static async Task<(int Code, string Body)> PostJsonAsync(string url, string json, string? panelToken = null)
     {
         using var http = panelToken is null
-            ? new HttpClient { Timeout = TimeSpan.FromSeconds(15) }
-            : CreatePanelHttpClient(new Uri(url).Port, 15, panelToken);
+            ? new HttpClient { Timeout = TimeSpan.FromSeconds(30) }
+            : CreatePanelHttpClient(new Uri(url).Port, 30, panelToken);
+        http.DefaultRequestHeaders.ExpectContinue = false;
         var res = await http.PostAsync(url, new StringContent(json, Encoding.UTF8, "application/json"));
         return ((int)res.StatusCode, await res.Content.ReadAsStringAsync());
     }

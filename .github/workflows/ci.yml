@@ -307,8 +307,8 @@ jobs:
         run: npm run build
 
   # playwright.config.ts 的 chromium / firefox / webkit 跑同一套用例、同一套断言。
-  # 四个矩阵保持既有 job 名称（分支保护与 cd.yml 强绑定）；每个 job 内部在 4 vCPU runner 上按独立端口段并行分片，
-  # 零共享状态、零跳过用例，显著压降 webkit/firefox 尾延迟。
+  # chromium / firefox 保留既有 job 名称并做 2 路单机并行分片；webkit 单核较重，改拆到 3 台独立 runner 上跑，
+  # 再由同名汇总门禁 job `Browser end-to-end (webkit)` 统一收口（完全兼容分支保护与 cd.yml，零跳过用例）。
   e2e:
     name: Browser end-to-end (${{ matrix.browser }})
     runs-on: ubuntu-latest
@@ -323,9 +323,6 @@ jobs:
           - browser: firefox
             engine: firefox
             shards: 2
-          - browser: webkit
-            engine: webkit
-            shards: 3
           - browser: chromium-rate-limit
             engine: chromium
             shards: 1
@@ -460,6 +457,107 @@ jobs:
             src/web/playwright-report
           retention-days: 7
 
+  e2e-webkit-shard:
+    name: Browser end-to-end (webkit shard ${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    defaults:
+      run:
+        working-directory: src/web
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install .NET 10
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+          cache: true
+          cache-dependency-path: '**/*.csproj'
+      - name: Install Node.js 22
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: src/web/package-lock.json
+      - name: Install Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: npm ci
+      - name: Build static assets
+        run: npm run build
+      - name: Build Headless host for end-to-end tests
+        working-directory: .
+        run: dotnet build src/BotAgent.Headless/BotAgent.Headless.csproj -c Release
+      - name: Cache official marketplace plugins fixture
+        id: official-plugins-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bot-agent-plugins
+          key: official-plugins-${{ runner.os }}-dotnet10-3c62467b49d39fa715d14250287df820004ad5ec
+      - name: Build official marketplace plugins for test fixtures
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.official-plugins-cache.outputs.cache-hit }}" != "true" ]; then
+            rm -rf "$RUNNER_TEMP/bot-agent-plugins"
+            git init "$RUNNER_TEMP/bot-agent-plugins"
+            git -C "$RUNNER_TEMP/bot-agent-plugins" fetch --depth 1 https://github.com/ZhaoJun233/bot-agent-plugins.git 3c62467b49d39fa715d14250287df820004ad5ec
+            git -C "$RUNNER_TEMP/bot-agent-plugins" checkout --detach FETCH_HEAD
+            python3 -m pip install --quiet jsonschema referencing
+            dotnet build "$RUNNER_TEMP/bot-agent-plugins/OfficialPlugins.slnx" -c Release
+            python3 "$RUNNER_TEMP/bot-agent-plugins/tools/build_official_releases.py" --output "$RUNNER_TEMP/bot-agent-plugins/artifacts/official-releases"
+          fi
+          test -d "$RUNNER_TEMP/bot-agent-plugins/artifacts/official-releases"
+          echo "BOTAGENT_OFFICIAL_PLUGINS_DIR=$RUNNER_TEMP/bot-agent-plugins" >> "$GITHUB_ENV"
+      - name: Cache Playwright browser (webkit)
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-webkit-${{ hashFiles('src/web/package-lock.json') }}
+      - name: Install Playwright browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" = "true" ]; then
+            npx playwright install-deps webkit
+          else
+            npx playwright install --with-deps webkit
+          fi
+      - name: Browser end-to-end tests
+        run: npx playwright test --project=webkit --shard=${{ matrix.shard }}/3
+      - name: Upload Playwright artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-playwright-webkit-shard-${{ matrix.shard }}
+          path: |
+            src/web/test-results
+            src/web/playwright-report
+          retention-days: 7
+
+  e2e-webkit:
+    name: Browser end-to-end (webkit)
+    needs: e2e-webkit-shard
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify all webkit shards passed
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${{ needs.e2e-webkit-shard.result }}" = "success"
+
   # 三个集成矩阵直接与 verify / e2e 并行启动，并将 87 个场景按实测耗时均衡分配到三个既有命名分片中，
   # 既保持分支保护与 cd.yml 所需的精确 job 名称，又消除 verify 串行等待与第三分片长尾。
   integration:
@@ -473,9 +571,9 @@ jobs:
           # ⚠ 别改这三个 name：分支保护与 cd.yml 的必需检查按「Synthetic integration test (<name>)」匹配。
           # 新增场景必须加进本矩阵：ArchitectureProbe 会断言「Program.cs 注册的场景 == 矩阵场景」。
           - name: "Core & Chat (S1-S17)"
-            scenarios: "s1,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,s16,s17,s153,s154,s155,s156,s157,s162,s163,s164,s166"
+            scenarios: "s1,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,s16,s17,s153,s154,s155,s156,s157,s162,s164,s166"
           - name: "Media & Tools (S18-S31)"
-            scenarios: "s18,s19,s20,s21,s22,s23,s24,s25,s26,s27,s28,s29,s30,s31,s165"
+            scenarios: "s18,s19,s20,s21,s22,s23,s24,s25,s26,s27,s28,s29,s30,s31,s163,s165"
           - name: "Governance & Multi-Platform (S32-S55)"
             scenarios: "s32,s34,s35,s36,s37,s38,s39,s40,s41,s42,s43,s44,s45,s46,s47,s48,s49,s50,s51,s52,s53,s54,s55,s56,s57,s58,s59,s60,s61,s62,s63,s64,s65,s66,s67,s68,s69,s70,s71,s72,s73,s74,s75,s76,s77,s78,s79"
     steps:
