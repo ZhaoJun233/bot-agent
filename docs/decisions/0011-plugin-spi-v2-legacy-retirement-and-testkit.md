@@ -22,9 +22,9 @@
 
 | 文件 | 当前行数 | Stage 6 处置策略 |
 | :--- | :---: | :--- |
-| `src/BotAgent.Storage/ConfigurationStore.cs` | `1591` | **Stage 6B 重点重构压降至 `<= 1000` 行**（按内聚模块抽离操作账本/生成态校验/投影编排，零增 `SqlLiteralTotal`） |
+| `src/BotAgent.Storage/ConfigurationStore.cs` | `1591 -> 851` | **Stage 6B-2 已重构成型（`<= 1000` 行）**：抽离纯内存协作者 [ConfigurationIntentNormalizer.cs](../../src/BotAgent.Storage/ConfigurationIntentNormalizer.cs)（`842` 行，零 SQL 字面量），单连接事务与 `ConfigurationSqlPaths == 2` 不变 |
 | `src/BotAgent.Model/OpenAiClient.cs` | `1355` | 保持（Stage 4 已抽离 `ModelChoiceContentExtractor.cs`），非 Stage 6 修改目标则不机械切分 |
-| `src/BotAgent.Headless/Adapters/Persistence/SettingsStore.cs` | `1207` | **Stage 6B 随 `PanelLegacy*` 下线与 `AppSettings` 分片重构压降至 `<= 1000` 行** |
+| `src/BotAgent.Headless/Adapters/Persistence/SettingsStore.cs` | `1207 -> 750` | **Stage 6B-2 已重构成型（`<= 1000` 行）**：抽离 [SettingsScalarPatchApplier.cs](../../src/BotAgent.Headless/Adapters/Persistence/SettingsScalarPatchApplier.cs)（`195` 行）与 [RegisteredProviderConfigurationPlanner.cs](../../src/BotAgent.Headless/Adapters/Persistence/RegisteredProviderConfigurationPlanner.cs)（`388` 行），消除原机械 `CredentialFacts` 分片 |
 | `src/BotAgent.Storage/AppDatabase.cs` | `1152` | 保持（Stage 3/5B 已在 [ADR-0008](0008-incremental-persistence-io-isolation-and-turn-context.md) / [ADR-0009](0009-platform-trunk-inversion-and-message-segments.md) 登记 7 组职责），严禁机械切分 |
 | `src/BotAgent.Headless/Services/Agent/AgentCommandService.cs` | `1140` | 仅按需边界审查，非 Stage 6 目标不动 |
 | `src/BotAgent.Platforms/Official/OfficialBotGateway.cs` | `1068` | 仅按需边界审查，非 Stage 6 目标不动 |
@@ -55,8 +55,8 @@ Stage 6 按严格递增门禁分三批次实施，每批独立验证并在公开
    - **明确保留**：`/healthz`、`/readyz`、`/status`、`/metrics`、`/favicon.ico`、全部 `/zba/v1/*`，以及 `PlatformWebhookRegistry` 声明式平台 Webhook 端点。
    - 同步更新 `docs/api-surface.md` 与 `BotAgent.ArchitectureProbe` 中旧路由字面量锚点（`/api/tools`、`/api/approvals/decide`、`/api/local/message`、`/api/traces`、`ResearchHttp` 旧路径检查），确保 `ArchitectureProbe` 校验真实现代 ZBA 锚点而不靠注释伪造。
 3. **`AppSettings` 瘦身与配置/存储重构**：
-   - 将 `AppSettings.Part1–5.cs` 拆分为核心强类型切片，把平台驱动与功能插件开关/参数统一迁入 `PluginSettingDefinition` + 强类型绑定，同步保留 `BOTAGENT_*` / `QQCHAT_*` 环境变量 N1 兼容与旧 `qqchat.db` 一次性启动导入（Q9 运维底线）。
-   - 重构 `ConfigurationStore.cs`（`1591` 行）与 `SettingsStore.cs`（`1207` 行）至 **`<= 1000` 行**，跑 `ArchitectureProbe --print` 并把 `Baseline.MaxFileLines` 棘轮收紧至 **`<= 1000`**，维持 `SqlLiteralTotal <= 139`、`FileIoTotal <= 56` 与 `LongestMethodAnywhere <= 193`（向 `<= 180` 收敛）。
+   - 将原 `AppSettings.Part1–5.cs` 拆分为核心强类型切片（[AppSettingsSlices.cs](../../src/BotAgent.Core/Contracts/AppSettingsSlices.cs)、`AppSettings.Model.cs`、`AppSettings.Behavior.cs`、`AppSettings.AgentOps.cs`）与插件/平台绑定兼容层（`AppSettings.PluginBindings.cs`、[PluginSettingCatalog.cs](../../src/BotAgent.Core/Contracts/PluginSettingCatalog.cs)、[PluginSettingSlices.cs](../../src/BotAgent.Core/Contracts/PluginSettingSlices.cs)），[LegacyPluginConfigurationFields.cs](../../src/BotAgent.Core/Domain/Configuration/LegacyPluginConfigurationFields.cs) 扩展至全 7 个配置分区并严格维持 `Domain/` `<= 300` 行上限；同步保留 `BOTAGENT_*` / `QQCHAT_*` 环境变量 N1 兼容与旧 `qqchat.db` 一次性启动导入（Q9 运维底线）。
+   - 重构 `ConfigurationStore.cs`（`1591 -> 851` 行）与 `SettingsStore.cs`（`1207 -> 750` 行）至 **`<= 1000` 行**，跑 `ArchitectureProbe --print` 并把 `Baseline.MaxFileLines` 棘轮从 `1591` 收紧至实测全仓最大值 **`1355`**（即 `OpenAiClient.cs`，遵循 §2 不对未改动的 6 个既有 `> 1000` 行编排/协议/DDL 单体文件做机械切分），维持 `SqlLiteralTotal <= 139`、`FileIoTotal <= 56` 与 `LongestMethodAnywhere <= 193`。
 
 ### 3.3 Batch 6C：分层 SPI 2.0、`BotAgent.TestKit` 与市场 `2.0.0` 发版波次（Q8, Q10, Q11）
 1. **分层通用能力 SPI 2.0（Q8：19 → ~6–7 `contracts/*.csproj`）**：
@@ -88,7 +88,7 @@ Stage 6 按严格递增门禁分三批次实施，每批独立验证并在公开
 ## 4. 不可破坏的语义（及守护探针/场景）
 
 - **单向无环工程依赖与域体积**：`BotAgent.Core` 全仓零 SQL / 文件 IO / 系统时钟；`Domain/**` 单文件 `<= 300` 行、单类型字段 `<= 10`、方法 `<= 25`；`ConcreteIoNews == 0`、`PanelAgentCalls == 0`、`SettingsAssignments == 0`、`ClockReads == 3`、`HttpClientNews <= 3`。
-- **棘轮只降不升**：Batch 6A 不改动源码及任何基线阈值；Batch 6B 目标将 `MaxFileLines` 从 `1591` 收紧至 `<= 1000`，严禁以机械切分或放宽扫描规则凑数。
+- **棘轮只降不升**：Batch 6A 不改动源码及任何基线阈值；Batch 6B 将 `ConfigurationStore.cs`（`851`）与 `SettingsStore.cs`（`750`）均压降至 `<= 1000` 行并把 `MaxFileLines` 从 `1591` 收紧至实测全仓最大值 `1355`（`OpenAiClient.cs`，遵循 §2 不对未改动大文件做机械切分），严禁以机械切分或放宽扫描规则凑数。
 - **ZBA Fail-Closed 与隐私红线**：未配 `BOTAGENT_ZBA_TOKEN`（或 `ReadToken`）时除 `/zba/v1/health` 与 `/zba/v1/plugins/{id}/ui/...` 票据资产外全返回 `503`；ZBA 与 `BotAgent.TestKit` 严格使用合成占位符（`10001`、`10002`、`群友A`、`example.com`），绝不泄露群聊正文、密钥或实盘标识。
 - **运维底线（Q9）**：保留 `BOTAGENT_*` 规范名与 `QQCHAT_*` 环境变量 N1 兼容以及 `qqchat.db` 一次性启动迁移，确保既有 `.env` 与数据库零手工干预升级。
 

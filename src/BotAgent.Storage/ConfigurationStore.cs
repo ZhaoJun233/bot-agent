@@ -37,12 +37,8 @@ public sealed partial class ConfigurationStore : IConfigurationChanges
     private static int _activationInProgress;
     internal static bool RequiresCoordinatedConfigurationWrites
         => Volatile.Read(ref _activationInProgress) != 0 || Volatile.Read(ref _active) is not null;
-    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
-    private static readonly JsonSerializerOptions Codec = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
-    };
+    private static UTF8Encoding StrictUtf8 => ConfigurationIntentNormalizer.StrictUtf8;
+    private static JsonSerializerOptions Codec => ConfigurationIntentNormalizer.Codec;
     private readonly IClock _time;
     private readonly ConfigurationStorageParticipant _participant;
     private readonly ConfigurationGeneration _generation;
@@ -336,11 +332,11 @@ public sealed partial class ConfigurationStore : IConfigurationChanges
         if (!ValidKey(request.Key) || request.ExpectedVersion.Value < 0)
             return ValueTask.FromResult(Rejected(ConfigurationResultCode.ValidationFailed));
         if (ct.IsCancellationRequested) return ValueTask.FromResult(Rejected(ConfigurationResultCode.CancelledBeforeCommit));
-        OwnedIntent? owned = null;
+        ConfigurationIntentNormalizer.OwnedIntent? owned = null;
         try
         {
             mood = NormalizeMood(mood);
-            owned = Own(request);
+            owned = ConfigurationIntentNormalizer.Own(request);
             var outcome = Rejected(ConfigurationResultCode.StorageUnavailable);
             var callbackComplete = false;
             try
@@ -366,7 +362,7 @@ public sealed partial class ConfigurationStore : IConfigurationChanges
             }
             return ValueTask.FromResult(outcome);
         }
-        catch (PacingValueException ex)
+        catch (ConfigurationIntentNormalizer.PacingValueException ex)
         {
             return ValueTask.FromResult(new ConfigurationSaveResult(ConfigurationResultCode.ValidationFailed, false, null,
                 default, ImmutableArray.Create(new FieldError(new FieldAddress(ex.Field, null), ex.Code))));
@@ -377,7 +373,7 @@ public sealed partial class ConfigurationStore : IConfigurationChanges
     }
 
     private ConfigurationSaveResult SaveInTransaction(SqliteConnection conn, ConfigurationCaller caller,
-        ConfigurationSaveRequest request, OwnedIntent owned, ConfigurationStorageProfile profile, CancellationToken ct,
+        ConfigurationSaveRequest request, ConfigurationIntentNormalizer.OwnedIntent owned, ConfigurationStorageProfile profile, CancellationToken ct,
         FieldEdit<string> mood = default, ConfigurationVersion? expectedLegacyVersion = null)
     {
         var version = Version(conn);
@@ -479,7 +475,7 @@ public sealed partial class ConfigurationStore : IConfigurationChanges
             return new(changed ? ConfigurationResultCode.Ok : ConfigurationResultCode.NoChanges,
                 false, receipt, nextVersion, ImmutableArray<FieldError>.Empty);
         }
-        catch (AliasIntentException ex)
+        catch (ConfigurationIntentNormalizer.AliasIntentException ex)
         {
             return new(ConfigurationResultCode.ValidationFailed, false, null, version,
                 ImmutableArray.Create(new FieldError(new FieldAddress(ex.Field, null), ex.Code)));
@@ -744,7 +740,7 @@ public sealed partial class ConfigurationStore : IConfigurationChanges
         return json is null ? ApplyState.NotStarted
             : JsonSerializer.Deserialize<ConfigurationReceipt>(json, Codec)?.ApplyState ?? ApplyState.Unknown;
     }
-    private static bool SecretsChanged(SqliteConnection conn, OwnedIntent owned)
+    private static bool SecretsChanged(SqliteConnection conn, ConfigurationIntentNormalizer.OwnedIntent owned)
     {
         foreach (var secret in owned.Secrets.Where(s => s.Kind != SecretEditKind.Keep))
         {
@@ -761,7 +757,7 @@ public sealed partial class ConfigurationStore : IConfigurationChanges
         }
         return false;
     }
-    private static void PersistSecrets(SqliteConnection conn, OwnedIntent owned, long now)
+    private static void PersistSecrets(SqliteConnection conn, ConfigurationIntentNormalizer.OwnedIntent owned, long now)
     {
         foreach (var edit in owned.Secrets)
         {
@@ -771,7 +767,8 @@ public sealed partial class ConfigurationStore : IConfigurationChanges
         }
     }
     private static byte[]? Fingerprint(SqliteConnection conn, ConfigurationCaller caller,
-        ConfigurationSaveRequest request, OwnedIntent owned, ConfigurationStorageProfile profile, out OwnedIntent effective)
+        ConfigurationSaveRequest request, ConfigurationIntentNormalizer.OwnedIntent owned,
+        ConfigurationStorageProfile profile, out ConfigurationIntentNormalizer.OwnedIntent effective)
     {
         effective = owned;
         using var command = conn.CreateCommand();
@@ -787,7 +784,7 @@ public sealed partial class ConfigurationStore : IConfigurationChanges
         {
             // Interpretation belongs to the receipt's generation, never the current process default.
             if (profile == ConfigurationStorageProfile.Strict && reader.GetString(1) == AliasCodecRevision)
-                effective = CanonicalizePrimaryAliases(owned);
+                effective = ConfigurationIntentNormalizer.CanonicalizePrimaryAliases(owned);
             using (var writer = new Utf8JsonWriter(buffer))
             {
                 writer.WriteStartArray();
@@ -822,754 +819,17 @@ public sealed partial class ConfigurationStore : IConfigurationChanges
         }
     }
 
-    private sealed class OwnedIntent : IDisposable
-    {
-        internal required ConfigurationPatch Patch { get; init; }
-        internal ConfigurationPatch? FingerprintPatch { get; init; }
-        internal required ImmutableArray<OwnedSecret> Secrets { get; init; }
-        internal required ImmutableArray<ConfigurationFieldId> Fields { get; init; }
-        internal required ImmutableArray<(ConfigurationFieldId Field, UserValueKind Mode)> Modes { get; init; }
-        public void Dispose() { foreach (var secret in Secrets) secret.Bytes?.Dispose(); }
-    }
-    private sealed record OwnedSecret(WritableSecretSlot Slot, ModelCredentialKey? CredentialKey,
-        SecretEditKind Kind, SensitiveInput? Bytes, string? NormalizedValue)
-    { public override string ToString() => "[redacted]"; }
-
     private static bool KnownCodec(string revision) => revision is Revision or LegacyRevision or AliasCodecRevision;
     private static bool LegacyReceipt(ConfigurationReceipt receipt)
         => string.Equals(receipt.ContractRevision, LegacyRevision, StringComparison.Ordinal);
     private sealed class ReceiptCodecException : Exception;
-    private sealed class AliasIntentException(ConfigurationFieldId field, string code) : Exception
-    {
-        internal ConfigurationFieldId Field { get; } = field;
-        internal string Code { get; } = code;
-    }
 
-    private static OwnedIntent CanonicalizePrimaryAliases(OwnedIntent raw)
-    {
-        var registered = raw.Patch.Registered!;
-        var primary = registered.Providers.FirstOrDefault(provider => provider.Key.Value == "primary");
-        // 只有“更新”意图才把 primary 当作模型别名；新建/删除 primary 是显式对象操作。
-        if (primary is null || primary.Operation != ProviderEditOperation.Update) return raw;
-        var fields = raw.Fields.ToBuilder();
-        FieldEdit<string> Merge(ConfigurationFieldId field, FieldEdit<string> direct, FieldEdit<string> alias)
-        {
-            if (alias.Kind == EditKind.Keep) return direct;
-            try { alias = FreezeEdit(field, alias, ImmutableArray.CreateBuilder<ConfigurationFieldId>()); }
-            catch (ArgumentException) { throw new AliasIntentException(field, "invalid_alias_intent"); }
-            if (direct.Kind != EditKind.Keep && (direct.Kind != alias.Kind
-                || direct.Kind == EditKind.Set && (!direct.TryGetValue(out var value)
-                    || !alias.TryGetValue(out var other) || !string.Equals(value, other, StringComparison.Ordinal))))
-                throw new AliasIntentException(field, "alias_conflict");
-            return direct.Kind == EditKind.Keep ? alias : direct;
-        }
-        var model = raw.Patch.Model!;
-        var mergedModel = Merge(ConfigurationFieldId.Model, model.Model, primary.Changes.ModelName);
-        var mergedUrl = Merge(ConfigurationFieldId.ModelBaseUrl, model.ModelBaseUrl, primary.Changes.BaseUrl);
-        var canonicalModel = new ModelChanges
-        {
-            AdaptiveSamplingEnabled = model.AdaptiveSamplingEnabled, DefaultTemperature = model.DefaultTemperature,
-            DefaultTopP = model.DefaultTopP, EmotionalTemperature = model.EmotionalTemperature,
-            EmotionalTopP = model.EmotionalTopP, FastModel = model.FastModel, FastReply = model.FastReply,
-            FastThinkingBudget = model.FastThinkingBudget, FastThinkingCustomBudget = model.FastThinkingCustomBudget,
-            MaxTokens = model.MaxTokens, Model = mergedModel, ModelBaseUrl = mergedUrl,
-            RationalTemperature = model.RationalTemperature, RationalTopP = model.RationalTopP,
-            ThinkingBudget = model.ThinkingBudget, ThinkingCustomBudget = model.ThinkingCustomBudget
-        };
-        var marker = primary with { Changes = primary.Changes with { ModelName = default, BaseUrl = default } };
-        var providers = registered.Providers.Select(provider => provider.Key == primary.Key ? marker : provider).ToImmutableArray();
-        var canonicalPatch = raw.Patch with { Model = canonicalModel, Registered = registered with { Providers = providers } };
-        var fingerprintProviders = providers.Where(provider => !EmptyPrimaryMarker(provider)).ToImmutableArray();
-        fields.Remove(ConfigurationFieldId.RegisteredProviders);
-        if (!fingerprintProviders.IsEmpty) fields.Add(ConfigurationFieldId.RegisteredProviders);
-        if (mergedModel.Kind != EditKind.Keep) fields.Add(ConfigurationFieldId.Model);
-        if (mergedUrl.Kind != EditKind.Keep) fields.Add(ConfigurationFieldId.ModelBaseUrl);
-        return new()
-        {
-            Patch = canonicalPatch,
-            FingerprintPatch = canonicalPatch with { Registered = registered with { Providers = fingerprintProviders } },
-            Fields = fields.Distinct().OrderBy(field => field).ToImmutableArray(),
-            Modes = DesiredModes(canonicalPatch), Secrets = raw.Secrets
-        };
-    }
-
-    private static bool EmptyPrimaryMarker(ProviderEdit provider)
-        => provider.Key.Value == "primary" && provider.Operation == ProviderEditOperation.Update
-            && provider.Changes.NameRaw.Kind == EditKind.Keep
-            && provider.Changes.Priority.Kind == EditKind.Keep && provider.Changes.BaseUrl.Kind == EditKind.Keep
-            && provider.Changes.ModelName.Kind == EditKind.Keep && provider.Changes.Enabled.Kind == EditKind.Keep
-            && provider.Changes.Credential.Kind == CredentialBindingEditKind.KeepExisting
-            // 协议/选项与基础字段同级：带协议变更的“别名”不是空标记。
-            && provider.Changes.Protocol.Kind == EditKind.Keep && provider.Changes.Options.Kind == EditKind.Keep;
-
-    private static OwnedIntent Own(ConfigurationSaveRequest request)
-    {
-        var secrets = ImmutableArray.CreateBuilder<OwnedSecret>();
-        try
-        {
-            var slots = new HashSet<WritableSecretSlot>();
-            var credentials = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var source in request.Secrets)
-            {
-                if (source is null || !Enum.IsDefined(source.Kind)) throw new ArgumentException("invalid_secret_edit");
-                // 固定槽位与已登记凭据是两个命名空间：各自去重，槽位照旧全部补 Keep。
-                if (source.CredentialKey is { } credentialKey)
-                {
-                    if (!credentials.Add(ModelCredentialStore.Name(credentialKey))) throw new ArgumentException("invalid_secret_edit");
-                }
-                else if (!Enum.IsDefined(source.Slot) || !slots.Add(source.Slot))
-                    throw new ArgumentException("invalid_secret_edit");
-                SensitiveInput? copy = null;
-                string? normalized = null;
-                try
-                {
-                    if (source.Kind == SecretEditKind.Replace)
-                    {
-                        copy = source.Input?.OwnCopy() ?? throw new ArgumentException("invalid_secret_input");
-                        var bytes = copy.CopyBytes();
-                        try
-                        {
-                            if (bytes.Length == 0 || bytes.Length > 16384) throw new ArgumentException("invalid_secret_size");
-                            normalized = StrictUtf8.GetString(bytes).Trim();
-                            if (normalized.Length == 0 || normalized.Contains('\0')) throw new ArgumentException("invalid_secret_replace");
-                        }
-                        finally { CryptographicOperations.ZeroMemory(bytes); }
-                    }
-                    secrets.Add(new(source.Slot, source.CredentialKey, source.Kind, copy, normalized));
-                    copy = null;
-                }
-                finally { copy?.Dispose(); }
-            }
-            foreach (var slot in Enum.GetValues<WritableSecretSlot>())
-                if (!slots.Contains(slot)) secrets.Add(new(slot, null, SecretEditKind.Keep, null, null));
-            var fields = ImmutableArray.CreateBuilder<ConfigurationFieldId>();
-            var patch = FreezePatch(request.Changes, fields);
-            if (secrets.Any(s => s.Kind != SecretEditKind.Keep)) fields.Add(ConfigurationFieldId.AllowedSecretEdits);
-            // 槽位在前、已登记凭据在后（从未登记凭据侧没有槽位），两段各自有序，指纹才可复现。
-            var ordered = secrets.Where(s => s.CredentialKey is null).OrderBy(s => s.Slot)
-                .Concat(secrets.Where(s => s.CredentialKey is not null).OrderBy(s => s.CredentialKey!.Value.Value, StringComparer.Ordinal))
-                .ToImmutableArray();
-            return new() { Patch = patch, Secrets = ordered,
-                Fields = fields.Distinct().OrderBy(f => f).ToImmutableArray(), Modes = DesiredModes(patch) };
-        }
-        catch
-        { foreach (var secret in secrets) secret.Bytes?.Dispose(); throw; }
-    }
-    private static ConfigurationPatch FreezePatch(ConfigurationPatch source, ImmutableArray<ConfigurationFieldId>.Builder fields)
-    {
-        var agentSource = source.Agent ?? new AgentChanges();
-        var agent = new AgentChanges
-        {
-            AgentAllowedUsers = FreezeEdit(ConfigurationFieldId.AgentAllowedUsers, agentSource.AgentAllowedUsers, fields),
-            AgentPrefix = FreezeEdit(ConfigurationFieldId.AgentPrefix, agentSource.AgentPrefix, fields),
-            AgentProgressSeconds = FreezeEdit(ConfigurationFieldId.AgentProgressSeconds, agentSource.AgentProgressSeconds, fields),
-            AgentPrompt = FreezeEdit(ConfigurationFieldId.AgentPrompt, agentSource.AgentPrompt, fields),
-            AgentReasoningEffort = FreezeEdit(ConfigurationFieldId.AgentReasoningEffort, agentSource.AgentReasoningEffort, fields),
-            AgentReasoningLevels = FreezeEdit(ConfigurationFieldId.AgentReasoningLevels, agentSource.AgentReasoningLevels, fields),
-            AgentReplyMaxChars = FreezeEdit(ConfigurationFieldId.AgentReplyMaxChars, agentSource.AgentReplyMaxChars, fields),
-            AgentServerBaseUrl = FreezeEdit(ConfigurationFieldId.AgentServerBaseUrl, agentSource.AgentServerBaseUrl, fields),
-            AgentServerCommandTimeoutSeconds = FreezeEdit(ConfigurationFieldId.AgentServerCommandTimeoutSeconds, agentSource.AgentServerCommandTimeoutSeconds, fields),
-            AgentServerDocker = FreezeEdit(ConfigurationFieldId.AgentServerDocker, agentSource.AgentServerDocker, fields),
-            AgentServerKeepContext = FreezeEdit(ConfigurationFieldId.AgentServerKeepContext, agentSource.AgentServerKeepContext, fields),
-            EnableNaturalAgent = FreezeEdit(ConfigurationFieldId.EnableNaturalAgent, agentSource.EnableNaturalAgent, fields),
-            AgentServerMaxSteps = FreezeEdit(ConfigurationFieldId.AgentServerMaxSteps, agentSource.AgentServerMaxSteps, fields),
-            AgentServerModel = FreezeEdit(ConfigurationFieldId.AgentServerModel, agentSource.AgentServerModel, fields),
-            AgentServerQqActions = FreezeEdit(ConfigurationFieldId.AgentServerQqActions, agentSource.AgentServerQqActions, fields),
-            AgentServerTools = FreezeEdit(ConfigurationFieldId.AgentServerTools, agentSource.AgentServerTools, fields),
-            AgentServerUseGate = FreezeEdit(ConfigurationFieldId.AgentServerUseGate, agentSource.AgentServerUseGate, fields),
-            AgentServerWorkDir = FreezeEdit(ConfigurationFieldId.AgentServerWorkDir, agentSource.AgentServerWorkDir, fields),
-            EnableAgentBridge = FreezeEdit(ConfigurationFieldId.EnableAgentBridge, agentSource.EnableAgentBridge, fields),
-            EnableAgentMask = FreezeEdit(ConfigurationFieldId.EnableAgentMask, agentSource.EnableAgentMask, fields),
-            EnableServerAgent = FreezeEdit(ConfigurationFieldId.EnableServerAgent, agentSource.EnableServerAgent, fields),
-            PanelDeployEnabled = FreezeEdit(ConfigurationFieldId.PanelDeployEnabled, agentSource.PanelDeployEnabled, fields),
-            PanelDeployUrl = FreezeEdit(ConfigurationFieldId.PanelDeployUrl, agentSource.PanelDeployUrl, fields),
-        };
-        var behaviorSource = source.Behavior ?? new BehaviorChanges();
-        var behavior = new BehaviorChanges
-        {
-            GroupInterjectionProbability = FreezeEdit(ConfigurationFieldId.GroupInterjectionProbability, behaviorSource.GroupInterjectionProbability, fields),
-            GroupInterjectionCooldownSeconds = FreezeEdit(ConfigurationFieldId.GroupInterjectionCooldownSeconds, behaviorSource.GroupInterjectionCooldownSeconds, fields),
-            GroupContinuationWaitSeconds = FreezeEdit(ConfigurationFieldId.GroupContinuationWaitSeconds, behaviorSource.GroupContinuationWaitSeconds, fields),
-            PrivateContinuationWaitSeconds = FreezeEdit(ConfigurationFieldId.PrivateContinuationWaitSeconds, behaviorSource.PrivateContinuationWaitSeconds, fields),
-            AiModeEnabled = FreezeEdit(ConfigurationFieldId.AiModeEnabled, behaviorSource.AiModeEnabled, fields),
-            ApprovalApprovers = FreezeEdit(ConfigurationFieldId.ApprovalApprovers, behaviorSource.ApprovalApprovers, fields),
-            BotPersona = FreezeEdit(ConfigurationFieldId.BotPersona, behaviorSource.BotPersona, fields),
-            EnableApprovals = FreezeEdit(ConfigurationFieldId.EnableApprovals, behaviorSource.EnableApprovals, fields),
-            EnableLinkPreview = FreezeEdit(ConfigurationFieldId.EnableLinkPreview, behaviorSource.EnableLinkPreview, fields),
-            EnablePoke = FreezeEdit(ConfigurationFieldId.EnablePoke, behaviorSource.EnablePoke, fields),
-            EnableProactive = FreezeEdit(ConfigurationFieldId.EnableProactive, behaviorSource.EnableProactive, fields),
-            EnableProfileSummary = FreezeEdit(ConfigurationFieldId.EnableProfileSummary, behaviorSource.EnableProfileSummary, fields),
-            EnableQuestions = FreezeEdit(ConfigurationFieldId.EnableQuestions, behaviorSource.EnableQuestions, fields),
-            EnableStickers = FreezeEdit(ConfigurationFieldId.EnableStickers, behaviorSource.EnableStickers, fields),
-            EnableWebSearch = FreezeEdit(ConfigurationFieldId.EnableWebSearch, behaviorSource.EnableWebSearch, fields),
-            FilterActionNarration = FreezeEdit(ConfigurationFieldId.FilterActionNarration, behaviorSource.FilterActionNarration, fields),
-            IgnoreBracketMessages = FreezeEdit(ConfigurationFieldId.IgnoreBracketMessages, behaviorSource.IgnoreBracketMessages, fields),
-            LinkPreviewMax = FreezeEdit(ConfigurationFieldId.LinkPreviewMax, behaviorSource.LinkPreviewMax, fields),
-            LinkPreviewTimeoutSeconds = FreezeEdit(ConfigurationFieldId.LinkPreviewTimeoutSeconds, behaviorSource.LinkPreviewTimeoutSeconds, fields),
-            MaxAgentSteps = FreezeEdit(ConfigurationFieldId.MaxAgentSteps, behaviorSource.MaxAgentSteps, fields),
-            MaxConcurrentReplies = FreezeEdit(ConfigurationFieldId.MaxConcurrentReplies, behaviorSource.MaxConcurrentReplies, fields),
-            MaxContextMessages = FreezeEdit(ConfigurationFieldId.MaxContextMessages, behaviorSource.MaxContextMessages, fields),
-            MaxMessagesPerConversation = FreezeEdit(ConfigurationFieldId.MaxMessagesPerConversation, behaviorSource.MaxMessagesPerConversation, fields),
-            MaxProfileChars = FreezeEdit(ConfigurationFieldId.MaxProfileChars, behaviorSource.MaxProfileChars, fields),
-            MoodTtlSeconds = FreezeEdit(ConfigurationFieldId.MoodTtlSeconds, behaviorSource.MoodTtlSeconds, fields),
-            PokeCooldownSeconds = FreezeEdit(ConfigurationFieldId.PokeCooldownSeconds, behaviorSource.PokeCooldownSeconds, fields),
-            ProactiveQuietSeconds = FreezeEdit(ConfigurationFieldId.ProactiveQuietSeconds, behaviorSource.ProactiveQuietSeconds, fields),
-            ProfileLookupCount = FreezeEdit(ConfigurationFieldId.ProfileLookupCount, behaviorSource.ProfileLookupCount, fields),
-            ProfileSummaryIntervalSeconds = FreezeEdit(ConfigurationFieldId.ProfileSummaryIntervalSeconds, behaviorSource.ProfileSummaryIntervalSeconds, fields),
-            ProfileSummaryLines = FreezeEdit(ConfigurationFieldId.ProfileSummaryLines, behaviorSource.ProfileSummaryLines, fields),
-            ProfileSummaryMaxChars = FreezeEdit(ConfigurationFieldId.ProfileSummaryMaxChars, behaviorSource.ProfileSummaryMaxChars, fields),
-            ProfileSummaryThreshold = FreezeEdit(ConfigurationFieldId.ProfileSummaryThreshold, behaviorSource.ProfileSummaryThreshold, fields),
-            ScenarioPreset = FreezeEdit(ConfigurationFieldId.ScenarioPreset, behaviorSource.ScenarioPreset, fields),
-            SegmentDelayMs = FreezeEdit(ConfigurationFieldId.SegmentDelayMs, behaviorSource.SegmentDelayMs, fields),
-            SplitReplies = FreezeEdit(ConfigurationFieldId.SplitReplies, behaviorSource.SplitReplies, fields),
-            StickerCandidates = FreezeEdit(ConfigurationFieldId.StickerCandidates, behaviorSource.StickerCandidates, fields),
-            StickerCooldownSeconds = FreezeEdit(ConfigurationFieldId.StickerCooldownSeconds, behaviorSource.StickerCooldownSeconds, fields),
-            StickerCurateIntervalSeconds = FreezeEdit(ConfigurationFieldId.StickerCurateIntervalSeconds, behaviorSource.StickerCurateIntervalSeconds, fields),
-            StickerLibraryMax = FreezeEdit(ConfigurationFieldId.StickerLibraryMax, behaviorSource.StickerLibraryMax, fields),
-            SuitabilityThreshold = FreezeEdit(ConfigurationFieldId.SuitabilityThreshold, behaviorSource.SuitabilityThreshold, fields),
-            WebSearchCooldownSeconds = FreezeEdit(ConfigurationFieldId.WebSearchCooldownSeconds, behaviorSource.WebSearchCooldownSeconds, fields),
-            WebSearchMaxResults = FreezeEdit(ConfigurationFieldId.WebSearchMaxResults, behaviorSource.WebSearchMaxResults, fields),
-            WebSearchSources = FreezeEdit(ConfigurationFieldId.WebSearchSources, behaviorSource.WebSearchSources, fields),
-            WebSearchTimeoutSeconds = FreezeEdit(ConfigurationFieldId.WebSearchTimeoutSeconds, behaviorSource.WebSearchTimeoutSeconds, fields),
-            WebSearchUseModelSearch = FreezeEdit(ConfigurationFieldId.WebSearchUseModelSearch, behaviorSource.WebSearchUseModelSearch, fields),
-        };
-        var modelSource = source.Model ?? new ModelChanges();
-        var model = new ModelChanges
-        {
-            AdaptiveSamplingEnabled = FreezeEdit(ConfigurationFieldId.AdaptiveSamplingEnabled, modelSource.AdaptiveSamplingEnabled, fields),
-            DefaultTemperature = FreezeEdit(ConfigurationFieldId.DefaultTemperature, modelSource.DefaultTemperature, fields),
-            DefaultTopP = FreezeEdit(ConfigurationFieldId.DefaultTopP, modelSource.DefaultTopP, fields),
-            EmotionalTemperature = FreezeEdit(ConfigurationFieldId.EmotionalTemperature, modelSource.EmotionalTemperature, fields),
-            EmotionalTopP = FreezeEdit(ConfigurationFieldId.EmotionalTopP, modelSource.EmotionalTopP, fields),
-            FastModel = FreezeEdit(ConfigurationFieldId.FastModel, modelSource.FastModel, fields),
-            FastReply = FreezeEdit(ConfigurationFieldId.FastReply, modelSource.FastReply, fields),
-            FastThinkingBudget = FreezeEdit(ConfigurationFieldId.FastThinkingBudget, modelSource.FastThinkingBudget, fields),
-            FastThinkingCustomBudget = FreezeEdit(ConfigurationFieldId.FastThinkingCustomBudget, modelSource.FastThinkingCustomBudget, fields),
-            MaxTokens = FreezeEdit(ConfigurationFieldId.MaxTokens, modelSource.MaxTokens, fields),
-            Model = FreezeEdit(ConfigurationFieldId.Model, modelSource.Model, fields),
-            ModelBaseUrl = FreezeEdit(ConfigurationFieldId.ModelBaseUrl, modelSource.ModelBaseUrl, fields),
-            RationalTemperature = FreezeEdit(ConfigurationFieldId.RationalTemperature, modelSource.RationalTemperature, fields),
-            RationalTopP = FreezeEdit(ConfigurationFieldId.RationalTopP, modelSource.RationalTopP, fields),
-            ThinkingBudget = FreezeEdit(ConfigurationFieldId.ThinkingBudget, modelSource.ThinkingBudget, fields),
-            ThinkingCustomBudget = FreezeEdit(ConfigurationFieldId.ThinkingCustomBudget, modelSource.ThinkingCustomBudget, fields),
-        };
-        var musicSource = source.Music ?? new MusicChanges();
-        var music = new MusicChanges
-        {
-            EnableMusic = FreezeEdit(ConfigurationFieldId.EnableMusic, musicSource.EnableMusic, fields),
-            MusicBitrate = FreezeEdit(ConfigurationFieldId.MusicBitrate, musicSource.MusicBitrate, fields),
-            MusicKeepAudio = FreezeEdit(ConfigurationFieldId.MusicKeepAudio, musicSource.MusicKeepAudio, fields),
-            MusicLibraryMax = FreezeEdit(ConfigurationFieldId.MusicLibraryMax, musicSource.MusicLibraryMax, fields),
-            MusicListenCooldownSeconds = FreezeEdit(ConfigurationFieldId.MusicListenCooldownSeconds, musicSource.MusicListenCooldownSeconds, fields),
-            MusicMaxAnalysisSeconds = FreezeEdit(ConfigurationFieldId.MusicMaxAnalysisSeconds, musicSource.MusicMaxAnalysisSeconds, fields),
-            MusicMaxDownloadMb = FreezeEdit(ConfigurationFieldId.MusicMaxDownloadMb, musicSource.MusicMaxDownloadMb, fields),
-            MusicNoteTtlDays = FreezeEdit(ConfigurationFieldId.MusicNoteTtlDays, musicSource.MusicNoteTtlDays, fields),
-            MusicSendAudioToModel = FreezeEdit(ConfigurationFieldId.MusicSendAudioToModel, musicSource.MusicSendAudioToModel, fields),
-            MusicSources = FreezeEdit(ConfigurationFieldId.MusicSources, musicSource.MusicSources, fields),
-            MusicUnderstandModel = FreezeEdit(ConfigurationFieldId.MusicUnderstandModel, musicSource.MusicUnderstandModel, fields),
-            NeteaseBaseUrl = FreezeEdit(ConfigurationFieldId.NeteaseBaseUrl, musicSource.NeteaseBaseUrl, fields),
-        };
-        var platformSource = source.Platform ?? new PlatformChanges();
-        // Expand the compatibility alias before freezing so values, field modes and fingerprints agree.
-        // Explicit side edits win; clearing the shared field alone does not clear either side.
-        var groupEdit = platformSource.MessageWhitelist.Kind == EditKind.Set && platformSource.WhitelistGroups.Kind == EditKind.Keep
-            ? platformSource.MessageWhitelist : platformSource.WhitelistGroups;
-        var privateEdit = platformSource.MessageWhitelist.Kind == EditKind.Set && platformSource.WhitelistPrivates.Kind == EditKind.Keep
-            ? platformSource.MessageWhitelist : platformSource.WhitelistPrivates;
-        var platform = new PlatformChanges
-        {
-            FeishuApiBase = FreezeEdit(ConfigurationFieldId.FeishuApiBase, platformSource.FeishuApiBase, fields),
-            FeishuAppId = FreezeEdit(ConfigurationFieldId.FeishuAppId, platformSource.FeishuAppId, fields),
-            FeishuEnabled = FreezeEdit(ConfigurationFieldId.FeishuEnabled, platformSource.FeishuEnabled, fields),
-            FeishuWhitelist = FreezeEdit(ConfigurationFieldId.FeishuWhitelist, platformSource.FeishuWhitelist, fields),
-            FeishuWhitelistPrivates = FreezeEdit(ConfigurationFieldId.FeishuWhitelistPrivates, platformSource.FeishuWhitelistPrivates, fields),
-            LocalChannelIds = FreezeEdit(ConfigurationFieldId.LocalChannelIds, platformSource.LocalChannelIds, fields),
-            MessageWhitelist = FreezeEdit(ConfigurationFieldId.MessageWhitelist, platformSource.MessageWhitelist, fields),
-            OfficialAppId = FreezeEdit(ConfigurationFieldId.OfficialAppId, platformSource.OfficialAppId, fields),
-            OfficialChatEnabled = FreezeEdit(ConfigurationFieldId.OfficialChatEnabled, platformSource.OfficialChatEnabled, fields),
-            OfficialEnabled = FreezeEdit(ConfigurationFieldId.OfficialEnabled, platformSource.OfficialEnabled, fields),
-            OfficialSandbox = FreezeEdit(ConfigurationFieldId.OfficialSandbox, platformSource.OfficialSandbox, fields),
-            OfficialWhitelistGroups = FreezeEdit(ConfigurationFieldId.OfficialWhitelistGroups, platformSource.OfficialWhitelistGroups, fields),
-            OfficialWhitelistPrivates = FreezeEdit(ConfigurationFieldId.OfficialWhitelistPrivates, platformSource.OfficialWhitelistPrivates, fields),
-            PlatformPolicies = FreezePolicies(ConfigurationFieldId.PlatformPolicies, platformSource.PlatformPolicies, fields),
-            PrivateChatEnabled = FreezeEdit(ConfigurationFieldId.PrivateChatEnabled, platformSource.PrivateChatEnabled, fields),
-            WhitelistGroups = FreezeEdit(ConfigurationFieldId.WhitelistGroups, groupEdit, fields),
-            WhitelistPrivates = FreezeEdit(ConfigurationFieldId.WhitelistPrivates, privateEdit, fields),
-        };
-        var reportingSource = source.Reporting ?? new ReportingChanges();
-        var reporting = new ReportingChanges
-        {
-            HealthReportEnabled = FreezeEdit(ConfigurationFieldId.HealthReportEnabled, reportingSource.HealthReportEnabled, fields),
-            HealthReportTargets = FreezeEdit(ConfigurationFieldId.HealthReportTargets, reportingSource.HealthReportTargets, fields),
-            HealthReportTime = FreezeEdit(ConfigurationFieldId.HealthReportTime, reportingSource.HealthReportTime, fields),
-        };
-        var voiceSource = source.Voice ?? new VoiceChanges();
-        var voice = new VoiceChanges
-        {
-            EnableVoice = FreezeEdit(ConfigurationFieldId.EnableVoice, voiceSource.EnableVoice, fields),
-            TtsApiBase = FreezeEdit(ConfigurationFieldId.TtsApiBase, voiceSource.TtsApiBase, fields),
-            TtsModel = FreezeEdit(ConfigurationFieldId.TtsModel, voiceSource.TtsModel, fields),
-            TtsProvider = FreezeEdit(ConfigurationFieldId.TtsProvider, voiceSource.TtsProvider, fields),
-            TtsServiceUrl = FreezeEdit(ConfigurationFieldId.TtsServiceUrl, voiceSource.TtsServiceUrl, fields),
-            VoiceEagerness = FreezeEdit(ConfigurationFieldId.VoiceEagerness, voiceSource.VoiceEagerness, fields),
-            VoiceEmotion = FreezeEdit(ConfigurationFieldId.VoiceEmotion, voiceSource.VoiceEmotion, fields),
-            VoiceMaxChars = FreezeEdit(ConfigurationFieldId.VoiceMaxChars, voiceSource.VoiceMaxChars, fields),
-            VoiceName = FreezeEdit(ConfigurationFieldId.VoiceName, voiceSource.VoiceName, fields),
-            VoicePitch = FreezeEdit(ConfigurationFieldId.VoicePitch, voiceSource.VoicePitch, fields),
-            VoiceSpeed = FreezeEdit(ConfigurationFieldId.VoiceSpeed, voiceSource.VoiceSpeed, fields),
-            VoiceVol = FreezeEdit(ConfigurationFieldId.VoiceVol, voiceSource.VoiceVol, fields),
-        };
-        var registered = FreezeRegistered(source.Registered, fields);
-        if (platform.PlatformPolicies.Kind != EditKind.Keep && registered.Policies.Length != 0)
-            throw new ArgumentException("alias_conflict");
-        return new(behavior, model, agent, platform, voice, music, reporting, registered);
-    }
-
-    private sealed class PacingValueException(ConfigurationFieldId field, string code) : ArgumentException(code)
-    {
-        public ConfigurationFieldId Field { get; } = field;
-        public string Code { get; } = code;
-    }
-
-    private static FieldEdit<T> FreezeEdit<T>(ConfigurationFieldId field, FieldEdit<T> edit,
-        ImmutableArray<ConfigurationFieldId>.Builder fields)
-    {
-        if (!Enum.IsDefined(edit.Kind)) throw new ArgumentException("invalid_edit");
-        if (edit.Kind == EditKind.Keep) return default;
-        fields.Add(field);
-        if (edit.Kind == EditKind.Clear)
-        {
-            if (typeof(T) != typeof(string)) throw new ArgumentException("field_cannot_clear");
-            return edit;
-        }
-        if (!edit.TryGetValue(out var value) || value is null) throw new ArgumentException("invalid_edit_value");
-        var range = Range(field);
-        if (field is ConfigurationFieldId.GroupInterjectionProbability or ConfigurationFieldId.GroupInterjectionCooldownSeconds
-            or ConfigurationFieldId.GroupContinuationWaitSeconds or ConfigurationFieldId.PrivateContinuationWaitSeconds)
-        {
-            if (value is double seconds && !double.IsFinite(seconds)) throw new PacingValueException(field, "non_finite_number");
-            var pacingValue = value is int integer ? integer : Convert.ToDouble(value, CultureInfo.InvariantCulture);
-            if (pacingValue < range.Min || pacingValue > range.Max) throw new PacingValueException(field, "out_of_range");
-        }
-        if (value is int number && (number < range.Min || number > range.Max)) throw new ArgumentException("out_of_range");
-        if (value is double fraction && (!double.IsFinite(fraction) || fraction < range.Min || fraction > range.Max))
-            throw new ArgumentException("out_of_range");
-        if (value is string text) return FieldEdit<T>.Set((T)(object)NormalizeText(field, text));
-        return FieldEdit<T>.Set(value);
-    }
-
-    private static (double Min, double Max) Range(ConfigurationFieldId field)
-        => ResearchSettings.TryGetNumericRange(field.ToString(), out var researchRange) ? researchRange : field switch
-    {
-        ConfigurationFieldId.AgentMaxQueued => (1, 20),
-        ConfigurationFieldId.AgentProgressSeconds => (0, 3600),
-        ConfigurationFieldId.AgentReplyMaxChars => (200, 3000),
-        ConfigurationFieldId.AgentServerCommandTimeoutSeconds => (5, 300),
-        ConfigurationFieldId.AgentServerMaxSteps => (1, 30),
-        ConfigurationFieldId.AgentTimeoutSeconds => (30, 7200),
-        ConfigurationFieldId.GroupInterjectionProbability => (0, 100),
-        ConfigurationFieldId.GroupInterjectionCooldownSeconds => (0, 3600),
-        ConfigurationFieldId.GroupContinuationWaitSeconds => (0, 30),
-        ConfigurationFieldId.PrivateContinuationWaitSeconds => (0, 30),
-        ConfigurationFieldId.DefaultTemperature => (0.0, 2.0),
-        ConfigurationFieldId.DefaultTopP => (0.0, 1.0),
-        ConfigurationFieldId.EmotionalTemperature => (0.0, 2.0),
-        ConfigurationFieldId.EmotionalTopP => (0.0, 1.0),
-        ConfigurationFieldId.MaxAgentSteps => (1, 3),
-        ConfigurationFieldId.MaxConcurrentReplies => (1, 16),
-        ConfigurationFieldId.MaxContextMessages => (10, 1000),
-        ConfigurationFieldId.MaxMessagesPerConversation => (20, 100000),
-        ConfigurationFieldId.MaxProfileChars => (0, 20000),
-        ConfigurationFieldId.MaxTokens => (64, 32000),
-        ConfigurationFieldId.MoodTtlSeconds => (0, 604800),
-        ConfigurationFieldId.MusicBitrate => (32, 320),
-        ConfigurationFieldId.MusicLibraryMax => (10, 5000),
-        ConfigurationFieldId.MusicListenCooldownSeconds => (0, 86400),
-        ConfigurationFieldId.MusicMaxAnalysisSeconds => (20, 600),
-        ConfigurationFieldId.MusicMaxDownloadMb => (1, 64),
-        ConfigurationFieldId.MusicNoteTtlDays => (1, 365),
-        ConfigurationFieldId.PokeCooldownSeconds => (0, 86400),
-        ConfigurationFieldId.ProactiveQuietSeconds => (1, 3600),
-        ConfigurationFieldId.ProfileLookupCount => (0, 50),
-        ConfigurationFieldId.ProfileSummaryIntervalSeconds => (0, 86400),
-        ConfigurationFieldId.ProfileSummaryLines => (0, 50),
-        ConfigurationFieldId.ProfileSummaryMaxChars => (40, 2000),
-        ConfigurationFieldId.ProfileSummaryThreshold => (5, 500),
-        ConfigurationFieldId.RationalTemperature => (0.0, 2.0),
-        ConfigurationFieldId.RationalTopP => (0.0, 1.0),
-        ConfigurationFieldId.SegmentDelayMs => (0, int.MaxValue),
-        ConfigurationFieldId.StickerCandidates => (0, 20),
-        ConfigurationFieldId.StickerCooldownSeconds => (0, 86400),
-        ConfigurationFieldId.StickerCurateIntervalSeconds => (0, 86400),
-        ConfigurationFieldId.StickerLibraryMax => (0, 2000),
-        ConfigurationFieldId.SuitabilityThreshold => (0, 100),
-        ConfigurationFieldId.VoiceEagerness => (0, 100),
-        ConfigurationFieldId.VoiceMaxChars => (10, 300),
-        ConfigurationFieldId.VoicePitch => (-12, 12),
-        ConfigurationFieldId.VoiceSpeed => (50, 200),
-        ConfigurationFieldId.VoiceVol => (0, 1000),
-        _ => (double.MinValue, double.MaxValue)
-    };
-
-    private static string NormalizeText(ConfigurationFieldId field, string text)
-    {
-        if (StrictUtf8.GetByteCount(text) > 32768) throw new ArgumentException("string_too_large");
-        if (ResearchSettings.TryNormalizeText(field.ToString(), text, out var researchText)) text = researchText;
-        if (field is
-            ConfigurationFieldId.AgentModel
-            or ConfigurationFieldId.AgentPrefix
-            or ConfigurationFieldId.AgentPrompt
-            or ConfigurationFieldId.AgentReasoningEffort
-            or ConfigurationFieldId.AgentServerBaseUrl
-            or ConfigurationFieldId.AgentServerModel
-            or ConfigurationFieldId.AgentServerQqActions
-            or ConfigurationFieldId.AgentServerTools
-            or ConfigurationFieldId.AgentServerWorkDir
-            or ConfigurationFieldId.AgentTarget
-            or ConfigurationFieldId.AgentTools
-            or ConfigurationFieldId.AgentWorkDir
-            or ConfigurationFieldId.ApprovalApprovers
-            or ConfigurationFieldId.FastModel
-            or ConfigurationFieldId.FastThinkingBudget
-            or ConfigurationFieldId.FastThinkingCustomBudget
-            or ConfigurationFieldId.FeishuApiBase
-            or ConfigurationFieldId.FeishuAppId
-            or ConfigurationFieldId.FeishuWhitelist
-            or ConfigurationFieldId.FeishuWhitelistPrivates
-            or ConfigurationFieldId.HealthReportTargets
-            or ConfigurationFieldId.HealthReportTime
-            or ConfigurationFieldId.Model
-            or ConfigurationFieldId.ModelBaseUrl
-            or ConfigurationFieldId.MusicUnderstandModel
-            or ConfigurationFieldId.NeteaseBaseUrl
-            or ConfigurationFieldId.OfficialAppId
-            or ConfigurationFieldId.OfficialWhitelistGroups
-            or ConfigurationFieldId.OfficialWhitelistPrivates
-            or ConfigurationFieldId.PanelDeployUrl
-            or ConfigurationFieldId.ScenarioPreset
-            or ConfigurationFieldId.ThinkingBudget
-            or ConfigurationFieldId.ThinkingCustomBudget
-            or ConfigurationFieldId.TtsApiBase
-            or ConfigurationFieldId.TtsModel
-            or ConfigurationFieldId.TtsProvider
-            or ConfigurationFieldId.TtsServiceUrl
-            or ConfigurationFieldId.VoiceEmotion
-            or ConfigurationFieldId.VoiceName) text = text.Trim();
-        if (field is ConfigurationFieldId.AgentReasoningEffort or ConfigurationFieldId.ThinkingBudget
-            or ConfigurationFieldId.FastThinkingBudget) text = text.ToLowerInvariant();
-        if (field == ConfigurationFieldId.AgentReasoningEffort && text is "" or "default") text = "auto";
-        var limit = field switch { ConfigurationFieldId.AgentPrompt => 8000,
-            ConfigurationFieldId.AgentReasoningLevels => 1000, ConfigurationFieldId.ApprovalApprovers => 300, _ => int.MaxValue };
-        if (text.Length > limit) text = text[..limit];
-        StrictUtf8.GetByteCount(text);
-        if (field is ConfigurationFieldId.Model or ConfigurationFieldId.AgentModel or ConfigurationFieldId.AgentServerModel
-            or ConfigurationFieldId.FastModel or ConfigurationFieldId.MusicUnderstandModel or ConfigurationFieldId.TtsModel)
-            if (text.Length > 1024) throw new ArgumentException("model_name_too_large");
-        if (field is ConfigurationFieldId.ModelBaseUrl or ConfigurationFieldId.AgentServerBaseUrl or ConfigurationFieldId.FeishuApiBase
-            or ConfigurationFieldId.TtsApiBase or ConfigurationFieldId.TtsServiceUrl or ConfigurationFieldId.NeteaseBaseUrl
-            or ConfigurationFieldId.PanelDeployUrl) ValidateUrl(text);
-        return text;
-    }
-
-    private static FieldEdit<ImmutableArray<PlatformPolicyEntry>> FreezePolicies(ConfigurationFieldId field,
-        FieldEdit<ImmutableArray<PlatformPolicyEntry>> edit, ImmutableArray<ConfigurationFieldId>.Builder fields)
-    {
-        if (edit.Kind == EditKind.Keep) return default;
-        fields.Add(field);
-        if (edit.Kind == EditKind.Clear) return edit;
-        if (!edit.TryGetValue(out var array) || array.IsDefault || array.Length > 32)
-            throw new ArgumentException("invalid_policies");
-        var copy = array.Select(p => p is null ? throw new ArgumentException("invalid_policy")
-            : new PlatformPolicyEntry(FreezeTarget(p.Target), FreezePolicy(p.Configuration))).ToImmutableArray();
-        if (copy.Select(p => p.Target).Distinct().Count() != copy.Length) throw new ArgumentException("duplicate_policy");
-        return FieldEdit<ImmutableArray<PlatformPolicyEntry>>.Set(copy.OrderBy(p => TargetOrder(p.Target), StringComparer.Ordinal).ToImmutableArray());
-    }
-
-    private static RegisteredConfigurationChanges FreezeRegistered(RegisteredConfigurationChanges? source,
-        ImmutableArray<ConfigurationFieldId>.Builder fields)
-    {
-        if (source is null) return new(ImmutableArray<PluginEnabledEdit>.Empty,
-            ImmutableArray<ProviderEdit>.Empty, ImmutableArray<PolicyEdit>.Empty,
-            ImmutableArray<ConversationProfileEdit>.Empty);
-        var rawProfiles = source.ConversationProfiles.IsDefault
-            ? ImmutableArray<ConversationProfileEdit>.Empty : source.ConversationProfiles;
-        if (source.Plugins.IsDefault || source.Providers.IsDefault || source.Policies.IsDefault
-            || source.Plugins.Length > 128 || source.Providers.Length > 64 || source.Policies.Length > 32
-            || rawProfiles.Length > ConversationProfileValidator.MaxProfiles)
-            throw new ArgumentException("invalid_registered_configuration");
-        var plugins = source.Plugins.Select(p => p is null ? throw new ArgumentException("invalid_plugin")
-            : new PluginEnabledEdit(new(CheckKey(p.Key.Value)), p.Enabled)).OrderBy(p => p.Key.Value, StringComparer.Ordinal).ToImmutableArray();
-        var providers = source.Providers.Select(p => FreezeProvider(p, fields)).OrderBy(p => p.Key.Value, StringComparer.Ordinal).ToImmutableArray();
-        var policies = source.Policies.Select(p => p is null ? throw new ArgumentException("invalid_policy")
-            : new PolicyEdit(FreezeTarget(p.Target), FreezePolicy(p.Configuration))).OrderBy(p => TargetOrder(p.Target), StringComparer.Ordinal).ToImmutableArray();
-        var conversationProfiles = rawProfiles.Select(ConversationProfileValidator.FreezeEdit)
-            .OrderBy(p => ConversationProfileValidator.KeyOrder(p.Key), StringComparer.Ordinal).ToImmutableArray();
-        if (plugins.Select(p => p.Key).Distinct().Count() != plugins.Length
-            || providers.Select(p => p.Key).Distinct().Count() != providers.Length
-            || policies.Select(p => p.Target).Distinct().Count() != policies.Length
-            || conversationProfiles.Select(p => p.Key).Distinct().Count() != conversationProfiles.Length)
-            throw new ArgumentException("duplicate_registered_object");
-        if (plugins.Length != 0) fields.Add(ConfigurationFieldId.RegisteredPlugins);
-        if (providers.Length != 0) fields.Add(ConfigurationFieldId.RegisteredProviders);
-        if (policies.Length != 0) fields.Add(ConfigurationFieldId.PlatformPolicies);
-        if (conversationProfiles.Length != 0) fields.Add(ConfigurationFieldId.ConversationProfiles);
-        return new(plugins, providers, policies, conversationProfiles);
-    }
-
-    private static ProviderEdit FreezeProvider(ProviderEdit provider, ImmutableArray<ConfigurationFieldId>.Builder fields)
-    {
-        if (provider is null || provider.Changes is not { } changes || changes.Credential is null)
-            throw new ArgumentException("invalid_provider");
-        if (!Enum.IsDefined(provider.Operation)) throw new ArgumentException("invalid_provider_operation");
-        var field = ConfigurationFieldId.RegisteredProviders;
-        var result = new ProviderMetadataPatch(FreezeEdit(field, changes.NameRaw, fields),
-            FreezeEdit(field, changes.Priority, fields), FreezeEdit(field, changes.BaseUrl, fields),
-            FreezeEdit(field, changes.ModelName, fields), FreezeEdit(field, changes.Enabled, fields), changes.Credential,
-            FreezeEdit(field, changes.Protocol, fields), FreezeEdit(field, changes.Options, fields));
-        if (result.BaseUrl.TryGetValue(out var url)) ValidateUrl(url);
-        if (result.Options.TryGetValue(out var options))
-            result = result with { Options = FieldEdit<BotAgent.Domain.Model.ModelProtocolOptions>.Set(FreezeProtocolOptions(options)) };
-        return new(new(CheckKey(provider.Key.Value)), result, provider.Operation);
-    }
-
-    private static string CheckKey(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text) || text.Length > 128) throw new ArgumentException("invalid_object_key");
-        StrictUtf8.GetByteCount(text); return text;
-    }
-    internal static PolicyTarget FreezeTarget(PolicyTarget target)
-    {
-        string Normalize(string platform)
-        {
-            CheckKey(platform);
-            return BotAgent.Domain.Platforms.PlatformId.Normalize(platform);
-        }
-        return target switch
-        {
-            PolicyTarget.AccountDefault account => new PolicyTarget.AccountDefault(Normalize(account.PlatformId), CheckKey(account.AccountScope)),
-            PolicyTarget.Instance instance => new PolicyTarget.Instance(new DriverKey(Normalize(instance.Key.PlatformId),
-                CheckKey(instance.Key.AccountScope), instance.Key.InstanceId is null ? throw new ArgumentException("invalid_instance") : instance.Key.InstanceId)),
-            _ => throw new ArgumentException("invalid_policy_target")
-        };
-    }
-    internal static string TargetOrder(PolicyTarget target) => JsonSerializer.Serialize(target, Codec);
+    internal static PolicyTarget FreezeTarget(PolicyTarget target) => ConfigurationIntentNormalizer.FreezeTarget(target);
+    internal static string TargetOrder(PolicyTarget target) => ConfigurationIntentNormalizer.TargetOrder(target);
     internal static PlatformPolicyConfiguration FreezePolicy(PlatformPolicyConfiguration policy)
-    {
-        if (policy is null || !Enum.IsDefined(policy.Enabled) || !Enum.IsDefined(policy.ChatEnabled)
-            || policy.AllowedActions is null || !Enum.IsDefined(policy.AllowedActions.Kind)
-            || policy.AllowedActions.Actions.IsDefault || policy.Features.IsDefault || policy.Features.Length > 32
-            || policy.AllowedActions.Actions.Length > 64) throw new ArgumentException("invalid_policy");
-        var knownActions = new HashSet<string>(new[] { "like", "poke", "emoji_like", "recall", "ban", "kick", "card", "group_name", "leave", "send" }, StringComparer.Ordinal);
-        var actions = policy.AllowedActions.Actions.ToArray();
-        if (actions.Any(a => !knownActions.Contains(a.Value)) || actions.Distinct().Count() != actions.Length
-            || (policy.AllowedActions.Kind == ActionRuleKind.Inherit && actions.Length != 0))
-            throw new ArgumentException("invalid_policy_actions");
-        var features = policy.Features.Select(f => f is null || !Enum.IsDefined(f.Feature)
-            ? throw new ArgumentException("invalid_feature") : f with { }).OrderBy(f => f.Feature).ToImmutableArray();
-        if (features.Select(f => f.Feature).Distinct().Count() != features.Length) throw new ArgumentException("duplicate_feature");
-        return new(policy.Enabled, policy.ChatEnabled, FreezeList(policy.GroupWhitelist), FreezeList(policy.PrivateWhitelist),
-            new(policy.AllowedActions.Kind, actions.OrderBy(a => a.Value, StringComparer.Ordinal).ToImmutableArray()), features);
-    }
-    private static ListRule FreezeList(ListRule rule)
-    {
-        if (rule is null || !Enum.IsDefined(rule.Kind)) throw new ArgumentException("invalid_list_rule");
-        if (rule.TryGetExplicitValue(out var text))
-        {
-            if (text.Length > 4096) throw new ArgumentException("list_too_large");
-            StrictUtf8.GetByteCount(text); return ListRule.Explicit(NormalizeListText(text));
-        }
-        return rule.Kind == ListRuleKind.Inherit ? ListRule.Inherit() : ListRule.AllowAll();
-    }
+        => ConfigurationIntentNormalizer.FreezePolicy(policy);
 
-    /// <summary>
-    /// 名单文本在写库前归一（#129 S8）：按逗号/分号/空白切分，去空项，按首次出现顺序去重，统一成逗号分隔。
-    /// 归一只发生在写库这一层，判定照旧按 token 集合走；显式空串保持空串（= 全拦），不会被改成别的状态
-    /// —— 「空名单」的两种相反语义（标量空 = 全收 / 条目显式空 = 全拦）由读侧标签区分，不靠改写规则种类。
-    /// </summary>
-    private static string NormalizeListText(string text)
-    {
-        if (text.Length == 0) return text;
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var kept = new List<string>();
-        foreach (var token in text.Split(ListSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            if (seen.Add(token)) kept.Add(token);
-        return kept.Count == 0 ? string.Empty : string.Join(",", kept);
-    }
-
-    private static readonly char[] ListSeparators = { ',', '，', ';', '；', ' ', '\t', '\r', '\n' };
-
-    /// <summary>
-    /// 协议附加项在写库前收敛：文本裁剪并限长，超时的秒数夹到面板允许的 1..300。
-    /// 夹取而不是报错，是为了让"服务端始终能落库一个自洽的预算"，与 ProviderRequestBudget 一致。
-    /// </summary>
-    private static BotAgent.Domain.Model.ModelProtocolOptions FreezeProtocolOptions(BotAgent.Domain.Model.ModelProtocolOptions options)
-    {
-        static string? Text(string? value, int max)
-        {
-            if (value is null) return null;
-            var trimmed = value.Trim();
-            if (trimmed.Length == 0) return null;
-            if (trimmed.Length > max) throw new ArgumentException("invalid_provider_options");
-            return trimmed;
-        }
-        var deployment = Text(options.AzureDeployment, 256);
-        var azureVersion = Text(options.AzureApiVersion, 64) ?? "2024-10-21";
-        var anthropicVersion = Text(options.AnthropicVersion, 64) ?? "2023-06-01";
-        var timeout = options.TimeoutSeconds is { } seconds ? Math.Clamp(seconds, 1, 300) : (int?)null;
-        // 保留式构造：新增字段（如 PromptCache）不能被位置构造重置成默认值。
-        return options with { AzureDeployment = deployment, AzureApiVersion = azureVersion, AnthropicVersion = anthropicVersion, TimeoutSeconds = timeout };
-    }
-
-    private static void ValidateUrl(string text)
-    {
-        if (text.Length == 0) return;
-        if (text.Length > 2048 || !Uri.TryCreate(text, UriKind.Absolute, out var uri)
-            || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length != 0)
-            throw new ArgumentException("invalid_url");
-    }
-    private static ImmutableArray<(ConfigurationFieldId Field, UserValueKind Mode)> DesiredModes(ConfigurationPatch patch)
-    {
-        var modes = ImmutableArray.CreateBuilder<(ConfigurationFieldId, UserValueKind)>();
-        void Add<T>(ConfigurationFieldId field, FieldEdit<T> edit)
-        {
-            if (edit.Kind == EditKind.Keep) return;
-            var inherit = edit.Kind == EditKind.Clear && field is ConfigurationFieldId.Model or ConfigurationFieldId.ModelBaseUrl;
-            modes.Add((field, inherit ? UserValueKind.Inherited : UserValueKind.Explicit));
-        }
-        Add(ConfigurationFieldId.AgentAllowedUsers, patch.Agent!.AgentAllowedUsers);
-        Add(ConfigurationFieldId.AgentPrefix, patch.Agent!.AgentPrefix);
-        Add(ConfigurationFieldId.AgentProgressSeconds, patch.Agent!.AgentProgressSeconds);
-        Add(ConfigurationFieldId.AgentPrompt, patch.Agent!.AgentPrompt);
-        Add(ConfigurationFieldId.AgentReasoningEffort, patch.Agent!.AgentReasoningEffort);
-        Add(ConfigurationFieldId.AgentReasoningLevels, patch.Agent!.AgentReasoningLevels);
-        Add(ConfigurationFieldId.AgentReplyMaxChars, patch.Agent!.AgentReplyMaxChars);
-        Add(ConfigurationFieldId.AgentServerBaseUrl, patch.Agent!.AgentServerBaseUrl);
-        Add(ConfigurationFieldId.AgentServerCommandTimeoutSeconds, patch.Agent!.AgentServerCommandTimeoutSeconds);
-        Add(ConfigurationFieldId.AgentServerDocker, patch.Agent!.AgentServerDocker);
-        Add(ConfigurationFieldId.AgentServerKeepContext, patch.Agent!.AgentServerKeepContext);
-        Add(ConfigurationFieldId.EnableNaturalAgent, patch.Agent!.EnableNaturalAgent);
-        Add(ConfigurationFieldId.AgentServerMaxSteps, patch.Agent!.AgentServerMaxSteps);
-        Add(ConfigurationFieldId.AgentServerModel, patch.Agent!.AgentServerModel);
-        Add(ConfigurationFieldId.AgentServerQqActions, patch.Agent!.AgentServerQqActions);
-        Add(ConfigurationFieldId.AgentServerTools, patch.Agent!.AgentServerTools);
-        Add(ConfigurationFieldId.AgentServerUseGate, patch.Agent!.AgentServerUseGate);
-        Add(ConfigurationFieldId.AgentServerWorkDir, patch.Agent!.AgentServerWorkDir);
-        Add(ConfigurationFieldId.EnableAgentBridge, patch.Agent!.EnableAgentBridge);
-        Add(ConfigurationFieldId.EnableAgentMask, patch.Agent!.EnableAgentMask);
-        Add(ConfigurationFieldId.EnableServerAgent, patch.Agent!.EnableServerAgent);
-        Add(ConfigurationFieldId.PanelDeployEnabled, patch.Agent!.PanelDeployEnabled);
-        Add(ConfigurationFieldId.PanelDeployUrl, patch.Agent!.PanelDeployUrl);
-        Add(ConfigurationFieldId.GroupInterjectionProbability, patch.Behavior!.GroupInterjectionProbability);
-        Add(ConfigurationFieldId.GroupInterjectionCooldownSeconds, patch.Behavior!.GroupInterjectionCooldownSeconds);
-        Add(ConfigurationFieldId.GroupContinuationWaitSeconds, patch.Behavior!.GroupContinuationWaitSeconds);
-        Add(ConfigurationFieldId.PrivateContinuationWaitSeconds, patch.Behavior!.PrivateContinuationWaitSeconds);
-        Add(ConfigurationFieldId.AiModeEnabled, patch.Behavior!.AiModeEnabled);
-        Add(ConfigurationFieldId.ApprovalApprovers, patch.Behavior!.ApprovalApprovers);
-        Add(ConfigurationFieldId.BotPersona, patch.Behavior!.BotPersona);
-        Add(ConfigurationFieldId.EnableApprovals, patch.Behavior!.EnableApprovals);
-        Add(ConfigurationFieldId.EnableLinkPreview, patch.Behavior!.EnableLinkPreview);
-        Add(ConfigurationFieldId.EnablePoke, patch.Behavior!.EnablePoke);
-        Add(ConfigurationFieldId.EnableProactive, patch.Behavior!.EnableProactive);
-        Add(ConfigurationFieldId.EnableProfileSummary, patch.Behavior!.EnableProfileSummary);
-        Add(ConfigurationFieldId.EnableQuestions, patch.Behavior!.EnableQuestions);
-        Add(ConfigurationFieldId.EnableStickers, patch.Behavior!.EnableStickers);
-        Add(ConfigurationFieldId.EnableWebSearch, patch.Behavior!.EnableWebSearch);
-        Add(ConfigurationFieldId.FilterActionNarration, patch.Behavior!.FilterActionNarration);
-        Add(ConfigurationFieldId.IgnoreBracketMessages, patch.Behavior!.IgnoreBracketMessages);
-        Add(ConfigurationFieldId.LinkPreviewMax, patch.Behavior!.LinkPreviewMax);
-        Add(ConfigurationFieldId.LinkPreviewTimeoutSeconds, patch.Behavior!.LinkPreviewTimeoutSeconds);
-        Add(ConfigurationFieldId.MaxAgentSteps, patch.Behavior!.MaxAgentSteps);
-        Add(ConfigurationFieldId.MaxConcurrentReplies, patch.Behavior!.MaxConcurrentReplies);
-        Add(ConfigurationFieldId.MaxContextMessages, patch.Behavior!.MaxContextMessages);
-        Add(ConfigurationFieldId.MaxMessagesPerConversation, patch.Behavior!.MaxMessagesPerConversation);
-        Add(ConfigurationFieldId.MaxProfileChars, patch.Behavior!.MaxProfileChars);
-        Add(ConfigurationFieldId.MoodTtlSeconds, patch.Behavior!.MoodTtlSeconds);
-        Add(ConfigurationFieldId.PokeCooldownSeconds, patch.Behavior!.PokeCooldownSeconds);
-        Add(ConfigurationFieldId.ProactiveQuietSeconds, patch.Behavior!.ProactiveQuietSeconds);
-        Add(ConfigurationFieldId.ProfileLookupCount, patch.Behavior!.ProfileLookupCount);
-        Add(ConfigurationFieldId.ProfileSummaryIntervalSeconds, patch.Behavior!.ProfileSummaryIntervalSeconds);
-        Add(ConfigurationFieldId.ProfileSummaryLines, patch.Behavior!.ProfileSummaryLines);
-        Add(ConfigurationFieldId.ProfileSummaryMaxChars, patch.Behavior!.ProfileSummaryMaxChars);
-        Add(ConfigurationFieldId.ProfileSummaryThreshold, patch.Behavior!.ProfileSummaryThreshold);
-        Add(ConfigurationFieldId.ScenarioPreset, patch.Behavior!.ScenarioPreset);
-        Add(ConfigurationFieldId.SegmentDelayMs, patch.Behavior!.SegmentDelayMs);
-        Add(ConfigurationFieldId.SplitReplies, patch.Behavior!.SplitReplies);
-        Add(ConfigurationFieldId.StickerCandidates, patch.Behavior!.StickerCandidates);
-        Add(ConfigurationFieldId.StickerCooldownSeconds, patch.Behavior!.StickerCooldownSeconds);
-        Add(ConfigurationFieldId.StickerCurateIntervalSeconds, patch.Behavior!.StickerCurateIntervalSeconds);
-        Add(ConfigurationFieldId.StickerLibraryMax, patch.Behavior!.StickerLibraryMax);
-        Add(ConfigurationFieldId.SuitabilityThreshold, patch.Behavior!.SuitabilityThreshold);
-        Add(ConfigurationFieldId.WebSearchCooldownSeconds, patch.Behavior!.WebSearchCooldownSeconds);
-        Add(ConfigurationFieldId.WebSearchMaxResults, patch.Behavior!.WebSearchMaxResults);
-        Add(ConfigurationFieldId.WebSearchSources, patch.Behavior!.WebSearchSources);
-        Add(ConfigurationFieldId.WebSearchTimeoutSeconds, patch.Behavior!.WebSearchTimeoutSeconds);
-        Add(ConfigurationFieldId.WebSearchUseModelSearch, patch.Behavior!.WebSearchUseModelSearch);
-        Add(ConfigurationFieldId.AdaptiveSamplingEnabled, patch.Model!.AdaptiveSamplingEnabled);
-        Add(ConfigurationFieldId.DefaultTemperature, patch.Model!.DefaultTemperature);
-        Add(ConfigurationFieldId.DefaultTopP, patch.Model!.DefaultTopP);
-        Add(ConfigurationFieldId.EmotionalTemperature, patch.Model!.EmotionalTemperature);
-        Add(ConfigurationFieldId.EmotionalTopP, patch.Model!.EmotionalTopP);
-        Add(ConfigurationFieldId.FastModel, patch.Model!.FastModel);
-        Add(ConfigurationFieldId.FastReply, patch.Model!.FastReply);
-        Add(ConfigurationFieldId.FastThinkingBudget, patch.Model!.FastThinkingBudget);
-        Add(ConfigurationFieldId.FastThinkingCustomBudget, patch.Model!.FastThinkingCustomBudget);
-        Add(ConfigurationFieldId.MaxTokens, patch.Model!.MaxTokens);
-        Add(ConfigurationFieldId.Model, patch.Model!.Model);
-        Add(ConfigurationFieldId.ModelBaseUrl, patch.Model!.ModelBaseUrl);
-        Add(ConfigurationFieldId.RationalTemperature, patch.Model!.RationalTemperature);
-        Add(ConfigurationFieldId.RationalTopP, patch.Model!.RationalTopP);
-        Add(ConfigurationFieldId.ThinkingBudget, patch.Model!.ThinkingBudget);
-        Add(ConfigurationFieldId.ThinkingCustomBudget, patch.Model!.ThinkingCustomBudget);
-        Add(ConfigurationFieldId.EnableMusic, patch.Music!.EnableMusic);
-        Add(ConfigurationFieldId.MusicBitrate, patch.Music!.MusicBitrate);
-        Add(ConfigurationFieldId.MusicKeepAudio, patch.Music!.MusicKeepAudio);
-        Add(ConfigurationFieldId.MusicLibraryMax, patch.Music!.MusicLibraryMax);
-        Add(ConfigurationFieldId.MusicListenCooldownSeconds, patch.Music!.MusicListenCooldownSeconds);
-        Add(ConfigurationFieldId.MusicMaxAnalysisSeconds, patch.Music!.MusicMaxAnalysisSeconds);
-        Add(ConfigurationFieldId.MusicMaxDownloadMb, patch.Music!.MusicMaxDownloadMb);
-        Add(ConfigurationFieldId.MusicNoteTtlDays, patch.Music!.MusicNoteTtlDays);
-        Add(ConfigurationFieldId.MusicSendAudioToModel, patch.Music!.MusicSendAudioToModel);
-        Add(ConfigurationFieldId.MusicSources, patch.Music!.MusicSources);
-        Add(ConfigurationFieldId.MusicUnderstandModel, patch.Music!.MusicUnderstandModel);
-        Add(ConfigurationFieldId.NeteaseBaseUrl, patch.Music!.NeteaseBaseUrl);
-        Add(ConfigurationFieldId.FeishuApiBase, patch.Platform!.FeishuApiBase);
-        Add(ConfigurationFieldId.FeishuAppId, patch.Platform!.FeishuAppId);
-        Add(ConfigurationFieldId.FeishuEnabled, patch.Platform!.FeishuEnabled);
-        Add(ConfigurationFieldId.FeishuWhitelist, patch.Platform!.FeishuWhitelist);
-        Add(ConfigurationFieldId.FeishuWhitelistPrivates, patch.Platform!.FeishuWhitelistPrivates);
-        Add(ConfigurationFieldId.LocalChannelIds, patch.Platform!.LocalChannelIds);
-        Add(ConfigurationFieldId.MessageWhitelist, patch.Platform!.MessageWhitelist);
-        Add(ConfigurationFieldId.OfficialAppId, patch.Platform!.OfficialAppId);
-        Add(ConfigurationFieldId.OfficialChatEnabled, patch.Platform!.OfficialChatEnabled);
-        Add(ConfigurationFieldId.OfficialEnabled, patch.Platform!.OfficialEnabled);
-        Add(ConfigurationFieldId.OfficialSandbox, patch.Platform!.OfficialSandbox);
-        Add(ConfigurationFieldId.OfficialWhitelistGroups, patch.Platform!.OfficialWhitelistGroups);
-        Add(ConfigurationFieldId.OfficialWhitelistPrivates, patch.Platform!.OfficialWhitelistPrivates);
-        Add(ConfigurationFieldId.PlatformPolicies, patch.Platform!.PlatformPolicies);
-        if (patch.Platform.PlatformPolicies.Kind == EditKind.Keep && patch.Registered!.Policies.Length != 0)
-            modes.Add((ConfigurationFieldId.PlatformPolicies, UserValueKind.Explicit));
-        Add(ConfigurationFieldId.PrivateChatEnabled, patch.Platform!.PrivateChatEnabled);
-        Add(ConfigurationFieldId.WhitelistGroups, patch.Platform!.WhitelistGroups);
-        Add(ConfigurationFieldId.WhitelistPrivates, patch.Platform!.WhitelistPrivates);
-        Add(ConfigurationFieldId.HealthReportEnabled, patch.Reporting!.HealthReportEnabled);
-        Add(ConfigurationFieldId.HealthReportTargets, patch.Reporting!.HealthReportTargets);
-        Add(ConfigurationFieldId.HealthReportTime, patch.Reporting!.HealthReportTime);
-        Add(ConfigurationFieldId.EnableVoice, patch.Voice!.EnableVoice);
-        Add(ConfigurationFieldId.TtsApiBase, patch.Voice!.TtsApiBase);
-        Add(ConfigurationFieldId.TtsModel, patch.Voice!.TtsModel);
-        Add(ConfigurationFieldId.TtsProvider, patch.Voice!.TtsProvider);
-        Add(ConfigurationFieldId.TtsServiceUrl, patch.Voice!.TtsServiceUrl);
-        Add(ConfigurationFieldId.VoiceEagerness, patch.Voice!.VoiceEagerness);
-        Add(ConfigurationFieldId.VoiceEmotion, patch.Voice!.VoiceEmotion);
-        Add(ConfigurationFieldId.VoiceMaxChars, patch.Voice!.VoiceMaxChars);
-        Add(ConfigurationFieldId.VoiceName, patch.Voice!.VoiceName);
-        Add(ConfigurationFieldId.VoicePitch, patch.Voice!.VoicePitch);
-        Add(ConfigurationFieldId.VoiceSpeed, patch.Voice!.VoiceSpeed);
-        Add(ConfigurationFieldId.VoiceVol, patch.Voice!.VoiceVol);
-        return modes.ToImmutable();
-    }
-
-    private static bool ModesChanged(SqliteConnection conn, OwnedIntent owned)
+    private static bool ModesChanged(SqliteConnection conn, ConfigurationIntentNormalizer.OwnedIntent owned)
     {
         foreach (var (field, mode) in owned.Modes)
         {
@@ -1579,7 +839,7 @@ public sealed partial class ConfigurationStore : IConfigurationChanges
         return false;
     }
 
-    private static void PersistModes(SqliteConnection conn, OwnedIntent owned)
+    private static void PersistModes(SqliteConnection conn, ConfigurationIntentNormalizer.OwnedIntent owned)
         => PersistModes(conn, owned.Modes);
 
     private static void PersistModes(SqliteConnection conn, IEnumerable<(ConfigurationFieldId Field, UserValueKind Mode)> modes)

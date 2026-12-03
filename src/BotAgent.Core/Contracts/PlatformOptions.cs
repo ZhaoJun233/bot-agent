@@ -27,21 +27,29 @@ public class PlatformOptions
     public long UinOrZero => long.TryParse(NormalizedUin, out var u) ? u : 0;
 
     // ---------- QQ 官方开放平台通道 ----------
+    [LegacyPluginConfigurationField("system.platform-qq-official", "officialEnabled", 91)]
     public bool OfficialEnabled { get; set; }
+    [LegacyPluginConfigurationField("system.platform-qq-official", "officialChatEnabled", 90)]
     public bool OfficialChatEnabled { get; set; } = true;
+    [LegacyPluginConfigurationField("system.platform-qq-official", "officialAppId", 89)]
     public string OfficialAppId { get; set; } = string.Empty;
     /// <summary>QQ 官方 Secret。环境变量专属，不进入配置 JSON。</summary>
     [JsonIgnore]
     public string OfficialAppSecret { get; set; } = string.Empty;
+    [LegacyPluginConfigurationField("system.platform-qq-official", "officialSandbox", 92)]
     public bool OfficialSandbox { get; set; }
     /// <summary>官方群白名单使用官方别名号，与私域白名单隔离。</summary>
+    [LegacyPluginConfigurationField("system.platform-qq-official", "officialWhitelistGroups", 93)]
     public string OfficialWhitelistGroups { get; set; } = string.Empty;
+    [LegacyPluginConfigurationField("system.platform-qq-official", "officialWhitelistPrivates", 94)]
     public string OfficialWhitelistPrivates { get; set; } = string.Empty;
     public string OfficialApiBase { get; set; } = string.Empty;
     public string OfficialTokenUrl { get; set; } = string.Empty;
 
     // ---------- 飞书通道 ----------
+    [LegacyPluginConfigurationField("system.platform-feishu", "feishuEnabled", 56)]
     public bool FeishuEnabled { get; set; }
+    [LegacyPluginConfigurationField("system.platform-feishu", "feishuAppId", 55)]
     public string FeishuAppId { get; set; } = string.Empty;
     /// <summary>飞书应用 Secret。运行时凭据，不进入配置 JSON。</summary>
     [JsonIgnore]
@@ -51,24 +59,32 @@ public class PlatformOptions
     [JsonIgnore]
     public string FeishuEncryptKey { get; set; } = string.Empty;
     /// <summary>飞书群聊白名单；空 = 全拦（原语义不变）。</summary>
+    [LegacyPluginConfigurationField("system.platform-feishu", "feishuWhitelist", 57)]
     public string FeishuWhitelist { get; set; } = string.Empty;
     /// <summary>飞书私聊白名单。空 = 跟随群名单：旧部署只有一个名单，#133 迁移按这个口径读。</summary>
+    [LegacyPluginConfigurationField("system.platform-feishu", "feishuWhitelistPrivates", 147)]
     public string FeishuWhitelistPrivates { get; set; } = string.Empty;
+    [LegacyPluginConfigurationField("system.platform-feishu", "feishuApiBase", 54)]
     public string FeishuApiBase { get; set; } = string.Empty;
 
     // ---------- 本地测试通道 ----------
     /// <summary>本地通道名单；空名单不构造通道（fail-closed）。</summary>
+    [LegacyPluginConfigurationField("system.platform-local", "localChannelIds", 67)]
     public string LocalChannelIds { get; set; } = string.Empty;
 
     // ---------- 统一平台策略与白名单 ----------
     /// <summary>私域聊天兼容字段；显式平台策略开关优先，与全局 AI 开关独立。</summary>
+    [LegacyPluginConfigurationField("system.platform-qq-private", "privateChatEnabled", 104)]
     public bool PrivateChatEnabled { get; set; } = true;
     /// <summary>0 = 旧开关交集；1 = 账号级策略开关为准。</summary>
     public int PlatformSwitchSchemaVersion { get; set; }
     /// <summary>按 platformId + accountScope 的显式覆盖；旧字段作为 fallback，不存放凭据。</summary>
     public List<PlatformPolicySettings> PlatformPolicies { get; set; } = new();
+    [LegacyPluginConfigurationField("system.platform-qq-private", "whitelistGroups", 141)]
     public string WhitelistGroups { get; set; } = string.Empty;
+    [LegacyPluginConfigurationField("system.platform-qq-private", "whitelistPrivates", 142)]
     public string WhitelistPrivates { get; set; } = string.Empty;
+    [LegacyPluginConfigurationField("system.platform-qq-private", "messageWhitelist", 74)]
     public string MessageWhitelist { get; set; } = string.Empty;
 
     /// <summary>Null is pre-adoption; an empty array is an authoritative cleared policy table.</summary>

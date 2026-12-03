@@ -183,177 +183,7 @@ public sealed partial class SettingsStore : ISettingsRepository
     /// <summary>Pure scalar mapping of owned intent onto persisted user facts, not a runtime snapshot.</summary>
     internal static AppSettings ApplyScalarConfigurationFields(AppSettings persistedBaseline,
         BotAgent.Domain.Configuration.ConfigurationPatch patch)
-    {
-        ArgumentNullException.ThrowIfNull(persistedBaseline);
-        ArgumentNullException.ThrowIfNull(patch);
-        var next = persistedBaseline.Snapshot();
-        if (patch.Agent is { } agent)
-        {
-            ApplyScalar(agent.AgentAllowedUsers, value => next.AgentAllowedUsers = value);
-            ApplyScalar(agent.AgentPrefix, value => next.AgentPrefix = value);
-            ApplyScalar(agent.AgentProgressSeconds, value => next.AgentProgressSeconds = value);
-            ApplyScalar(agent.AgentPrompt, value => next.AgentPrompt = value);
-            ApplyScalar(agent.AgentReasoningEffort, value => next.AgentReasoningEffort = value);
-            ApplyScalar(agent.AgentReasoningLevels, value => next.AgentReasoningLevels = value);
-            ApplyScalar(agent.AgentReplyMaxChars, value => next.AgentReplyMaxChars = value);
-            ApplyScalar(agent.AgentServerBaseUrl, value => next.AgentServerBaseUrl = value);
-            ApplyScalar(agent.AgentServerCommandTimeoutSeconds, value => next.AgentServerCommandTimeoutSeconds = value);
-            ApplyScalar(agent.AgentServerDocker, value => next.AgentServerDocker = value);
-            ApplyScalar(agent.AgentServerKeepContext, value => next.AgentServerKeepContext = value);
-            ApplyScalar(agent.EnableNaturalAgent, value => next.EnableNaturalAgent = value);
-            ApplyScalar(agent.AgentServerMaxSteps, value => next.AgentServerMaxSteps = value);
-            ApplyScalar(agent.AgentServerModel, value => next.AgentServerModel = value);
-            ApplyScalar(agent.AgentServerQqActions, value => next.AgentServerQqActions = value);
-            ApplyScalar(agent.AgentServerTools, value => next.AgentServerTools = value);
-            ApplyScalar(agent.AgentServerUseGate, value => next.AgentServerUseGate = value);
-            ApplyScalar(agent.AgentServerWorkDir, value => next.AgentServerWorkDir = value);
-            ApplyScalar(agent.EnableAgentBridge, value => next.EnableAgentBridge = value);
-            ApplyScalar(agent.EnableAgentMask, value => next.AgentMaskSensitive = value);
-            ApplyScalar(agent.EnableServerAgent, value => next.EnableServerAgent = value);
-            ApplyScalar(agent.PanelDeployEnabled, value => next.PanelDeployEnabled = value);
-            ApplyScalar(agent.PanelDeployUrl, value => next.PanelDeployUrl = value);
-        }
-        if (patch.Behavior is { } behavior)
-        {
-            ApplyScalar(behavior.GroupInterjectionProbability, value => next.GroupInterjectionProbability = value);
-            ApplyScalar(behavior.GroupInterjectionCooldownSeconds, value => next.GroupInterjectionCooldownSeconds = value);
-            ApplyScalar(behavior.GroupContinuationWaitSeconds, value => next.GroupContinuationWaitSeconds = value);
-            ApplyScalar(behavior.PrivateContinuationWaitSeconds, value => next.PrivateContinuationWaitSeconds = value);
-            ApplyScalar(behavior.AiModeEnabled, value => next.AiModeEnabled = value);
-            ApplyScalar(behavior.ApprovalApprovers, value => next.ApprovalApprovers = value);
-            ApplyScalar(behavior.BotPersona, value => next.BotPersona = value);
-            ApplyScalar(behavior.EnableApprovals, value => next.EnableApprovals = value);
-            ApplyScalar(behavior.EnableLinkPreview, value => next.EnableLinkPreview = value);
-            ApplyScalar(behavior.EnablePoke, value => next.EnablePoke = value);
-            ApplyScalar(behavior.EnableProactive, value => next.EnableProactive = value);
-            ApplyScalar(behavior.EnableProfileSummary, value => next.EnableProfileSummary = value);
-            ApplyScalar(behavior.EnableQuestions, value => next.EnableQuestions = value);
-            ApplyScalar(behavior.EnableStickers, value => next.EnableStickers = value);
-            ApplyScalar(behavior.EnableWebSearch, value => next.EnableWebSearch = value);
-            ApplyScalar(behavior.FilterActionNarration, value => next.FilterActionNarration = value);
-            ApplyScalar(behavior.IgnoreBracketMessages, value => next.IgnoreBracketMessages = value);
-            ApplyScalar(behavior.LinkPreviewMax, value => next.LinkPreviewMax = value);
-            ApplyScalar(behavior.LinkPreviewTimeoutSeconds, value => next.LinkPreviewTimeoutSeconds = value);
-            ApplyScalar(behavior.MaxAgentSteps, value => next.MaxAgentSteps = value);
-            ApplyScalar(behavior.MaxConcurrentReplies, value => next.MaxConcurrentReplies = value);
-            ApplyScalar(behavior.MaxContextMessages, value => next.MaxContextMessages = value);
-            ApplyScalar(behavior.MaxMessagesPerConversation, value => next.MaxMessagesPerConversation = value);
-            ApplyScalar(behavior.MaxProfileChars, value => next.MaxProfileChars = value);
-            ApplyScalar(behavior.MoodTtlSeconds, value => next.MoodTtlSeconds = value);
-            ApplyScalar(behavior.PokeCooldownSeconds, value => next.PokeCooldownSeconds = value);
-            ApplyScalar(behavior.ProactiveQuietSeconds, value => next.ProactiveQuietSeconds = value);
-            ApplyScalar(behavior.ProfileLookupCount, value => next.ProfileLookupCount = value);
-            ApplyScalar(behavior.ProfileSummaryIntervalSeconds, value => next.ProfileSummaryIntervalSeconds = value);
-            ApplyScalar(behavior.ProfileSummaryLines, value => next.ProfileSummaryLines = value);
-            ApplyScalar(behavior.ProfileSummaryMaxChars, value => next.ProfileSummaryMaxChars = value);
-            ApplyScalar(behavior.ProfileSummaryThreshold, value => next.ProfileSummaryThreshold = value);
-            ApplyScalar(behavior.ScenarioPreset, value => next.ScenarioPreset = value);
-            ApplyScalar(behavior.SegmentDelayMs, value => next.SegmentDelayMs = value);
-            ApplyScalar(behavior.SplitReplies, value => next.SplitReplies = value);
-            ApplyScalar(behavior.StickerCandidates, value => next.StickerCandidates = value);
-            ApplyScalar(behavior.StickerCooldownSeconds, value => next.StickerCooldownSeconds = value);
-            ApplyScalar(behavior.StickerCurateIntervalSeconds, value => next.StickerCurateIntervalSeconds = value);
-            ApplyScalar(behavior.StickerLibraryMax, value => next.StickerLibraryMax = value);
-            ApplyScalar(behavior.SuitabilityThreshold, value => next.SuitabilityThreshold = value);
-            ApplyScalar(behavior.WebSearchCooldownSeconds, value => next.WebSearchCooldownSeconds = value);
-            ApplyScalar(behavior.WebSearchMaxResults, value => next.WebSearchMaxResults = value);
-            ApplyScalar(behavior.WebSearchSources, value => next.WebSearchSources = value);
-            ApplyScalar(behavior.WebSearchTimeoutSeconds, value => next.WebSearchTimeoutSeconds = value);
-            ApplyScalar(behavior.WebSearchUseModelSearch, value => next.WebSearchUseModelSearch = value);
-        }
-        if (patch.Model is { } model)
-        {
-            ApplyScalar(model.AdaptiveSamplingEnabled, value => next.AdaptiveSamplingEnabled = value);
-            ApplyScalar(model.DefaultTemperature, value => next.DefaultTemperature = value);
-            ApplyScalar(model.DefaultTopP, value => next.DefaultTopP = value);
-            ApplyScalar(model.EmotionalTemperature, value => next.EmotionalTemperature = value);
-            ApplyScalar(model.EmotionalTopP, value => next.EmotionalTopP = value);
-            ApplyScalar(model.FastModel, value => next.FastModel = value);
-            ApplyScalar(model.FastReply, value => next.FastReply = value);
-            ApplyScalar(model.FastThinkingBudget, value => next.FastThinkingBudget = value);
-            ApplyScalar(model.FastThinkingCustomBudget, value => next.FastThinkingCustomBudget = value);
-            ApplyScalar(model.MaxTokens, value => next.MaxTokens = value);
-            if (model.Model.TryGetValue(out var newModel))
-            { next.ModelOverride = newModel; next.Model = newModel; }
-            else if (model.Model.Kind == BotAgent.Domain.Configuration.EditKind.Clear)
-            { next.ModelOverride = null; next.Model = new AppSettings().Model; }
-            if (model.ModelBaseUrl.TryGetValue(out var newModelBaseUrl))
-            { next.ModelBaseUrlOverride = newModelBaseUrl; next.ModelBaseUrl = newModelBaseUrl; }
-            else if (model.ModelBaseUrl.Kind == BotAgent.Domain.Configuration.EditKind.Clear)
-            { next.ModelBaseUrlOverride = null; next.ModelBaseUrl = new AppSettings().ModelBaseUrl; }
-            ApplyScalar(model.RationalTemperature, value => next.RationalTemperature = value);
-            ApplyScalar(model.RationalTopP, value => next.RationalTopP = value);
-            ApplyScalar(model.ThinkingBudget, value => next.ThinkingBudget = value);
-            ApplyScalar(model.ThinkingCustomBudget, value => next.ThinkingCustomBudget = value);
-        }
-        if (patch.Music is { } music)
-        {
-            ApplyScalar(music.EnableMusic, value => next.EnableMusic = value);
-            ApplyScalar(music.MusicBitrate, value => next.MusicBitrate = value);
-            ApplyScalar(music.MusicKeepAudio, value => next.MusicKeepAudio = value);
-            ApplyScalar(music.MusicLibraryMax, value => next.MusicLibraryMax = value);
-            ApplyScalar(music.MusicListenCooldownSeconds, value => next.MusicListenCooldownSeconds = value);
-            ApplyScalar(music.MusicMaxAnalysisSeconds, value => next.MusicMaxAnalysisSeconds = value);
-            ApplyScalar(music.MusicMaxDownloadMb, value => next.MusicMaxDownloadMb = value);
-            ApplyScalar(music.MusicNoteTtlDays, value => next.MusicNoteTtlDays = value);
-            ApplyScalar(music.MusicSendAudioToModel, value => next.MusicSendAudioToModel = value);
-            ApplyScalar(music.MusicSources, value => next.MusicSources = value);
-            ApplyScalar(music.MusicUnderstandModel, value => next.MusicUnderstandModel = value);
-            ApplyScalar(music.NeteaseBaseUrl, value => next.NeteaseBaseUrl = value);
-        }
-        if (patch.Platform is { } platform)
-        {
-            ApplyScalar(platform.FeishuApiBase, value => next.FeishuApiBase = value);
-            ApplyScalar(platform.FeishuAppId, value => next.FeishuAppId = value);
-            ApplyScalar(platform.FeishuEnabled, value => next.FeishuEnabled = value);
-            ApplyScalar(platform.FeishuWhitelist, value => next.FeishuWhitelist = value);
-            ApplyScalar(platform.FeishuWhitelistPrivates, value => next.FeishuWhitelistPrivates = value);
-            ApplyScalar(platform.LocalChannelIds, value => next.LocalChannelIds = value);
-            // 共用字段的批量意图已在 FreezePatch 展开，值与来源元数据使用同一补丁。
-            ApplyScalar(platform.MessageWhitelist, value => next.MessageWhitelist = value);
-            ApplyScalar(platform.OfficialAppId, value => next.OfficialAppId = value);
-            ApplyScalar(platform.OfficialChatEnabled, value => next.OfficialChatEnabled = value);
-            ApplyScalar(platform.OfficialEnabled, value => next.OfficialEnabled = value);
-            ApplyScalar(platform.OfficialSandbox, value => next.OfficialSandbox = value);
-            ApplyScalar(platform.OfficialWhitelistGroups, value => next.OfficialWhitelistGroups = value);
-            ApplyScalar(platform.OfficialWhitelistPrivates, value => next.OfficialWhitelistPrivates = value);
-            ApplyScalar(platform.PrivateChatEnabled, value => next.PrivateChatEnabled = value);
-            ApplyScalar(platform.WhitelistGroups, value => next.WhitelistGroups = value);
-            ApplyScalar(platform.WhitelistPrivates, value => next.WhitelistPrivates = value);
-        }
-        if (patch.Reporting is { } reporting)
-        {
-            ApplyScalar(reporting.HealthReportEnabled, value => next.HealthReportEnabled = value);
-            ApplyScalar(reporting.HealthReportTargets, value => next.HealthReportTargets = value);
-            ApplyScalar(reporting.HealthReportTime, value => next.HealthReportTime = value);
-        }
-        if (patch.Voice is { } voice)
-        {
-            ApplyScalar(voice.EnableVoice, value => next.EnableVoice = value);
-            ApplyScalar(voice.TtsApiBase, value => next.TtsApiBase = value);
-            ApplyScalar(voice.TtsModel, value => next.TtsModel = value);
-            ApplyScalar(voice.TtsProvider, value => next.TtsProvider = value);
-            ApplyScalar(voice.TtsServiceUrl, value => next.TtsServiceUrl = value);
-            ApplyScalar(voice.VoiceEagerness, value => next.VoiceEagerness = value);
-            ApplyScalar(voice.VoiceEmotion, value => next.VoiceEmotion = value);
-            ApplyScalar(voice.VoiceMaxChars, value => next.VoiceMaxChars = value);
-            ApplyScalar(voice.VoiceName, value => next.VoiceName = value);
-            ApplyScalar(voice.VoicePitch, value => next.VoicePitch = value);
-            ApplyScalar(voice.VoiceSpeed, value => next.VoiceSpeed = value);
-            ApplyScalar(voice.VoiceVol, value => next.VoiceVol = value);
-        }
-        return next;
-    }
-
-    private static void ApplyScalar<T>(BotAgent.Domain.Configuration.FieldEdit<T> edit, Action<T> assign)
-    {
-        if (edit.TryGetValue(out var value)) assign(value);
-        else if (edit.Kind == BotAgent.Domain.Configuration.EditKind.Clear)
-        {
-            if (typeof(T) != typeof(string)) throw new ArgumentException("invalid_scalar_clear");
-            assign((T)(object)string.Empty);
-        }
-    }
+        => SettingsScalarPatchApplier.Apply(persistedBaseline, patch);
 
     /// <summary>Authorized typed read projection; user facts and effective provenance remain separate.</summary>
     internal static ConfigurationView ProjectConfigurationView(Microsoft.Data.Sqlite.SqliteConnection connection,
@@ -516,8 +346,7 @@ public sealed partial class SettingsStore : ISettingsRepository
             RegisteredConfigurationView> _registeredRead;
         private readonly Func<ConfigurationFieldId, ConfigurationValueSource> _effectiveSource;
         private readonly Func<ConfigurationFieldId, FieldEffect> _effect;
-        private readonly bool _primaryRequiresCredential;
-        private readonly string _modelFallback;
+        private readonly RegisteredProviderConfigurationPlanner _providerPlanner;
         private readonly string _baseUrlFallback;
         private ImmutableArray<ConfigurationFieldId> _initializationFields = ImmutableArray<ConfigurationFieldId>.Empty;
 
@@ -535,11 +364,11 @@ public sealed partial class SettingsStore : ISettingsRepository
             _registeredRead = registeredRead ?? throw new ArgumentNullException(nameof(registeredRead));
             _effectiveSource = effectiveSource ?? throw new ArgumentNullException(nameof(effectiveSource));
             _effect = effect ?? throw new ArgumentNullException(nameof(effect));
-            _primaryRequiresCredential = primaryRequiresCredential;
             var defaults = new AppSettings();
-            _modelFallback = FixedModelEnvironment("BOTAGENT_MODEL", "QQCHAT_MODEL", "OPENAI_MODEL") ?? defaults.Model;
+            var modelFallback = FixedModelEnvironment("BOTAGENT_MODEL", "QQCHAT_MODEL", "OPENAI_MODEL") ?? defaults.Model;
             _baseUrlFallback = FixedModelEnvironment("BOTAGENT_BASE_URL", "QQCHAT_BASE_URL", "OPENAI_BASE_URL")
                 ?? defaults.ModelBaseUrl;
+            _providerPlanner = new(primaryRequiresCredential, modelFallback, _baseUrlFallback);
         }
 
         private static string? FixedModelEnvironment(string first, string second, string third)
@@ -778,7 +607,7 @@ public sealed partial class SettingsStore : ISettingsRepository
                 return new(false, ImmutableArray.Create(Error(ConfigurationFieldId.RegisteredProviders, "registration_needs_review")),
                     ImmutableArray<DeviceKeyAssignment>.Empty, _ => { }, ConfigurationResultCode.LegacyNeedsReview);
             var primary = providers.FirstOrDefault(provider => provider.Id == "primary");
-            var errors = ValidateProviderOperations(ownedIntent, providers, profile);
+            var errors = RegisteredProviderConfigurationPlanner.ValidateProviderOperations(ownedIntent, providers, profile);
             var credential = proposedSecrets.Single(secret => secret.Slot == WritableSecretSlot.ModelApiKey);
             var credentialMutation = proposedMutations.FirstOrDefault(mutation => mutation.Slot == WritableSecretSlot.ModelApiKey);
             if (profile == StorageConfiguration.ConfigurationStorageProfile.Legacy && ownedIntent.Registered is { } registered)
@@ -788,7 +617,7 @@ public sealed partial class SettingsStore : ISettingsRepository
                     // 新建/删除意图已在 ValidateProviderOperations 里按 Legacy 拒绝，这里只处理旧客户端的更新。
                     if (provider.Operation != ProviderEditOperation.Update) continue;
                     var address = new ConfigurationObjectAddress.Provider(provider.Key);
-                    if (!IsPrimaryAliasMarker(provider))
+                    if (!RegisteredProviderConfigurationPlanner.IsPrimaryAliasMarker(provider))
                         errors.Add(Error(ConfigurationFieldId.RegisteredProviders, "adapter_unavailable", address));
                     else if (primary is null)
                         errors.Add(Error(ConfigurationFieldId.RegisteredProviders, "registration_required", address));
@@ -804,7 +633,7 @@ public sealed partial class SettingsStore : ISettingsRepository
                 {
                     var endpoint = modelIntent.ModelBaseUrl.Kind == EditKind.Clear ? _baseUrlFallback
                         : modelIntent.ModelBaseUrl.TryGetValue(out var changedUrl) ? changedUrl : primary.BaseUrl;
-                    if (!IsAuthorizedModelEndpoint(endpoint, primary.BaseUrl, providers))
+                    if (!RegisteredProviderConfigurationPlanner.IsAuthorizedModelEndpoint(endpoint, primary.BaseUrl, providers))
                         errors.Add(Error(ConfigurationFieldId.ModelBaseUrl, "endpoint_authorization_required",
                             new ConfigurationObjectAddress.Provider(new ProviderKey("primary"))));
                 }
@@ -823,7 +652,7 @@ public sealed partial class SettingsStore : ISettingsRepository
             var nextJson = MergeUserFacts(stored.Original, candidate);
             var changed = MergeUserFacts(stored.Original, stored.User) != nextJson;
             if (policyPlan.Changed || conversationProfilePlan.Changed) changed = true;
-            var metadata = PrimaryProjection(primary, candidate, ownedIntent, credentialMutation.Kind, credential);
+            var metadata = _providerPlanner.PrimaryProjection(primary, candidate, ownedIntent, credentialMutation.Kind, credential);
             ImmutableArray<ModelProviderDefinition> metadataWrites;
             ImmutableArray<string> providerDeletions;
             ImmutableDictionary<string, int> fieldModes;
@@ -832,8 +661,9 @@ public sealed partial class SettingsStore : ISettingsRepository
             {
                 if (profile == StorageConfiguration.ConfigurationStorageProfile.Strict)
                 {
-                    var registeredFacts = ObserveRegisteredCredentialFacts(connection, proposedMutations, providers, ownedIntent.Registered);
-                    var plan = PrepareRegisteredProviders(connection, providers, ownedIntent.Registered, metadata,
+                    var registeredFacts = RegisteredProviderConfigurationPlanner.ObserveRegisteredCredentialFacts(
+                        connection, proposedMutations, providers, ownedIntent.Registered);
+                    var plan = _providerPlanner.PrepareRegisteredProviders(connection, providers, ownedIntent.Registered, metadata,
                         _runtime.Current, credentialMutation, credential, registeredFacts);
                     if (plan.Errors.Length != 0)
                         return new(false, plan.Errors, ImmutableArray<DeviceKeyAssignment>.Empty, _ => { });
@@ -867,295 +697,8 @@ public sealed partial class SettingsStore : ISettingsRepository
             });
         }
 
-        private static (PrimaryCredentialFacts Database, PrimaryCredentialFacts LegacyEnvironment, PrimaryCredentialFacts LivePrimary)
-            ObserveProposedHotSaveProviderFacts(StorageConfiguration.SecretMutation modelMutation,
-                SecretMetadata proposedMain, AppSettings current)
-        {
-            if (modelMutation.Slot != WritableSecretSlot.ModelApiKey || !modelMutation.FactsKnown
-                || modelMutation.DatabaseKeyUsable && !modelMutation.DatabaseConfigured
-                || !Enum.IsDefined(modelMutation.Kind) || !Enum.IsDefined(proposedMain.Source))
-                return default;
-            var database = new PrimaryCredentialFacts(true, modelMutation.DatabaseConfigured,
-                modelMutation.DatabaseKeyUsable,
-                modelMutation.DatabaseConfigured ? CredentialSource.Database : CredentialSource.None);
-            var environment = BotConfig.FixedModelEnvironmentKey();
-            var main = modelMutation.Kind switch
-            {
-                SecretEditKind.Replace => database,
-                SecretEditKind.Delete => ProjectPrimaryKeyFacts(environment ?? string.Empty, proposedMain.Source),
-                _ => ProjectPrimaryKeyFacts(current.ApiKey, proposedMain.Source),
-            };
-            var legacy = !string.IsNullOrWhiteSpace(environment)
-                ? ProjectPrimaryKeyFacts(environment, CredentialSource.Environment) : main;
-            return (database, legacy, main);
-        }
-
-        /// <summary>绑定到已登记凭据时用本次提交 + 库里的凭据事实；其余引用沿用固定槽位口径。</summary>
-        private static PrimaryCredentialFacts ResolveBindingFacts(string reference,
-            (PrimaryCredentialFacts Database, PrimaryCredentialFacts LegacyEnvironment, PrimaryCredentialFacts LivePrimary) facts,
-            IReadOnlyDictionary<string, PrimaryCredentialFacts> registeredFacts)
-            => registeredFacts.TryGetValue(reference, out var registered) ? registered
-                : ProjectProviderBindingFacts(reference, facts);
-
-        private static PrimaryCredentialFacts ProjectProviderBindingFacts(string reference,
-            (PrimaryCredentialFacts Database, PrimaryCredentialFacts LegacyEnvironment, PrimaryCredentialFacts LivePrimary) facts)
-            => reference switch
-            {
-                "secret:apiKey" => facts.Database,
-                "env:QQCHAT_API_KEY" => facts.LegacyEnvironment,
-                ModelProviderStore.PrimaryModelCredentialReference => facts.LivePrimary,
-                ModelProviderStore.UnconfiguredModelCredentialReference => new(true, false, false, CredentialSource.None),
-                _ => default,
-            };
-
-        private (ImmutableArray<ModelProviderDefinition> MetadataWrites, ImmutableArray<string> Deletions,
-            ImmutableArray<FieldError> Errors, ImmutableDictionary<string, int> FieldModes, bool FieldModesChanged)
-            PrepareRegisteredProviders(
-            Microsoft.Data.Sqlite.SqliteConnection connection, IReadOnlyList<PersistedModelProvider> prior,
-            RegisteredConfigurationChanges? edits, ModelProviderDefinition? primaryProjection, AppSettings current,
-            StorageConfiguration.SecretMutation modelMutation, SecretMetadata proposedMain,
-            IReadOnlyDictionary<string, PrimaryCredentialFacts> registeredFacts)
-        {
-            var oldModes = ModelProviderStore.LoadFieldModesInTransaction(connection);
-            var modes = oldModes.ToBuilder();
-            var final = prior.ToDictionary(provider => provider.Id, Definition, StringComparer.Ordinal);
-            if (primaryProjection is not null) final[primaryProjection.Id] = primaryProjection;
-            var errors = ImmutableArray.CreateBuilder<FieldError>();
-            var deletions = ImmutableArray.CreateBuilder<string>();
-            var creations = ImmutableArray.CreateBuilder<ModelProviderDefinition>();
-            foreach (var edit in edits?.Providers ?? ImmutableArray<ProviderEdit>.Empty)
-            {
-                var address = new ConfigurationObjectAddress.Provider(edit.Key);
-                if (edit.Operation == ProviderEditOperation.Delete)
-                {
-                    // 删除只移除元数据行；已登记凭据与主模型密钥是独立对象，由各自的操作处理。
-                    if (!final.ContainsKey(edit.Key.Value))
-                        errors.Add(Error(ConfigurationFieldId.RegisteredProviders, "registration_required", address));
-                    else
-                    {
-                        final.Remove(edit.Key.Value);
-                        deletions.Add(edit.Key.Value);
-                        modes.Remove(edit.Key.Value);
-                    }
-                    continue;
-                }
-                if (edit.Operation == ProviderEditOperation.Create)
-                {
-                    if (final.ContainsKey(edit.Key.Value))
-                    {
-                        errors.Add(Error(ConfigurationFieldId.RegisteredProviders, "provider_already_registered", address));
-                        continue;
-                    }
-                    var createdChange = edit.Changes;
-                    // 新建永远以停用落地：启用是另一次显式保存，避免"建好即路由"。
-                    if (createdChange.Enabled.Kind == EditKind.Set && createdChange.Enabled.TryGetValue(out var wanted) && wanted)
-                        errors.Add(Error(ConfigurationFieldId.RegisteredProviders, "provider_create_must_be_disabled", address));
-                    if (!createdChange.NameRaw.TryGetValue(out var createdName) || string.IsNullOrWhiteSpace(createdName))
-                        errors.Add(Error(ConfigurationFieldId.RegisteredProviders, "provider_metadata_required", address));
-                    var createdRef = createdChange.Credential.Kind switch
-                    {
-                        CredentialBindingEditKind.UsePrimaryModelCredential => ModelProviderStore.PrimaryModelCredentialReference,
-                        CredentialBindingEditKind.UseRegisteredModelCredential => RegisteredReference(createdChange.Credential),
-                        CredentialBindingEditKind.Unconfigured => ModelProviderStore.UnconfiguredModelCredentialReference,
-                        _ => null,
-                    };
-                    if (createdRef is null)
-                        errors.Add(Error(ConfigurationFieldId.RegisteredProviders, "credential_required", address));
-                    else if (createdRef.StartsWith(ModelProviderStore.RegisteredCredentialPrefix, StringComparison.Ordinal)
-                        && ModelProviderStore.TryGetRegisteredCredentialKey(createdRef, out var createdKey)
-                        && !HasProposedRegisteredCredential(connection, registeredFacts, createdRef, createdKey))
-                        errors.Add(Error(ConfigurationFieldId.RegisteredProviders, "credential_required", address));
-                    var created = new ModelProviderDefinition(edit.Key.Value,
-                        createdChange.Priority.TryGetValue(out var createdPriority) ? createdPriority : 0,
-                        createdName?.Trim() ?? string.Empty,
-                        Text(createdChange.BaseUrl, string.Empty), Text(createdChange.ModelName, string.Empty),
-                        createdRef ?? ModelProviderStore.UnconfiguredModelCredentialReference,
-                        false,
-                        createdChange.Protocol.TryGetValue(out var createdProtocol) ? createdProtocol : ModelProtocol.OpenAiChat,
-                        createdChange.Options.TryGetValue(out var createdOptions) ? createdOptions : null);
-                    final[created.Id] = created;
-                    creations.Add(created);
-                    continue;
-                }
-                if (!final.TryGetValue(edit.Key.Value, out var original))
-                {
-                    errors.Add(Error(ConfigurationFieldId.RegisteredProviders, "registration_required", address));
-                    continue;
-                }
-                var change = edit.Changes;
-                if (edit.Key.Value == "primary"
-                    && (change.Priority.Kind != EditKind.Keep || change.Enabled.Kind != EditKind.Keep))
-                    errors.Add(Error(ConfigurationFieldId.RegisteredProviders, "field_read_only", address));
-                var nextRef = change.Credential.Kind switch
-                {
-                    CredentialBindingEditKind.UsePrimaryModelCredential => ModelProviderStore.PrimaryModelCredentialReference,
-                    CredentialBindingEditKind.Unconfigured => ModelProviderStore.UnconfiguredModelCredentialReference,
-                    CredentialBindingEditKind.UseRegisteredModelCredential => RegisteredReference(change.Credential),
-                    _ => original.SecretKeyRef,
-                };
-                // 绑定到已登记凭据时先验证存在性与可用性（含同批提交待写入的新独立凭据）。
-                if (nextRef is not null && nextRef.StartsWith(ModelProviderStore.RegisteredCredentialPrefix, StringComparison.Ordinal)
-                    && ModelProviderStore.TryGetRegisteredCredentialKey(nextRef, out var referenced)
-                    && !HasProposedRegisteredCredential(connection, registeredFacts, nextRef, referenced))
-                    errors.Add(Error(ConfigurationFieldId.RegisteredProviders, "credential_required", address));
-                var next = original with
-                {
-                    Name = Text(change.NameRaw, original.Name),
-                    BaseUrl = Text(change.BaseUrl, original.BaseUrl),
-                    ModelName = Text(change.ModelName, original.ModelName),
-                    Priority = change.Priority.TryGetValue(out var priority) ? priority : original.Priority,
-                    IsEnabled = change.Enabled.TryGetValue(out var enabled) ? enabled : original.IsEnabled,
-                    SecretKeyRef = nextRef ?? original.SecretKeyRef,
-                    Protocol = change.Protocol.TryGetValue(out var protocol) ? protocol : original.Protocol,
-                    Options = change.Options.Kind == EditKind.Keep ? original.Options
-                        : change.Options.TryGetValue(out var options) ? options : null,
-                };
-                var bits = modes.TryGetValue(original.Id, out var existingBits) ? existingBits : 0;
-                if (change.NameRaw.Kind != EditKind.Keep) bits |= 1;
-                if (original.Id != "primary" && change.BaseUrl.Kind != EditKind.Keep) bits |= 2;
-                if (original.Id != "primary" && change.ModelName.Kind != EditKind.Keep) bits |= 4;
-                if (bits != existingBits) modes[original.Id] = bits;
-                if (change.BaseUrl.Kind != EditKind.Keep && !IsAuthorizedModelEndpoint(next.BaseUrl, original.BaseUrl, prior))
-                    errors.Add(Error(ConfigurationFieldId.RegisteredProviders, "endpoint_authorization_required", address));
-                final[original.Id] = next;
-            }
-            var facts = ObserveProposedHotSaveProviderFacts(modelMutation, proposedMain, current);
-            foreach (var provider in final.Values)
-            {
-                var address = new ConfigurationObjectAddress.Provider(new ProviderKey(provider.Id));
-                if (string.IsNullOrWhiteSpace(provider.BaseUrl) || string.IsNullOrWhiteSpace(provider.ModelName))
-                    errors.Add(Error(ConfigurationFieldId.RegisteredProviders, "provider_metadata_required", address));
-                else if (!TryModelEndpoint(provider.BaseUrl, out _))
-                    errors.Add(Error(ConfigurationFieldId.RegisteredProviders, "provider_endpoint_invalid", address));
-                if (!provider.IsEnabled || provider.Id == "primary" && !_primaryRequiresCredential
-                    || provider.Protocol == ModelProtocol.Ollama && provider.SecretKeyRef == ModelProviderStore.UnconfiguredModelCredentialReference) continue;
-                var credential = ResolveBindingFacts(provider.SecretKeyRef, facts, registeredFacts);
-                // model:<key> 是合法引用，但只有在库里真有那一行时才算“已知”；否则报 facts unknown 而不是误报缺密钥。
-                if (!credential.Known || !credential.Configured || !credential.KeyUsable)
-                    errors.Add(Error(provider.Id == "primary" ? ConfigurationFieldId.AllowedSecretEdits : ConfigurationFieldId.RegisteredProviders,
-                        credential.Known ? "credential_required" : "credential_facts_unknown",
-                        provider.Id == "primary" ? new ConfigurationObjectAddress.Secret(WritableSecretSlot.ModelApiKey) : address));
-            }
-            var writes = prior.Where(provider => final.TryGetValue(provider.Id, out var next) && next != Definition(provider))
-                .Select(provider => final[provider.Id]).Concat(creations).ToImmutableArray();
-            var nextModes = modes.ToImmutable();
-            var modeChanged = nextModes.Count != oldModes.Count || nextModes.Any(entry => !oldModes.TryGetValue(entry.Key, out var bits) || bits != entry.Value);
-            return (writes, deletions.ToImmutable(), errors.Take(32).ToImmutableArray(), nextModes, modeChanged);
-
-            static string Text(FieldEdit<string> edit, string original)
-                => edit.Kind == EditKind.Clear ? string.Empty : edit.TryGetValue(out var value) ? value.Trim() : original;
-            static ModelProviderDefinition Definition(PersistedModelProvider provider)
-                => new(provider.Id, provider.Priority, provider.Name, provider.BaseUrl, provider.ModelName,
-                    provider.SecretKeyRef, provider.IsEnabled, provider.Protocol, provider.Options);
-        }
-
-        /// <summary>把“绑定到已登记凭据”的编辑翻译成持久化引用 <c>model:&lt;key&gt;</c>；键非法时返回 null。</summary>
-        private static string? RegisteredReference(CredentialBindingEdit credential)
-            => credential.TryGetRegisteredKey(out var key)
-                ? ModelProviderStore.RegisteredCredentialPrefix + key.Value
-                : null;
-
-        private static PrimaryCredentialFacts ProjectPrimaryKeyFacts(string? value, CredentialSource source)
-        {
-            var configured = !string.IsNullOrWhiteSpace(value);
-            var usable = configured && !value!.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-                && !value.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
-            return new(true, configured, usable, configured ? source : CredentialSource.None);
-        }
-
-        private static bool IsAuthorizedModelEndpoint(string endpoint, string currentEndpoint,
-            IReadOnlyList<PersistedModelProvider> registeredProviders)
-        {
-            if (!TryModelEndpoint(endpoint, out var requested)) return false;
-            if (TryModelEndpoint(currentEndpoint, out var current)
-                && string.Equals(requested.AbsoluteUri, current.AbsoluteUri, StringComparison.Ordinal))
-                return true; // No new destination: preserve the existing endpoint's compatibility.
-            if (!BotAgent.Services.Net.SafeUrl.TryValidate(endpoint, false, out _, out _)) return false;
-            return registeredProviders.Any(provider => TryModelEndpoint(provider.BaseUrl, out var registered)
-                && string.Equals(requested.AbsoluteUri, registered.AbsoluteUri, StringComparison.Ordinal));
-        }
-
-        private static bool TryModelEndpoint(string endpoint, out Uri uri)
-        {
-            uri = null!;
-            return endpoint.Length <= 2048 && Uri.TryCreate(endpoint, UriKind.Absolute, out uri!)
-                && (uri.Scheme is "http" or "https") && uri.UserInfo.Length == 0;
-        }
-
-        private ModelProviderDefinition? PrimaryProjection(PersistedModelProvider? primary, AppSettings candidate,
-            ConfigurationPatch intent, SecretEditKind credentialEdit, SecretMetadata credential)
-        {
-            if (primary is null) return null; // Legacy keeps its historical unregistered startup state.
-            var model = intent.Model?.Model.Kind switch
-            {
-                EditKind.Clear => _modelFallback,
-                EditKind.Set => candidate.Model,
-                _ => primary.ModelName,
-            };
-            var baseUrl = intent.Model?.ModelBaseUrl.Kind switch
-            {
-                EditKind.Clear => _baseUrlFallback,
-                EditKind.Set => candidate.ModelBaseUrl,
-                _ => primary.BaseUrl,
-            };
-            var secretRef = primary.SecretKeyRef;
-            if (secretRef is "secret:apiKey" or "env:QQCHAT_API_KEY")
-            {
-                secretRef = credentialEdit switch
-                {
-                    SecretEditKind.Replace => "secret:apiKey",
-                    SecretEditKind.Delete => credential.Source == CredentialSource.Environment
-                        ? "env:QQCHAT_API_KEY" : "secret:apiKey",
-                    _ => secretRef,
-                };
-            }
-            if (model == primary.ModelName && baseUrl == primary.BaseUrl && secretRef == primary.SecretKeyRef) return null;
-            return new(primary.Id, primary.Priority, primary.Name, baseUrl, model, secretRef, primary.IsEnabled,
-                primary.Protocol, primary.Options);
-        }
-
-        /// <summary>
-        /// 校验 Provider 的新建/删除意图：旧存储档位（Legacy）一律拒绝，Strict 档位要求
-        /// 键未被占用（新建）或确实已登记（删除），并且不允许对 primary 做这两类操作。
-        /// 单纯的元数据更新在这里不判，交给 <see cref="PrepareRegisteredProviders"/>。
-        /// </summary>
-        private static ImmutableArray<FieldError>.Builder ValidateProviderOperations(ConfigurationPatch intent,
-            IReadOnlyList<PersistedModelProvider> registered,
-            StorageConfiguration.ConfigurationStorageProfile profile)
-        {
-            var errors = ImmutableArray.CreateBuilder<FieldError>();
-            foreach (var edit in intent.Registered?.Providers ?? ImmutableArray<ProviderEdit>.Empty)
-            {
-                if (edit.Operation == ProviderEditOperation.Update) continue;
-                var address = new ConfigurationObjectAddress.Provider(edit.Key);
-                if (profile != StorageConfiguration.ConfigurationStorageProfile.Strict)
-                {
-                    errors.Add(Error(ConfigurationFieldId.RegisteredProviders, "adapter_unavailable", address));
-                    continue;
-                }
-                var exists = registered.Any(provider => string.Equals(provider.Id, edit.Key.Value, StringComparison.Ordinal));
-                if (edit.Key.Value == "primary")
-                    errors.Add(Error(ConfigurationFieldId.RegisteredProviders, "field_read_only", address));
-                else if (edit.Operation == ProviderEditOperation.Create && exists)
-                    errors.Add(Error(ConfigurationFieldId.RegisteredProviders, "provider_already_registered", address));
-                else if (edit.Operation == ProviderEditOperation.Delete && !exists)
-                    errors.Add(Error(ConfigurationFieldId.RegisteredProviders, "registration_required", address));
-            }
-            return errors;
-        }
-
-        private static bool IsPrimaryAliasMarker(ProviderEdit provider)
-            => provider.Key.Value == "primary" && provider.Changes.NameRaw.Kind == EditKind.Keep
-                && provider.Changes.Priority.Kind == EditKind.Keep && provider.Changes.BaseUrl.Kind == EditKind.Keep
-                && provider.Changes.ModelName.Kind == EditKind.Keep && provider.Changes.Enabled.Kind == EditKind.Keep
-                && provider.Changes.Credential.Kind == CredentialBindingEditKind.KeepExisting
-                // 协议/选项与基础字段同级：带协议变更的“别名”不是空标记。
-                && provider.Changes.Protocol.Kind == EditKind.Keep && provider.Changes.Options.Kind == EditKind.Keep;
-
         private static FieldError Error(ConfigurationFieldId id, string code, ConfigurationObjectAddress? target = null)
             => new(new(id, target), code);
-
-
 
         internal override void AppendAudit(Microsoft.Data.Sqlite.SqliteConnection connection,
             ConfigurationReceipt receipt, ImmutableArray<ConfigurationFieldId> fields)

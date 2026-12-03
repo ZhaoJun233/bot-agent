@@ -158,8 +158,8 @@
 | ③ 面板 + 数据库 | `settings` 表 / ZBA `configuration.*` | 面板使用者 | **这才是真源**：面板保存过一次之后，同名环境变量就不再起作用（面板会提示「已被面板里的设置覆盖」） |
 
 配置键的完整清单见 [README 的配置参考](../README.md#配置参考)；
-配置读取与校验的代码事实在 `src/BotAgent.Core/Contracts/AppSettings.Part1.cs` … `Part5.cs` 与
-`src/BotAgent.Headless/Adapters/Persistence/BotConfig.cs`。
+配置读取与校验的代码事实在 `src/BotAgent.Core/Contracts/AppSettingsSlices.cs`、`AppSettings.*.cs`、
+`src/BotAgent.Core/Contracts/PluginSettingCatalog.cs` 与 `src/BotAgent.Headless/Adapters/Persistence/BotConfig.cs`。
 
 ---
 

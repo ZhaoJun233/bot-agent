@@ -84,9 +84,11 @@ internal static class Baseline
     /// 模型调用（20 行具名实参 + 轨迹埋点）搬进 `AgentTurnLoop.cs`，
     /// “当场做掉只读工具”搬进 `InlineTurnTools.cs`。
     /// 2026-11-24（Phase 5 收口后下调）：实测最大文件回落到 `src/BotAgent.Storage/ConfigurationStore.cs`（1591 行），
-    /// 棘轮随实测下调至 1591（只许往下调，不许往回抬）。
+    /// 2026-12-03（Stage 6B-2 收紧）：`ConfigurationStore.cs`（851 行）与 `SettingsStore.cs`（750 行）均压降至 ≤ 1000 行，
+    /// 依 ADR-0011 §2 不机械切分既有未改动的大文件，全 `src` 实测最大源文件回落至 `src/BotAgent.Model/OpenAiClient.cs`（1355 行），
+    /// 棘轮随实测下调至 1355（只许往下调，不许往回抬）。
     /// </summary>
-    public const int MaxFileLines = 1591;
+    public const int MaxFileLines = 1355;
     public const string BotAgentHostPath = "src/BotAgent.Headless/Services/BotAgentHost.cs";
     // 2026-09-23 批次 5 第 3 步达成 DoD：面板直连组件 + 删掉 façade 转发之后，
     // 807 → 242 行 / 43 → 10 字段 / 48 → 10 方法（同时把"启动自述"搬去 Services/Ops/BootReport.cs）。

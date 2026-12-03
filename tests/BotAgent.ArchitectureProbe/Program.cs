@@ -1568,7 +1568,7 @@ public static partial class Program
         AnchorIn(index, "[循环] 当场搜索", "src/BotAgent.Engine/Reply/", "当场那条路的现场日志");
 
         // 默认值必须写在 AppSettings 里（§9.2：不许散在代码里）；上限必须在循环里被钳住。
-        // AppSettings 已拆成 Part1..Part5，这里按全部 partial 查（只认一条定义，防止默认值散落）。
+        // AppSettings 已按核心与绑定语义切片（AppSettings.*.cs），这里按全部 partial 查（只认一条定义，防止默认值散落）。
         var settingsParts = index.Files
             .Where(f => f.ProjectName == "BotAgent.Core"
                         && f.ProjectRelativePath.StartsWith("Contracts/AppSettings.", StringComparison.Ordinal))
@@ -1578,7 +1578,7 @@ public static partial class Program
             .ToList();
         Check("★ MaxAgentSteps 的默认值写在 AppSettings 且是 1",
             settingsParts.Count > 0 && maxStepDefaults.Count == 1,
-            settingsParts.Count == 0 ? "找不到 Contracts/AppSettings.Part*.cs"
+            settingsParts.Count == 0 ? "找不到 Contracts/AppSettings.*.cs"
             : maxStepDefaults.Count == 1 ? $"在 {maxStepDefaults[0].RelativePath}（= 1）"
             : "默认值缺失或重复");
 
