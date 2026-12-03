@@ -243,9 +243,18 @@ def _make_synthetic_repo(root: Path, version: str = '1.5.0') -> tuple[Path, Path
 
     sdk_dir = root / 'prebuilt-sdk'
     sdk_dir.mkdir()
-    (sdk_dir / 'BotAgent.Core.dll').write_bytes(b'core-dll')
-    (sdk_dir / 'BotAgent.Plugin.Contracts.dll').write_bytes(b'plugin-contracts-dll')
-    (sdk_dir / 'BotAgent.TestKit.dll').write_bytes(b'testkit-dll')
+    for sdk_dll in (
+        'BotAgent.Core.dll',
+        'BotAgent.Plugin.Contracts.dll',
+        'BotAgent.Quota.Contracts.dll',
+        'BotAgent.Media.Contracts.dll',
+        'BotAgent.Profiles.Contracts.dll',
+        'BotAgent.Agent.Contracts.dll',
+        'BotAgent.Conversation.Contracts.dll',
+        'BotAgent.Platforms.Contracts.dll',
+        'BotAgent.TestKit.dll',
+    ):
+        (sdk_dir / sdk_dll).write_bytes(b'sdk-dll')
     return root, app_dir, web_dir, sdk_dir
 
 
@@ -279,7 +288,17 @@ class CdPipelineTests(unittest.TestCase):
             self.assertTrue(sdk_tar.is_file())
             with tarfile.open(sdk_tar, 'r:gz') as tar:
                 names = set(tar.getnames())
-                self.assertEqual(names, {'BotAgent.Core.dll', 'BotAgent.Plugin.Contracts.dll', 'BotAgent.TestKit.dll'})
+                self.assertEqual(names, {
+                    'BotAgent.Core.dll',
+                    'BotAgent.Plugin.Contracts.dll',
+                    'BotAgent.Quota.Contracts.dll',
+                    'BotAgent.Media.Contracts.dll',
+                    'BotAgent.Profiles.Contracts.dll',
+                    'BotAgent.Agent.Contracts.dll',
+                    'BotAgent.Conversation.Contracts.dll',
+                    'BotAgent.Platforms.Contracts.dll',
+                    'BotAgent.TestKit.dll',
+                })
 
             # Tag mismatch must fail-closed.
             bad_tag = subprocess.run(
@@ -312,7 +331,8 @@ class CdPipelineTests(unittest.TestCase):
 
             leaked_app = base / 'leaked-app'
             shutil.copytree(app_dir, leaked_app)
-            (leaked_app / 'BotAgent.TestKit.dll').write_bytes(b'leak')
+            (leaked_app / 'nested').mkdir()
+            (leaked_app / 'nested' / 'BotAgent.TestKit.dll').write_bytes(b'leak')
             bad_leak = subprocess.run(
                 [
                     sys.executable, str(PACKAGE_SCRIPT),
@@ -324,6 +344,21 @@ class CdPipelineTests(unittest.TestCase):
                 capture_output=True, text=True,
             )
             self.assertNotEqual(bad_leak.returncode, 0)
+
+            incomplete_sdk = base / 'incomplete-sdk'
+            shutil.copytree(sdk_dir, incomplete_sdk)
+            (incomplete_sdk / 'BotAgent.Quota.Contracts.dll').unlink()
+            bad_sdk = subprocess.run(
+                [
+                    sys.executable, str(PACKAGE_SCRIPT),
+                    '--source', str(src), '--output', str(base / 'out-bad-sdk'),
+                    '--commit', 'a' * 40, '--tree', 'b' * 40, '--epoch', '1764200000',
+                    '--ref', 'refs/tags/v1.5.0',
+                    '--prebuilt-app', str(app_dir), '--prebuilt-web', str(web_dir), '--prebuilt-sdk', str(incomplete_sdk),
+                ],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(bad_sdk.returncode, 0)
 
             # Web asset outside /web/ must fail-closed.
             bad_web = base / 'bad-web'

@@ -23,10 +23,13 @@ internal static class PluginSharedContractValidation
                 || !Version.TryParse(contract.Version, out var version)
                 || version.Major > 65534 || version.Minor > 65534 || version.Build > 65534 || version.Revision > 65534
                 || !Regex.IsMatch(contract.Sha256 ?? "", "^[a-fA-F0-9]{64}$")
-                || contract.Owner != manifest.Id && !(manifest.Dependencies ?? []).Any(d => d?.Id == contract.Owner)
+                || (contract.Owner == manifest.Id
+                    && OfficialPresetPolicy.OfficialContractOwners.TryGetValue(contract.Name, out var officialOwner)
+                    && !string.Equals(officialOwner, manifest.Id, StringComparison.Ordinal))
+                || (contract.Owner != manifest.Id && !(manifest.Dependencies ?? []).Any(d => d?.Id == contract.Owner)
                     && !PluginSharedContractRegistry.IsHostContract(contract)
                     && !OfficialPresetPolicy.IsOfficialContractIdentity(contract)
-                    && !(allowHistoricalHostContractDigest && PluginSharedContractRegistry.IsKnownHostContractIdentity(contract)))
+                    && !(allowHistoricalHostContractDigest && PluginSharedContractRegistry.IsKnownHostContractIdentity(contract))))
                 throw new InvalidDataException("plugin_contract_declaration_invalid");
             PluginPackageValidation.ValidateRelativePath(contract.Name + ".dll");
             if (manifest.EntryAssembly!.Equals(contract.Name + ".dll", StringComparison.OrdinalIgnoreCase))

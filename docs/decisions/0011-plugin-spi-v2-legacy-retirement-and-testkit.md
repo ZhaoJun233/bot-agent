@@ -32,7 +32,7 @@
 | `src/BotAgent.Engine/Reply/ReplyPipeline.cs` | `1019` | Stage 2.1 / 5A 已完成主链收敛，保持不机械切分 |
 | `src/BotAgent.Headless/Adapters/Panel/WebUiServer.cs` | `1005` | Stage 6B 退役旧 `/api/*` 后自然收缩并复核边界 |
 
-其中 **`ConfigurationStore.cs`（`1591` 行）** 承担 5 组职责：① 配置代际激活、签名校验与防回滚楼层；② 配置快照读写投影（Overview/Editable/PluginSettings）；③ CAS 保存事务与 idempotency_key 幂等重放；④ 受管能力操作账本（`QueryManagedAsync` / `Execute` / `RecordApply`）；⑤ 启动兼容迁移与旧状态投影。Stage 6B 将②④从核心事务引擎抽离为独立内聚存储协作者（保持单连接事务边界与 SQL 归属白名单不变，维持 `SqlLiteralTotal <= 139`），将 `MaxFileLines` 棘轮收紧至 `<= 1000`（并同步实测压降）。
+其中 **`ConfigurationStore.cs`（`1591` 行）** 承担 5 组职责：① 配置代际激活、签名校验与防回滚楼层；② 配置快照读写投影（Overview/Editable/PluginSettings）；③ CAS 保存事务与 idempotency_key 幂等重放；④ 受管能力操作账本（`QueryManagedAsync` / `Execute` / `RecordApply`）；⑤ 启动兼容迁移与旧状态投影。Stage 6B 将②④从核心事务引擎抽离为独立内聚存储协作者（保持单连接事务边界与 SQL 归属白名单不变，维持 `SqlLiteralTotal <= 139`），把 `ConfigurationStore.cs` 与 `SettingsStore.cs` 均压降至 `<= 1000` 行，并将全仓 `MaxFileLines` 棘轮实测收紧至 **`1355`**（`OpenAiClient.cs`）。
 
 ---
 
@@ -48,7 +48,7 @@ Stage 6 按严格递增门禁分三批次实施，每批独立验证并在公开
   2. 显式验证旧契约冻结/兼容语义的场景（`S62 LegacyVersionScenario`、`ResearchHttpCompatibilityChecks`、`S46 PanelToolsScenario`、`S17 LoginQr` 与各场景内旧秘密字段拒收回归点）。
   3. `PlatformWebhookRegistry` 声明式平台回调（如 `POST /api/webhooks/feishu`，属外部平台入站 Webhook 而非控制面 `/api/*`）。
 
-### 3.2 Batch 6B：旧 `/api/*` 控制面退役、`AppSettings` 分片与 `MaxFileLines <= 1000`（Q9）
+### 3.2 Batch 6B：旧 `/api/*` 控制面退役、`AppSettings` 分片与 `ConfigurationStore`/`SettingsStore <= 1000`（Q9）
 1. **补齐安全控制面缺口并清退残留调用**：在 [ZbaRoutes.cs](../../src/BotAgent.Panel/ZbaRoutes.cs) 与托管能力动作中补齐最小必要、默认脱敏的控制面入口（仅限系统运维与受控自测形状，不暴露私域群聊原文与成员档案），同步 `src/BotAgent.Panel/ZbaOpenApi.cs` 与 [docs/api-surface.md](../api-surface.md)；完成剩余 `IntegrationHarness` 场景、`src/web/tests/e2e/reply-pacing.spec.ts` 与 `ConfigurationContractTests.cs` 迁移，使全仓测试与前端对已退役旧 `/api/*` 调用降至 **0 处**。
 2. **正式退役旧面与保留基线**：
    - 删除 `PanelLegacy*.cs`（6 个文件）及 `PanelRoutes.cs` / `WebUiServer.*.cs` 中已冻结的旧 `/api/*` 路由。
@@ -81,7 +81,7 @@ Stage 6 按严格递增门禁分三批次实施，每批独立验证并在公开
    - 新增内存态测试工具包 `src/BotAgent.TestKit`（基于 `IPlatformAdapter`、`IPlatformMessenger`、`PlatformEvent`、`MessageSegment` 与 `ICommandContribution`），提供 Fake Platform / Fake LLM / Fake Clock / 事件回放与出站段断言 DSL。
    - 随宿主 Release 与 `PluginSdkPath` 同步输出 `BotAgent.TestKit.dll`（与 `BotAgent.Plugin.Contracts.dll` 同口径），先在主仓探针与 `ZhaoJun233/bot-agent-plugins` 插件单测中实装验证。
 4. **市场 `2.0.0` 双仓协同**：
-   - 在 `%WORKDIR%\repos\bot-agent-plugins` 同步迁徙 13 个官方插件至 `Plugin.Contracts 2.0.0` 与 `BotAgent.TestKit`（不可变双车道产物与严格 SHA-256 验证），并同步更新主仓 `.github/workflows/ci.yml` 引用的官方插件测试夹具版本，确保双仓均保持全绿。
+   - 在官方插件市场仓 `ZhaoJun233/bot-agent-plugins` 同步迁徙 13 个官方插件至 `Plugin.Contracts 2.0.0` 与 `BotAgent.TestKit`（不可变双车道产物与严格 SHA-256 验证），并同步更新主仓 `.github/workflows/ci.yml` 引用的官方插件测试夹具版本，确保双仓均保持全绿。
 
 ---
 

@@ -241,7 +241,7 @@ internal static class OfficialPresetPolicy
             return false;
         if (!IsCapabilitySetAuthorized(manifest, profile, enforceRequiredCapabilities: true))
             return false;
-        return AreSharedContractsAuthorized(manifest);
+        return AreSharedContractsAuthorized(manifest, profile);
     }
 
     internal static void EnsureResourcesAuthorized(PluginPackageManifest manifest, bool allowLegacyHostDistribution)
@@ -311,14 +311,20 @@ internal static class OfficialPresetPolicy
         return true;
     }
 
-    private static bool AreSharedContractsAuthorized(PluginPackageManifest manifest)
+    private static bool AreSharedContractsAuthorized(PluginPackageManifest manifest, OfficialFeatureProfile profile)
     {
         foreach (var contract in manifest.SharedContracts ?? [])
         {
             if (contract is null) return false;
-            if (contract.Owner == manifest.Id && IsOfficialContractIdentity(contract)) continue;
-            if (!PluginSharedContractRegistry.IsHostContract(contract) && !IsOfficialContractIdentity(contract))
-                return false;
+            if (IsOfficialContractName(contract.Name))
+            {
+                if (!string.Equals(profile.ContractName, contract.Name, StringComparison.OrdinalIgnoreCase)
+                    || !IsOfficialContractIdentity(contract))
+                    return false;
+                continue;
+            }
+            if (PluginSharedContractRegistry.IsHostContract(contract)) continue;
+            return false;
         }
         return true;
     }

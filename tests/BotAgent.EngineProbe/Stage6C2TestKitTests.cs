@@ -31,6 +31,11 @@ internal static class Stage6C2TestKitTests
         Check(clock.TickCount == tick0 + 15_250, "FakeClock.Delay advances virtual clock without waiting");
         Check(clock.RecordedDelays.Count == 1 && clock.RecordedDelays[0] == TimeSpan.FromMilliseconds(250),
             "FakeClock records delayed durations");
+
+        var backwardsThrew = false;
+        try { clock.Advance(TimeSpan.FromSeconds(-1)); }
+        catch (ArgumentOutOfRangeException) { backwardsThrew = true; }
+        Check(backwardsThrew, "FakeClock.Advance throws ArgumentOutOfRangeException on negative delta");
     }
 
     private static async Task FakePlatformAndEventBusTestsAsync()
@@ -77,6 +82,16 @@ internal static class Stage6C2TestKitTests
             .LastHasSegment<ReplyRefSegment>(s => s.NativeMessageId == "om-100")
             .LastHasNoSegment<ImageSegment>()
             .LastSegmentTypesEqual(typeof(ReplyRefSegment), typeof(TextSegment));
+
+        var mismatchCountThrew = false;
+        try { adapter.AssertOutbound().HasCount(2); }
+        catch (InvalidOperationException) { mismatchCountThrew = true; }
+        Check(mismatchCountThrew, "OutboundAssertionScope throws when expected message count differs");
+
+        var mismatchSegThrew = false;
+        try { adapter.AssertOutbound().LastHasSegment<ImageSegment>(); }
+        catch (InvalidOperationException) { mismatchSegThrew = true; }
+        Check(mismatchSegThrew, "OutboundAssertionScope throws when expected segment type is missing");
 
         adapter.SetConnected(false, "network_down");
         Check(!adapter.IsConnected && bus.GetSnapshots().Single().LastErrorCode == "network_down",
@@ -137,6 +152,15 @@ internal static class Stage6C2TestKitTests
         var lifecyclePlugin = new TestLifecycleContrib();
         TestKitHarness.NotifyConversationDeleted(lifecyclePlugin, "group:10001");
         Check(lifecyclePlugin.DeletedKey == "group:10001", "TestKitHarness notifies IConversationLifecycleContribution");
+
+        var blankCmd = TestKitHarness.InvokeCommand(new WhitespacePrefixCommandContrib(), invocation);
+        Check(!blankCmd.Handled, "TestKitHarness skips null/whitespace command prefixes");
+    }
+
+    private sealed class WhitespacePrefixCommandContrib : ICommandContribution
+    {
+        public CommandDescriptor[] DescribeCommands() => [new("   ", Priority: 1)];
+        public CommandDispatchResult TryExecute(CommandInvocation invocation) => new(true, "should_not_run");
     }
 
     private static void Check(bool condition, string message)

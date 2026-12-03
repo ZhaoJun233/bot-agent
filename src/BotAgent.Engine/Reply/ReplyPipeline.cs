@@ -105,6 +105,8 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
     private readonly Action<string, BotAgent.Domain.Memory.UnifiedMemoryContext, string>? _recordProfileProvenance;
     private readonly Action<QqChatMessage, string>? _observeCommunityInbound;
     private readonly BotAgent.Domain.Ports.IAccessRoleResolver? _accessRoles;
+    private readonly PluginEventDispatcher? _pluginEvents;
+    private readonly Action<ConversationId, string>? _sendPluginEventReply;
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<PlatformSourceLease, BotAgent.Domain.Messaging.PlatformInboundEnvelope> _memoryInbound = new();
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<ChatMessage, BotAgent.Domain.Messaging.PlatformInboundEnvelope> _messageEnvelopes = new();
 
@@ -180,6 +182,8 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
         _unifiedMemory = contextBindings?.UnifiedMemory;
         _recordProfileProvenance = contextBindings?.RecordProfileProvenance;
         _observeCommunityInbound = contextBindings?.ObserveCommunityInbound;
+        _pluginEvents = contextBindings?.PluginEvents;
+        _sendPluginEventReply = contextBindings?.SendPluginEventReply;
         _accessRoles = accessRoles;
         _commandDispatcher = (commandDispatcher ?? new InboundCommandDispatcher()).WithHandlers(
             new DelegateInboundCommandHandler(
@@ -223,12 +227,14 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
             AllowsFeature, (conversation, thinking) => SetThinking(conversation, thinking), contextBindings?.MemoryParticipant,
             profilesPolicy: () => _plugins?.GetContribution<BotAgent.Services.Profiles.IProfilesPolicyContribution>("preset.feature.profiles"),
             conversationPolicy: () => _plugins?.GetContribution<IConversationContribution>("system.conversation"),
-            turnContextContributors: () => CombineContributors(_plugins?.GetContributions<ITurnContextContributor>(), extraContributors),
+            turnContextContributors: () => _plugins?.GetContributions<ITurnContextContributor>() ?? Array.Empty<ITurnContextContributor>(),
             toolNotes: _toolNotes,
-            replyTools: _replyTools);
+            replyTools: _replyTools,
+            hostTurnContributors: extraContributors);
         _delivery = new ReplyDelivery(
             hooks, registry, ui, plain, source, stickers, voice, poke, mood, approvals, participation, traces, riskBackoff, AllowsFeature,
-            settingsBox: box, platformPolicies: _platformPolicies);
+            settingsBox: box, platformPolicies: _platformPolicies,
+            turnDeliveryContributors: () => _plugins?.GetContributions<ITurnDeliveryContributor>() ?? Array.Empty<ITurnDeliveryContributor>());
         _actions = new ReplyTurnActions(
             box, hooks, _replyTools, research, music, stickers, vibes, approvals, participation, _platformPolicies,
             _delivery, riskBackoff, AllowsFeature, QueueBackground, RequestAcceptedTaskReply, _toolNotes);
@@ -379,6 +385,8 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
         if (conversation is null) return;
         long.TryParse(evt.Uploader.NativeUserId, CultureInfo.InvariantCulture, out var uploaderId);
         long.TryParse(evt.NativeMessageId, CultureInfo.InvariantCulture, out var messageId);
+        var filePlugin = DispatchPluginEvent(evt, evt.Conversation);
+        var suppressFileReply = evt.SuppressAutoReply || filePlugin.SuppressDefaultReply;
         var appended = new ChatMessage
         {
             Role = MessageRole.Peer,
@@ -387,17 +395,18 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
             Text = $"[文件:{evt.File.FileName}]",
             Timestamp = evt.Timestamp,
             QqMessageId = messageId,
-            DirectToBot = !evt.SuppressAutoReply,
-            MentionedBot = !evt.SuppressAutoReply,
+            DirectToBot = !suppressFileReply,
+            MentionedBot = !suppressFileReply,
             AllowsCommands = false,
             Segments = [new FileSegment(evt.File.FileName, evt.File.DownloadUrl, evt.File.PlatformFileId, evt.File.SizeBytes)],
         };
         conversation.Append(appended);
-        conversation.HasPendingReply = !evt.SuppressAutoReply;
+        conversation.HasPendingReply = !suppressFileReply;
         _registry.Touch(conversation);
         _ui.NotifyMessageAdded(conversation.SourceKey, appended);
         _registry.Save();
-        _inboundMedia.RegisterFileUploadNotice(conversation, evt, appended);
+        if (!filePlugin.SuppressDefaultReply)
+            _inboundMedia.RegisterFileUploadNotice(conversation, evt, appended);
     }
 
     public void HandleInbound(QqChatMessage msg)
@@ -435,6 +444,8 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
         // 本机 Agent 命令（// 开头）：**不进人设路线** —— 它不是一个“插个嘴”，是一个真任务；
         // 也不该被适合度阈值/群冷却/复读守卫那些限流卡住（它们都是为“聊天”设计的）。handoff-4 §31
         if (_commandDispatcher.TryDispatch(InboundCommandStage.PostConversation, commandContext with { Conversation = conversation }))
+            return;
+        if (DispatchPluginInboundEvent(msg, conversation))
             return;
 
         // 引用回复：把“在回哪条”标进正文。
@@ -611,6 +622,7 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
             long.TryParse(evt.Operator?.NativeUserId, CultureInfo.InvariantCulture, out var operatorId);
 
             var key = conversation.SourceKey;
+            var recallSuppressed = _registry.AllowsKey(key) && DispatchPluginEvent(evt, evt.Conversation).SuppressDefaultReply;
             var target = conversation.Messages.FirstOrDefault(m => m.QqMessageId == recallMessageId);
             if (target is null)
             {
@@ -625,6 +637,7 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
 
             conversation.MarkRecalled(target);
             _registry.Save();
+            if (recallSuppressed) return;
 
             var sender = target.SenderName ?? ResolveDisplayName(conversation, authorId);
             var byOther = operatorId > 0 && operatorId != authorId
@@ -838,13 +851,47 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
             }
         }
     }
-    private static IReadOnlyList<ITurnContextContributor> CombineContributors(
-        IReadOnlyList<ITurnContextContributor>? pluginContributors,
-        IReadOnlyList<ITurnContextContributor> hostContributors)
+    private bool DispatchPluginInboundEvent(QqChatMessage msg, BotConversation conversation)
     {
-        if (hostContributors.Count == 0) return pluginContributors ?? Array.Empty<ITurnContextContributor>();
-        if (pluginContributors is null or { Count: 0 }) return hostContributors;
-        return pluginContributors.Concat(hostContributors).ToArray();
+        if (_pluginEvents is null) return false;
+        MessageReceivedEvent ev;
+        if (msg.Envelope is { } env)
+        {
+            var driver = env.Origin.Driver;
+            ev = new MessageReceivedEvent(
+                new PlatformContext(driver.PlatformId, driver.AccountScope, driver.InstanceId),
+                env.Message.Timestamp,
+                env.Message,
+                env.IsReliableIdentity);
+        }
+        else if (ConversationIdCodec.TryParse(conversation.SourceKey, out var parsedId))
+        {
+            var inbound = new InboundMessage(
+                new MessageRef(parsedId, msg.MessageId.ToString(CultureInfo.InvariantCulture)),
+                new ParticipantId(parsedId.PlatformId, parsedId.AccountScope, msg.UserId.ToString(CultureInfo.InvariantCulture)),
+                msg.SenderName,
+                msg.Text,
+                msg.Time,
+                IsMentioned: msg.MentionedSelf);
+            ev = new MessageReceivedEvent(new PlatformContext(parsedId.PlatformId, parsedId.AccountScope), msg.Time, inbound);
+        }
+        else
+        {
+            return false;
+        }
+        return DispatchPluginEvent(ev, ev.Message.Ref.Conversation).SuppressDefaultReply;
+    }
+
+    private PluginEventDispatchResult DispatchPluginEvent(PlatformEvent evt, ConversationId conversationId)
+    {
+        if (_pluginEvents is null) return new PluginEventDispatchResult(false, false, Array.Empty<string>());
+        var result = _pluginEvents.Dispatch(evt);
+        foreach (var reply in result.Replies)
+        {
+            if (!string.IsNullOrWhiteSpace(reply))
+                _sendPluginEventReply?.Invoke(conversationId, reply);
+        }
+        return result;
     }
 
     private void AppendAttestedProfile(QqChatMessage message, string conversationName, long seq, string sourceKey)

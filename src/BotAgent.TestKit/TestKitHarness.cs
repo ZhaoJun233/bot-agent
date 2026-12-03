@@ -89,9 +89,10 @@ public static class TestKitHarness
         var descriptors = contribution.DescribeCommands() ?? [];
         foreach (var descriptor in descriptors.OrderBy(d => d.Priority))
         {
+            if (descriptor is null || string.IsNullOrWhiteSpace(descriptor.Prefix)) continue;
             if (descriptor.RequiresAllowCommands && !invocation.AllowsCommands) continue;
             if (descriptor.IgnoreAsideOnly && invocation.AsideOnly) continue;
-            if (!MatchesPrefix(invocation.StrippedText, descriptor.Prefix)) continue;
+            if (!MatchesPrefix(invocation.StrippedText, descriptor.Prefix.Trim())) continue;
             var outcome = contribution.TryExecute(invocation);
             if (outcome.Handled) return outcome;
         }

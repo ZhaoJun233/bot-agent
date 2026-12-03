@@ -46,6 +46,7 @@ internal sealed class ReplyTurnContext
     private readonly Action<BotConversation, bool> _setThinking;
     private readonly Func<IProfilesPolicyContribution?>? _profilesPolicy;
     private readonly Func<IConversationContribution?>? _conversationPolicy;
+    private readonly IReadOnlyList<ITurnContextContributor>? _hostTurnContributors;
     private readonly Func<IReadOnlyList<ITurnContextContributor>>? _turnContextContributors;
     private readonly PluginToolNotes? _toolNotes;
     private readonly ReplyToolAvailability? _replyTools;
@@ -74,7 +75,8 @@ internal sealed class ReplyTurnContext
         Func<IConversationContribution?>? conversationPolicy = null,
         Func<IReadOnlyList<ITurnContextContributor>>? turnContextContributors = null,
         PluginToolNotes? toolNotes = null,
-        ReplyToolAvailability? replyTools = null)
+        ReplyToolAvailability? replyTools = null,
+        IReadOnlyList<ITurnContextContributor>? hostTurnContributors = null)
     {
         _profiles = profiles;
         _memoryParticipant = memoryParticipant;
@@ -91,6 +93,7 @@ internal sealed class ReplyTurnContext
         _setThinking = setThinking;
         _profilesPolicy = profilesPolicy;
         _conversationPolicy = conversationPolicy;
+        _hostTurnContributors = hostTurnContributors;
         _turnContextContributors = turnContextContributors;
         _toolNotes = toolNotes;
         _replyTools = replyTools;
@@ -319,33 +322,76 @@ internal sealed class ReplyTurnContext
             profileChars += memoryPrompt.Length;
         }
 
-        if (_conversationPolicy is not null && _turnContextContributors is not null)
+        if (_conversationPolicy is not null && (_hostTurnContributors is { Count: > 0 } || _turnContextContributors is not null))
         {
-            try
-            {
-                var contributors = _turnContextContributors();
-                if (contributors.Count > 0 && _conversationPolicy() is { } convPolicy)
-                {
-                    const int MaxContributorChars = 2400;
-                    var contributorChars = 0;
-                    foreach (var fragment in convPolicy.CollectContextFragments(conversation.SourceKey, contributors, EngineClock.Now))
-                    {
-                        var rendered = $"[{fragment.SectionTitle}]\n{fragment.Content}";
-                        var remaining = MaxContributorChars - contributorChars;
-                        if (remaining <= 0) break;
-                        if (rendered.Length > remaining)
-                            rendered = rendered[..remaining] + "…";
-                        profiles.Add(rendered);
-                        profileChars += rendered.Length;
-                        contributorChars += rendered.Length;
-                    }
-                }
-            }
-            catch (InvalidOperationException ex) when (ex.Message is "plugin_contribution_unavailable" or "plugin_dependency_unavailable" or "plugin_contribution_missing")
-            {
-            }
+            AppendContributorFragments(conversation.SourceKey, profiles, ref profileChars);
         }
 
         return (profiles, profileChars);
+    }
+
+    private void AppendContributorFragments(string sourceKey, List<string> profiles, ref int profileChars)
+    {
+        const int MaxContributorChars = 2400;
+        const int MaxSinglePluginFragmentChars = 600;
+        var contributorChars = 0;
+        try
+        {
+            if (_conversationPolicy?.Invoke() is not { } convPolicy) return;
+
+            if (_hostTurnContributors is { Count: > 0 })
+            {
+                AppendFragments(
+                    convPolicy.CollectContextFragments(sourceKey, _hostTurnContributors, EngineClock.Now),
+                    maxPerFragment: MaxContributorChars,
+                    maxTotal: MaxContributorChars,
+                    profiles,
+                    ref profileChars,
+                    ref contributorChars);
+            }
+
+            if (_turnContextContributors is not null && contributorChars < MaxContributorChars)
+            {
+                var contributors = _turnContextContributors();
+                if (contributors.Count > 0)
+                {
+                    AppendFragments(
+                        convPolicy.CollectContextFragments(sourceKey, contributors, EngineClock.Now),
+                        maxPerFragment: MaxSinglePluginFragmentChars,
+                        maxTotal: MaxContributorChars,
+                        profiles,
+                        ref profileChars,
+                        ref contributorChars);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _hooks.Log($"[SPI2] turn context contributor failed: {ex.Message}");
+        }
+    }
+
+    private static void AppendFragments(
+        TurnContextFragment[] fragments,
+        int maxPerFragment,
+        int maxTotal,
+        List<string> profiles,
+        ref int profileChars,
+        ref int contributorChars)
+    {
+        foreach (var fragment in fragments)
+        {
+            var remaining = maxTotal - contributorChars;
+            if (remaining <= 0) break;
+            var safeTitle = MessageMarkers.EscapeExternalControlTags(fragment.SectionTitle);
+            var safeContent = MessageMarkers.EscapeExternalControlTags(fragment.Content);
+            var rendered = $"[{safeTitle}]\n{safeContent}";
+            var limit = Math.Min(remaining, maxPerFragment);
+            if (rendered.Length > limit)
+                rendered = rendered[..limit] + "…";
+            profiles.Add(rendered);
+            profileChars += rendered.Length;
+            contributorChars += rendered.Length;
+        }
     }
 }

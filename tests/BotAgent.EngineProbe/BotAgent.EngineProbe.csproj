@@ -18,6 +18,7 @@
     <ProjectReference Include="..\..\src\BotAgent.Core\BotAgent.Core.csproj" />
     <ProjectReference Include="..\..\src\BotAgent.Engine\BotAgent.Engine.csproj" />
     <ProjectReference Include="..\..\src\BotAgent.TestKit\BotAgent.TestKit.csproj" />
+    <ProjectReference Include="..\..\packages\conversation\backend\BotAgent.Package.Conversation.csproj" />
   </ItemGroup>
 
   <ItemGroup>

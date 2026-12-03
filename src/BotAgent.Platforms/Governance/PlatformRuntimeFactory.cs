@@ -307,7 +307,7 @@ public sealed class PlatformRuntimeFactory : IPlatformDriverConfigSource, IPlatf
         var context = new PlatformContext(PlatformId.Local, instance.AccountScope, instance.InstanceId);
         var adapter = new QqChatSourcePlatformAdapter(
             local, context, PlatformCapabilities.Local, instance.DisplayName, instance.Tag);
-        _log("Channel", "本地通道已启用（名单非空；入口：面板 POST /api/local/message，与另两条上行隔离）");
+        _log("Channel", "本地通道已启用（名单非空；入口：面板 POST /zba/v1/ops/local/message，与另两条上行隔离）");
         return new PlatformDriverBinding(
             adapter, adapter, local, selfIdentity: null, diagnostics: null, configState: local,
             webhook: null, localIngress: local, mediaResolver: null, profileSubjects: null, settingsSync: null, testConnection: null,

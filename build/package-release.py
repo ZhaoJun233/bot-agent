@@ -230,7 +230,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if (app_dir / 'deployment.json').exists():
             raise RuntimeError('Unexpected pre-existing deployment.json in publish output')
-        if (app_dir / 'BotAgent.TestKit.dll').exists():
+        if any(p.name == 'BotAgent.TestKit.dll' for p in app_dir.rglob('*')):
             raise RuntimeError('BotAgent.TestKit.dll must not enter Headless runtime output')
         validate_output_tree(app_dir, forbid_wwwroot=True)
         if not (app_dir / 'BotAgent.Headless.dll').is_file():
@@ -306,7 +306,7 @@ def main(argv: list[str] | None = None) -> int:
                 if not src_dll.is_file():
                     raise RuntimeError(f'Missing SDK assembly in build output: {dll_name}')
                 shutil.copy2(src_dll, sdk_dir / dll_name)
-        for required_dll in ('BotAgent.Core.dll', 'BotAgent.Plugin.Contracts.dll', 'BotAgent.TestKit.dll'):
+        for required_dll in sdk_assemblies:
             if not (sdk_dir / required_dll).is_file():
                 raise RuntimeError(f'Missing required SDK assembly: {required_dll}')
         validate_output_tree(sdk_dir)

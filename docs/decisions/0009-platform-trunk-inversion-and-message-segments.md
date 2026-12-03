@@ -40,8 +40,8 @@
 
 ### 2.2 Stage 5B 契约预览：结构化 `MessageSegment` 与平滑增量落库（锁定 Q7）
 
-- 引入不可变 `MessageSegment`（`Text` / `Mention` / `ReplyRef` / `Image` / `Voice` / `File` / `MusicCard` / `Markdown`）；保留入站原始段顺序，引用/旁白投影下推至 `PromptBuilder` / `TurnContext` 渲染层；出站收口为 `IPlatformMessenger.SendAsync(OutboundMessage)` + 声明式能力降级。
-- `messages` 表保留原 `text` 列（写入纯文本投影，支持检索与向后回滚），新增可空 `segments_json` 列；历史旧行 `segments_json IS NULL` 自动按 `TextSegment + images` 回退；历史飞书/QQ 官方整数别名 `source_key` 保留只读兼容识别并提供可选离线迁移工具，新会话写入原生 `ConversationId`。
+- 引用/旁白投影下推至 `PromptBuilder` / `TurnContext` 渲染层，不再污染 `ChatMessage.Segments`；`messages` 表保留原 `text` 列并新增可空 `segments_json`（旧行自动回退），历史整数别名保留只读兼容与迁移 CLI。
+- **实现边界实况说明（Stage 5A–6C 诚实口径）**：`BotAgentHost`、`FileUploadedNoticeEvent`/`MessageRecalledNoticeEvent`/`PokeNoticeEvent`、`PlatformDriverHostBuilder`（4 个真实驱动插件）、聚合 `/readyz`、`BotAgentHost.SendAsBotAsync` 及 SPI 2.0 `PluginCommandBridge`/`PluginEventDispatcher` 出站回包已全面运行于 `IPlatformMessenger` 与 4 层 `PlatformMessengerPipeline` 装饰器链之上；既有核心管线 `PlainSender`、`ReplyDelivery`、`ReplyInboundGates` 仍保留经 `IPlatformSourceRouter` 的 `IQqChatSource` 兼容封装与自身内联防线（未旁路安全闸门），其彻底迁出兼容接口收口排期至 `v2.1`。
 
 ---
 

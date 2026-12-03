@@ -10,12 +10,12 @@
 
 ```text
 .
-├── BotAgent.slnx                   # .NET 10 解决方案（Core/Engine/Platforms/Model/Storage/Mcp/Panel/Headless + 19 契约 + 9 系统包 + 40 测试工程）
+├── BotAgent.slnx                   # .NET 10 解决方案（Core/Engine/Platforms/Model/Storage/Mcp/Panel/Headless + 7 契约 + 9 系统包 + TestKit + 测试工程）
 ├── Directory.Build.props           # 全仓唯一构建基线与宿主版本真源（Nullable/LangVersion/NuGetAudit/Version）
 ├── Dockerfile.app                  # 面向 1 GB 低内存主机的纯产物运行时镜像（解压 app.tar.gz）
 ├── docker-compose.yml              # 全容器编排模板（qqchat + napcat）
 ├── start.sh / stop.sh / status.sh  # Linux 原生运维控制脚本
-├── contracts/                      # 19 个插件与宿主解耦契约工程（纯 DTO/接口）+ 共享前端呈现/配额声明
+├── contracts/                      # 7 个 SPI 2.0 契约工程（纯 DTO/接口）+ 共享前端呈现/配额声明
 ├── packages/                       # 9 个宿主内置系统/平台驱动包（C# 后端 + distribution.json 模板；13 个功能插件已迁至官方市场）
 ├── src/
 │   ├── BotAgent.Core/              # 领域模型、纯状态机、策略/Profile 解析、契约与纯规则验证（不碰持久化/网络）
@@ -43,7 +43,7 @@
     ├── domain/                     # 核心业务规则与领域说明（含 .en.md 镜像）
     ├── storage/                    # 数据库表结构与持久化设计（含 .en.md 镜像）
     ├── architecture/               # 模块边界、平台解析、前端设计系统与插件契约文档
-    ├── decisions/                  # ADR 0001–0006 与本文档（含 .en.md 镜像）
+    ├── decisions/                  # ADR 0001–0011 与本文档（含 .en.md 镜像）
     ├── operations/                 # 部署、CI 门禁、迁移、恢复演练、回滚与运维手册（含 .en.md 镜像）
     └── baseline/                   # 性能与回归验收基线报告
 ```
@@ -65,7 +65,7 @@
 | 护栏项 | 强制规则 | 相关参考 |
 | :--- | :--- | :--- |
 | **工程依赖拓扑** | 严格遵循无环单向依赖（例如 `BotAgent.Panel` 仅引用 `Core`、`BotAgent.Platforms` 仅引用 `Core`），禁止宿主兼容入口重新复制 SQL/文件 IO | [组合根拆分 ADR](0001-composition-root-assembly-split.md) |
-| **方法长度棘轮** | `src/` 下单个方法长度严格受棘轮上限约束（当前基线 ≤ 193 行，全仓最大源文件 `MaxFileLines` ≤ 1591 行），新增复杂分支必须提炼辅助方法 | `BotAgent.ArchitectureProbe` |
+| **方法长度棘轮** | `src/` 下单个方法长度严格受棘轮上限约束（当前基线 ≤ 193 行，全仓最大源文件 `MaxFileLines` ≤ 1355 行），新增复杂分支必须提炼辅助方法 | `BotAgent.ArchitectureProbe` |
 | **大文件管控** | 超过 1000 行的源文件禁止为凑数做机械切分；改动前需做边界审查 | [`Baseline.cs`](../../tests/BotAgent.ArchitectureProbe/Baseline.cs) |
 | **文档与接口同步** | ① Git 跟踪及新增 `.md` 文件内所有仓库相对链接必须真实存在；② 3 对核心文档（`README`/`CONTRIBUTING`/`SECURITY`）必须中英成对；③ `PanelRoutes.cs` 与 ZBA 路由声明必须 100% 收录于 [接口地图](../api-surface.md) | [接口地图](../api-surface.md) |
 | **镜像可复现性** | 除本仓产物标签外，所有 `Dockerfile` / `docker-compose.yml` 基础镜像必须带 `@sha256:` digest | [`Dockerfile.app`](../../Dockerfile.app) |
@@ -74,7 +74,7 @@
 
 ### 2.3 棘轮演进路线与外部插件签名治理
 
-1. **架构棘轮演进与大文件拆分计划**：`Baseline.cs` 严格遵循“只降不升”原则，现已随实测将 `MaxFileLines` 从 1643 收紧至 **1591**（`ConfigurationStore.cs`）、`LongestMethodAnywhere` 从 198 收紧至 **193**（`ReplyDelivery.cs:SendAsync`）；`v2.x` 演进目标将 `LongestMethodAnywhere` 进一步收紧至 **≤ 180** 行。超大文件（`ConfigurationStore.cs`、`SettingsStore.cs`、`OpenAiClient.cs` 等）只做职责隔离重构并附同组 `IntegrationHarness` 等价证据，严禁机械切分 `partial class`。
+1. **架构棘轮演进与大文件拆分计划**：`Baseline.cs` 严格遵循“只降不升”原则，现已随实测将 `MaxFileLines` 从 1643 收紧至 **1355**（`OpenAiClient.cs`；`ConfigurationStore.cs` 降至 851、`SettingsStore.cs` 降至 750）、`LongestMethodAnywhere` 从 198 收紧至 **193**（`ReplyDelivery.cs:SendAsync`）；`v2.x` 演进目标将 `LongestMethodAnywhere` 进一步收紧至 **≤ 180** 行。超大文件（`ConfigurationStore.cs`、`SettingsStore.cs`、`OpenAiClient.cs` 等）只做职责隔离重构并附同组 `IntegrationHarness` 等价证据，严禁机械切分 `partial class`。
 2. **社区/外部插件签名密钥与准入治理流程**：内置受信任包强制核对宿主嵌入的 SHA-256 摘要（`HostPluginBundle`）；外部/社区包安装前须通过清单 + SHA-256 摘要校验、显式 `TrustAcknowledged` 确认与最小权限/流出面声明审查，进入精选目录前由维护者执行离线签发校验与代码安全审计（签名与发布密钥离线保管并按年轮换）。一旦发现私钥泄漏或恶意包，经受控治理清单 `governance.json` 标记 `status: "revoked"`（支持精确 `(id, version, sha256)` 或全哈希拦截），由 `PluginGovernanceService` 粘性持久保留并执行 Fail-Closed 拦截（`409 plugin_governance_revoked`）。
 
 ---
@@ -88,7 +88,7 @@ flowchart LR
     A["从 dev 切短命特性分支<br/>feat/* · fix/* · docs/*"] --> B["编码 + 本地验证<br/>探针 / Harness / 前端单测 & E2E"]
     B --> C["规范提交本地 commit<br/>Conventional Commits"]
     C --> D["运行公开脱敏发布脚本<br/>push-desensitized.py --branch dev"]
-    D --> E["公开 dev 跑满 9 项 CI<br/>Build & Probes / Web / 4×E2E / 3×IT"]
+    D --> E["公开 dev 跑满 13 项 CI<br/>Build & Probes / Web / E2E / IT / Win"]
     E --> F["PR：dev → main<br/>评审合入（禁止强推 main）"]
     F --> G["在已验证 main 提交打版本 Tag<br/>vX.Y.Z == Directory.Build.props"]
     G --> H["Tag CI 产出 Linux x64 产物包<br/>Release + 留存双份回滚点部署"]
@@ -96,7 +96,7 @@ flowchart LR
 
 - **提交规范**：遵循 Conventional Commits（`feat(scope): ...`、`fix(scope): ...`、`docs(scope): ...`），单提交聚焦单一问题。
 - **重构 PR 纪律**：必须附带重构前后同一组 `IntegrationHarness` 场景（ID、通过数、差异项）输出对比，且**禁止在重构 PR 内顺带修改断言**。
-- **9 项 CI 必需检查**：`Build and synthetic probes`、`Web build and browser tests`、4 浏览器矩阵 E2E 与 3 组集成场景矩阵必须全绿（见 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 与 [`CONTRIBUTING.md`](../../CONTRIBUTING.md)）。
+- **13 项 CI 必需检查**：`Build and synthetic probes`、`Web build and browser tests`、Playwright 浏览器矩阵（Chromium/Firefox/WebKit 3 shard + summary）、3 组集成场景矩阵与 Windows 恢复作业必须全绿（见 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 与 [`CONTRIBUTING.md`](../../CONTRIBUTING.md)）。
 
 ---
 
@@ -107,7 +107,7 @@ flowchart LR
 | **后端运行时** | .NET 10 无界面模块化单体（`BotAgent.Headless`） | 编译期确定性、AOT/低 RSS 友好的服务模式，避免在 1 GB 服务器上运维微服务网格，同时用 `contracts/` + `src/` 工程引用维持清晰边界 |
 | **持久化存储** | SQLite（WAL） + Schema v15 隔离 `meta` JSON 账本 | 零外部数据库进程，单文件 `VACUUM INTO` 热备易回滚；Phase 3–5 扩展状态通过哈希分桶 JSON 写入 `meta` 并带 CAS/字节上限，避免高频物理改表阻碍低风险升级 |
 | **控制面板与协议** | Vue 3 独立静态 SPA（`/web/`）+ ZBA v1 Bearer HTTP 契约 | 宿主不再内嵌 HTML 减少二进制耦合；`/zba/v1/openapi.json` 由统一路由表生成保证契约单一真源；无令牌默认 `503` Fail-Closed |
-| **插件体系** | 19 契约 + 9 内置 `system.*` 包 + 13 官方市场功能插件 + 沙箱 iframe（`origin === "null"`） | 宿主只内置 `system.*` 核心与平台驱动；13 个 `preset.feature.*` 插件由 `ZhaoJun233/bot-agent-plugins` 按需分发并经 `OfficialPresetPolicy` 收口权限与兼容旧状态；扩展 UI 沙箱隔离宿主 DOM 与令牌 |
+| **插件体系** | 7 契约（SPI 2.0）+ 9 内置 `system.*` 包 + 13 官方市场功能插件 + 沙箱 iframe（`origin === "null"`） | 宿主只内置 `system.*` 核心与平台驱动；13 个 `preset.feature.*` 插件由 `ZhaoJun233/bot-agent-plugins` 按需分发并经 `OfficialPresetPolicy` 收口权限与兼容旧状态；扩展 UI 沙箱隔离宿主 DOM 与令牌 |
 | **容器发布形态** | 开发机发布 `app.tar.gz` + [`Dockerfile.app`](../../Dockerfile.app) | 规避 1 GB 机器运行 `dotnet publish` 挤爆 Swap 的线上事故，把构建资源消耗留在开发机/CI |
 
 ---
@@ -126,7 +126,7 @@ flowchart LR
 | **ADR-0008** | SQLite 增量持久化、IO 隔离抗压、显式轮次上下文与逆序停机 | 登记 `AppDatabase.cs` 7 组职责清单；引入 `IConversationBatchRepository` 增量写与 WAL 上限/checkpoint、OneBot `Channel(512, DropOldest)` 与 `echo` 直通、轨迹 256 异步队与 SSE 32/64/5s 背压、不可变 `TurnExecutionContext` 及 `IHostedComponent` 6 阶段逆序停机；零改 `SharedContracts` 与既有断言 | [0008-incremental-persistence-io-isolation-and-turn-context.md](0008-incremental-persistence-io-isolation-and-turn-context.md) |
 | **ADR-0009** | 平台主干反转、`PlatformEvent` 树、出站拦截链与结构化 `MessageSegment` | 主干反转至 `IPlatformAdapter`/`IPlatformMessenger`/`IPlatformEventBus`，确立不可变 `PlatformEvent` 树消灭假消息，升级多实例 `IPlatformDriverContribution` 与 4 平台包真实工厂，建立 4 层出站装饰器链与聚合 `/readyz`，并锁定 Stage 5B `MessageSegment` 与平滑增量 SQLite 演进 | [0009-platform-trunk-inversion-and-message-segments.md](0009-platform-trunk-inversion-and-message-segments.md) |
 | **ADR-0010** | 统一入站传输驱动与精简 Kestrel 准入裁决 | 固化 Stage 4 Q3 Linux x86_64 实测裁决（`PASS_ADMIT_KESTREL`：`+8.26 MiB` RSS / `+47.5 ms` 冷启动），锁定 Stage 5C `IInboundHttpServer`/`IPlatformWebhookRegistry`、零 MVC 精简 `KestrelServer` 及 `Dockerfile.app` `aspnet:10.0` digest 切换约束 | [0010-unified-inbound-transport-driver.md](0010-unified-inbound-transport-driver.md) |
-| **ADR-0011** | 分层插件 SPI 2.0、旧控制面分步退役、配置瘦身与 `BotAgent.TestKit` | 登记全仓 9 个 `> 1000` 行源文件职责边界，锁定 Stage 6 三批次演进（6A Harness 迁 `/zba/v1/*`、6B 旧 `/api/*` 退役与 `MaxFileLines <= 1000` 配置/存储瘦身、6C 19→~6–7 契约与 `BotAgent.TestKit` 随 SDK 分发），坚守 Q8–Q11 与 Fail-Closed 边界 | [0011-plugin-spi-v2-legacy-retirement-and-testkit.md](0011-plugin-spi-v2-legacy-retirement-and-testkit.md) |
+| **ADR-0011** | 分层插件 SPI 2.0、旧控制面分步退役、配置瘦身与 `BotAgent.TestKit` | 登记全仓 9 个 `> 1000` 行源文件职责边界，锁定 Stage 6 三批次演进（6A Harness 迁 `/zba/v1/*`、6B 旧 `/api/*` 退役与 `ConfigurationStore`/`SettingsStore <= 1000`、`MaxFileLines 1591 -> 1355`、6C 19→7 契约 `2.0.0` 与 `BotAgent.TestKit` 随 SDK 分发），坚守 Q8–Q11 与 Fail-Closed 边界 | [0011-plugin-spi-v2-legacy-retirement-and-testkit.md](0011-plugin-spi-v2-legacy-retirement-and-testkit.md) |
 
 ### 新增 ADR 约定
 

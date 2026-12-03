@@ -22,7 +22,17 @@ public sealed class PluginCommandBridge(
     public int Priority => 250;
     public InboundCommandStage Stage => InboundCommandStage.PreConversation;
     public bool RequiresAllowCommands => true;
-    public bool IgnoreAsideOnly => false;
+    public bool IgnoreAsideOnly => true;
+
+    internal static bool IsAllowedPluginPrefix(string? prefix)
+    {
+        if (string.IsNullOrWhiteSpace(prefix)) return false;
+        var trimmed = prefix.Trim();
+        if (trimmed.Length < 2 || trimmed.Length > 32) return false;
+        if (trimmed.StartsWith("//", StringComparison.Ordinal)) return false;
+        if (trimmed[0] is not ('/' or '!' or '#')) return false;
+        return !trimmed.Any(char.IsWhiteSpace);
+    }
 
     public bool IsReserved(QqChatMessage message, string strippedText)
     {
@@ -41,13 +51,14 @@ public sealed class PluginCommandBridge(
     {
         if (string.IsNullOrWhiteSpace(context.StrippedText)) return false;
         var msg = context.Message;
-        var invocation = BuildInvocation(context);
+        CommandInvocation? invocation = null;
 
         foreach (var (pluginId, contribution, descriptor) in CollectCommands())
         {
             if (descriptor.RequiresAllowCommands && !msg.AllowsCommands) continue;
             if (descriptor.IgnoreAsideOnly && context.AsideOnly) continue;
             if (!InboundCommandDispatcher.MatchesReservedPrefix(context.StrippedText, descriptor.Prefix)) continue;
+            invocation ??= BuildInvocation(context);
 
             try
             {
@@ -77,8 +88,8 @@ public sealed class PluginCommandBridge(
                 if (descriptors is null) continue;
                 foreach (var descriptor in descriptors)
                 {
-                    if (descriptor is null || string.IsNullOrWhiteSpace(descriptor.Prefix)) continue;
-                    items.Add((pluginId, contribution, descriptor));
+                    if (descriptor is null || !IsAllowedPluginPrefix(descriptor.Prefix)) continue;
+                    items.Add((pluginId, contribution, descriptor with { Prefix = descriptor.Prefix!.Trim() }));
                 }
             }
             catch (Exception error)
@@ -108,7 +119,7 @@ public sealed class PluginCommandBridge(
             Platform: Channels.Tag(msg.Channel),
             SenderId: msg.UserId.ToString(CultureInfo.InvariantCulture),
             SenderName: msg.SenderName,
-            RawText: msg.Text,
+            RawText: context.StrippedText,
             StrippedText: context.StrippedText,
             AsideOnly: context.AsideOnly,
             AllowsCommands: msg.AllowsCommands,

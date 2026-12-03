@@ -69,7 +69,7 @@ internal sealed class KestrelInboundHttpServer : IInboundHttpServer
                     Task.Run(() => candidate.StartAsync(_shutdown.Token)).GetAwaiter().GetResult();
                     _app = candidate;
                     ListeningOn = FormatListeningUrl(candidate, bind, _port);
-                    _log($"面板已监听 {ListeningOn}（/ 、/healthz、/zba/*、/api/*）");
+                    _log($"面板已监听 {ListeningOn}（/healthz、/readyz、/status、/metrics、/zba/v1/*）");
                     return;
                 }
                 catch (Exception exception)
@@ -120,9 +120,7 @@ internal sealed class KestrelInboundHttpServer : IInboundHttpServer
     private async Task HandleHttpContextAsync(HttpContext httpContext)
     {
         var wrapped = new KestrelInboundHttpContext(httpContext);
-        var path = wrapped.Request.Path;
-        var bypassHttpConcurrency = httpContext.WebSockets.IsWebSocketRequest
-            || path.Equals("/api/events", StringComparison.OrdinalIgnoreCase);
+        var bypassHttpConcurrency = httpContext.WebSockets.IsWebSocketRequest;
 
         if (bypassHttpConcurrency)
         {

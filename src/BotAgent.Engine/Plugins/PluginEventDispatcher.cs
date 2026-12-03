@@ -17,15 +17,18 @@ public sealed record PluginEventDispatchResult(
 public sealed class PluginEventDispatcher(
     PluginManager plugins,
     Func<string, bool>? allowsMessageText = null,
-    Action<string>? log = null)
+    Action<string>? log = null,
+    Func<string, bool>? allowsMetadata = null)
 {
     private readonly PluginManager _plugins = plugins ?? throw new ArgumentNullException(nameof(plugins));
     private readonly Func<string, bool> _allowsMessageText = allowsMessageText ?? (_ => false);
+    private readonly Func<string, bool> _allowsMetadata = allowsMetadata ?? (_ => false);
 
     public PluginEventDispatchResult Dispatch(PlatformEvent evt)
     {
         ArgumentNullException.ThrowIfNull(evt);
-        var kind = MapKind(evt.Kind);
+        if (MapKind(evt.Kind) is not { } kind)
+            return new PluginEventDispatchResult(false, false, Array.Empty<string>());
         var subscribers = CollectSubscribers(kind);
         if (subscribers.Count == 0)
             return new PluginEventDispatchResult(false, false, Array.Empty<string>());
@@ -63,6 +66,7 @@ public sealed class PluginEventDispatcher(
         var list = new List<(string, IEventHandlerContribution, int)>();
         foreach (var (pluginId, contribution) in _plugins.GetNamedContributions<IEventHandlerContribution>())
         {
+            if (!_allowsMetadata(pluginId)) continue;
             try
             {
                 var subscription = contribution.DescribeSubscription();
@@ -149,7 +153,7 @@ public sealed class PluginEventDispatcher(
         };
     }
 
-    private static PluginEventKind MapKind(PlatformEventKind kind) => kind switch
+    private static PluginEventKind? MapKind(PlatformEventKind kind) => kind switch
     {
         PlatformEventKind.MessageReceived => PluginEventKind.MessageReceived,
         PlatformEventKind.PokeNotice => PluginEventKind.PokeNotice,
@@ -158,6 +162,6 @@ public sealed class PluginEventDispatcher(
         PlatformEventKind.MemberChangedNotice => PluginEventKind.MemberChangedNotice,
         PlatformEventKind.Interaction => PluginEventKind.Interaction,
         PlatformEventKind.ConnectionState => PluginEventKind.ConnectionState,
-        _ => PluginEventKind.MessageReceived,
+        _ => null,
     };
 }
