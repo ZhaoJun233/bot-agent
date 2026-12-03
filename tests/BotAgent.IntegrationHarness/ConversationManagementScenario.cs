@@ -41,7 +41,8 @@ public static partial class Program
             ["QQCHAT_WHITELIST"] = "*",
             ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
             ["QQCHAT_HEALTH_BIND"] = "127.0.0.1",
-            ["QQCHAT_PANEL_TOKEN"] = panelToken
+            ["QQCHAT_PANEL_TOKEN"] = panelToken,
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         };
 
         static JsonObject? FindConversation(string body, string key)
@@ -114,10 +115,8 @@ public static partial class Program
             Check("S49 重启后历史消息仍在",
                 restored?["messageCount"]?.GetValue<int>() > 0);
 
-            var narrowed = await PanelPostJsonAsync(
-                $"http://127.0.0.1:{panelPort}/api/settings",
-                "{\"messageWhitelist\":\"30004\"}", panelToken);
-            Check("S49 白名单经面板保存生效", narrowed.Code == 200);
+            var (narrowCode, _, _) = await ZbaSetAsync(panelPort, "platform", ("messageWhitelist", "30004"));
+            Check("S49 白名单经面板保存生效", narrowCode == 200);
 
             var blocked = await PanelPostJsonAsync(
                 $"http://127.0.0.1:{panelPort}/api/conversations/{Uri.EscapeDataString(conversationKey)}/send",

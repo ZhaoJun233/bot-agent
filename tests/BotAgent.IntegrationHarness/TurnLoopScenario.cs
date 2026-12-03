@@ -60,15 +60,16 @@ public static partial class Program
             ["QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "1",
             ["QQCHAT_SEARCH_SOURCES"] = search.SearxSource,
             // 批次 E 的开关：2 = 允许"查完再问一次"
-            ["QQCHAT_MAX_AGENT_STEPS"] = "2"
+            ["QQCHAT_MAX_AGENT_STEPS"] = "2",
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
         await WaitForPortAsync(panelPort, cts.Token, bot);
 
-        var (settingsCode, settingsBody) = await PanelGetAsync($"{panel}/api/settings");
+        var (settingsCode, settingsBody) = await ZbaReadConfigAsync(panelPort);
         Check("★ 面板里能看到步进循环上限（=2）",
-            settingsCode == 200 && settingsBody.Contains("\"maxAgentSteps\":2"),
+            settingsCode == 200 && ZbaReadSettingInt(settingsBody, "behavior", "maxAgentSteps") == 2,
             settingsBody.Contains("maxAgentSteps") ? "已回显" : "(没有这个字段)");
 
         using var protocol = new MockProtocol { SelfId = 10001 };
@@ -114,8 +115,8 @@ public static partial class Program
             bot.OutputLines.LastOrDefault(l => l.Contains("[Search]")) ?? "(没有 [Search] 行)");
 
         // 面板轨迹：那一轮 = 2 个模型节点 + 1 个当场执行节点（批 C 的观测面）
-        var (traceCode, traceBody) = await PanelGetAsync($"{panel}/api/traces?limit=5");
-        var traces = (JsonNode.Parse(traceBody) as JsonObject)?["traces"] as JsonArray ?? new JsonArray();
+        var (traceCode, traceBody) = await ZbaListTracesAsync(panelPort, 5);
+        var traces = (JsonNode.Parse(traceBody) as JsonObject)?["items"] as JsonArray ?? new JsonArray();
         var latest = traces.FirstOrDefault() as JsonObject;
         var nodes = latest?["nodes"] as JsonArray ?? new JsonArray();
         var modelNodes = nodes.Count(n => n?["kind"]?.GetValue<string>() == "Model");

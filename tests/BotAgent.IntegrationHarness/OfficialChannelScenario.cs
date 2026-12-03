@@ -192,10 +192,10 @@ public static partial class Program
 
         if (officialKey is not null)
         {
-            var (convStatus, _) = await PanelGetAsync(
-                $"http://127.0.0.1:{panelPort}/api/conversations/{Uri.EscapeDataString(officialKey)}");
-            Check("★ 面板能按这个 key 取到官方会话（分块展示的数据面通了）",
-                convStatus == 200, $"HTTP {convStatus}（key={officialKey}）");
+            var persisted = await WaitUntilAsync(() => DbProbe.Count(dataDir,
+                "SELECT COUNT(1) FROM messages WHERE source_key = $k", ("$k", officialKey)) > 0, TimeSpan.FromSeconds(5));
+            Check("★ 合成库能按这个 key 查到官方会话（分块持久化面通了）",
+                persisted, $"messages={DbProbe.Count(dataDir, "SELECT COUNT(1) FROM messages WHERE source_key = $k", ("$k", officialKey))}（key={officialKey}）");
         }
 
         // ---- ④ 被动回复：原始 msg_id（不是内部别名）+ msg_seq 递增 ----

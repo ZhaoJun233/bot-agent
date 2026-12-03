@@ -26,7 +26,7 @@ public static partial class Program
         var first = await f.AgentAsync("M153_AGENT_GRANTED", UnifiedMemoryFixture.Target, MemoryFinal(UnifiedMemoryFixture.AgentSentinel));
         Check("M153.A03 actual Agent sees confirmed preference with history off", HasPreference(first));
         Check("M153.A04 history off omits earlier non-memory final", !RequestText(first).Contains("M153_AGENT_BASELINE_OK"));
-        var (status, _) = await PanelPostJsonAsync($"http://127.0.0.1:{f.HealthPort}/api/settings", "{\"agentServerKeepContext\":true}");
+        var (status, _, _) = await ZbaSetAsync(f.HealthPort, "agent", ("agentServerKeepContext", true));
         UnifiedMemoryFixture.Require("M153.A05 history switch changes through public settings", status == 200);
         f.KeepHistory = true;
         var continued = await f.AgentAsync("M153_AGENT_HISTORY_ON", UnifiedMemoryFixture.Target, MemoryFinal("M153_AGENT_HISTORY_OK"));

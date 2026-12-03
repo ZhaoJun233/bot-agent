@@ -71,7 +71,8 @@ public static partial class Program
             ["QQCHAT_STICKERS"] = "0",
             ["QQCHAT_ENABLE_POKE"] = "1",
             ["QQCHAT_POKE_COOLDOWN"] = "600", // 冷却搞大，专门验证“连着戳只回一次”
-            ["QQCHAT_MOOD_TTL"] = "3"          // 心情 3 秒就过期（下面要验证过期回落）
+            ["QQCHAT_MOOD_TTL"] = "3",         // 心情 3 秒就过期（下面要验证过期回落）
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
@@ -256,12 +257,8 @@ public static partial class Program
         // ---- 5) 防编造：模型报个上下文里没有的号，不能真去戳人 ----
         // 先把主动戳人的冷却改成 0 —— 否则一条“戳人才 20 秒”的频率门会把这一步也拦下，
         // 断言就又变成假绿（把号码校验退回去也不会红）。
-        using (var http = CreatePanelHttpClient(panelPort, 10))
-        {
-            using var content = new StringContent("{\"pokeCooldownSeconds\":0}", Encoding.UTF8, "application/json");
-            using var res = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/settings", content, cts.Token);
-            Check("把主动戳人的冷却改成 0（后面那步才测得到“号码校验”）", res.IsSuccessStatusCode, res.StatusCode.ToString());
-        }
+        var (cooldownCode, _, _) = await ZbaSetAsync(panelPort, "behavior", ("pokeCooldownSeconds", 0));
+        Check("把主动戳人的冷却改成 0（后面那步才测得到“号码校验”）", cooldownCode == 200, cooldownCode.ToString());
         openAi.EnqueueReply("""{"suitability": 90, "reply": "另一个话题", "poke": 999999999}""");
         await protocol.SendGroupMessageAsync(groupId, bob, "小刚", "晚上吃什么", 41002, mentionBot: true, ct: cts.Token);
         await WaitUntilAsync(
@@ -280,12 +277,14 @@ public static partial class Program
                 .Select(a => a["params"]?.ToJsonString())));
 
         // ---- 6) 设置页能读写这两个开关 ----
-        var (settingsStatus, settingsBody) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/settings");
-        var pokeFields = string.Join(" ", System.Text.RegularExpressions.Regex
-            .Matches(settingsBody, "\"enablePoke\":\\w+|\"pokeCooldownSeconds\":\\d+")
-            .Select(m => m.Value));        Check("设置接口暴露 enablePoke / pokeCooldownSeconds（并能改）",
-            settingsStatus == 200 && pokeFields.Contains("\"enablePoke\":true") && pokeFields.Contains("\"pokeCooldownSeconds\":0"),
-            $"实际值：{(pokeFields.Length > 0 ? pokeFields : "一个都没找到")}");
+        var (zbaPokeStatus, zbaPokeBody) = await ZbaReadConfigAsync(panelPort);
+        var enablePokeVal = ZbaReadSettingBool(zbaPokeBody, "behavior", "enablePoke");
+        var pokeCooldownVal = ZbaReadSettingInt(zbaPokeBody, "behavior", "pokeCooldownSeconds");
+        Check("设置接口暴露 enablePoke / pokeCooldownSeconds（并能改）",
+            zbaPokeStatus == 200 && enablePokeVal == true && pokeCooldownVal == 0,
+            $"enablePoke={enablePokeVal}, pokeCooldownSeconds={pokeCooldownVal}");
+
+        var (_, settingsBody) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/settings");
         Check("设置接口能读写成心情",
             settingsBody.Contains("\"mood\":") && settingsBody.Contains("\"moodSummary\":"),
             "payload 里没有 mood / moodSummary");

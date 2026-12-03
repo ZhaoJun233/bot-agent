@@ -56,6 +56,7 @@ public static partial class Program
             ["QQCHAT_ENABLE_MUSIC"] = "0",
             ["QQCHAT_WEB_SEARCH"] = "0",
             ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken,
         });
 
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
@@ -88,7 +89,7 @@ public static partial class Program
             """{"participationMaxConsecutiveReplies":6,"participationCooldownSeconds":30}""");
         Check("旧参与上限已退役", saveCode == 400, $"HTTP {saveCode}");
         var refreshStart = bot.OutputLines.Count;
-        var (pacingCode, _) = await PanelPostJsonAsync($"{panel}/api/settings", """{"groupContinuationWaitSeconds":1}""");
+        var (pacingCode, _, _) = await ZbaSetAsync(panelPort, "behavior", ("groupContinuationWaitSeconds", 1));
         Check("新版节奏参数可以保存", pacingCode == 200, $"HTTP {pacingCode}");
 
         Check("配置热更新只刷新观测台账，不恢复旧调度限制",
@@ -99,13 +100,14 @@ public static partial class Program
             !string.IsNullOrWhiteSpace(observationPolicy) &&
             JsonNode.Parse(refreshedBody)?["policy"]?.GetValue<string>() == observationPolicy);
 
-        var (_, settingsBody) = await PanelGetAsync($"{panel}/api/settings");
-        var runtime = (JsonNode.Parse(settingsBody) as JsonObject)?["runtime"] as JsonObject ?? new JsonObject();
-        Check("面板不再回显旧参与配置", !runtime.ContainsKey("participationMaxConsecutiveReplies")
-            && !runtime.ContainsKey("participationCooldownSeconds") && !runtime.ContainsKey("enableParticipationGating"),
+        var (zbaReadCode, settingsBody) = await ZbaReadConfigAsync(panelPort);
+        var behaviorView = (JsonNode.Parse(settingsBody) as JsonObject)?["view"]?["behavior"] as JsonObject ?? new JsonObject();
+        Check("面板不再回显旧参与配置", zbaReadCode == 200
+            && !behaviorView.ContainsKey("participationMaxConsecutiveReplies")
+            && !behaviorView.ContainsKey("participationCooldownSeconds") && !behaviorView.ContainsKey("enableParticipationGating"),
             "retiredKeysAbsent=true");
-        Check("面板回显新版续发等待", runtime["groupContinuationWaitSeconds"]?.GetValue<int>() == 1,
-            $"wait={runtime["groupContinuationWaitSeconds"]}");
+        Check("面板回显新版续发等待", ZbaReadSettingInt(settingsBody, "behavior", "groupContinuationWaitSeconds") == 1,
+            $"wait={ZbaReadSettingInt(settingsBody, "behavior", "groupContinuationWaitSeconds")}");
 
         // ── ③ 被 @ → Mentioned；回复成功 → Active ──
         await protocol.SendGroupMessageAsync(groupId, memberId, "群友A", "帮我看看这个", 22002,

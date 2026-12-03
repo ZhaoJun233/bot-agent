@@ -90,10 +90,14 @@ public static partial class Program
         Check("★ 评论不带引用（即使模型硬要把已撤回的那条填进 replyTo，也要被拒掉）",
             recallSends.All(a => QuotedMessageId(a) is null));
 
-        // 面板要能看出这条被撤回了（运维视角看得到原文，但要标明模型看不到）
-        var (convStatus, convBody) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/conversations/group%3A{groupId}");
-        Check("★ 面板接口把这条标成 recalled（前端会划掉并注明）",
-            convStatus == 200 && convBody.Contains("\"recalled\":true"), convBody.Length > 200 ? convBody[^200..] : convBody);
+        // 落库要能看出这条被撤回了（运维视角看得到标记）
+        var groupSourceKey = $"group:{groupId}";
+        var groupRecalled = await WaitUntilAsync(() => DbProbe.Count(dataDir,
+            "SELECT COUNT(1) FROM messages WHERE source_key = $k AND qq_message_id = 9501 AND recalled = 1",
+            ("$k", groupSourceKey)) == 1, TimeSpan.FromSeconds(5));
+        Check("★ 落库里把这条标成 recalled = 1",
+            groupRecalled,
+            DbProbe.Dump(dataDir, "SELECT seq, qq_message_id, recalled, text FROM messages WHERE source_key = $k", ("$k", groupSourceKey)));
 
         // ---- 3) 冷却：连着撤回第二条，不再评论（但照样标记）----
         openAi.ClearRequests();
@@ -152,9 +156,12 @@ public static partial class Program
             !PrivateSendsSince(protocol, correctedMark).Any(),
             $"撤回后又发了 {PrivateSendsSince(protocol, correctedMark).Count} 条");
 
-        var (corrStatus, corrBody) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/conversations/private%3A{friendId2}");
-        Check("★ 手误更正的那条在面板里也是 recalled（标记与点评分开决策）",
-            corrStatus == 200 && corrBody.Contains("\"recalled\":true"),
-            corrBody.Length > 200 ? corrBody[^200..] : corrBody);
+        var privateSourceKey = $"private:{friendId2}";
+        var privateRecalled = await WaitUntilAsync(() => DbProbe.Count(dataDir,
+            "SELECT COUNT(1) FROM messages WHERE source_key = $k AND qq_message_id = 9510 AND recalled = 1",
+            ("$k", privateSourceKey)) == 1, TimeSpan.FromSeconds(5));
+        Check("★ 手误更正的那条落库同样是 recalled = 1（标记与点评分开决策）",
+            privateRecalled,
+            DbProbe.Dump(dataDir, "SELECT seq, qq_message_id, recalled, text FROM messages WHERE source_key = $k", ("$k", privateSourceKey)));
     }
 }

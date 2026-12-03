@@ -72,7 +72,8 @@ public static partial class Program
             ["QQCHAT_AGENT_SERVER_WORKDIR"] = "/tmp",
             ["QQCHAT_AGENT_SERVER_URL"] = agentAi.BaseUrl,      // ← 服务器 agent 走自己的接口
             ["QQCHAT_AGENT_SERVER_MODEL"] = "custom-agent-model",
-            ["QQCHAT_AGENT_PROGRESS"] = "0"      // 这轮只看结果，不看进度
+            ["QQCHAT_AGENT_PROGRESS"] = "0",      // 这轮只看结果，不看进度
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(4));
@@ -105,14 +106,10 @@ public static partial class Program
             $"自定义接口 {agentAi.Requests.Count} 次请求，聊天接口 {openAi.Requests.Count} 次（应为 0 或只有综结标题）");
         await WaitUntilAsync(() => openAi.TitleRequests > 0, TimeSpan.FromSeconds(30));
         await Task.Delay(300);
-        using (var titleHttp = CreatePanelHttpClient(healthPort, 15))
-        {
-            var sj = JsonNode.Parse(await titleHttp.GetStringAsync($"http://127.0.0.1:{healthPort}/api/agent/sessions?key=group:{groupId}"));
-            var titleSessions = sj?["sessions"] as JsonArray ?? new JsonArray();
-            Check("★ 服务器后端也会按上下文综结会话标题（与外部设备那条路共用一个综结逻辑）",
-                titleSessions.Any(s => s!["name"]?.GetValue<string>() == "综结出来的会话标题"),
-                string.Join(" | ", titleSessions.Select(s => $"{s!["name"]}(auto={s!["autoNamed"]})")));
-        }
+        var titleSessions = ReadSyntheticAgentSessions(dataDir, $"group:{groupId}");
+        Check("★ 服务器后端也会按上下文综结会话标题（与外部设备那条路共用一个综结逻辑）",
+            titleSessions.Any(s => s?["name"]?.GetValue<string>() == "综结出来的会话标题"),
+            string.Join(" | ", titleSessions.Select(s => $"{s?["name"]}(auto={s?["autoNamed"]})")));
         Check("★ 自定义接口那轮带的就是自定义模型名",
             agentAi.Requests.Count > 0 && agentAi.Requests[0].ToJsonString().Contains("custom-agent-model"),
             agentAi.Requests.Count == 0 ? "(没请求)" : Snippet(agentAi.Requests[0].ToJsonString(), "custom-agent-model"));
@@ -167,11 +164,7 @@ public static partial class Program
             string.Join(" | ", Sent().TakeLast(2)));
 
         // ---- ④ 服务器开关关闭 → 如实报错，不静默执行 ----
-        using (var http = CreatePanelHttpClient(healthPort, 15))
-        {
-            var body = new StringContent("{\"enableServerAgent\":false}", Encoding.UTF8, "application/json");
-            await http.PostAsync($"http://127.0.0.1:{healthPort}/api/settings", body);
-        }
+        await ZbaSetAsync(healthPort, "agent", ("enableServerAgent", false));
 
         await Task.Delay(400);
         var modelBeforeDisabled = agentAi.Requests.Count;
@@ -187,11 +180,7 @@ public static partial class Program
         // 这一段必须自己把“服务器 agent”打开：上一段（④）刚把它关掉、还把设备卸下线了，
         // 否则“跑个很久的活”会被如实拒绝，//stop 也就没东西可停
         // （以前是靠“④那轮任务还在跑”这个巧合蒙对的 —— 时机一变就报假红）。
-        using (var http = CreatePanelHttpClient(healthPort, 15))
-        {
-            var body = new StringContent("{\"enableServerAgent\":true}", Encoding.UTF8, "application/json");
-            await http.PostAsync($"http://127.0.0.1:{healthPort}/api/settings", body);
-        }
+        await ZbaSetAsync(healthPort, "agent", ("enableServerAgent", true));
 
         // 只看“这一段之后”发出去的：Sent() 是累积的，用旧消息匹到会把失败伪装成通过
         var beforeStop = Sent().Count;
@@ -204,11 +193,7 @@ public static partial class Program
             Sent().Skip(beforeStop).Any(t => t.Contains("已让它停掉")), string.Join(" | ", Sent().TakeLast(3)));
 
         // ---- ⑧ //status 一眼看到两边状态 ----
-        using (var http = CreatePanelHttpClient(healthPort, 15))
-        {
-            var body = new StringContent("{\"enableServerAgent\":true}", Encoding.UTF8, "application/json");
-            await http.PostAsync($"http://127.0.0.1:{healthPort}/api/settings", body);
-        }
+        await ZbaSetAsync(healthPort, "agent", ("enableServerAgent", true));
 
         await protocol.SendGroupMessageAsync(groupId, 20002, "老王", "//status", 16005, mentionBot: false, ct: cts.Token);
         await WaitUntilAsync(() => Sent().Any(t => t.Contains("服务器内置 agent：")), TimeSpan.FromSeconds(30));
@@ -223,13 +208,7 @@ public static partial class Program
         // 注意：从 2026-09-18 晚起，服务器 agent **默认每条指令单独对待**（不带上文）——
         // 管理员反馈“每次发送新指令都会把旧指令的内容发送回来”，所以想接着聊要显式开开关（这里就是）。
         // 前面的步骤把服务器开关关过，这里先打开（不然 //@server 只会回“开关是关的”）
-        using (var http = CreatePanelHttpClient(healthPort, 15))
-        {
-            var body = new StringContent(
-                "{\"enableServerAgent\":true,\"agentServerKeepContext\":true}",
-                Encoding.UTF8, "application/json");
-            await http.PostAsync($"http://127.0.0.1:{healthPort}/api/settings", body);
-        }
+        await ZbaSetAsync(healthPort, "agent", ("enableServerAgent", true), ("agentServerKeepContext", true));
 
         await Task.Delay(400);
 

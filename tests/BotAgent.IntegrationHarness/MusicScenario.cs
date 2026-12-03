@@ -53,17 +53,20 @@ public static partial class Program
             // 音频识别模型：**测试里必须显式给**。生产默认是空的（“留空 = 不听”，
             // 具体填哪个型号取决于各自网关），这里放一个假模型名，验证“音频真的交给它听了”。
             ["QQCHAT_MUSIC_MODEL"] = "mock-audio-model",
-            ["QQCHAT_MUSIC_ANALYSIS_SECONDS"] = "60"
+            ["QQCHAT_MUSIC_ANALYSIS_SECONDS"] = "60",
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
         // 面板与协议端分开启动：只等 botWsPort 会抢跑（Linux 容器里实测 Connection refused）。
         await WaitForPortAsync(panelPort, cts.Token, bot);
 
-        var (status, body) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/settings");
+        var (status, body) = await ZbaReadConfigAsync(panelPort);
         Check("★ 音乐相关配置生效（开关默认开 / 音源模板 / 码率 / 分析上限）",
-            status == 200 && body.Contains("\"enableMusic\":true") &&
-            body.Contains("\"musicMaxAnalysisSeconds\":60") && body.Contains("audio/{id}.mp3"),
+            status == 200
+            && ZbaReadSettingBool(body, "music", "enableMusic") == true
+            && ZbaReadSettingInt(body, "music", "musicMaxAnalysisSeconds") == 60
+            && (ZbaReadSettingString(body, "music", "musicSources") ?? string.Empty).Contains("audio/{id}.mp3"),
             body.Length > 300 ? body[^300..] : body);
 
         using var protocol = new MockProtocol { SelfId = 10001 };
@@ -148,9 +151,8 @@ public static partial class Program
 
         // ---- 3) 关掉开关就完全不碰音乐（也不下载）----
         using var http = CreatePanelHttpClient(panelPort, 10);
-        var saveRes = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/settings",
-            new StringContent("""{"enableMusic":false}""", Encoding.UTF8, "application/json"), cts.Token);
-        Check("★ 面板可以关掉听音乐", saveRes.IsSuccessStatusCode, $"HTTP {(int)saveRes.StatusCode}");
+        var (saveCode, _, _) = await ZbaSetAsync(panelPort, "music", ("enableMusic", false));
+        Check("★ 面板可以关掉听音乐", saveCode == 200, $"HTTP {saveCode}");
 
         var audioBefore = music.AudioHits;
         openAi.ClearRequests();
@@ -164,9 +166,8 @@ public static partial class Program
         // ---- 4) 群里说“去听一下 X”：模型填 listen → 机器人真去搜歌、听、再回来聊 ----
         // （线上就是这么被抱怨的：群友纯文字让它听歌，旧实现完全不理会）
         // 先把上一步关掉的总开关重新打开
-        var reopen = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/settings",
-            new StringContent("""{"enableMusic":true}""", Encoding.UTF8, "application/json"), cts.Token);
-        Check("★ 重新打开听音乐开关", reopen.IsSuccessStatusCode);
+        var (reopenCode, _, _) = await ZbaSetAsync(panelPort, "music", ("enableMusic", true));
+        Check("★ 重新打开听音乐开关", reopenCode == 200);
         await Task.Delay(300);
 
         openAi.ClearRequests();

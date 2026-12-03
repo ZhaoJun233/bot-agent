@@ -64,6 +64,7 @@ public static partial class Program
             ["QQCHAT_FEISHU_VERIFICATION_TOKEN"] = verifyToken,
             ["QQCHAT_FEISHU_API_BASE"] = feishuServer.BaseUrl,
             ["QQCHAT_FEISHU_WHITELIST"] = targetChat,
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken,
         };
         using var bot = StartBot(botEnv);
 
@@ -76,13 +77,15 @@ public static partial class Program
 
         var panelUrl = $"http://127.0.0.1:{panelPort}";
 
-        // ── ① 面板 /api/platforms 能观察到飞书平台适配器 ──
-        var (platCode, platBody) = await HttpGetAsync($"{panelUrl}/api/platforms?token={panelToken}");
-        var platRoot = JsonNode.Parse(platBody) as JsonObject;
-        var feishuNode = platRoot?["feishu"];
-        Check("★ 面板能列出已登记平台状态且飞书通道在线",
-            platCode == 200 && feishuNode?["enabled"]?.GetValue<bool>() == true
-            && feishuNode?["connected"]?.GetValue<bool>() == true,
+        // ── ① ZBA 能力目录可观察到飞书平台驱动 ──
+        var (platCode, platBody) = await ZbaListCapabilitiesAsync(panelPort, kind: 0);
+        var drivers = (JsonNode.Parse(platBody) as JsonObject)?["items"] as JsonArray;
+        var feishuDriver = drivers?.OfType<JsonObject>().FirstOrDefault(item =>
+            item["key"]?["key"]?["platformId"]?.GetValue<string>() == "feishu");
+        Check("★ ZBA 能力目录列出已登记平台且飞书驱动在线",
+            platCode == 200
+            && feishuDriver?["desiredEnabled"]?.GetValue<bool>() == true
+            && feishuDriver?["runtimeState"]?.GetValue<int>() == 4,
             $"HTTP {platCode} {platBody}");
 
         // ── ② Webhook 握手 URL Verification ──

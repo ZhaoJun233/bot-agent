@@ -26,6 +26,7 @@ public static partial class Program
             ["QQCHAT_OFFICIAL_APP_ID"] = "100000001", ["QQCHAT_OFFICIAL_APP_SECRET"] = "test-secret-not-real",
             ["QQCHAT_OFFICIAL_API_BASE"] = official.HttpBase, ["QQCHAT_OFFICIAL_TOKEN_URL"] = official.TokenUrl,
             ["QQCHAT_OFFICIAL_SANDBOX"] = "1",
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken,
         };
         async Task<bool> Push(bool group, string target, string id, string marker)
         {
@@ -73,14 +74,18 @@ public static partial class Program
                 && new[] { originalGroup, c2c, memberA, memberB }.Distinct().Count() == 4);
             Check("S67 reply aliases carry outbound direction", bindings.OfType<JsonObject>().Count(row =>
                 JsonNode.Parse(row["key"]!.GetValue<string>())?[5]?.GetValue<string>() == "Outbound") == 4);
-            var (changedStatus, changedBody) = await PanelPostJsonAsync($"http://127.0.0.1:{panelPort}/api/settings", """{"officialAppId":"100000002"}""");
-            var (readStatus, changedSettings) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/settings");
-            var runtimeApp = JsonNode.Parse(changedSettings)?["runtime"]?["officialAppId"]?.GetValue<string>();
-            var result = JsonNode.Parse(changedBody)?["configurationResult"];
-            // OfficialAppId is FieldEffect.Restart: commit the new value while preserving the startup snapshot.
+            var (changedStatus, changedBody, result) = await ZbaSetAsync(panelPort, "platform", ("officialAppId", "100000002"));
+            var (readStatus, changedSettings) = await ZbaReadConfigAsync(panelPort);
+            var appField = ZbaReadField(changedSettings, "platform", "officialAppId");
+            var committedApp = appField?["value"]?.GetValue<string>();
+            var applyState = appField?["applyState"]?.GetValue<int>();
+            // OfficialAppId is FieldEffect.Restart: commit the new value while preserving the masked startup snapshot in display.
+            var displayApp = appField?["display"]?.GetValue<string>();
             Check("S67 app change commits with startup snapshot retained", changedStatus == 200 && readStatus == 200
                 && result?["code"]?.GetValue<int>() == 0 && result?["receipt"]?["commitState"]?.GetValue<int>() == 1
-                && result?["receipt"]?["applyState"]?.GetValue<int>() == 3 && runtimeApp == "100000001");
+                && result?["receipt"]?["applyState"]?.GetValue<int>() == 3
+                && applyState == 3 && committedApp == "100000002" && displayApp == "100***01",
+                $"status={changedStatus}/{readStatus} commit={result?["receipt"]?["commitState"]} receiptApply={result?["receipt"]?["applyState"]} fieldApply={applyState} requested={committedApp} display={displayApp}");
             await bot.StopAsync();
         }
         var modelMark = model.Requests.Count;
@@ -88,9 +93,11 @@ public static partial class Program
         using (var bot = StartBot(Env(directory)))
         {
             await WaitForPortAsync(panelPort, cts.Token, bot);
-            var (readStatus, settings) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/settings");
+            var (readStatus, settings) = await ZbaReadConfigAsync(panelPort);
+            var persistedField = ZbaReadField(settings, "platform", "officialAppId");
             Check("S67 committed app survives restart with old bootstrap environment", readStatus == 200
-                && JsonNode.Parse(settings)?["runtime"]?["officialAppId"]?.GetValue<string>() == "100000002");
+                && persistedField?["value"]?.GetValue<string>() == "100000002"
+                && persistedField?["display"]?.GetValue<string>() == "100***02");
             Check("S67 second app connects", await official.WaitForIdentifyAsync(identifyMark + 1, TimeSpan.FromSeconds(15)));
             Check("S67 new runtime requested token for second app", official.HttpRequests.Any(request =>
                 request["body"]?["appId"]?.GetValue<string>() == "100000002"));

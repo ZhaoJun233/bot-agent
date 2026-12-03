@@ -66,7 +66,8 @@ public static partial class Program
             ["QQCHAT_AGENT_SERVER_WORKDIR"] = "/tmp",
             ["QQCHAT_AGENT_SERVER_URL"] = agentAi.BaseUrl,
             ["QQCHAT_AGENT_SERVER_MODEL"] = "custom-agent-model",
-            ["QQCHAT_AGENT_PROGRESS"] = "0"
+            ["QQCHAT_AGENT_PROGRESS"] = "0",
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
             // 刻意**不设** QQCHAT_AGENT_SERVER_KEY：先验回落，再验面板覆盖
         });
 
@@ -94,20 +95,17 @@ public static partial class Program
             $"Authorization={Redact(fallbackAuth)}");
 
         // ── ② 面板填密钥 → 只回形状，不回显明文 ──
-        var (setCode, setBody) = await PanelPostJsonAsync($"{panel}/api/settings",
-            $$"""{"agentServerKey":"{{agentKey}}"}""");
+        var (setCode, setBody, _) = await ZbaSaveConfigAsync(panelPort, new JsonObject(),
+            new JsonArray { ZbaSecretReplace(1, agentKey) });
         Check("面板能保存服务器 agent 的密钥", setCode == 200, $"HTTP {setCode}");
 
-        var (getCode, getBody) = await PanelGetAsync($"{panel}/api/settings");
-        var settings = (JsonNode.Parse(getBody) as JsonObject)?["runtime"] as JsonObject ?? new JsonObject();
-        Check("GET /api/settings 正常", getCode == 200 && settings.Count > 0, $"HTTP {getCode}");
-        Check("★ 面板看到的是「已设置」+ 统一掩码（不暴露任何前缀），不是明文",
-            settings["agentServerKeySet"]?.GetValue<bool>() == true &&
-            settings["agentServerKeyMasked"]?.GetValue<string>() == "***",
-            $"set={settings["agentServerKeySet"]?.ToJsonString()} masked={settings["agentServerKeyMasked"]?.ToJsonString()}");
-        Check("★ 来源标成 panel（面板填过就以面板为准，与聊天那把同一套规矩）",
-            settings["agentServerKeySource"]?.GetValue<string>() == "panel",
-            settings["agentServerKeySource"]?.ToJsonString() ?? "(没有这个字段)");
+        var (getCode, getBody) = await ZbaReadConfigAsync(panelPort);
+        var secretSet = ZbaReadSecretConfigured(getBody, 1);
+        var secretSource = ZbaReadSecretSource(getBody, 1);
+        Check("POST /zba/v1/configuration/read 正常", getCode == 200 && secretSet is not null, $"HTTP {getCode}");
+        Check("★ 面板看到的是「已设置」且来源为数据库（不暴露任何前缀），不是明文",
+            secretSet == true && secretSource == 1,
+            $"set={secretSet} source={secretSource}");
         Check("★ 保存响应里也不含明文密钥（有人会把响应贴出来排障）",
             !setBody.Contains(agentKey) && !getBody.Contains(agentKey),
             setBody.Contains(agentKey) ? "POST 响应里出现了明文" : "GET 响应里出现了明文");
@@ -130,16 +128,18 @@ public static partial class Program
             settingsJson.Contains(agentKey) ? "settings 里出现了明文密钥" : "settings 里出现了 agentServerKey 字段");
 
         // ── ⑤ 清空 → 回退环境变量 / 聊天那把 ──
-        var (clearCode, _) = await PanelPostJsonAsync($"{panel}/api/settings", """{"agentServerKey":""}""");
+        var (clearCode, _, _) = await ZbaSaveConfigAsync(panelPort, new JsonObject(),
+            new JsonArray { ZbaSecretDelete(1) });
         Check("面板能清空服务器 agent 的密钥", clearCode == 200, $"HTTP {clearCode}");
 
-        var (afterCode, afterBody) = await PanelGetAsync($"{panel}/api/settings");
-        var after = (JsonNode.Parse(afterBody) as JsonObject)?["runtime"] as JsonObject ?? new JsonObject();
-        Check("★ 清空后来源不再标 panel（未单独配 = 会用聊天那把）",
+        var (afterCode, afterBody) = await ZbaReadConfigAsync(panelPort);
+        var afterSet = ZbaReadSecretConfigured(afterBody, 1);
+        var afterSource = ZbaReadSecretSource(afterBody, 1);
+        Check("★ 清空后来源不再标 Database（未单独配 = 会用聊天那把）",
             afterCode == 200 &&
-            after["agentServerKeySource"]?.GetValue<string>() is "none" or "env" &&
-            after["agentServerKeySet"]?.GetValue<bool>() != true,
-            $"source={after["agentServerKeySource"]?.ToJsonString()} set={after["agentServerKeySet"]?.ToJsonString()}");
+            afterSource is 0 or 2 &&
+            afterSet != true,
+            $"source={afterSource} set={afterSet}");
         Check("secrets 表里那条被删掉了（不是留个空串）",
             DbProbe.Count(dataDir, "SELECT COUNT(1) FROM secrets WHERE name = 'agentServerKey'") == 0,
             $"{DbProbe.Count(dataDir, "SELECT COUNT(1) FROM secrets WHERE name = 'agentServerKey'")} 条");

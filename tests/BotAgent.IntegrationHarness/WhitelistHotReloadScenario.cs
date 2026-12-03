@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using BotAgent.IntegrationHarness;
 
 namespace BotAgent.IntegrationHarness;
@@ -41,8 +42,8 @@ public static partial class Program
             // 只有老的单名单：没有新字段时它是回落来源。
             ["QQCHAT_WHITELIST"] = "99999",
             ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken,
         });
-        var panel = $"http://127.0.0.1:{panelPort}";
         await WaitForPortAsync(botWsPort, cts.Token, bot);
         await WaitForPortAsync(panelPort, cts.Token, bot);
 
@@ -81,10 +82,10 @@ public static partial class Program
             return openAi.Requests.Count == before;
         }
 
-        async Task<bool> SaveWhitelistAsync(string json)
+        async Task<bool> SaveWhitelistAsync(params (string Field, JsonNode? Value)[] entries)
         {
-            var (code, body) = await PanelPostJsonAsync($"{panel}/api/settings", json);
-            Check($"面板保存白名单 {json} 成功（HTTP {code}）", code == 200, Truncate(body, 240));
+            var (code, body, _) = await ZbaSetAsync(panelPort, "platform", entries);
+            Check($"面板保存白名单成功（HTTP {code}）", code == 200, Truncate(body, 240));
             return code == 200;
         }
 
@@ -93,12 +94,12 @@ public static partial class Program
         Check("★ 首次启动旧单名单播种后：名单外的群被忽略", await GroupIgnoredAsync(88888, 7302));
 
         // ② 面板写入群聊名单：立刻生效，且不再回落到老名单。
-        await SaveWhitelistAsync("""{"whitelistGroups":"88888"}""");
+        await SaveWhitelistAsync(("whitelistGroups", "88888"));
         Check("★★ 面板改名单后不重启即生效：新名单内的群正常回复", await GroupAnsweredAsync(88888, 7303));
         Check("★★ 新名单覆盖老单名单：老的 99999 不再放行", await GroupIgnoredAsync(99999, 7304));
 
         // ③ 重复/空白/中文逗号混写：不重复处理，也不误拦。
-        await SaveWhitelistAsync("""{"whitelistGroups":"  88888 , 88888，88888 "}""");
+        await SaveWhitelistAsync(("whitelistGroups", "  88888 , 88888，88888 "));
         var dupBefore = openAi.Requests.Count;
         await protocol.SendGroupMessageAsync(88888, 20002, "老王", "@机器人 你好", 7305, mentionBot: true, ct: cts.Token);
         Check("★ 重复 id 不重复处理：一条消息只产生一次模型请求",
@@ -106,23 +107,23 @@ public static partial class Program
             "重复写法把同一消息处理了两遍");
 
         // ④ 通配：两种 id 都放行。
-        await SaveWhitelistAsync("""{"whitelistGroups":"*"}""");
+        await SaveWhitelistAsync(("whitelistGroups", "*"));
         Check("★ 群聊名单为 * 时任意群都放行（88888）", await GroupAnsweredAsync(88888, 7306));
         Check("★ 群聊名单为 * 时任意群都放行（99999）", await GroupAnsweredAsync(99999, 7307));
 
         // ⑤ 清空群聊名单 ⇒ 全收，忽略仍非空的共用名单。
-        await SaveWhitelistAsync("""{"whitelistGroups":""}""");
+        await SaveWhitelistAsync(("whitelistGroups", ""));
         Check("★★ 清空群聊名单后全部放行：99999 正常回复", await GroupAnsweredAsync(99999, 7308));
         Check("★★ 清空群聊名单后全部放行：88888 正常回复", await GroupAnsweredAsync(88888, 7309));
 
         // ⑥ 群聊与私聊两份名单各管各的：改群名单不动私聊判定。
-        await SaveWhitelistAsync("""{"whitelistGroups":"88888","whitelistPrivates":"77777"}""");
+        await SaveWhitelistAsync(("whitelistGroups", "88888"), ("whitelistPrivates", "77777"));
         Check("★ 私聊名单里的好友正常回复", await PrivateAnsweredAsync(77777, 7310));
         Check("★ 群聊名单里的群号不会把同号私聊放行", await PrivateIgnoredAsync(88888, 7311));
         Check("★ 私聊名单不影响群聊判定", await GroupAnsweredAsync(88888, 7312));
 
         // ⑦ 清空私聊名单必须走完模型与协议发送，不仅是准入；群聊限制不变。
-        await SaveWhitelistAsync("""{"whitelistPrivates":" \t "}""");
+        await SaveWhitelistAsync(("whitelistPrivates", " \t "));
         var sent = protocol.ActionsReceived.Count(a => a["action"]?.GetValue<string>() == "send_private_msg");
         Check("★★ 清空私聊名单后任意好友进入回复流程", await PrivateAnsweredAsync(20003, 7313));
         var reply = await protocol.WaitForActionAsync("send_private_msg", TimeSpan.FromSeconds(20), skip: sent);

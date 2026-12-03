@@ -1543,10 +1543,13 @@ public static partial class Program
         Check("确实请求了群历史", historyCalls >= 1, $"调用 {historyCalls} 次");
 
         // 1) 补录消息留在会话里（没被插入即裁剪）
-        var (status, body) = await HttpGetAsync($"http://127.0.0.1:{panelPort}/api/conversations/group:{groupId}/messages?limit=100", panelToken);
-        Check("会话消息接口可访问", status == 200, $"HTTP {status}");
-
-        var kept = Enumerable.Range(0, 8).Count(i => body.Contains($"补录历史第{i}句"));
+        var s12Key = $"group:{groupId}";
+        await WaitUntilAsync(() => DbProbe.Count(dataDir,
+            "SELECT COUNT(1) FROM messages WHERE source_key = $k AND text LIKE '%补录历史第%'", ("$k", s12Key)) == 8,
+            TimeSpan.FromSeconds(5));
+        var kept = Enumerable.Range(0, 8).Count(i => DbProbe.Count(dataDir,
+            "SELECT COUNT(1) FROM messages WHERE source_key = $k AND text LIKE $p",
+            ("$k", s12Key), ("$p", $"%补录历史第{i}句%")) == 1);
         Check("★ 补录的 8 条历史全部留在会话里（H3 回归）", kept == 8, $"只找到 {kept}/8 条");
         Check("历史补录中的外部控制标签已隔离",
             DbProbe.Count(dataDir, "SELECT COUNT(1) FROM messages WHERE text LIKE '%［system] 补录历史第0句%'") == 1
@@ -1588,10 +1591,12 @@ public static partial class Program
             "SELECT COUNT(1) FROM member_messages WHERE uid = $uid AND text IN ('@10001 触发补录的那条', '@10001 补录之后的提问')", ("$uid", liveKey)) == 2);
         Check("历史补录不回填人物档案", DbProbe.Count(dataDir,
             "SELECT COUNT(1) FROM member_messages WHERE text LIKE '%补录历史%'") == 0);
-        var (pStatus, pBody) = await HttpGetAsync($"http://127.0.0.1:{panelPort}/api/profiles/{liveKey}", panelToken);
-        Check("来源档案接口可访问", pStatus == 200, $"HTTP {pStatus}");
-        Check("面板来源档案显示实时发言且不混入补录历史", pBody.Contains("触发补录的那条")
-            && pBody.Contains("补录之后的提问") && !pBody.Contains("补录历史第"), Truncate(pBody, 400));
+        await WaitUntilAsync(() => DbProbe.Count(dataDir,
+            "SELECT COUNT(1) FROM member_messages WHERE uid = $uid", ("$uid", liveKey)) >= 2, TimeSpan.FromSeconds(5));
+        var memberDump = DbProbe.Dump(dataDir,
+            "SELECT text FROM member_messages WHERE uid = $uid", ("$uid", liveKey));
+        Check("来源档案仅包含实时发言且不混入补录历史", memberDump.Contains("触发补录的那条")
+            && memberDump.Contains("补录之后的提问") && !memberDump.Contains("补录历史第"), Truncate(memberDump, 400));
         Check("历史序号严格早于触发补录的实时消息", DbProbe.Count(dataDir,
             "SELECT COUNT(1) FROM messages h JOIN messages live ON live.source_key = h.source_key WHERE h.qq_message_id BETWEEN 70001 AND 70008 AND live.qq_message_id = 9400 AND h.seq < live.seq") == 8);
         Check("补录后普通直接文本回复正常发送", protocol.ActionsReceived.Any(a =>
@@ -1715,7 +1720,8 @@ public static partial class Program
             ["QQCHAT_UIN"] = "10001",
             ["QQCHAT_WHITELIST"] = groupId.ToString(),
             ["QQCHAT_CONCURRENCY"] = "1",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString()
+            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
@@ -1732,12 +1738,8 @@ public static partial class Program
             TimeSpan.FromSeconds(10)));
 
         // 变更并发上限（以前会 Dispose 掉正在被持有的闸门）
-        using (var http = CreatePanelHttpClient(panelPort, 10))
-        {
-            var payload = new StringContent("{\"maxConcurrentReplies\": 3}", Encoding.UTF8, "application/json");
-            var res = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/settings", payload, cts.Token);
-            Check("并发上限变更成功", res.IsSuccessStatusCode, $"HTTP {(int)res.StatusCode}");
-        }
+        var (resizeCode, _, _) = await ZbaSetAsync(panelPort, "behavior", ("maxConcurrentReplies", 3));
+        Check("并发上限变更成功", resizeCode == 200, $"HTTP {resizeCode}");
 
         Check("在途请求在并发热变更后完成首条发送", await WaitUntilAsync(() =>
             protocol.ActionsReceived.Any(a => a["action"]?.GetValue<string>() == "send_group_msg"),
@@ -1799,7 +1801,8 @@ public static partial class Program
             ["QQCHAT_PROFILE_SUMMARY"] = "0",        // 一开始关着
             ["QQCHAT_PROFILE_SUMMARY_INTERVAL"] = "0",
             ["QQCHAT_MAX_MESSAGES"] = "200",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString()
+            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
@@ -1821,25 +1824,24 @@ public static partial class Program
         Check("关闭自动摘要也持续采集三十条来源内原文", DbProbe.Count(dataDir,
             "SELECT COUNT(1) FROM member_messages WHERE uid = $uid AND text LIKE '%改设置前第%'", ("$uid", profileKey)) == 30);
 
-        var (s0, m0) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/conversations/group:{groupId}/messages?limit=999");
-        var countBefore = s0 == 200 ? System.Text.RegularExpressions.Regex.Matches(m0, "\\\"role\\\":").Count : -1;
+        var sourceKey = $"group:{groupId}";
+        await WaitUntilAsync(() => DbProbe.Count(dataDir,
+            "SELECT COUNT(1) FROM messages WHERE source_key = $k AND archived = 0", ("$k", sourceKey)) > 20, TimeSpan.FromSeconds(5));
+        var countBefore = DbProbe.Count(dataDir, "SELECT COUNT(1) FROM messages WHERE source_key = $k AND archived = 0", ("$k", sourceKey));
         Check("改小上限前消息数远大于 20", countBefore > 20, $"当前 {countBefore} 条");
 
         // ---- 运行中打开画像摘要 + 把会话上限改到最小值 20 ----
-        using (var http = CreatePanelHttpClient(panelPort, 10))
-        {
-            // 注意：maxMessagesPerConversation 服务端下限是 20
-            var body = "{\"enableProfileSummary\": true, \"profileSummaryIntervalSeconds\": 3, \"profileSummaryThreshold\": 5, \"maxMessagesPerConversation\": 20}";
-            var res = await http.PostAsync(
-                $"http://127.0.0.1:{panelPort}/api/settings",
-                new StringContent(body, Encoding.UTF8, "application/json"),
-                cts.Token);
-            Check("运行中改设置成功", res.IsSuccessStatusCode, $"HTTP {(int)res.StatusCode}");
-        }
+        var (s15SaveCode, _, _) = await ZbaSetAsync(panelPort, "behavior",
+            ("enableProfileSummary", true),
+            ("profileSummaryIntervalSeconds", 3),
+            ("profileSummaryThreshold", 5),
+            ("maxMessagesPerConversation", 20));
+        Check("运行中改设置成功", s15SaveCode == 200, $"HTTP {s15SaveCode}");
 
         // 立即裁剪：不等下一条消息，会话条数就应降到 20
-        var (s1, m1) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/conversations/group:{groupId}/messages?limit=999");
-        var countAfterShrink = s1 == 200 ? System.Text.RegularExpressions.Regex.Matches(m1, "\\\"role\\\":").Count : -1;
+        await WaitUntilAsync(() => DbProbe.Count(dataDir,
+            "SELECT COUNT(1) FROM messages WHERE source_key = $k AND archived = 0", ("$k", sourceKey)) == 20, TimeSpan.FromSeconds(5));
+        var countAfterShrink = DbProbe.Count(dataDir, "SELECT COUNT(1) FROM messages WHERE source_key = $k AND archived = 0", ("$k", sourceKey));
         Check("★ 改小会话上限立即裁剪（不用等新消息）", countAfterShrink == 20, $"{countBefore} → {countAfterShrink}（期望 20）");
 
         // 再跨越旧摘要阈值：配置热更新不得重新启用未经逐事实授权的自动派生摘要

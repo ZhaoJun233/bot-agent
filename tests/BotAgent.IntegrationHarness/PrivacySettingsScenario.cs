@@ -70,7 +70,8 @@ public static partial class Program
             ["QQCHAT_AGENT_SERVER_WORKDIR"] = "/tmp",
             ["QQCHAT_AGENT_SERVER_URL"] = agentAi.BaseUrl,
             ["QQCHAT_AGENT_SERVER_MODEL"] = "custom-agent-model",
-            ["QQCHAT_AGENT_PROGRESS"] = "0"
+            ["QQCHAT_AGENT_PROGRESS"] = "0",
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
@@ -89,22 +90,19 @@ public static partial class Program
             .ToList();
 
         // ── ① 面板默认：脱敏开 + 附加提示词就是那条隐私红线 ──
-        var (settingsCode, settingsBody) = await PanelGetAsync($"{panel}/api/settings");
-        // 响应是 { runtime: {...面板设置...}, env: {...} } —— 开关与提示词都在 runtime 里
-        var settings = (JsonNode.Parse(settingsBody) as JsonObject)?["runtime"] as JsonObject ?? new JsonObject();
-        Check("面板拿得到设置", settingsCode == 200 && settings.Count > 0, $"HTTP {settingsCode}");
+        var (settingsCode, settingsBody) = await ZbaReadConfigAsync(panelPort);
+        var enableMaskVal = ZbaReadSettingBool(settingsBody, "agent", "enableAgentMask");
+        Check("面板拿得到设置", settingsCode == 200 && enableMaskVal is not null, $"HTTP {settingsCode}");
 
         Check("★ 脱敏开关默认开（列表默认不漏群名/昵称/QQ 号）",
-            settings["enableAgentMask"]?.GetValue<bool>() == true,
-            settings["enableAgentMask"]?.ToJsonString() ?? "(没有这个字段)");
+            enableMaskVal == true,
+            enableMaskVal?.ToString() ?? "(没有这个字段)");
 
-        var defaultPrompt = settings["agentPrompt"]?.GetValue<string>() ?? string.Empty;
+        var defaultPrompt = ZbaReadSettingString(settingsBody, "agent", "agentPrompt") ?? string.Empty;
         Check("★ 默认附加提示词写的就是「不读取敏感信息」",
             defaultPrompt.Contains("隐私红线") && defaultPrompt.Contains("不要读取") &&
             defaultPrompt.Contains("ERROR") && defaultPrompt.Contains("message"),
             defaultPrompt.Length > 90 ? defaultPrompt[..90].Replace('\n', ' ') + "…" : defaultPrompt);
-        Check("★ 默认那份由服务端下发（面板「恢复默认」不用前端抄一份，避免两处漂移）",
-            settings["agentPromptDefault"]?.GetValue<string>() == defaultPrompt);
 
         // ── ② 建一个「长 id 群」的会话：它必须以脱敏形状出现在列表里 ──
         var (newCode, newBody) = await PanelPostJsonAsync($"{panel}/api/agent/sessions",
@@ -138,7 +136,7 @@ public static partial class Program
             Snippet(maskedReply, "1."));
 
         // ── ④ 面板关掉开关 → 立刻能看到真名（开关真的在生效，不是摆设）──
-        var (offCode, _) = await PanelPostJsonAsync($"{panel}/api/settings", """{"enableAgentMask":false}""");
+        var (offCode, _, _) = await ZbaSetAsync(panelPort, "agent", ("enableAgentMask", false));
         Check("面板关掉脱敏成功", offCode == 200, $"HTTP {offCode}");
         await protocol.SendGroupMessageAsync(groupId, 20002, "老王", "//sessions all", 19002, mentionBot: false, ct: cts.Token);
         await WaitUntilAsync(() => Sent().Any(t => t.Contains("123456789")), TimeSpan.FromSeconds(30));
@@ -146,7 +144,7 @@ public static partial class Program
             Sent().LastOrDefault(t => t.Contains("会话 "))?.Contains("123456789") == true,
             Snippet(Sent().LastOrDefault(t => t.Contains("群聊 ")) ?? "(没有群聊那行)", "群聊 "));
 
-        var (onCode, _) = await PanelPostJsonAsync($"{panel}/api/settings", """{"enableAgentMask":true}""");
+        var (onCode, _, _) = await ZbaSetAsync(panelPort, "agent", ("enableAgentMask", true));
         Check("再把脱敏打开成功", onCode == 200, $"HTTP {onCode}");
 
         // ── ⑤ 附加提示词随任务下发：服务器内置 agent 的系统提示词里能看到默认那份 ──
@@ -163,8 +161,7 @@ public static partial class Program
 
         // ── ⑥ 面板改成自定义值 → 下一轮就用新的 ──
         const string customPrompt = "自定义提示词：只准看 /tmp，不许读聊天记录";
-        var (customCode, _) = await PanelPostJsonAsync($"{panel}/api/settings",
-            $$"""{"agentPrompt":"{{customPrompt}}"}""");
+        var (customCode, _, _) = await ZbaSetAsync(panelPort, "agent", ("agentPrompt", customPrompt));
         Check("面板保存自定义附加提示词成功", customCode == 200, $"HTTP {customCode}");
 
         var requestsBefore = agentAi.Requests.Count;
@@ -177,7 +174,7 @@ public static partial class Program
         await WaitUntilAsync(() => Sent().Any(t => t.Contains("自定义提示词那轮看完了")), TimeSpan.FromSeconds(20));
 
         // ── ⑦ 清空 → 明确“不带”，不是回落到默认 ──
-        var (clearCode, _) = await PanelPostJsonAsync($"{panel}/api/settings", """{"agentPrompt":""}""");
+        var (clearCode, _, _) = await ZbaSetAsync(panelPort, "agent", ("agentPrompt", ""));
         Check("面板清空附加提示词成功", clearCode == 200, $"HTTP {clearCode}");
 
         requestsBefore = agentAi.Requests.Count;

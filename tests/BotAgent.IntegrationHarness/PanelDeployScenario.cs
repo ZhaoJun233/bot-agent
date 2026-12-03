@@ -40,7 +40,8 @@ public static partial class Program
             ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
             ["QQCHAT_UIN"] = "10001",
             ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_HEALTH_PORT"] = healthPort.ToString()
+            ["QQCHAT_HEALTH_PORT"] = healthPort.ToString(),
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
@@ -77,13 +78,13 @@ public static partial class Program
             rbOffCode == 403, $"HTTP {rbOffCode} {rbOffBody[..Math.Min(120, rbOffBody.Length)]}");
 
         // ── ② 打开开关 ──
-        var (setCode, _) = await PanelPostJsonAsync($"{panel}/api/settings", """{"panelDeployEnabled":true}""");
+        var (setCode, _, _) = await ZbaSetAsync(healthPort, "agent", ("panelDeployEnabled", true));
         Check("面板能打开「面板一键部署」开关", setCode == 200, $"HTTP {setCode}");
-        var (_, afterBody) = await PanelGetAsync($"{panel}/api/settings");
-        var runtime = (JsonNode.Parse(afterBody) as JsonObject)?["runtime"] as JsonObject ?? new JsonObject();
+        var (_, afterBody) = await ZbaReadConfigAsync(healthPort);
+        var deployEnabled = ZbaReadSettingBool(afterBody, "agent", "panelDeployEnabled");
         Check("★ 开关回读是开的（保存真生效）",
-            runtime["panelDeployEnabled"]?.GetValue<bool>() == true,
-            runtime["panelDeployEnabled"]?.ToJsonString() ?? "(没有这个字段)");
+            deployEnabled == true,
+            deployEnabled?.ToString() ?? "(没有这个字段)");
 
         // ── ③ 产物校验：不是 gzip 就拒（这条能救命：拿错文件去 build 会造出一个起不来的镜像）──
         var (badCode, badBody) = await PostRawAsync($"{panel}/api/deploy/upload", Encoding.UTF8.GetBytes("this is not a gzip file, just text"));

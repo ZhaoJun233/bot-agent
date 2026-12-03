@@ -50,23 +50,21 @@ public static partial class Program
             // 背景模型调用（画像总结 / 表情包巡检）也会去抢 mock 的脚本文案（FIFO），本场景不需要它们
             ["QQCHAT_PROFILE_SUMMARY"] = "0",
             ["QQCHAT_STICKERS"] = "0",
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken,
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
         // 面板是独立启动阶段：只等协议端口会抢跑（Linux 容器里实测 Connection refused）。
         await WaitForPortAsync(panelPort, cts.Token, bot);
 
-        using var http = CreatePanelHttpClient(panelPort, 30);
         using var protocol = new MockProtocol { SelfId = 10001 };
         await protocol.ConnectReverseAsync($"ws://127.0.0.1:{botWsPort}", cts.Token);
         await protocol.WaitForActionAsync("get_login_info", TimeSpan.FromSeconds(10));
 
-        async Task PatchSettingsAsync(string json)
+        async Task PatchSettingsAsync(params (string Field, JsonNode? Value)[] entries)
         {
-            using var resp = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/settings",
-                new StringContent(json, Encoding.UTF8, "application/json"), cts.Token);
-            await resp.Content.ReadAsStringAsync(cts.Token);
-            Check("合成场景配置保存成功", resp.IsSuccessStatusCode, $"status={(int)resp.StatusCode}");
+            var (status, _, _) = await ZbaSetAsync(panelPort, "behavior", entries);
+            Check("合成场景配置保存成功", status == 200, $"status={status}");
             await Task.Delay(300);
         }
 
@@ -116,7 +114,7 @@ public static partial class Program
             string.Join(" | ", bot.OutputLines.Where(l => l.Contains("适合度不足")).TakeLast(2)));
 
         // ---- 4) A previously considered opportunity cannot be replayed by proactive maintenance. ----
-        await PatchSettingsAsync("""{"enableProactive":true,"proactiveQuietSeconds":1,"groupInterjectionCooldownSeconds":60}""");
+        await PatchSettingsAsync(("enableProactive", true), ("proactiveQuietSeconds", 1), ("groupInterjectionCooldownSeconds", 60));
 
         // 先制造“由头”：一条情绪低落的消息（它的回复是沉默，不影响后面的主动轮）
         openAi.ClearRequests();
@@ -152,11 +150,14 @@ public static partial class Program
             quietSends.Count == 0, string.Join(" | ", quietSends));
 
         // ---- 6) The panel retains proactive enablement and quiet detection, with unified cooldown. ----
-        await PatchSettingsAsync("""{"enableProactive":false}""");
-        var (_, settings) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/settings");
+        await PatchSettingsAsync(("enableProactive", false));
+        var (readStatus, settings) = await ZbaReadConfigAsync(panelPort);
         Check("★ 面板能关掉主动开口，且能读到安静/冷却两个参数",
-            settings.Contains("\"enableProactive\":false") && settings.Contains("\"proactiveQuietSeconds\":1") &&
-            settings.Contains("\"groupInterjectionCooldownSeconds\":60") && !settings.Contains("\"proactiveCooldownSeconds\""),
+            readStatus == 200
+            && ZbaReadSettingBool(settings, "behavior", "enableProactive") == false
+            && ZbaReadSettingInt(settings, "behavior", "proactiveQuietSeconds") == 1
+            && ZbaReadSettingInt(settings, "behavior", "groupInterjectionCooldownSeconds") == 60
+            && !settings.Contains("\"proactiveCooldownSeconds\""),
             Snippet(settings, "enableProactive"));
 
         bot.Dispose();

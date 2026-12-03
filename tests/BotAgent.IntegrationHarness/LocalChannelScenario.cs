@@ -57,7 +57,8 @@ public static partial class Program
             ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
             ["QQCHAT_PANEL_TOKEN"] = panelToken,
             // 批次 F：名单非空 = 这条通道才建（默认关）
-            ["QQCHAT_LOCAL_CHANNEL_IDS"] = localId.ToString()
+            ["QQCHAT_LOCAL_CHANNEL_IDS"] = localId.ToString(),
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
@@ -81,11 +82,11 @@ public static partial class Program
             && localRoot["canInject"]?.GetValue<bool>() == true,
             $"HTTP {localCode} {localBody[..Math.Min(160, localBody.Length)]}");
 
-        var (_, settingsBody) = await HttpGetAsync($"{panel}/api/settings?token={panelToken}");
-        var settingsRoot = JsonNode.Parse(settingsBody) as JsonObject;
+        var (sCode, settingsBody) = await ZbaReadConfigAsync(panelPort);
+        var localIdsValue = ZbaReadSettingString(settingsBody, "platform", "localChannelIds");
         Check("★ 面板回显里带上了这条通道的名单（面板改它要重启才生效）",
-            settingsRoot?["runtime"]?["localChannelIds"]?.GetValue<string>() == localId.ToString(),
-            settingsRoot?["runtime"]?["localChannelIds"]?.ToJsonString() ?? "(没有这个字段)");
+            sCode == 200 && localIdsValue == localId.ToString(),
+            localIdsValue ?? "(没有这个字段)");
 
         using var protocol = new MockProtocol { SelfId = 10001 };
         await protocol.ConnectReverseAsync($"ws://127.0.0.1:{botWsPort}", cts.Token);

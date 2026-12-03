@@ -75,9 +75,10 @@ public static partial class Program
         var revokedDeadline = DateTimeOffset.UtcNow.AddSeconds(15);
         while (DateTimeOffset.UtcNow < revokedDeadline)
         {
-            var (status, body) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/traces?limit=5");
+            var (status, body) = await ZbaListTracesAsync(panelPort, 5, adminToken);
             var traces = JsonNode.Parse(body);
-            if (status == 200 && traces?["count"]?.GetValue<int>() == 2 && traces?["active"]?.GetValue<int>() == 0)
+            if (status == 200 && traces?["cache"]?["doneTurns"]?.GetValue<int>() == 2
+                && traces?["cache"]?["activeTurns"]?.GetValue<int>() == 0)
             {
                 revokedComplete = true;
                 break;

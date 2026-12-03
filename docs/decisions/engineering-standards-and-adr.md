@@ -126,6 +126,7 @@ flowchart LR
 | **ADR-0008** | SQLite 增量持久化、IO 隔离抗压、显式轮次上下文与逆序停机 | 登记 `AppDatabase.cs` 7 组职责清单；引入 `IConversationBatchRepository` 增量写与 WAL 上限/checkpoint、OneBot `Channel(512, DropOldest)` 与 `echo` 直通、轨迹 256 异步队与 SSE 32/64/5s 背压、不可变 `TurnExecutionContext` 及 `IHostedComponent` 6 阶段逆序停机；零改 `SharedContracts` 与既有断言 | [0008-incremental-persistence-io-isolation-and-turn-context.md](0008-incremental-persistence-io-isolation-and-turn-context.md) |
 | **ADR-0009** | 平台主干反转、`PlatformEvent` 树、出站拦截链与结构化 `MessageSegment` | 主干反转至 `IPlatformAdapter`/`IPlatformMessenger`/`IPlatformEventBus`，确立不可变 `PlatformEvent` 树消灭假消息，升级多实例 `IPlatformDriverContribution` 与 4 平台包真实工厂，建立 4 层出站装饰器链与聚合 `/readyz`，并锁定 Stage 5B `MessageSegment` 与平滑增量 SQLite 演进 | [0009-platform-trunk-inversion-and-message-segments.md](0009-platform-trunk-inversion-and-message-segments.md) |
 | **ADR-0010** | 统一入站传输驱动与精简 Kestrel 准入裁决 | 固化 Stage 4 Q3 Linux x86_64 实测裁决（`PASS_ADMIT_KESTREL`：`+8.26 MiB` RSS / `+47.5 ms` 冷启动），锁定 Stage 5C `IInboundHttpServer`/`IPlatformWebhookRegistry`、零 MVC 精简 `KestrelServer` 及 `Dockerfile.app` `aspnet:10.0` digest 切换约束 | [0010-unified-inbound-transport-driver.md](0010-unified-inbound-transport-driver.md) |
+| **ADR-0011** | 分层插件 SPI 2.0、旧控制面分步退役、配置瘦身与 `BotAgent.TestKit` | 登记全仓 9 个 `> 1000` 行源文件职责边界，锁定 Stage 6 三批次演进（6A Harness 迁 `/zba/v1/*`、6B 旧 `/api/*` 退役与 `MaxFileLines <= 1000` 配置/存储瘦身、6C 19→~6–7 契约与 `BotAgent.TestKit` 随 SDK 分发），坚守 Q8–Q11 与 Fail-Closed 边界 | [0011-plugin-spi-v2-legacy-retirement-and-testkit.md](0011-plugin-spi-v2-legacy-retirement-and-testkit.md) |
 
 ### 新增 ADR 约定
 

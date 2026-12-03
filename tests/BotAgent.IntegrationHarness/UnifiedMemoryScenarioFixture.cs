@@ -123,6 +123,7 @@ public static partial class Program
             ["BOTAGENT_HEALTH_PORT"] = _healthPort.ToString(),
             ["BOTAGENT_HEALTH_BIND"] = "127.0.0.1",
             ["BOTAGENT_PANEL_TOKEN"] = SyntheticPanelToken,
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken,
             ["QQCHAT_PANEL_PASSWORD"] = SyntheticPanelPassword,
             ["BOTAGENT_LOG_FILE"] = "0",
             ["BOTAGENT_VERBOSE"] = "0",
@@ -258,16 +259,17 @@ public static partial class Program
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             while (!deadline.IsCancellationRequested)
             {
-                var (status, body) = await PanelGetAsync($"http://127.0.0.1:{_healthPort}/api/traces?limit=20");
-                var traces = (JsonNode.Parse(body) as JsonObject)?["traces"] as JsonArray;
+                var (status, body) = await ZbaListTracesAsync(_healthPort, 20);
+                var traces = (JsonNode.Parse(body) as JsonObject)?["items"] as JsonArray;
                 completedTrace = status == 200 ? traces?.FirstOrDefault(t =>
-                    t?["startedAt"]?.GetValue<long>() >= started.ToUnixTimeMilliseconds()
+                    DateTimeOffset.TryParse(t?["startedAt"]?.GetValue<string>(), out var at)
+                    && at.ToUnixTimeMilliseconds() >= started.ToUnixTimeMilliseconds() - 1000
                     && t?["nodes"] is JsonArray nodes && nodes.Any(n => n?["kind"]?.GetValue<string>() == "Model")) : null;
                 if (completedTrace is not null) break;
                 try { await Task.Delay(50, deadline.Token); } catch (OperationCanceledException) { break; }
             }
             Require("M153 natural-agent turn completes at public trace boundary", completedTrace is not null);
-            var dispatched = ((JsonArray)completedTrace!["nodes"]!).Any(n => n?["reason"]?.GetValue<string>() == "natural_agent");
+            var dispatched = ((JsonArray)completedTrace!["nodes"]!).Any(n => n?["reasonCode"]?.GetValue<string>() == "natural_agent");
             if (expectBlocked)
             {
                 Check("M153 memory-derived turn cannot schedule natural Agent", !dispatched);

@@ -52,7 +52,8 @@ public static partial class Program
             ["QQCHAT_HEALTH_REPORT"] = "1",
             ["QQCHAT_HEALTH_REPORT_TIME"] = "18:00",
             ["QQCHAT_HEALTH_REPORT_TO"] = ownerUid.ToString(),
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString()
+            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
@@ -152,12 +153,11 @@ public static partial class Program
         // 这一条才是“每天定时”本身：定时器必须按**改后的时刻**重排（以前这类定时器只在启动时建一次，
         // 面板里改了要重启才生效 —— 静默兜底/画像巡检都踩过一次）。
         var target = NextBeijingMinuteWithSlack(10);
-        var settingsResponse = await http.PostAsync(
-            $"http://127.0.0.1:{panelPort}/api/settings",
-            new StringContent(
-                $"{{\"healthReportEnabled\":true,\"healthReportTime\":\"{target:HH:mm}\",\"healthReportTargets\":\"{ownerUid}\"}}",
-                Encoding.UTF8, "application/json"));
-        Check("⑤ 面板保存了新的推送时刻（不用重启）", settingsResponse.IsSuccessStatusCode, $"HTTP {(int)settingsResponse.StatusCode}");
+        var (armStatus, _, _) = await ZbaSetAsync(panelPort, "reporting",
+            ("healthReportEnabled", true),
+            ("healthReportTime", $"{target:HH:mm}"),
+            ("healthReportTargets", ownerUid.ToString()));
+        Check("⑤ 面板保存了新的推送时刻（不用重启）", armStatus == 200, $"HTTP {armStatus}");
 
         var armedText = await ReadHealthReportAsync(panelPort);
         var armed = JsonNode.Parse(armedText) as JsonObject;
@@ -190,9 +190,7 @@ public static partial class Program
             $"{protocol.ActionsReceived.Count(a => a["action"]?.GetValue<string>() == "send_private_msg")} 条");
 
         // ── ⑦ 关掉开关 → 不再排下一次 ──
-        await http.PostAsync(
-            $"http://127.0.0.1:{panelPort}/api/settings",
-            new StringContent("{\"healthReportEnabled\":false}", Encoding.UTF8, "application/json"));
+        await ZbaSetAsync(panelPort, "reporting", ("healthReportEnabled", false));
         var offText = await ReadHealthReportAsync(panelPort);
         var off = JsonNode.Parse(offText) as JsonObject;
         Check("⑦ ★ 关掉开关后不再排下一次（nextRunAt = null）",
@@ -200,9 +198,7 @@ public static partial class Program
             offText);
 
         // 收件人没配时不能瞎发（空 = 不发，而不是“发给所有人”）
-        await http.PostAsync(
-            $"http://127.0.0.1:{panelPort}/api/settings",
-            new StringContent("{\"healthReportEnabled\":true,\"healthReportTargets\":\"\"}", Encoding.UTF8, "application/json"));
+        await ZbaSetAsync(panelPort, "reporting", ("healthReportEnabled", true), ("healthReportTargets", ""));
         var noTarget = JsonNode.Parse(await ReadHealthReportAsync(panelPort)) as JsonObject;
         Check("⑦ ★ 收件人为空时不排下一次（宁可发不出去，也不乱发）",
             noTarget?["nextRunAt"] is null || noTarget["nextRunAt"]!.ToString().Length == 0,

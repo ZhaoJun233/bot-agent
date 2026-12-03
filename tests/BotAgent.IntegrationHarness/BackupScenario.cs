@@ -50,20 +50,21 @@ public static partial class Program
                 ["QQCHAT_WHITELIST"] = "66741",
                 ["QQCHAT_AI_MODE"] = "1",
                 ["QQCHAT_STICKERS"] = "0",
-                ["QQCHAT_HEALTH_PORT"] = panelPort.ToString()
+                ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
+                ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
             });
 
             await WaitForPortAsync(botWsPort, cts.Token, bot);
             await WaitForPortAsync(panelPort, cts.Token, bot);
 
             // 先改一条行为配置当“恢复后还在不在”的标记：整库恢复最容易丢的就是这类面板写入的值。
-            var (saveCode, saveBody) = await PanelPostJsonAsync(
-                $"http://127.0.0.1:{panelPort}/api/settings", "{\"groupInterjectionCooldownSeconds\":7}");
+            var (saveCode, saveBody, _) = await ZbaSetAsync(panelPort, "behavior",
+                ("groupInterjectionCooldownSeconds", 7));
             Check("① 恢复演练前先在面板里改一条配置（拿它当恢复后的对照值）", saveCode == 200, saveBody);
 
-            var (beforeCode, beforeBody) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/settings");
+            var (beforeCode, beforeBody) = await ZbaReadConfigAsync(panelPort);
             Check("① 改动立刻可读（面板写入是真的落了库）",
-                beforeCode == 200 && ReadSetting(beforeBody, "groupInterjectionCooldownSeconds") == "7",
+                beforeCode == 200 && ZbaReadSettingInt(beforeBody, "behavior", "groupInterjectionCooldownSeconds") == 7,
                 Clip(beforeBody, 200));
 
             // ── ② 当场热备 4 次：保留策略必须只剩 3 份 ──
@@ -141,7 +142,8 @@ public static partial class Program
                 ["QQCHAT_WHITELIST"] = "66741",
                 ["QQCHAT_AI_MODE"] = "1",
                 ["QQCHAT_STICKERS"] = "0",
-                ["QQCHAT_HEALTH_PORT"] = restoredPanelPort.ToString()
+                ["QQCHAT_HEALTH_PORT"] = restoredPanelPort.ToString(),
+                ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
             });
 
             await WaitForPortAsync(restoredWsPort, cts.Token, restored);
@@ -152,10 +154,11 @@ public static partial class Program
                 healthCode == 200 && healthBody.Contains("\"ok\"", StringComparison.Ordinal),
                 $"HTTP {healthCode} {Clip(healthBody, 120)}");
 
-            var (restoredCode, restoredBody) = await PanelGetAsync($"http://127.0.0.1:{restoredPanelPort}/api/settings");
+            var (restoredCode, restoredBody) = await ZbaReadConfigAsync(restoredPanelPort);
+            var restoredVal = ZbaReadSettingInt(restoredBody, "behavior", "groupInterjectionCooldownSeconds");
             Check("⑩ 恢复后数据真的还在：热备前改的配置读回来还是那个值",
-                restoredCode == 200 && ReadSetting(restoredBody, "groupInterjectionCooldownSeconds") == "7",
-                $"HTTP {restoredCode} 值={ReadSetting(restoredBody, "groupInterjectionCooldownSeconds") ?? "无"}");
+                restoredCode == 200 && restoredVal == 7,
+                $"HTTP {restoredCode} 值={restoredVal?.ToString() ?? "无"}");
         }
     }
 

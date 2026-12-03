@@ -57,7 +57,8 @@ public static partial class Program
             ["QQCHAT_ENABLE_VOICE"] = "0",
             ["QQCHAT_ENABLE_MUSIC"] = "0",
             ["QQCHAT_WEB_SEARCH"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString()
+            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
@@ -97,15 +98,16 @@ public static partial class Program
             $"status={retiredCode}; versionUnchanged={rejectedVersion == initialVersion}");
 
         // ── ② 关闭普通插话，不影响明确请求 ──
-        var (onCode, _) = await PanelPostJsonAsync($"{panel}/api/settings",
-            """{"groupInterjectionProbability":0,"groupInterjectionCooldownSeconds":600}""");
+        var (onCode, _, _) = await ZbaSetAsync(panelPort, "behavior",
+            ("groupInterjectionProbability", 0), ("groupInterjectionCooldownSeconds", 600));
         Check("面板能修改新版插话参数", onCode == 200, $"HTTP {onCode}");
 
-        var (_, settingsBody) = await PanelGetAsync($"{panel}/api/settings");
-        var runtime = (JsonNode.Parse(settingsBody) as JsonObject)?["runtime"] as JsonObject ?? new JsonObject();
-        Check("面板仅回显新版配置", runtime["groupInterjectionProbability"]?.GetValue<int>() == 0
-            && !runtime.ContainsKey("enableParticipationGating") && !runtime.ContainsKey("participationCooldownSeconds"),
-            $"probability={runtime["groupInterjectionProbability"]}");
+        var (_, settingsBody) = await ZbaReadConfigAsync(panelPort);
+        var behaviorView = (JsonNode.Parse(settingsBody) as JsonObject)?["view"]?["behavior"] as JsonObject ?? new JsonObject();
+        var prob = ZbaReadSettingInt(settingsBody, "behavior", "groupInterjectionProbability");
+        Check("面板仅回显新版配置", prob == 0
+            && !behaviorView.ContainsKey("enableParticipationGating") && !behaviorView.ContainsKey("participationCooldownSeconds"),
+            $"probability={prob}");
 
         // ── ③ 零概率普通消息不叫模型、不发送 ──
         before = Sent().Count;
@@ -140,8 +142,7 @@ public static partial class Program
             $"promptChars={quietPrompt.Length}");
 
         // ── ⑥ 打开提问：群里出现服务端包好的提问（带一次性编号）──
-        var (qCode, _) = await PanelPostJsonAsync(
-            $"{panel}/api/settings", """{"enableQuestions":true}""");
+        var (qCode, _, _) = await ZbaSetAsync(panelPort, "behavior", ("enableQuestions", true));
         Check("面板能打开“允许提问”", qCode == 200, $"HTTP {qCode}");
 
         before = Sent().Count;

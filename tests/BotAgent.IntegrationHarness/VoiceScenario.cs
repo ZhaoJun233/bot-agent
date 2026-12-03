@@ -52,18 +52,21 @@ public static partial class Program
             ["QQCHAT_VOICE"] = "zh_CN-huayan-medium",
             ["QQCHAT_VOICE_SPEED"] = "110",
             ["QQCHAT_VOICE_MAX_CHARS"] = "30",
-            ["QQCHAT_TTS_URL"] = tts.BaseUrl
+            ["QQCHAT_TTS_URL"] = tts.BaseUrl,
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
         // 面板是独立启动阶段：只等协议端口会抢跑（Linux 容器里实测 Connection refused）。
         await WaitForPortAsync(panelPort, cts.Token, bot);
 
-        var (settingsStatus, settingsBody) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/settings");
+        var (settingsStatus, settingsBody) = await ZbaReadConfigAsync(panelPort);
         Check("★ 语音配置从环境变量生效（开关/音色/语速/上限/TTS 地址）",
-            settingsStatus == 200 && settingsBody.Contains("\"enableVoice\":true") &&
-            settingsBody.Contains("\"voiceMaxChars\":30") && settingsBody.Contains("zh_CN-huayan-medium") &&
-            settingsBody.Contains("\"voiceSpeed\":110"),
+            settingsStatus == 200
+            && ZbaReadSettingBool(settingsBody, "voice", "enableVoice") == true
+            && ZbaReadSettingInt(settingsBody, "voice", "voiceMaxChars") == 30
+            && ZbaReadSettingString(settingsBody, "voice", "voiceName") == "zh_CN-huayan-medium"
+            && ZbaReadSettingInt(settingsBody, "voice", "voiceSpeed") == 110,
             settingsBody.Length > 240 ? settingsBody[^240..] : settingsBody);
 
         using var protocol = new MockProtocol { SelfId = 10001 };
@@ -211,9 +214,8 @@ public static partial class Program
         tts.Broken = false;
 
         // ---- 8) 关掉语音开关 → 模型再要语音也只发文字 ----
-        using var saveResp = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/settings",
-            new StringContent("""{"enableVoice":false}""", Encoding.UTF8, "application/json"), cts.Token);
-        Check("★ 面板可以关掉语音消息", saveResp.IsSuccessStatusCode, $"HTTP {(int)saveResp.StatusCode}");
+        var (voiceOffCode, _, _) = await ZbaSetAsync(panelPort, "voice", ("enableVoice", false));
+        Check("★ 面板可以关掉语音消息", voiceOffCode == 200, $"HTTP {voiceOffCode}");
         await Task.Delay(300);
 
         const string offLine = "开关关掉以后这句只能打字了";

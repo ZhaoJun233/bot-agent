@@ -50,17 +50,19 @@ public static partial class Program
             // SSRF 闸门本身另开一个 allowPrivate=0 的进程验证（见本场景末尾）。
             ["QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "1",
             // 兜底源：SearxNG 形状（模型搜索不可用时才走它）
-            ["QQCHAT_SEARCH_SOURCES"] = search.SearxSource
+            ["QQCHAT_SEARCH_SOURCES"] = search.SearxSource,
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
         // 管理面可先于业务就绪；后续断言需要实际搜索业务已经可用。
         await WaitForBusinessReadyAsync(panelPort, cts.Token, bot);
 
-        var (settingsStatus, settingsBody) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/settings");
+        var (settingsStatus, settingsBody) = await ZbaReadConfigAsync(panelPort);
         Check("★ 联网搜索配置生效（开关 + 搜索源 + 结果数）",
-            settingsStatus == 200 && settingsBody.Contains("\"enableWebSearch\":true") &&
-            settingsBody.Contains("searx-mock"),
+            settingsStatus == 200
+            && ZbaReadSettingBool(settingsBody, "behavior", "enableWebSearch") == true
+            && (ZbaReadSettingString(settingsBody, "behavior", "webSearchSources") ?? string.Empty).Contains("searx-mock"),
             settingsBody.Length > 240 ? settingsBody[^240..] : settingsBody);
 
         using var protocol = new MockProtocol { SelfId = 10001 };
@@ -159,19 +161,13 @@ public static partial class Program
 
         // ---- 3b) 冷却时间可调（面板里改，不再是写死的 30 秒）----
         openAi.GroundingAnswer = "独特答案：白子的自行车是『测试专用事实XYZ』。";
-        using (var cdResp = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/settings",
-                   new StringContent("""{"webSearchCooldownSeconds":0}""", Encoding.UTF8, "application/json"), cts.Token))
-        {
-            Check("★ 面板能改搜索冷却（默认 30 秒 → 设成 0）", cdResp.IsSuccessStatusCode,
-                $"HTTP {(int)cdResp.StatusCode}");
-        }
+        var (cdCode, _, _) = await ZbaSetAsync(panelPort, "behavior", ("webSearchCooldownSeconds", 0));
+        Check("★ 面板能改搜索冷却（默认 30 秒 → 设成 0）", cdCode == 200, $"HTTP {cdCode}");
 
-        using (var cdGet = await http.GetAsync($"http://127.0.0.1:{panelPort}/api/settings", cts.Token))
-        {
-            var cdBody = await cdGet.Content.ReadAsStringAsync(cts.Token);
-            Check("★ 冷却值真的存下来了（面板读到 0）", cdBody.Contains("\"webSearchCooldownSeconds\":0"),
-                cdBody.Contains("webSearchCooldownSeconds") ? cdBody[(cdBody.IndexOf("webSearchCooldownSeconds", StringComparison.Ordinal) - 20)..][..80] : "(没这个字段)");
-        }
+        var (cdReadCode, cdBody) = await ZbaReadConfigAsync(panelPort);
+        Check("★ 冷却值真的存下来了（面板读到 0）",
+            cdReadCode == 200 && ZbaReadSettingInt(cdBody, "behavior", "webSearchCooldownSeconds") == 0,
+            ZbaReadSettingInt(cdBody, "behavior", "webSearchCooldownSeconds")?.ToString() ?? "(没这个字段)");
 
         await Task.Delay(300);
         openAi.ClearRequests();
@@ -190,11 +186,8 @@ public static partial class Program
         // 不是在“插嘴”），被门槛静默掉 → 资料白白浪费，群里只看到“我去查一下”。
         // 用同一群的未点名消息验证门槛与资料隔离：私聊已经是 DirectToBot，
         // 不能再把私聊低分沉默当作群聊门槛的预期。
-        using (var thResp = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/settings",
-                   new StringContent("""{"suitabilityThreshold":50}""", Encoding.UTF8, "application/json"), cts.Token))
-        {
-            Check("★ 先把发言门槛调到 50（默认 10）", thResp.IsSuccessStatusCode);
-        }
+        var (thCode, _, _) = await ZbaSetAsync(panelPort, "behavior", ("suitabilityThreshold", 50));
+        Check("★ 先把发言门槛调到 50（默认 10）", thCode == 200);
 
         await Task.Delay(300);
         openAi.GroundingAnswer = "独特答案：第二个测试事实『门槛测试事实QWE』。";
@@ -293,9 +286,8 @@ public static partial class Program
             refusedBody.Length > 200 ? refusedBody[^200..] : refusedBody);
 
         // ---- 6) 关掉开关 → 模型再要搜索也不动 ----
-        using var saveResp = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/settings",
-            new StringContent("""{"enableWebSearch":false}""", Encoding.UTF8, "application/json"), cts.Token);
-        Check("★ 面板可以关掉联网搜索", saveResp.IsSuccessStatusCode);
+        var (webOffCode, _, _) = await ZbaSetAsync(panelPort, "behavior", ("enableWebSearch", false));
+        Check("★ 面板可以关掉联网搜索", webOffCode == 200);
 
         await Task.Delay(300);
         openAi.ClearRequests();
