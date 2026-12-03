@@ -414,12 +414,10 @@ internal static class ConversationProfileTests
             // Verify Overview hides raw labels/personas, masks keys, AND never leaks raw keys in runtimeEffects
             var overview = await store.ReadAsync(caller, ConfigurationReadKind.Overview);
             var overviewProfiles = overview.View!.Registered.ConversationProfiles;
-            var configJsonBase = (JsonSerializerOptions)typeof(SettingsStore).Assembly
-                .GetType("BotAgent.Adapters.Panel.PanelConfigurationRequestValidation")!
-                .GetField("ConfigurationJson", BindingFlags.NonPublic | BindingFlags.Static)!
-                .GetValue(null)!;
-            var overviewJson = JsonSerializer.Serialize(overview, new JsonSerializerOptions(configJsonBase)
+            var overviewJson = JsonSerializer.Serialize(overview, new JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)
             {
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
                 Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
             });
             Require(overviewProfiles.Length == 2
@@ -506,12 +504,12 @@ internal static class ConversationProfileTests
             // Backward-compatible legacy JSON without conversationProfiles in registered
             var legacyPayload = JsonDocument.Parse(
                 """{"contractRevision":"cfg-0.3.3","expectedVersion":"1","key":"cfg1:11111111111111111111111111111111:1:22222222222222222222222222222222","changes":{"registered":{"plugins":[],"providers":[],"policies":[]}},"secrets":[]}""");
-            var validatorType = typeof(SettingsStore).Assembly.GetType("BotAgent.Adapters.Panel.PanelConfigurationRequestValidation")!;
-            var parseMethod = validatorType.GetMethod("ParseConfigurationSave", BindingFlags.NonPublic | BindingFlags.Static)!;
-            var parsedTuple = parseMethod.Invoke(null, new object[] { legacyPayload.RootElement })!;
-            var parsed = (ConfigurationSaveRequest)parsedTuple.GetType().GetField("Item1")!.GetValue(parsedTuple)!;
-            var ownerObj = parsedTuple.GetType().GetField("Item2")!.GetValue(parsedTuple)!;
-            (ownerObj as IDisposable)?.Dispose();
+            var zbaWire = (JsonSerializerOptions)typeof(BotAgent.Panel.ZbaEndpoint).Assembly
+                .GetType("BotAgent.Panel.ZbaJson", throwOnError: true)!
+                .GetField("Wire", BindingFlags.NonPublic | BindingFlags.Static)!
+                .GetValue(null)!;
+            var parsed = JsonSerializer.Deserialize<BotAgent.Panel.ZbaConfigurationSaveRequest>(
+                legacyPayload.RootElement.GetRawText(), zbaWire)!;
             Require(parsed.Changes.Registered is not null && parsed.Changes.Registered.ConversationProfiles.IsEmpty,
                 "legacy_wire_omitting_conversationProfiles_accepted");
 

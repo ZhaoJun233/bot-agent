@@ -82,19 +82,21 @@ public static partial class Program
             mentionBot: false, ct: cts.Token);
         await WaitUntilAsync(() => Sent().Count > before, TimeSpan.FromSeconds(40));
         Check("普通插话概率 100 时可以接话", Sent().Count > before, $"sendDelta={Sent().Count - before}");
-        var (initialCode, initialBody) = await PanelPostJsonAsync($"{panel}/api/settings?configuration=read", """{"kind":1}""");
+        var (initialCode, initialBody) = await ZbaReadConfigAsync(panelPort);
         var initial = JsonNode.Parse(initialBody)!.AsObject();
         var initialVersion = initial["version"]?.GetValue<string>();
         Check("结构化读取提供配置版本", initialCode == 200 && initialVersion is not null, $"status={initialCode}");
-        var (retiredCode, _) = await PanelPostJsonAsync($"{panel}/api/settings",
-            """{"enableParticipationGating":true,"groupInterjectionProbability":0}""");
-        var (_, rejectedBody) = await PanelGetAsync($"{panel}/api/settings");
-        var rejected = JsonNode.Parse(rejectedBody)!.AsObject();
-        var (_, rejectedVersionBody) = await PanelPostJsonAsync($"{panel}/api/settings?configuration=read", """{"kind":1}""");
+        var (retiredCode, _, _) = await ZbaSaveSectionAsync(panelPort, "behavior", new JsonObject
+        {
+            ["enableParticipationGating"] = ZbaFieldSet(true),
+            ["groupInterjectionProbability"] = ZbaFieldSet(0)
+        });
+        var (_, rejectedVersionBody) = await ZbaReadConfigAsync(panelPort);
         var rejectedVersion = JsonNode.Parse(rejectedVersionBody)?["version"]?.GetValue<string>();
+        var rejectedProb = ZbaReadSettingInt(rejectedVersionBody, "behavior", "groupInterjectionProbability");
         Check("旧配置拒绝整个保存且不推进版本", retiredCode == 400
             && initialVersion is not null && rejectedVersion == initialVersion
-            && rejected["runtime"]?["groupInterjectionProbability"]?.GetValue<int>() == 100,
+            && rejectedProb == 100,
             $"status={retiredCode}; versionUnchanged={rejectedVersion == initialVersion}");
 
         // ── ② 关闭普通插话，不影响明确请求 ──

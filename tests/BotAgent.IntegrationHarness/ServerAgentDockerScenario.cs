@@ -149,7 +149,7 @@ public static partial class Program
             dockerEnabled?.ToString() ?? "(没有这个字段)");
 
         // #131：开关之外还有一道事实检查 —— 状态面要能区分「开关开着」与「容器里真有 docker」。
-        var (statusCode, statusBody) = await PanelGetAsync($"{panel}/api/agent/status");
+        var (statusCode, statusBody) = await ZbaOpsGetAsync(healthPort, "/agent/status");
         var statusRoot = (JsonNode.Parse(statusBody) as JsonObject) ?? new JsonObject();
         Check("★ 状态面把「开关打开」与「容器里真有 docker」分成两个字段回读（#131）",
             statusCode == 200

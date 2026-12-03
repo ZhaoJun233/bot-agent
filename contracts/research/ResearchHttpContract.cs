@@ -12,7 +12,7 @@ public static class ResearchHttpContract
     public static PluginHttpDescription Describe() => new("preset.feature.websearch",
         Array.AsReadOnly(new PluginHttpRoute[]
         {
-            new("POST", "/api/search/test", true, Operation, "Test search or page reading without sending a message",
+            new("POST", "/zba/v1/diagnostics/search", true, Operation, "Test search or page reading without sending a message",
                 "ResearchTestRequest", "ResearchTestResult")
         }), Schemas().ToJsonString());
 

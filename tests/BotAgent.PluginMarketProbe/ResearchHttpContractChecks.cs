@@ -13,8 +13,8 @@ internal partial class Program
         var route = description.Routes.Single();
         Check(typeof(ResearchHttpContract).Assembly == typeof(IResearchDiagnostics).Assembly
             && description.Owner == "preset.feature.websearch" && route.Method == "POST"
-            && route.Path == "/api/search/test" && route.Admin && route.OperationId == ResearchHttpContract.Operation,
-            "research independently owns the authenticated legacy diagnostic declaration");
+            && route.Path == "/zba/v1/diagnostics/search" && route.Admin && route.OperationId == ResearchHttpContract.Operation,
+            "research independently owns the authenticated diagnostic declaration");
         var schemas = JsonNode.Parse(description.SchemasJson)!;
         Check(schemas[route.RequestSchema!] is JsonObject && schemas[route.ResponseSchema] is JsonObject
             && schemas["ResearchTestResult"]!["oneOf"]!.AsArray().Select(n => n!["$ref"]!.GetValue<string>())

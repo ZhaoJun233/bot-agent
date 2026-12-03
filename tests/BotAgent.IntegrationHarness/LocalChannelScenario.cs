@@ -64,17 +64,16 @@ public static partial class Program
         await WaitForPortAsync(botWsPort, cts.Token, bot);
         await WaitForPortAsync(panelPort, cts.Token, bot);
 
-        async Task<(int Code, string Body)> LocalPostAsync(long id, string text)
-        {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
-            var json = "{\"id\":" + id + ",\"text\":\"" + text.Replace("\"", "\\\"") + "\",\"sender\":\"本地用户\"}";
-            using var content = new StringContent(json, Encoding.UTF8, "application/json");
-            using var resp = await http.PostAsync($"{panel}/api/local/message?token={panelToken}", content, cts.Token);
-            return ((int)resp.StatusCode, await resp.Content.ReadAsStringAsync(cts.Token));
-        }
+        Task<(int Code, string Body)> LocalPostAsync(long id, string text)
+            => ZbaOpsPostAsync(panelPort, "/local/message", new JsonObject
+            {
+                ["id"] = id,
+                ["text"] = text,
+                ["sender"] = "本地用户"
+            }.ToJsonString());
 
         // ── ① 面板能看到这条通道（只读形状）──
-        var (localCode, localBody) = await HttpGetAsync($"{panel}/api/local?token={panelToken}");
+        var (localCode, localBody) = await ZbaOpsGetAsync(panelPort, "/local");
         var localRoot = JsonNode.Parse(localBody) as JsonObject ?? new JsonObject();
         Check("★ 面板看得见本地通道（开着、令牌已配、可注入）",
             localCode == 200 && localRoot["available"]?.GetValue<bool>() == true
@@ -103,14 +102,14 @@ public static partial class Program
         var (outsiderCode, _) = await LocalPostAsync(unknownLocalId, "我是名单外的人");
         await Task.Delay(2500);
         Check("★ 名单外的本地 id 被白名单拦下（一封都不回，也不进模型）",
-            outsiderCode == 202 && openAi.Requests.Count == 0 && SendCount(protocol) == before,
+            outsiderCode == 200 && openAi.Requests.Count == 0 && SendCount(protocol) == before,
             $"HTTP {outsiderCode} 模型请求 {openAi.Requests.Count} 次 / 发出去的消息 {SendCount(protocol) - before} 条");
 
         // ── ③ 名单内的本地 id：走完整条链（模型 → 回复 → 出箱）──
         openAi.ClearRequests();
         openAi.EnqueueReply("{\"suitability\": 99, \"reply\": \"本地通道也在线。\"}");
         var (okCode, okBody) = await LocalPostAsync(localId, "帮我看一眼");
-        Check("★ 名单内的本地 id 被受理（202）", okCode == 202,
+        Check("★ 名单内的本地 id 被受理（200 accepted）", okCode == 200,
             $"HTTP {okCode} {okBody[..Math.Min(160, okBody.Length)]}");
         Check("★ 受理回执里的会话 key 是**本地通道**的（local: 前缀，与 QQ 两条路隔离）",
             (JsonNode.Parse(okBody) as JsonObject)?["key"]?.GetValue<string>()?.Contains("local", StringComparison.OrdinalIgnoreCase) == true,
@@ -124,7 +123,7 @@ public static partial class Program
             && !openAi.DescribeRequest(0).Contains("刚看到的群消息", StringComparison.Ordinal),
             "提示词里不该出现 QQ 群的上下文段");
 
-        var (o2Code, o2Body) = await HttpGetAsync($"{panel}/api/local?token={panelToken}");
+        var (o2Code, o2Body) = await ZbaOpsGetAsync(panelPort, "/local");
         var outbox = (JsonNode.Parse(o2Body) as JsonObject)?["outbox"] as JsonArray ?? new JsonArray();
         Check("★ 回复落进本地通道的出箱（那条路不碰网络，harness 才能断言“真发出来了”）",
             o2Code == 200 && outbox.Count >= 1, $"HTTP {o2Code} 出箱 {outbox.Count} 条");

@@ -130,7 +130,7 @@ public static partial class Program
         await WaitUntilAsync(
             () =>
             {
-                var (status, body) = PanelGetAsync($"http://127.0.0.1:{panelPort}/api/stickers").GetAwaiter().GetResult();
+                var (status, body) = ZbaOpsGetAsync(panelPort, "/stickers").GetAwaiter().GetResult();
                 return status == 200 && body.Contains("\"pendingDescribe\":0") && body.Contains("\"described\":" + CountStickers(dataDir));
             },
             TimeSpan.FromSeconds(40));
@@ -178,11 +178,8 @@ public static partial class Program
         Check("库里还有可被巡检删掉的图", victim is not null, Truncate(ReadIndex(dataDir), 300));
         openAi.EnqueueCuration($$"""{"delete": ["{{victim}}"], "reason": "说明模糊且从没用过"}""");
 
-        using (var http = CreatePanelHttpClient(panelPort, 10))
-        {
-            var res = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/stickers/curate", null, cts.Token);
-            Check("手动触发巡检接口可用", res.IsSuccessStatusCode, $"HTTP {(int)res.StatusCode}");
-        }
+        var (curateStatus, _) = await ZbaOpsPostAsync(panelPort, "/stickers/curate");
+        Check("手动触发巡检接口可用", curateStatus == 200, $"HTTP {curateStatus}");
 
         var deleted = await WaitUntilAsync(
             () => !ReadIndex(dataDir).Contains(victim!),

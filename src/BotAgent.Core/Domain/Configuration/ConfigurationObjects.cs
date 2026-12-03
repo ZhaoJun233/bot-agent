@@ -63,7 +63,7 @@ public enum PlatformFeatureId
     LinkPreview = 9, WebSearch = 10, Documents = 11, Digest = 12,
     Knowledge = 13, Episodes = 14, Jargon = 15, Scheduler = 16, PersonalTodo = 17
 }
-public sealed record FeatureOverride(PlatformFeatureId Feature, bool Enabled)
+public sealed record FeatureOverride([property: JsonRequired] PlatformFeatureId Feature, [property: JsonRequired] bool Enabled)
 {
     public override string ToString() => "FeatureOverride";
 }
@@ -93,7 +93,7 @@ public sealed record PolicyEdit(
 {
     public override string ToString() => "PolicyEdit";
 }
-public sealed record PluginEnabledEdit(PluginKey Key, bool Enabled)
+public sealed record PluginEnabledEdit([property: JsonRequired] PluginKey Key, [property: JsonRequired] bool Enabled)
 {
     public override string ToString() => "PluginEnabledEdit";
 }

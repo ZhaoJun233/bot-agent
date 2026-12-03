@@ -177,18 +177,19 @@ public static partial class Program
 
         // ---- 7) 面板：试听一句（真回 wav）+ 检查服务 ----
         var testBody = new JsonObject { ["text"] = "面板试听这一句", ["voice"] = "zh_CN-xiao_ya-medium", ["speed"] = 90 }.ToJsonString();
-        using var testResp = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/voice/test",
-            new StringContent(testBody, Encoding.UTF8, "application/json"), cts.Token);
-        var testBytes = await testResp.Content.ReadAsByteArrayAsync(cts.Token);
+        var (testStatus, testJson) = await ZbaDiagPostAsync(panelPort, "/voice/test", testBody);
+        var testPayload = JsonNode.Parse(testJson) as JsonObject;
+        var testBytes = testStatus == 200 && testPayload?["audioBase64"]?.GetValue<string>() is { Length: > 0 } b64
+            ? Convert.FromBase64String(b64) : Array.Empty<byte>();
         Check("★ 面板「试听一句」返回真 wav（浏览器能直接播）",
-            testResp.IsSuccessStatusCode && testBytes.Length > 44 && testBytes[0] == 'R' && testBytes[1] == 'I' && testBytes[2] == 'F' && testBytes[3] == 'F',
-            $"HTTP {(int)testResp.StatusCode}，{testBytes.Length} 字节");
+            testStatus == 200 && testBytes.Length > 44 && testBytes[0] == 'R' && testBytes[1] == 'I' && testBytes[2] == 'F' && testBytes[3] == 'F',
+            $"HTTP {testStatus}，{testBytes.Length} 字节");
         var lastCall = tts.SpeakCalls.LastOrDefault();
         Check("★ 试听用的音色/语速是面板当时填的值（没保存也能先听）",
             lastCall.Text == "面板试听这一句" && lastCall.Voice == "zh_CN-xiao_ya-medium" && lastCall.Speed == "0.9",
             lastCall.Text is null ? "(假 TTS 没收到请求)" : $"text={lastCall.Text} voice={lastCall.Voice} speed={lastCall.Speed}");
 
-        var (healthStatus, healthBody) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/voice/health");
+        var (healthStatus, healthBody) = await ZbaDiagGetAsync(panelPort, "/voice");
         Check("★ 面板能问出 TTS 服务状态与可用音色（排障入口）",
             healthStatus == 200 && healthBody.Contains("\"ok\":true") && healthBody.Contains("zh_CN-xiao_ya-medium"),
             healthBody.Length > 200 ? healthBody[^200..] : healthBody);
@@ -196,21 +197,18 @@ public static partial class Program
 
         // 音色不存在：上游 404 的 error 原文要透传到面板（而不是笼统的“失败”）
         var badVoice = new JsonObject { ["text"] = "不存在的音色", ["voice"] = "zh_CN-nobody" }.ToJsonString();
-        using var badResp = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/voice/test",
-            new StringContent(badVoice, Encoding.UTF8, "application/json"), cts.Token);
-        var badBody = await badResp.Content.ReadAsStringAsync(cts.Token);
+        var (badStatus, badBody) = await ZbaDiagPostAsync(panelPort, "/voice/test", badVoice);
         Check("★ 音色写错时返回受控 HTTP 404 且不透传上游原始错误体（D0-VOICE-ERROR-10）",
-            !badResp.IsSuccessStatusCode && badBody.Contains("HTTP 404") && !badBody.Contains("音色不存在"),
-            $"HTTP {(int)badResp.StatusCode}：{badBody}");
+            badStatus >= 400 && badBody.Contains("HTTP 404") && !badBody.Contains("音色不存在"),
+            $"HTTP {badStatus}：{badBody}");
 
         // TTS 挂了：面板如实报错且不透传上游原始内部异常文本（D0-VOICE-ERROR-10）
         tts.Broken = true;
-        using var brokenResp = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/voice/test",
-            new StringContent(new JsonObject { ["text"] = "挂了" }.ToJsonString(), Encoding.UTF8, "application/json"), cts.Token);
-        var brokenBody = await brokenResp.Content.ReadAsStringAsync(cts.Token);
+        var (brokenStatus, brokenBody) = await ZbaDiagPostAsync(panelPort, "/voice/test",
+            new JsonObject { ["text"] = "挂了" }.ToJsonString());
         Check("★ TTS 容器挂了时面板试听如实报错且脱敏上游错误体（D0-VOICE-ERROR-10）",
-            !brokenResp.IsSuccessStatusCode && brokenBody.Contains("HTTP 500") && !brokenBody.Contains("piper 挂了"),
-            $"HTTP {(int)brokenResp.StatusCode}：{brokenBody}");
+            brokenStatus >= 400 && brokenBody.Contains("HTTP 500") && !brokenBody.Contains("piper 挂了"),
+            $"HTTP {brokenStatus}：{brokenBody}");
         tts.Broken = false;
 
         // ---- 8) 关掉语音开关 → 模型再要语音也只发文字 ----

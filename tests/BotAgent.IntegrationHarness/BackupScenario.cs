@@ -71,7 +71,7 @@ public static partial class Program
             var backupResults = new List<string>();
             for (var i = 0; i < 4; i++)
             {
-                var (code, body) = await PanelPostJsonAsync($"http://127.0.0.1:{panelPort}/api/backup", "{}");
+                var (code, body) = await ZbaOpsPostAsync(panelPort, "/backup");
                 var node = JsonNode.Parse(body) as JsonObject;
                 backupResults.Add($"{code}:{node?["ok"]}");
                 await Task.Delay(20, cts.Token);
@@ -89,7 +89,7 @@ public static partial class Program
 
             newest = files.Length > 0 ? files[^1] : string.Empty;
 
-            var (listCode, listBody) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/backup");
+            var (listCode, listBody) = await ZbaOpsGetAsync(panelPort, "/backup");
             var list = JsonNode.Parse(listBody) as JsonObject;
             Check("④ 面板能读到最近一次成功时间，且判定为未过期",
                 listCode == 200 && !string.IsNullOrWhiteSpace(list?["lastSuccessAt"]?.ToString()) &&
@@ -167,19 +167,6 @@ public static partial class Program
     {
         if (string.IsNullOrEmpty(text)) return string.Empty;
         return text.Length <= max ? text : text[..max] + "…";
-    }
-
-    /// <summary>从 /api/settings 的回包里取一个 runtime 字段（就是面板上能改的那个值）。</summary>
-    private static string? ReadSetting(string body, string key)
-    {
-        try
-        {
-            return (JsonNode.Parse(body) as JsonObject)?["runtime"]?[key]?.ToString();
-        }
-        catch (Exception)
-        {
-            return null;
-        }
     }
 
     /// <summary>独立打开一个数据库文件看形状：能不能读、schema 版本多少、meta 有多少行。</summary>

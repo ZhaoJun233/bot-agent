@@ -55,8 +55,6 @@ internal static class ConfigurationContractTests
             return LegacyMoodReopenChildAsync(args[1], args[2]);
         if (args.Length == 1 && args[0] == "--configuration-publish-permission")
             return PublishPermissionChildAsync();
-        if (args.Length == 1 && args[0] == "--configuration-legacy-plan")
-            return Task.FromResult<int?>(LegacyConfigurationPlanChild());
         if (args.Length == 4 && args[0] == "--configuration-capture-preimage")
             return Task.FromResult<int?>(CaptureLegacyPreimage(args[1], args[2], args[3]));
         if (args.Length == 5 && args[0] == "--configuration-capture-bundle")
@@ -1099,10 +1097,9 @@ internal static class ConfigurationContractTests
             ("--configuration-platform-policies", "CFG_CHILD platform-policies passed=72 failed=0"),
             ("--configuration-feishu-whitelist", "CFG_CHILD feishu-whitelist passed=16 failed=0"),
             ("--configuration-platform-compatibility", "CFG_CHILD platform-compatibility passed=58 failed=0"),
-            ("--configuration-legacy-plan", "CFG_CHILD legacy-plan passed=14 failed=0"),
             ("--configuration-publish-permission", "CFG_CHILD publish-permission passed=14 failed=0"),
             ("--configuration-write-boundaries", "CFG_CHILD write-boundaries passed=27 failed=0"),
-            ("--configuration-http", "CFG_CHILD configuration-http passed=27 failed=0"),
+            ("--configuration-http", "CFG_CHILD configuration-http passed=23 failed=0"),
             ("--configuration-legacy-mood", "CFG_CHILD legacy-mood passed=21 failed=0"),
             ("--configuration-legacy-version", "CFG_CHILD legacy-version passed=3 failed=0"),
             ("--configuration-legacy-mood-audit", "CFG_CHILD legacy-mood-audit passed=10 failed=0"),
@@ -1459,7 +1456,8 @@ internal static class ConfigurationContractTests
                 ["QQCHAT_MODEL"] = "synthetic-model", ["QQCHAT_UIN"] = "10001",
                 ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket", ["QQCHAT_ONEBOT_URL"] = $"http://127.0.0.1:{bridgePort}",
                 ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(), ["QQCHAT_HEALTH_BIND"] = "127.0.0.1",
-                ["QQCHAT_PANEL_TOKEN"] = "synthetic-http-panel-token", ["QQCHAT_PANEL_PASSWORD"] = "synthetic-http-password-123"
+                ["QQCHAT_PANEL_TOKEN"] = "synthetic-http-panel-token", ["QQCHAT_PANEL_PASSWORD"] = "synthetic-http-password-123",
+                ["BOTAGENT_ZBA_TOKEN"] = "synthetic-zba-admin-token", ["BOTAGENT_ZBA_READ_TOKEN"] = "synthetic-zba-read-token"
             }) start.Environment[pair.Key] = pair.Value;
             using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
             { BaseAddress = new Uri($"http://127.0.0.1:{panelPort}"), Timeout = TimeSpan.FromSeconds(15) };
@@ -1489,64 +1487,59 @@ internal static class ConfigurationContractTests
                 if (process is null) return;
                 if (!process.HasExited) process.Kill(entireProcessTree: true);
                 await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
-                // The fixture deliberately stops its own server; natural early exits are rejected in Launch.
                 _ = process.ExitCode;
                 if (stdout is not null) try { await stdout.WaitAsync(TimeSpan.FromSeconds(5)); } catch (TimeoutException) { }
                 if (stderr is not null) try { await stderr.WaitAsync(TimeSpan.FromSeconds(5)); } catch (TimeoutException) { }
                 process.Dispose(); process = null;
             }
-            async Task<(int Status, JsonObject Body)> Post(string route, string json, string? key = null, bool auth = true,
-                bool crossOrigin = false, bool chunked = false)
+            async Task<(int Status, JsonObject Body)> Post(string route, string json, string? token = "synthetic-zba-admin-token",
+                bool chunked = false)
             {
                 using var request = new HttpRequestMessage(HttpMethod.Post, route)
                 { Content = new StringContent(json, Encoding.UTF8, "application/json") };
-                if (auth) request.Headers.Add("X-Panel-Token", "synthetic-http-panel-token");
-                if (key is not null) request.Headers.Add("X-BotAgent-Configuration-Key", key);
-                if (crossOrigin) request.Headers.Add("Origin", "https://example.com");
+                if (token is not null) request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
                 if (chunked) request.Headers.TransferEncodingChunked = true;
                 using var response = await http.SendAsync(request);
                 var body = JsonNode.Parse(await response.Content.ReadAsStringAsync()) as JsonObject
                     ?? throw new InvalidOperationException("synthetic_http_response_shape");
                 return ((int)response.StatusCode, body);
             }
-            Task<(int Status, JsonObject Body)> Read() => Post("/api/settings?configuration=read", "{\"kind\":1}");
-            string Key(JsonObject read) => JsonSerializer.Serialize(new ConfigurationOperationKey(
-                JsonSerializer.Deserialize<ConfigurationGeneration>(read["generation"]!.ToJsonString()),
-                read["serverUnixSeconds"]!.GetValue<long>(), Guid.NewGuid())).Trim('"');
+            Task<(int Status, JsonObject Body)> Read(string? token = "synthetic-zba-admin-token")
+                => Post("/zba/v1/configuration/read", "{\"kind\":1}", token: token);
+            string Key(JsonObject read) => $"cfg1:{read["generation"]!.GetValue<string>()}:{read["serverUnixSeconds"]!.GetValue<long>()}:{Guid.NewGuid():N}";
             string SaveBody(JsonObject read, string key, JsonObject? changes = null, JsonArray? secrets = null)
                 => new JsonObject { ["contractRevision"] = "cfg-0.3.3", ["expectedVersion"] = read["version"]!.DeepClone(),
                     ["key"] = key, ["changes"] = changes ?? new JsonObject(), ["secrets"] = secrets ?? new JsonArray() }.ToJsonString();
             JsonObject Ai(int value) => new() { ["behavior"] = new JsonObject { ["groupInterjectionProbability"] = new JsonObject { ["kind"] = 1, ["value"] = value } } };
             await Launch();
-            Check((await Post("/api/settings?configuration=read", "{\"kind\":1}", auth: false)).Status == 401,
+            Check((await Read(token: null)).Status == 401,
                 "real_new_profile_cannot_bypass_existing_authentication");
-            Check((await Post("/api/settings", "{\"groupInterjectionProbability\":99}", crossOrigin: true)).Status == 403,
-                "real_settings_writes_retain_same_origin_gate");
+            using (var retiredGet = await http.GetAsync("/api/settings"))
+            {
+                Check((int)retiredGet.StatusCode == 404
+                    && (await Post("/api/settings", "{\"groupInterjectionProbability\":99}", token: null)).Status == 404,
+                    "retired_legacy_settings_endpoints_return_404");
+            }
             var initial = await Read();
+            Check((await Post("/zba/v1/configuration/save", SaveBody(initial.Body, Key(initial.Body), Ai(99)), token: "synthetic-zba-read-token")).Status == 403,
+                "read_token_cannot_save_configuration");
             Check(initial.Status == 200 && initial.Body["code"]!.GetValue<int>() == 0
                 && initial.Body["fields"]!.AsArray().Count == 128 && initial.Body["version"] is JsonValue
                 && initial.Body["view"]!["behavior"]!["groupInterjectionProbability"]!["value"]!.GetValue<int>() == 10,
                 "actual_host_adopts_store_and_returns_versioned_editable_projection");
-            http.DefaultRequestHeaders.Add("X-Panel-Token", "synthetic-http-panel-token");
-            var legacy = JsonNode.Parse(await http.GetStringAsync("/api/settings"))!.AsObject();
-            Check(!legacy["runtime"]!.AsObject().ContainsKey("feishuVerificationToken")
-                && !legacy.ToJsonString().Contains("synthetic-token-before", StringComparison.Ordinal)
-                && !initial.Body.ToJsonString().Contains("synthetic-token-before", StringComparison.Ordinal),
-                "legacy_and_strict_reads_never_return_verification_token_plaintext");
-            http.DefaultRequestHeaders.Remove("X-Panel-Token");
+            Check(!initial.Body.ToJsonString().Contains("synthetic-token-before", StringComparison.Ordinal),
+                "strict_reads_never_return_verification_token_plaintext");
             var operation = Key(initial.Body);
             var payload = SaveBody(initial.Body, operation, Ai(17), new JsonArray(
                 new JsonObject { ["slot"] = 0, ["kind"] = 1, ["value"] = "synthetic-committed-model-key" },
                 new JsonObject { ["slot"] = 5, ["kind"] = 1, ["value"] = "synthetic-token-after" }));
-            var saved = await Post("/api/settings?configuration=save", payload);
+            var saved = await Post("/zba/v1/configuration/save", payload);
             Check(saved.Status == 200 && saved.Body["code"]!.GetValue<int>() == 0
                 && saved.Body["receipt"]!["commitState"]!.GetValue<int>() == 1
                 && saved.Body["receipt"]!["steps"]!.AsArray().Count == 8
                 && saved.Body["receipt"]!["key"]!.GetValue<string>() == operation
                 && !saved.Body.ToJsonString().Contains("synthetic-token-after", StringComparison.Ordinal),
                 "actual_http_commits_configuration_and_fixed_secrets_before_reported_runtime_steps");
-            // #103：密钥来源从环境变量切到库是「请求级」材料，模型投影必须当场 Applied。
-            // 旧断言把「切绑定要重启、整条链路安全静默」当成了期望行为，等于把 bug 固化成规范。
             Check(saved.Body["receipt"]!["steps"]!.AsArray().Any(step => step!["step"]!.GetValue<int>() == (int)ApplyStep.ModelProjection
                 && step["state"]!.GetValue<int>() == (int)ApplyState.Applied)
                 && saved.Body["receipt"]!["commitState"]!.GetValue<int>() == (int)CommitState.Committed,
@@ -1557,110 +1550,71 @@ internal static class ConfigurationContractTests
                 && new StorageSecrets().LoadApiKey() == "synthetic-committed-model-key"
                 && new StorageSecrets().Load("feishuVerificationToken") == "synthetic-token-after",
                 "persisted_fields_secrets_and_published_snapshot_agree_on_real_host_version");
-            var replay = await Post("/api/settings?configuration=save", payload);
+            var replay = await Post("/zba/v1/configuration/save", payload);
             Check(replay.Status == 200 && replay.Body["replayed"]!.GetValue<bool>()
                 && replay.Body["receipt"]!["committedVersion"]!.ToJsonString() == saved.Body["currentVersion"]!.ToJsonString(),
                 "same_http_key_returns_original_commit_without_new_version_or_apply");
             var altered = JsonNode.Parse(payload)!.AsObject(); altered["changes"] = Ai(18);
-            var conflict = await Post("/api/settings?configuration=save", altered.ToJsonString());
+            var conflict = await Post("/zba/v1/configuration/save", altered.ToJsonString());
             Check(conflict.Status == 409 && conflict.Body["code"]!.GetValue<int>() == (int)ConfigurationResultCode.IdempotencyConflict,
                 "same_http_key_different_intent_is_conflict_not_overwrite");
-            var stale = await Post("/api/settings?configuration=save", SaveBody(initial.Body, Key(after.Body), Ai(19)));
+            var stale = await Post("/zba/v1/configuration/save", SaveBody(initial.Body, Key(after.Body), Ai(19)));
             Check(stale.Status == 409 && stale.Body["code"]!.GetValue<int>() == (int)ConfigurationResultCode.VersionConflict,
                 "real_http_expected_version_conflict_preserves_newer_configuration");
-            var unknown = await Post("/api/settings?configuration=save", SaveBody(after.Body, Key(after.Body),
+            var unknown = await Post("/zba/v1/configuration/save", SaveBody(after.Body, Key(after.Body),
                 new JsonObject { ["behavior"] = new JsonObject { ["syntheticUnknown"] = new JsonObject { ["kind"] = 1, ["value"] = 99 } } }));
             Check(unknown.Status == 400 && !unknown.Body.ToJsonString().Contains("syntheticUnknown", StringComparison.Ordinal),
                 "strict_unknown_fields_rejected_with_safe_error_not_input_echo");
             var duplicate = SaveBody(after.Body, Key(after.Body), Ai(20)).Replace(
                 "\"groupInterjectionProbability\":{\"kind\":1,\"value\":20}",
                 "\"groupInterjectionProbability\":{\"kind\":1,\"value\":20},\"groupInterjectionProbability\":{\"kind\":1,\"value\":21}", StringComparison.Ordinal);
-            Check((await Post("/api/settings?configuration=save", duplicate)).Status == 400,
+            Check((await Post("/zba/v1/configuration/save", duplicate)).Status == 400,
                 "strict_decoded_duplicate_is_rejected_before_any_configuration_write");
-            var emptyToken = await Post("/api/settings",
-                "{\"groupInterjectionProbability\":99,\"apiKey\":\"synthetic-must-not-commit\",\"mood\":\"synthetic-no-side\",\"feishuVerificationToken\":\"   \"}");
-            Check(emptyToken.Status == 409 && emptyToken.Body["error"]!.GetValue<string>() == "refresh_required"
-                && emptyToken.Body["refreshRequired"]!.GetValue<bool>()
-                && new StorageSecrets().LoadApiKey() == "synthetic-committed-model-key"
-                && AppDatabase.Scalar<string>("SELECT text FROM mood WHERE id=1") is null
-                && (await Read()).Body["version"]!.ToJsonString() == after.Body["version"]!.ToJsonString(),
-                "legacy_empty_token_rejects_whole_batch_including_secret_configuration_and_mood");
-            var official = await Post("/api/settings", "{\"groupInterjectionProbability\":99,\"OFFICIALAPPSECRET\":null}");
-            Check(official.Status == 400 && (await Read()).Body["version"]!.ToJsonString() == after.Body["version"]!.ToJsonString(),
-                "official_secret_presence_rejected_before_all_legacy_side_effects");
+            var officialAttempt = await Post("/zba/v1/configuration/save", SaveBody(after.Body, Key(after.Body),
+                new JsonObject { ["platform"] = new JsonObject { ["officialAppSecret"] = new JsonObject { ["kind"] = 1, ["value"] = "synthetic-secret" } } }));
+            Check(officialAttempt.Status == 400 && (await Read()).Body["version"]!.ToJsonString() == after.Body["version"]!.ToJsonString(),
+                "official_secret_presence_rejected_before_all_side_effects");
             var plugin = after.Body["view"]!["registered"]!["plugins"]!.AsArray().Single(row => row!["key"]!.GetValue<string>() == "system.health-reporting")!["key"]!.GetValue<string>();
-            var missingEnabled = new JsonObject { ["registered"] = new JsonObject { ["plugins"] = new JsonArray(
-                new JsonObject { ["key"] = plugin }) } };
-            Check((await Post("/api/settings?configuration=save", SaveBody(after.Body, Key(after.Body), missingEnabled))).Status == 400
+            var missingEnabled = new JsonObject { ["registered"] = new JsonObject {
+                ["plugins"] = new JsonArray(new JsonObject { ["key"] = plugin }),
+                ["providers"] = new JsonArray(), ["policies"] = new JsonArray() } };
+            Check((await Post("/zba/v1/configuration/save", SaveBody(after.Body, Key(after.Body), missingEnabled))).Status == 400
                 && (await Read()).Body["version"]!.ToJsonString() == after.Body["version"]!.ToJsonString(),
                 "ordinary_record_missing_required_bool_cannot_default_to_disabled_and_commit");
             var nullablePartitions = new JsonObject();
             foreach (var partition in new[] { "behavior", "model", "agent", "platform", "voice", "music", "reporting", "registered" })
                 nullablePartitions[partition] = null;
-            var kept = await Post("/api/settings?configuration=save", SaveBody(after.Body, Key(after.Body), nullablePartitions));
+            var kept = await Post("/zba/v1/configuration/save", SaveBody(after.Body, Key(after.Body), nullablePartitions));
             Check(kept.Status == 200 && kept.Body["code"]!.GetValue<int>() == (int)ConfigurationResultCode.NoChanges
                 && kept.Body["currentVersion"]!.ToJsonString() == after.Body["version"]!.ToJsonString(),
                 "explicit_null_partitions_keep_existing_facts_without_override_or_version_change");
-            var pluginPatch = new JsonObject { ["registered"] = new JsonObject { ["plugins"] = new JsonArray(
-                new JsonObject { ["key"] = plugin, ["enabled"] = false }) } };
-            var pluginSave = await Post("/api/settings?configuration=save", SaveBody(after.Body, Key(after.Body), pluginPatch));
+            var pluginPatch = new JsonObject { ["registered"] = new JsonObject {
+                ["plugins"] = new JsonArray(new JsonObject { ["key"] = plugin, ["enabled"] = false }),
+                ["providers"] = new JsonArray(), ["policies"] = new JsonArray() } };
+            var pluginSave = await Post("/zba/v1/configuration/save", SaveBody(after.Body, Key(after.Body), pluginPatch));
             Check(pluginSave.Status == 200 && JsonNode.Parse(AppDatabase.GetMeta("plugins_state")!)![plugin]!.GetValue<bool>() == false,
                 "trusted_registered_plugin_edit_persists_in_actual_configuration_transaction");
             after = await Read();
             var badPlugin = new JsonObject { ["behavior"] = Ai(40)["behavior"]!.DeepClone(),
-                ["registered"] = new JsonObject { ["plugins"] = new JsonArray(new JsonObject { ["key"] = "synthetic-unregistered-plugin", ["enabled"] = true }) } };
-            Check((await Post("/api/settings?configuration=save", SaveBody(after.Body, Key(after.Body), badPlugin))).Status == 400
+                ["registered"] = new JsonObject {
+                    ["plugins"] = new JsonArray(new JsonObject { ["key"] = "synthetic-unregistered-plugin", ["enabled"] = true }),
+                    ["providers"] = new JsonArray(), ["policies"] = new JsonArray() } };
+            Check((await Post("/zba/v1/configuration/save", SaveBody(after.Body, Key(after.Body), badPlugin))).Status == 400
                 && (await Read()).Body["version"]!.ToJsonString() == after.Body["version"]!.ToJsonString(),
                 "unregistered_plugin_and_valid_scalar_rejected_atomically");
-            var deleted = await Post("/api/settings?configuration=save", SaveBody(after.Body, Key(after.Body), secrets:
+            var deleted = await Post("/zba/v1/configuration/save", SaveBody(after.Body, Key(after.Body), secrets:
                 new JsonArray(new JsonObject { ["slot"] = 5, ["kind"] = 2 })));
             Check(deleted.Status == 200 && new StorageSecrets().Load("feishuVerificationToken") is null
                 && AppDatabase.GetMeta("verification_token_initialized") == "deleted", "strict_explicit_token_delete_sets_authoritative_tombstone");
-            after = await Read();
-            var moodKey = Key(after.Body);
-            var moodSaved = await Post("/api/settings", "{\"mood\":\"synthetic-http-mood\"}", moodKey);
-            Check(moodSaved.Status == 200 && moodSaved.Body["configurationResult"]!["code"]!.GetValue<int>()
-                == (int)ConfigurationResultCode.NoChanges && moodSaved.Body["legacyActionResults"]![0]!["state"]!.GetValue<int>()
-                    == (int)StorageConfiguration.LegacyActionState.Applied
-                && AppDatabase.Scalar<string>("SELECT text FROM mood WHERE id=1") == "synthetic-http-mood",
-                "real_legacy_mood_no_configuration_changes_executes_independent_observed_action");
-            var moodStamp = AppDatabase.Scalar<long>("SELECT updated_unix FROM mood WHERE id=1");
-            var moodReplay = await Post("/api/settings", "{\"mood\":\"synthetic-http-mood\"}", moodKey);
-            var found = await Post("/api/settings?configuration=find", new JsonObject { ["key"] = moodKey }.ToJsonString());
-            Check(moodReplay.Status == 200 && moodReplay.Body["configurationResult"]!["replayed"]!.GetValue<bool>()
-                && found.Status == 200 && found.Body["legacyActionResults"]![0]!["state"]!.GetValue<int>() == 1
-                && AppDatabase.Scalar<long>("SELECT updated_unix FROM mood WHERE id=1") == moodStamp,
-                "http_replay_and_find_return_action_fact_without_mood_redo");
+            var found = await Post("/zba/v1/configuration/find", new JsonObject { ["key"] = operation }.ToJsonString());
+            Check(found.Status == 200 && found.Body["code"]!.GetValue<int>() == (int)ConfigurationResultCode.Ok
+                && found.Body["receipt"]!["committedVersion"]!.ToJsonString() == saved.Body["currentVersion"]!.ToJsonString(),
+                "zba_find_returns_committed_receipt");
             var oversized = "{\"syntheticUnknown\":\"" + new string('x', 1048576) + "\"}";
-            Check((await Post("/api/settings?configuration=read", oversized, chunked: true)).Status == 413,
+            Check((await Post("/zba/v1/configuration/read", oversized, chunked: true)).Status == 413,
                 "strict_chunked_body_enforces_cumulative_byte_limit_without_content_length");
-            Check((await Post("/api/settings?configuration=read", "{\"kind\":" + new string('[', 17) + "0" + new string(']', 17) + "}")).Status == 400,
+            Check((await Post("/zba/v1/configuration/read", "{\"kind\":" + new string('[', 17) + "0" + new string(']', 17) + "}")).Status == 400,
                 "strict_depth_limit_rejects_nested_input_before_dispatch");
-            var clients = new List<System.Net.Sockets.TcpClient>();
-            try
-            {
-                var pending = new List<Task<string>>();
-                for (var i = 0; i < 8; i++)
-                {
-                    var client = new System.Net.Sockets.TcpClient(); clients.Add(client);
-                    await client.ConnectAsync(IPAddress.Loopback, panelPort);
-                    var header = $"POST /api/settings?configuration=read HTTP/1.1\r\nHost: 127.0.0.1:{panelPort}\r\nX-Panel-Token: synthetic-http-panel-token\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{";
-                    await client.GetStream().WriteAsync(Encoding.ASCII.GetBytes(header));
-                    pending.Add(new StreamReader(client.GetStream(), Encoding.UTF8, leaveOpen: true).ReadToEndAsync());
-                }
-                using var admissionTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                while (pending.Count(task => task.IsCompletedSuccessfully) < 4)
-                    await Task.Delay(20, admissionTimeout.Token);
-                Check(pending.Where(task => task.IsCompletedSuccessfully).All(task => task.Result.StartsWith("HTTP/1.1 429", StringComparison.Ordinal)),
-                    "four_admitted_partial_bodies_force_remaining_requests_to_safe_429");
-                foreach (var client in clients)
-                    try { await client.GetStream().WriteAsync(Encoding.ASCII.GetBytes("}")); } catch (IOException) { }
-                var responses = await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(10));
-                Check(responses.Count(value => value.StartsWith("HTTP/1.1 429", StringComparison.Ordinal)) == 4
-                    && responses.Count(value => value.StartsWith("HTTP/1.1 400", StringComparison.Ordinal)) == 4,
-                    "actual_http_parser_admits_exactly_four_and_releases_all_partial_body_slots");
-            }
-            finally { foreach (var client in clients) client.Dispose(); }
             var beforeRestart = (await Read()).Body;
             await Stop(); await Launch();
             var restored = await Read();
@@ -1669,10 +1623,6 @@ internal static class ConfigurationContractTests
                 && restored.Body["secrets"]!.AsArray().Single(slot => slot!["slot"]!.GetValue<int>() == 5)!["configured"]!.GetValue<bool>() == false
                 && restored.Body["view"]!["registered"]!["plugins"]!.AsArray().Single(row => row!["key"]!.GetValue<string>() == plugin)!["desiredEnabled"]!.GetValue<bool>() == false,
                 "fresh_real_host_restores_version_plugin_and_deleted_token_without_reseeding");
-            var recovered = await Post("/api/settings?configuration=find", new JsonObject { ["key"] = moodKey }.ToJsonString());
-            Check(recovered.Status == 200 && recovered.Body["legacyActionResults"]![0]!["state"]!.GetValue<int>() == 1
-                && AppDatabase.Scalar<long>("SELECT updated_unix FROM mood WHERE id=1") == moodStamp,
-                "fresh_real_host_finds_old_generation_mood_receipt_without_reexecution");
             Console.WriteLine($"CFG_CHILD configuration-http passed={passed} failed=0");
             await Stop(); return 0;
         }
@@ -1760,34 +1710,30 @@ internal static class ConfigurationContractTests
             Check(BotAgent.Services.Platforms.PlatformSwitchSettings.Read(overridden, "local", "legacy") == (false, false), "account_read_does_not_override_exact_instance_authority");
             var resolver = new BotAgent.Services.Platforms.PlatformPolicyResolver(new SettingsBox(initial));
             Check(!resolver.Resolve(new PlatformContext("feishu", "default")).Enabled, "exact_resolver_still_rejects_missing_feishu_instance");
-            var parse = typeof(BotAgent.Adapters.Panel.WebUiServer).GetMethod("ParseLegacyConfiguration", BindingFlags.NonPublic | BindingFlags.Static,
-                null, new[] { typeof(JsonObject), typeof(BotAgent.Platforms.PlatformOptions) }, null)!;
-            ConfigurationPatch Parse(JsonObject body)
+            async Task Legacy(ConfigurationPatch patch)
             {
-                using var plan = (IDisposable)parse.Invoke(null, new object[] { body, Desired() })!;
-                if ((ConfigurationResultCode)plan.GetType().GetProperty("Code")!.GetValue(plan)! != ConfigurationResultCode.Ok)
-                    throw new InvalidOperationException("synthetic_legacy_plan_rejected");
-                return (ConfigurationPatch)plan.GetType().GetProperty("Changes")!.GetValue(plan)!;
-            }
-            async Task Legacy(JsonObject body)
-            {
-                var result = await store.SaveLegacyAsync(caller, Key(), Parse(body), ImmutableArray<SecretEdit>.Empty);
+                var result = await store.SaveLegacyAsync(caller, Key(), patch, ImmutableArray<SecretEdit>.Empty);
                 if (result.Code is not (ConfigurationResultCode.Ok or ConfigurationResultCode.NoChanges)) throw new InvalidOperationException("synthetic_legacy_save_rejected");
             }
-            await Legacy(new() { ["feishuEnabled"] = true });
+            await Legacy(new(null, null, null, new PlatformChanges { FeishuEnabled = FieldEdit<bool>.Set(true) }, null, null, null, null));
             Check(Rules(Desired(), "feishu") == (true, true), "legacy_feishu_toggle_updates_both_switches");
-            await Legacy(new() { ["feishuEnabled"] = false });
+            await Legacy(new(null, null, null, new PlatformChanges { FeishuEnabled = FieldEdit<bool>.Set(false) }, null, null, null, null));
             Check(Rules(Desired(), "feishu") == (false, false), "legacy_feishu_off_preserves_both_switches");
-            JsonObject Policy(string platform, bool enabled, bool chat) => new() { ["PlatformId"] = platform,
-                ["AccountScope"] = platform == "feishu" ? "default" : "legacy", ["Enabled"] = enabled, ["ChatEnabled"] = chat,
-                ["GroupWhitelist"] = platform == "local" ? "101" : "" };
-            await Legacy(new() { ["platformPolicies"] = new JsonArray(Policy("local", false, true)) });
+            var disabledLocalPolicy = new PlatformPolicyEntry(
+                new PolicyTarget.AccountDefault("local", "legacy"),
+                new PlatformPolicyConfiguration(ToggleRule.Disabled, ToggleRule.Enabled, ListRule.Explicit("101"),
+                    ListRule.Inherit(), new ActionRule(ActionRuleKind.Inherit, ImmutableArray<ActionId>.Empty),
+                    ImmutableArray<FeatureOverride>.Empty));
+            await Legacy(new(null, null, null, new PlatformChanges
+            {
+                PlatformPolicies = FieldEdit<ImmutableArray<PlatformPolicyEntry>>.Set(ImmutableArray.Create(disabledLocalPolicy))
+            }, null, null, null, null));
             Check(Rules(Desired(), "local") == (false, true), "disabled_local_preserves_separate_chat_preference");
-            await Legacy(new() { ["localChannelIds"] = "101" });
+            await Legacy(new(null, null, null, new PlatformChanges { LocalChannelIds = FieldEdit<string>.Set("101") }, null, null, null, null));
             Check(Rules(Desired(), "local") == (true, true), "legacy_roster_reenables_previously_disabled_policy");
-            await Legacy(new() { ["localChannelIds"] = "" });
+            await Legacy(new(null, null, null, new PlatformChanges { LocalChannelIds = FieldEdit<string>.Set(string.Empty) }, null, null, null, null));
             Check(Rules(Desired(), "local") == (false, false), "legacy_empty_roster_disables_both_policy_switches");
-            await Legacy(new() { ["localChannelIds"] = "101" });
+            await Legacy(new(null, null, null, new PlatformChanges { LocalChannelIds = FieldEdit<string>.Set("101") }, null, null, null, null));
             // Strict（新面板 / ZBA）路径同样要认标量：只带白名单文本与开关时，策略条目必须跟着变。
             // 修复前门控是 profile == Legacy，于是新面板改了白名单也进不了判定所用的条目表（#104 S1）。
             var strictScalar = await store.SaveAsync(caller, Strict(new(null, null, null, new PlatformChanges
@@ -1815,11 +1761,27 @@ internal static class ConfigurationContractTests
             Check(storedLocal.GroupWhitelist.TryGetExplicitValue(out var localGroups) && localGroups == "101"
                 && storedLocal.PrivateWhitelist.TryGetExplicitValue(out var localPrivates) && localPrivates == "101",
                 "strict_scalar_edit_stays_inside_its_own_platform_entry");
-            var whole = new JsonArray(new[] { "qq.private", "qq.official", "feishu", "local" }.Select(p => (JsonNode)Policy(p, true, true)).ToArray());
-            await Legacy(new() { ["platformPolicies"] = whole, ["officialEnabled"] = false, ["officialChatEnabled"] = false,
-                ["privateChatEnabled"] = false, ["feishuEnabled"] = false, ["localChannelIds"] = "" });
-            Check(new[] { "qq.private", "qq.official", "feishu", "local" }.All(p => Rules(Desired(), p) == (true, true)), "whole_legacy_table_wins_over_conflicting_scalar_aliases");
-            Check(Desired().LocalChannelIds == "101", "whole_local_policy_retains_its_requested_roster");
+            var wholePolicies = new[] { "qq.private", "qq.official", "feishu", "local" }.Select(platform => new PlatformPolicyEntry(
+                new PolicyTarget.AccountDefault(platform, platform == "feishu" ? "default" : "legacy"),
+                new PlatformPolicyConfiguration(ToggleRule.Enabled, ToggleRule.Enabled,
+                    platform == "local" ? ListRule.Explicit("101") : ListRule.Inherit(),
+                    ListRule.Inherit(), new ActionRule(ActionRuleKind.Inherit, ImmutableArray<ActionId>.Empty),
+                    ImmutableArray<FeatureOverride>.Empty))).ToImmutableArray();
+            await Legacy(new(null, null, null, new PlatformChanges
+            {
+                PlatformPolicies = FieldEdit<ImmutableArray<PlatformPolicyEntry>>.Set(wholePolicies),
+                OfficialEnabled = FieldEdit<bool>.Set(false),
+                OfficialChatEnabled = FieldEdit<bool>.Set(false),
+                PrivateChatEnabled = FieldEdit<bool>.Set(false),
+                FeishuEnabled = FieldEdit<bool>.Set(false),
+                LocalChannelIds = FieldEdit<string>.Set(string.Empty),
+            }, null, null, null, null));
+            var afterWhole = Desired();
+            Check(new[] { "qq.private", "qq.official", "feishu", "local" }.All(p => Rules(afterWhole, p) == (true, true)), "whole_legacy_table_wins_over_conflicting_scalar_aliases");
+            var storedWholeLocal = (afterWhole.RuntimePlatformPolicies ?? ImmutableArray<PlatformPolicyEntry>.Empty)
+                .Single(entry => entry.Target is PolicyTarget.AccountDefault target && target.PlatformId == "local")
+                .Configuration;
+            Check(storedWholeLocal.GroupWhitelist.TryGetExplicitValue(out var wholeLocalRoster) && wholeLocalRoster == "101", "whole_local_policy_retains_its_requested_roster");
             ConfigurationSaveRequest Strict(ConfigurationPatch changes, ConfigurationOperationKey? key = null) => new("cfg-0.3.3",
                 new(AppDatabase.Scalar<long>("SELECT version FROM configuration_state WHERE id=1")), key ?? Key(), changes, ImmutableArray<SecretEdit>.Empty);
             var official = new PlatformPolicyEntry(new PolicyTarget.AccountDefault("qq.official", "legacy"), new(ToggleRule.Enabled, ToggleRule.Enabled,
@@ -1833,7 +1795,8 @@ internal static class ConfigurationContractTests
                 { PlatformPolicies = FieldEdit<ImmutableArray<PlatformPolicyEntry>>.Clear() }, null, null, null, null)));
             Check(cleared.Code == ConfigurationResultCode.Ok && !Rules(Desired(), "qq.official").Enabled,
                 "strict_clear_recovers_original_scalar_inheritance_not_old_overlay");
-            var replayKey = Key(); var patch = Parse(new() { ["feishuEnabled"] = true });
+            var replayKey = Key();
+            var patch = new ConfigurationPatch(null, null, null, new PlatformChanges { FeishuEnabled = FieldEdit<bool>.Set(true) }, null, null, null, null);
             await store.SaveLegacyAsync(caller, replayKey, patch, ImmutableArray<SecretEdit>.Empty); before = State();
             var replay = await store.SaveLegacyAsync(caller, replayKey, patch, ImmutableArray<SecretEdit>.Empty);
             Check(replay.Replayed && State() == before, "legacy_alias_replay_does_not_reapply_or_allocate_new_version");
@@ -2187,7 +2150,8 @@ internal static class ConfigurationContractTests
                     ["QQCHAT_MODEL"] = "synthetic-model", ["QQCHAT_UIN"] = "10001",
                     ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket", ["QQCHAT_ONEBOT_URL"] = $"http://127.0.0.1:{bridgePort}",
                     ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(), ["QQCHAT_HEALTH_BIND"] = "127.0.0.1",
-                    ["QQCHAT_PANEL_TOKEN"] = "synthetic-rollback-panel-token", ["QQCHAT_PANEL_PASSWORD"] = "synthetic-rollback-password-123"
+                    ["QQCHAT_PANEL_TOKEN"] = "synthetic-rollback-panel-token", ["QQCHAT_PANEL_PASSWORD"] = "synthetic-rollback-password-123",
+                    ["BOTAGENT_ZBA_TOKEN"] = "synthetic-rollback-zba-token"
                 }) start.Environment[pair.Key] = pair.Value;
                 process = Process.Start(start) ?? throw new InvalidOperationException("rollback_host_start_failed");
                 stdout = process.StandardOutput.ReadToEndAsync(); stderr = process.StandardError.ReadToEndAsync();
@@ -2202,19 +2166,22 @@ internal static class ConfigurationContractTests
             }
             async Task<JsonObject> Post(string query, string json)
             {
-                using var response = await http.PostAsync("/api/settings?configuration=" + query,
-                    new StringContent(json, Encoding.UTF8, "application/json"));
+                using var request = new HttpRequestMessage(HttpMethod.Post, "/zba/v1/configuration/" + query)
+                { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+                request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "synthetic-rollback-zba-token");
+                using var response = await http.SendAsync(request);
                 if (response.StatusCode != HttpStatusCode.OK) throw new InvalidOperationException("rollback_http_status_" + (int)response.StatusCode);
                 return JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject();
             }
             async Task<string> OldObservation()
             {
-                var data = JsonNode.Parse(await http.GetStringAsync("/api/settings"))!.AsObject();
-                var observed = data["runtime"]!.AsObject();
-                Check(observed["groupInterjectionProbability"]!.GetValue<int>() == 17 && observed["agentDevices"] is not null,
+                var data = await Post("read", "{\"kind\":1}");
+                var prob = data["view"]?["behavior"]?["groupInterjectionProbability"]?["value"]?.GetValue<int>() ?? -1;
+                var devices = data["view"]?["agent"]?["agentDevices"]?["value"];
+                Check(prob == 17 && devices is not null,
                     "actual_old_host_reads_legacy_configuration_and_device_table");
                 return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(new JsonObject
-                { ["groupInterjectionProbability"] = observed["groupInterjectionProbability"]!.DeepClone(), ["agentDevices"] = observed["agentDevices"]!.DeepClone() }.ToJsonString())));
+                { ["groupInterjectionProbability"] = prob, ["agentDevices"] = devices!.DeepClone() }.ToJsonString())));
             }
             CopyBundle(baseline, assets); RestoreDatabase(); await Launch();
             var oldObservation = await OldObservation(); await Stop("old-baseline"); var oldFacts = Facts();
@@ -2698,112 +2665,6 @@ internal static class ConfigurationContractTests
             Console.WriteLine("CFG_CHILD legacy-mood-reopen passed=3 failed=0"); return 0;
         }
         catch (Exception) { Console.WriteLine("CFG_CHILD legacy-mood-reopen failed=1"); return 1; }
-    }
-
-    private static int LegacyConfigurationPlanChild()
-    {
-        var passed = 0;
-        void Check(bool condition, string label)
-        {
-            if (!condition) { Console.WriteLine("FAIL CFG_LEGACY_PLAN " + label); throw new InvalidOperationException(label); }
-            passed++;
-        }
-        try
-        {
-            var parse = typeof(BotAgent.Adapters.Panel.WebUiServer).GetMethod("ParseLegacyConfiguration",
-                BindingFlags.NonPublic | BindingFlags.Static, null,
-                new[] { typeof(JsonObject), typeof(BotAgent.Platforms.PlatformOptions) }, null)!;
-            var trusted = new AppSettings();
-            typeof(SettingsStore).Assembly.GetType("BotAgent.Host.CompositionRoot", throwOnError: true)!
-                .GetMethod("DeclarePlatformCatalog", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, new object[] { trusted });
-            T Get<T>(object plan, string name) => (T)plan.GetType().GetProperty(name)!.GetValue(plan)!;
-            IDisposable Parse(JsonObject body) => (IDisposable)parse.Invoke(null, new object[] { body, trusted })!;
-            var beforeTrusted = JsonSerializer.Serialize(trusted);
-            var drivers = trusted.DeclaredPlatformDrivers;
-            var actions = trusted.DeclaredPlatformActions;
-            var body = new JsonObject
-            {
-                ["groupInterjectionProbability"] = 11, ["model"] = "synthetic-model", ["enableVoice"] = false, ["enableMusic"] = false,
-                ["healthReportEnabled"] = false, ["apiKey"] = " synthetic-plan-key ", ["mood"] = "synthetic-mood", ["ttsProvider"] = "synthetic-provider",
-                ["platformPolicies"] = new JsonArray(new JsonObject
-                {
-                    ["PlatformId"] = "qq.private", ["AccountScope"] = "legacy", ["Enabled"] = true, ["ChatEnabled"] = true,
-                    ["InheritActionAllowlist"] = true, ["GroupWhitelist"] = "10001", ["PrivateWhitelist"] = "",
-                    ["FeatureOverrides"] = new JsonObject(), ["AllowedActions"] = new JsonArray()
-                })
-            };
-            var beforeBody = body.ToJsonString();
-            ImmutableArray<SensitiveInput> owned;
-            using (var plan = Parse(body))
-            {
-                var changes = Get<ConfigurationPatch>(plan, "Changes");
-                Check(Get<ConfigurationResultCode>(plan, "Code") == ConfigurationResultCode.Ok && changes.Behavior is not null
-                    && changes.Model is not null && changes.Agent is not null && changes.Platform is not null
-                    && changes.Voice is not null && changes.Music is not null && changes.Reporting is not null,
-                    "aggregate_assembles_all_seven_partitions");
-                Check(changes.Behavior!.GroupInterjectionProbability.TryGetValue(out var desire) && desire == 11
-                    && changes.Model!.Model.TryGetValue(out var model) && model == "synthetic-model"
-                    && changes.Agent!.AgentAllowedUsers.Kind == EditKind.Keep
-                    && changes.Platform!.PlatformPolicies.TryGetValue(out var policies)
-                    && policies.Single().Target == new PolicyTarget.AccountDefault("qq.private", "legacy"),
-                    "aggregate_preserves_scalar_and_whole_policy_intent");
-                Check(changes.Voice!.EnableVoice.TryGetValue(out var voice) && !voice
-                    && changes.Music!.EnableMusic.TryGetValue(out var music) && !music
-                    && changes.Reporting!.HealthReportEnabled.TryGetValue(out var reporting) && !reporting,
-                    "aggregate_false_is_not_missing");
-                var secrets = Get<ImmutableArray<SecretEdit>>(plan, "Secrets");
-                owned = (ImmutableArray<SensitiveInput>)plan.GetType().GetField("_owned", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(plan)!;
-                Check(secrets.Length == 6 && secrets.Count(edit => edit.Kind == SecretEditKind.Replace) == 1
-                    && owned.Length == 1 && owned[0].ByteLength == Encoding.UTF8.GetByteCount("synthetic-plan-key")
-                    && Get<FieldEdit<string>>(plan, "Mood").TryGetValue(out var mood) && mood == "synthetic-mood"
-                    && Get<bool>(plan, "TtsProjectionRequested") && plan.ToString() == "[redacted]",
-                    "aggregate_reuses_one_secret_owner_and_separate_action_intents");
-                Check(body.ToJsonString() == beforeBody && JsonSerializer.Serialize(trusted) == beforeTrusted
-                    && trusted.DeclaredPlatformDrivers == drivers && trusted.DeclaredPlatformActions == actions
-                    && trusted.RuntimePlatformPolicies is null, "aggregate_does_not_mutate_body_or_trusted_runtime");
-            }
-            Check(owned.All(input => Throws<ObjectDisposedException>(() => _ = input.ByteLength)), "aggregate_disposes_original_secret_owner");
-            using (var plan = Parse(new JsonObject()))
-            {
-                var changes = Get<ConfigurationPatch>(plan, "Changes");
-                var partitions = new object[] { changes.Behavior!, changes.Model!, changes.Agent!, changes.Platform!, changes.Voice!, changes.Music!, changes.Reporting! };
-                Check(partitions.SelectMany(partition => partition.GetType().GetProperties().Select(property => property.GetValue(partition)!))
-                    .All(edit => (EditKind)edit.GetType().GetProperty("Kind")!.GetValue(edit)! == EditKind.Keep)
-                    && Get<ImmutableArray<SecretEdit>>(plan, "Secrets").All(edit => edit.Kind == SecretEditKind.Keep),
-                    "aggregate_missing_configuration_and_secrets_are_keep");
-            }
-            using (var plan = Parse(new JsonObject { ["platformPolicies"] = null }))
-                Check(Get<ConfigurationPatch>(plan, "Changes").Platform!.PlatformPolicies.Kind == EditKind.Keep, "aggregate_legacy_null_table_stays_keep");
-            using (var plan = Parse(new JsonObject { ["platformPolicies"] = new JsonArray() }))
-                Check(Get<ConfigurationPatch>(plan, "Changes").Platform!.PlatformPolicies.TryGetValue(out var cleared) && cleared.IsEmpty,
-                    "aggregate_explicit_empty_table_is_set_not_missing");
-            foreach (var invalid in new[]
-            {
-                new JsonObject { ["agentDevices"] = "not-json", ["apiKey"] = "synthetic-plan-key" },
-                new JsonObject { ["platformPolicies"] = new JsonArray(new JsonObject { ["PlatformId"] = "qq.private",
-                    ["AccountScope"] = "synthetic-unknown", ["Enabled"] = true }), ["apiKey"] = "synthetic-plan-key" }
-            })
-            {
-                using var plan = Parse(invalid);
-                Check(Get<ConfigurationResultCode>(plan, "Code") != ConfigurationResultCode.Ok
-                    && Get<ConfigurationPatch?>(plan, "Changes") is null && Get<ImmutableArray<SecretEdit>>(plan, "Secrets").IsEmpty,
-                    "aggregate_bad_composite_rejects_before_secret_allocation");
-            }
-            using (var plan = Parse(new JsonObject { ["officialAppSecret"] = null, ["agentDevices"] = "not-json" }))
-                Check(Get<string>(plan, "ErrorCode") == "official_secret_environment_only"
-                    && Get<ImmutableArray<SecretEdit>>(plan, "Secrets").IsEmpty, "aggregate_official_presence_rejection_has_priority");
-            using (var plan = Parse(new JsonObject { ["groupInterjectionProbability"] = 11, ["feishuVerificationToken"] = " " }))
-                Check(Get<ConfigurationResultCode>(plan, "Code") == ConfigurationResultCode.LegacyNeedsReview
-                    && Get<ConfigurationPatch?>(plan, "Changes") is null, "aggregate_empty_token_rejects_entire_plan");
-            Check(!StorageDatabase.IsReady, "aggregate_never_initializes_storage");
-            Console.WriteLine($"CFG_CHILD legacy-plan passed={passed} failed=0");
-            return 0;
-        }
-        catch (Exception error)
-        {
-            Console.WriteLine($"CFG_CHILD legacy-plan passed={passed} failed=1 type={error.GetType().Name}");
-            return 1;
-        }
     }
 
     private static int CaptureLegacyPreimage(string repository, string capture, string baselineManifestHash)
@@ -4555,198 +4416,7 @@ internal static class ConfigurationContractTests
             && !namedJson.Contains("\"value\"", StringComparison.Ordinal)
             && named.ToString() == "ReadField");
         CheckPublication(check);
-        CheckLegacySecretParser(check);
-        CheckLegacyScalarParser(check);
         return Task.CompletedTask;
-    }
-
-    private static void CheckLegacyScalarParser(Action<string, bool> check)
-    {
-        var parser = typeof(BotAgent.Adapters.Panel.WebUiServer).GetMethod("ParseLegacyScalarFields",
-            BindingFlags.NonPublic | BindingFlags.Static, null, new[] { typeof(JsonObject) }, null)
-            ?? throw new InvalidOperationException("actual_legacy_scalar_parser_missing");
-        ConfigurationPatch Parse(JsonObject body)
-        {
-            try { return (ConfigurationPatch)parser.Invoke(null, new object[] { body })!; }
-            catch (TargetInvocationException ex) when (ex.InnerException is not null)
-            { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException).Throw(); throw; }
-        }
-        IEnumerable<(string Name, object Edit)> Edits(ConfigurationPatch patch)
-            => new object[] { patch.Behavior!, patch.Model!, patch.Agent!, patch.Platform!, patch.Voice!, patch.Music!, patch.Reporting! }
-                .SelectMany(group => group.GetType().GetProperties().Select(p => (p.Name, p.GetValue(group)!)));
-        EditKind Kind(object edit) => (EditKind)edit.GetType().GetProperty("Kind")!.GetValue(edit)!;
-        object? Value(object edit)
-        {
-            var args = new object?[] { null };
-            return (bool)edit.GetType().GetMethod("TryGetValue")!.Invoke(edit, args)! ? args[0] : null;
-        }
-        var empty = Parse(new JsonObject());
-        var scalar = Edits(empty).Where(x => x.Name is not ("AgentDevices" or "PlatformPolicies")).ToArray();
-        check("configuration legacy mapper exactly 127 scalar fields with missing Keep",
-            scalar.Length == 127 && scalar.All(x => Kind(x.Edit) == EditKind.Keep)
-                && Edits(empty).All(x => Kind(x.Edit) == EditKind.Keep));
-        foreach (var field in scalar)
-        {
-            var key = char.ToLowerInvariant(field.Name[0]) + field.Name[1..];
-            var type = field.Edit.GetType().GetGenericArguments().Single();
-            JsonNode node = type == typeof(bool) ? JsonValue.Create(false)!
-                : type == typeof(int) ? JsonValue.Create(1)!
-                : type == typeof(double) ? JsonValue.Create(0.25)!
-                : JsonValue.Create(field.Name switch {
-                    "HealthReportTime" => "09:30", "AgentServerQqActions" => "*",
-                    "AgentServerBaseUrl" or "ModelBaseUrl" => "https://example.com/synthetic",
-                    _ => " synthetic-value " })!;
-            var body = new JsonObject { [key] = node };
-            var before = body.ToJsonString();
-            var edits = Edits(Parse(body)).ToArray();
-            check("configuration legacy scalar exact sparse Set " + field.Name,
-                edits.Count(x => Kind(x.Edit) != EditKind.Keep) == 1
-                    && Kind(edits.Single(x => x.Name == field.Name).Edit) == EditKind.Set
-                    && body.ToJsonString() == before);
-            var nulled = Edits(Parse(new JsonObject { [key] = null }));
-            check("configuration legacy scalar null Keep " + field.Name, nulled.All(x => Kind(x.Edit) == EditKind.Keep));
-            if (type == typeof(bool))
-                check("configuration legacy explicit false preserved " + field.Name,
-                    Value(edits.Single(x => x.Name == field.Name).Edit) is false);
-        }
-        var overrides = Parse(new JsonObject { ["model"] = " \t ", ["modelBaseUrl"] = "" });
-        check("configuration legacy model aliases empty means Clear not empty Set",
-            overrides.Model!.Model.Kind == EditKind.Clear && overrides.Model.ModelBaseUrl.Kind == EditKind.Clear);
-        check("configuration legacy invalid model URL rejects before mutation", Throws<ArgumentException>(() =>
-            Parse(new JsonObject { ["modelBaseUrl"] = "file:///synthetic" })));
-        var agentUrl = Parse(new JsonObject { ["agentServerBaseUrl"] = "not-a-url" });
-        check("configuration legacy invalid agent URL preserves old Keep", agentUrl.Agent!.AgentServerBaseUrl.Kind == EditKind.Keep);
-        foreach (var key in new[] { "thinkingBudget", "thinkingCustomBudget", "fastThinkingBudget", "fastThinkingCustomBudget" })
-        {
-            check("configuration legacy original empty thinking text Keep", Edits(Parse(new JsonObject { [key] = "" }))
-                .All(x => Kind(x.Edit) == EditKind.Keep));
-            var whitespace = Edits(Parse(new JsonObject { [key] = " \t " })).Single(x => Kind(x.Edit) != EditKind.Keep).Edit;
-            check("configuration legacy whitespace thinking text explicit empty", Kind(whitespace) == EditKind.Set && Value(whitespace) is "");
-        }
-        var clamped = Parse(new JsonObject { ["groupInterjectionProbability"] = -1, ["defaultTopP"] = 99.0, ["maxTokens"] = 0,
-            ["agentReasoningEffort"] = " DEFAULT ",
-            ["agentPrompt"] = new string('a', 8001), ["agentReasoningLevels"] = new string('b', 1001) });
-        check("configuration pacing input remains unmodified for strict validation; unrelated Clamp and reasoning normalization preserved",
-            clamped.Behavior!.GroupInterjectionProbability.TryGetValue(out var probability) && probability == -1
-                && clamped.Model!.DefaultTopP.TryGetValue(out var topP) && topP == 1
-                && clamped.Model.MaxTokens.TryGetValue(out var tokens) && tokens == 64
-                && clamped.Agent!.AgentReasoningEffort.TryGetValue(out var effort) && effort == "auto"
-                && clamped.Agent.AgentPrompt.TryGetValue(out var prompt) && prompt.Length == 8000
-                && clamped.Agent.AgentReasoningLevels.TryGetValue(out var levels) && levels.Length == 1000);
-        var clock = Parse(new JsonObject { ["healthReportTime"] = 930, ["healthReportTargets"] = new JsonArray("10001", "10002") });
-        check("configuration legacy nonqualifying clock Keep and historical ToString targets preserved",
-            clock.Reporting!.HealthReportTime.Kind == EditKind.Keep
-                && clock.Reporting.HealthReportTargets.TryGetValue(out var targets) && targets.StartsWith("[", StringComparison.Ordinal));
-        var ignored = Parse(new JsonObject { ["apiKey"] = "synthetic-secret", ["feishuVerificationToken"] = "synthetic-token",
-            ["platformPolicies"] = new JsonObject(), ["unknown"] = true });
-        check("configuration legacy scalar mapper does not claim complex or secret processing",
-            Edits(ignored).All(x => Kind(x.Edit) == EditKind.Keep));
-        check("configuration legacy scalar bad type rejects before applying any Set", Throws<InvalidOperationException>(() =>
-            Parse(new JsonObject { ["groupInterjectionProbability"] = "bad-type", ["enableVoice"] = true })));
-    }
-
-    private static void CheckLegacySecretParser(Action<string, bool> check)
-    {
-        var parser = typeof(BotAgent.Adapters.Panel.WebUiServer).GetMethod("ParseLegacySecrets",
-            BindingFlags.NonPublic | BindingFlags.Static, null, new[] { typeof(JsonObject) }, null)
-            ?? throw new InvalidOperationException("actual_legacy_parser_missing");
-        object Parse(JsonObject body) => parser.Invoke(null, new object[] { body })!;
-        T Get<T>(object plan, string name) => (T)plan.GetType().GetProperty(name)!.GetValue(plan)!;
-        void Verify(JsonObject body, string label, Action<object> assertions)
-        {
-            var before = body.ToJsonString();
-            using var plan = (IDisposable)Parse(body);
-            assertions(plan);
-            check("configuration legacy pure input unchanged " + label, body.ToJsonString() == before);
-        }
-        var keys = new[] { "apiKey", "agentServerKey", "ttsApiKey", "feishuAppSecret", "feishuEncryptKey", "feishuVerificationToken" };
-        Verify(new JsonObject(), "missing", plan =>
-            check("configuration legacy fixed six missing slots Keep",
-                Get<ConfigurationResultCode>(plan, "Code") == ConfigurationResultCode.Ok
-                && Get<ImmutableArray<SecretEdit>>(plan, "Secrets").Select(x => x.Slot).SequenceEqual(Enum.GetValues<WritableSecretSlot>())
-                && Get<ImmutableArray<SecretEdit>>(plan, "Secrets").All(x => x.Kind == SecretEditKind.Keep)
-                && Get<FieldEdit<string>>(plan, "Mood").Kind == EditKind.Keep
-                && !Get<bool>(plan, "TtsProjectionRequested")));
-        foreach (var key in keys)
-        {
-            var index = Array.IndexOf(keys, key);
-            Verify(new JsonObject { [key] = null }, "null slot " + index, plan =>
-                check("configuration legacy null secret Keep " + index,
-                    Get<ImmutableArray<SecretEdit>>(plan, "Secrets").All(x => x.Kind == SecretEditKind.Keep)));
-            Verify(new JsonObject { [key] = " \t " }, "empty slot " + index, plan =>
-            {
-                if (index == 5)
-                    check("configuration legacy empty Token whole plan requires refresh",
-                        Get<ConfigurationResultCode>(plan, "Code") == ConfigurationResultCode.LegacyNeedsReview
-                        && Get<string>(plan, "ErrorCode") == "verification_token_refresh_required"
-                        && Get<ImmutableArray<SecretEdit>>(plan, "Secrets").IsEmpty);
-                else
-                    check("configuration legacy empty slot preserves old delete or keep " + index,
-                        Get<ImmutableArray<SecretEdit>>(plan, "Secrets")[index].Kind
-                            == (index < 2 ? SecretEditKind.Delete : SecretEditKind.Keep));
-            });
-        }
-        var replacements = new JsonObject();
-        foreach (var key in keys) replacements[key] = " synthetic-parser-credential ";
-        var ownedPlan = Parse(replacements);
-        var owned = (ImmutableArray<SensitiveInput>)ownedPlan.GetType()
-            .GetField("_owned", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(ownedPlan)!;
-        try
-        {
-            check("configuration legacy replacements own six trimmed inputs",
-                Get<ImmutableArray<SecretEdit>>(ownedPlan, "Secrets").All(x => x.Kind == SecretEditKind.Replace)
-                && owned.Length == 6 && owned.All(x => x.ByteLength == Encoding.UTF8.GetByteCount("synthetic-parser-credential")));
-            replacements["apiKey"] = "different-synthetic-input";
-            check("configuration legacy owned inputs independent of caller object", owned.All(x => x.ByteLength == 27));
-            check("configuration legacy plan diagnostics redacted", ownedPlan.ToString() == "[redacted]");
-            check("configuration legacy plan cannot serialize owned secrets",
-                Throws<JsonException>(() => JsonSerializer.Serialize(ownedPlan, ownedPlan.GetType())));
-        }
-        finally { ((IDisposable)ownedPlan).Dispose(); }
-        ((IDisposable)ownedPlan).Dispose();
-        check("configuration legacy plan disposal invalidates all owned inputs",
-            owned.All(x => Throws<ObjectDisposedException>(() => _ = x.ByteLength)));
-        foreach (var pair in new[] { ("ttsApiKey", "clearTtsApiKey", 2), ("feishuAppSecret", "clearFeishuAppSecret", 3),
-            ("feishuEncryptKey", "clearFeishuEncryptKey", 4) })
-        {
-            Verify(new JsonObject { [pair.Item1] = new JsonObject(), [pair.Item2] = true }, "clear slot " + pair.Item3, plan =>
-                check("configuration legacy true clear precedes malformed replacement " + pair.Item3,
-                    Get<ImmutableArray<SecretEdit>>(plan, "Secrets")[pair.Item3].Kind == SecretEditKind.Delete));
-            foreach (var flag in new JsonNode?[] { null, JsonValue.Create(false), JsonValue.Create("true"), JsonValue.Create(1) })
-                Verify(new JsonObject { [pair.Item1] = "synthetic-clear-fallback", [pair.Item2] = flag }, "tolerant clear slot " + pair.Item3, plan =>
-                    check("configuration legacy nontrue clear preserves old tolerant replacement " + pair.Item3,
-                        Get<ImmutableArray<SecretEdit>>(plan, "Secrets")[pair.Item3].Kind == SecretEditKind.Replace));
-        }
-        foreach (var key in new[] { "officialAppSecret", "OFFICIALAPPSECRET", "clearOfficialAppSecret", "ClearOfficialAppSecret" })
-            Verify(new JsonObject { [key] = null, ["apiKey"] = "synthetic-before-rejection" }, "official presence", plan =>
-                check("configuration legacy official presence rejected before allocating edits",
-                    Get<ConfigurationResultCode>(plan, "Code") == ConfigurationResultCode.ValidationFailed
-                    && Get<string>(plan, "ErrorCode") == "official_secret_environment_only"
-                    && Get<ImmutableArray<SecretEdit>>(plan, "Secrets").IsEmpty));
-        foreach (var invalid in new[] { "synthetic\0invalid", "\ud800", new string('a', 16385), new string('\u00e9', 8193) })
-            Verify(new JsonObject { ["apiKey"] = "synthetic-valid-earlier", ["feishuAppSecret"] = invalid }, "invalid UTF8 or budget", plan =>
-                check("configuration legacy invalid secret rejects entire plan safely",
-                    Get<ConfigurationResultCode>(plan, "Code") == ConfigurationResultCode.ValidationFailed
-                    && Get<string>(plan, "ErrorCode") == "invalid_legacy_secret"
-                    && Get<ImmutableArray<SecretEdit>>(plan, "Secrets").IsEmpty));
-        Verify(new JsonObject { ["apiKey"] = new string('\u00e9', 8192) }, "exact UTF8 budget", plan =>
-            check("configuration legacy exact 16384 UTF8 bytes accepted",
-                Get<ConfigurationResultCode>(plan, "Code") == ConfigurationResultCode.Ok
-                && Get<ImmutableArray<SecretEdit>>(plan, "Secrets")[0].Kind == SecretEditKind.Replace));
-        Verify(new JsonObject { ["feishuVerificationToken"] = false }, "invalid Token type", plan =>
-            check("configuration legacy nonstring Token rejected safely",
-                Get<ConfigurationResultCode>(plan, "Code") == ConfigurationResultCode.ValidationFailed));
-        foreach (var value in new[] { "", " \t ", "synthetic-mood" })
-            Verify(new JsonObject { ["mood"] = value, ["ttsKey"] = "ignored-synthetic-credential" }, "independent action", plan =>
-                check("configuration legacy Mood intent independent from ignored ttsKey",
-                    Get<FieldEdit<string>>(plan, "Mood").Kind == (string.IsNullOrWhiteSpace(value) ? EditKind.Clear : EditKind.Set)
-                    && Get<ImmutableArray<SecretEdit>>(plan, "Secrets").All(x => x.Kind == SecretEditKind.Keep)
-                    && !Get<bool>(plan, "TtsProjectionRequested")));
-        foreach (var field in new[] { "ttsProvider", "ttsApiBase", "ttsModel" })
-            Verify(new JsonObject { [field] = "synthetic-projection" }, "TTS intent", plan =>
-                check("configuration legacy TTS projection intent not a secret mutation",
-                    Get<bool>(plan, "TtsProjectionRequested")
-                    && Get<ImmutableArray<SecretEdit>>(plan, "Secrets").All(x => x.Kind == SecretEditKind.Keep)));
     }
 
     private static ReadField<string> Project(FieldVisibility visibility, string display, FieldDescriptor rule, string value)

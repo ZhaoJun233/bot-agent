@@ -96,7 +96,7 @@ for (const width of [1280, 390]) {
   })
 }
 
-test('retired input rejects the whole structured or legacy save without advancing version', async ({ request }) => {
+test('retired input rejects the structured save without advancing version and legacy settings route is retired', async ({ request }) => {
   const before = await readConfiguration(request)
   for (const key of retiredReplyFields) {
     const value = key.startsWith('enable') || key === 'replyPacingEnabled' ? false : 1
@@ -111,7 +111,7 @@ test('retired input rejects the whole structured or legacy save without advancin
       headers: { 'X-Panel-Token': 'synthetic-web-panel-token' },
       data: { groupInterjectionProbability: 75, [key]: value }
     })
-    expect(legacy.status(), key).toBe(400)
+    expect(legacy.status(), key).toBe(404)
     const after = await readConfiguration(request)
     expect(after.version).toBe(before.version)
     expect(after.view.behavior.groupInterjectionProbability?.value).toBe(before.view.behavior.groupInterjectionProbability?.value)

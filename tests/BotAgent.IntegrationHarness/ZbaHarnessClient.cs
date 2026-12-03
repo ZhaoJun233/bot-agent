@@ -178,6 +178,22 @@ public static partial class Program
         int panelPort, string token = SyntheticZbaAdminToken)
         => ZbaRequestAsync(panelPort, "GET", "/status", token);
 
+    private static Task<(int Status, string Body)> ZbaOpsGetAsync(
+        int panelPort, string opsSubPath, string token = SyntheticZbaAdminToken)
+        => ZbaRequestAsync(panelPort, "GET", "/ops" + opsSubPath, token);
+
+    private static Task<(int Status, string Body)> ZbaOpsPostAsync(
+        int panelPort, string opsSubPath, string? jsonBody = null, string token = SyntheticZbaAdminToken)
+        => ZbaRequestAsync(panelPort, "POST", "/ops" + opsSubPath, token, jsonBody);
+
+    private static Task<(int Status, string Body)> ZbaDiagGetAsync(
+        int panelPort, string diagSubPath, string token = SyntheticZbaAdminToken)
+        => ZbaRequestAsync(panelPort, "GET", "/diagnostics" + diagSubPath, token);
+
+    private static Task<(int Status, string Body)> ZbaDiagPostAsync(
+        int panelPort, string diagSubPath, string? jsonBody = null, string token = SyntheticZbaAdminToken)
+        => ZbaRequestAsync(panelPort, "POST", "/diagnostics" + diagSubPath, token, jsonBody);
+
     private static JsonArray ReadSyntheticAgentSessions(string dataDir, string sourceKey)
     {
         var path = Path.Combine(dataDir, "data", "agent-sessions.json");

@@ -16,7 +16,7 @@ public static partial class Program
 {
     private static async Task RunLegacyVersionScenarioAsync()
     {
-        Section("S62 旧面板保存可带版本（匹配即提交 / 过期即 409 / 不带版本标 legacy_unverified）");
+        Section("S62 ZBA CAS 版本校验与旧控制面 404 退役验证");
 
         var botWsPort = FreePort(13079);
         var panelPort = FreePort(18129);
@@ -34,50 +34,88 @@ public static partial class Program
             ["QQCHAT_UIN"] = "10001",
             ["QQCHAT_WHITELIST"] = "66702",
             ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken,
         });
         var panel = $"http://127.0.0.1:{panelPort}";
         await WaitForPortAsync(panelPort, cts.Token, bot);
 
-        // ① 不带版本：旧面板的正常保存路径不变，但回执必须标明「这次没有并发保护」。
-        var (unversionedCode, unversionedBody) = await PanelPostJsonAsync($"{panel}/api/settings",
-            """{"groupInterjectionCooldownSeconds":5}""");
-        var unversioned = JsonNode.Parse(unversionedBody)?.AsObject() ?? new JsonObject();
-        var firstVersion = unversioned["configurationResult"]?["currentVersion"]?.GetValue<string>();
-        Check("不带版本的旧面板保存仍然成功", unversionedCode == 200 && firstVersion is not null,
-            $"HTTP {unversionedCode} version={firstVersion}");
-        Check("不带版本的回执显式标 legacy_unverified",
-            (string?)unversioned["legacyVerification"] == "legacy_unverified",
-            $"legacyVerification={unversioned["legacyVerification"]}");
+        // ① 已退役的旧控制面 /api/* 路由一律返回 404。
+        foreach (var (method, path) in new (string Method, string Path)[]
+        {
+            ("GET", "/api/settings"),
+            ("POST", "/api/settings"),
+            ("GET", "/api/tools"),
+            ("POST", "/api/auth/login"),
+            ("GET", "/api/state"),
+            ("GET", "/api/conversations/group:10001/messages"),
+            ("GET", "/api/profiles/10001"),
+            ("GET", "/api/events"),
+        })
+        {
+            var retiredStatus = method == "POST"
+                ? (await PostJsonAsync(panel + path, "{}")).Code
+                : (await HttpGetAsync(panel + path)).Status;
+            Check($"已退役旧路由返回 404（{method} {path}）", retiredStatus == 404, $"HTTP {retiredStatus}");
+        }
 
-        // ② 带匹配版本：与 ZBA 的 Strict 档同口径，正常提交并标 verified。
-        var pinnedRequest = new JsonObject { ["groupInterjectionCooldownSeconds"] = 6, ["expectedVersion"] = firstVersion };
-        var (pinnedCode, pinnedBody) = await PanelPostJsonAsync($"{panel}/api/settings",
-            pinnedRequest.ToJsonString());
-        var pinned = JsonNode.Parse(pinnedBody)?.AsObject() ?? new JsonObject();
-        var pinnedVersion = pinned["configurationResult"]?["currentVersion"]?.GetValue<string>();
-        Check("带匹配版本的保存成功并标 verified",
-            pinnedCode == 200 && (string?)pinned["legacyVerification"] == "verified"
-            && pinnedVersion is not null && pinnedVersion != firstVersion,
-            $"HTTP {pinnedCode} version={pinnedVersion} legacyVerification={pinned["legacyVerification"]}");
+        // ② ZBA 结构化读取拿初始版本，再做 CAS 匹配保存。
+        var (read1Code, read1Body) = await ZbaReadConfigAsync(panelPort);
+        var read1Node = JsonNode.Parse(read1Body)?.AsObject() ?? new JsonObject();
+        var revision = read1Node["contractRevision"]?.GetValue<string>() ?? "cfg-0.3.3";
+        var generation = read1Node["generation"]?.GetValue<string>() ?? string.Empty;
+        var firstVersion = read1Node["version"]?.GetValue<string>();
+        Check("ZBA 读取拿到初始版本", read1Code == 200 && firstVersion is not null,
+            $"HTTP {read1Code} version={firstVersion}");
+
+        var (pinnedCode, pinnedBody, pinnedNode) = await ZbaSetAsync(panelPort, "behavior", ("groupInterjectionCooldownSeconds", 6));
+        var pinnedVersion = pinnedNode?["currentVersion"]?.GetValue<string>();
+        Check("带匹配版本的 ZBA 保存成功",
+            pinnedCode == 200 && pinnedVersion is not null && pinnedVersion != firstVersion,
+            $"HTTP {pinnedCode} version={pinnedVersion}");
 
         // ③ 复用旧版本（等价于两个客户端带同一版本并发）：必须 409，且不能覆盖已经落库的值。
-        var staleRequest = new JsonObject { ["groupInterjectionCooldownSeconds"] = 7, ["expectedVersion"] = firstVersion };
-        var (staleCode, staleBody) = await PanelPostJsonAsync($"{panel}/api/settings",
-            staleRequest.ToJsonString());
+        var stalePayload = new JsonObject
+        {
+            ["contractRevision"] = revision,
+            ["expectedVersion"] = firstVersion,
+            ["key"] = $"cfg1:{generation}:{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}:{Guid.NewGuid():N}",
+            ["changes"] = new JsonObject
+            {
+                ["behavior"] = new JsonObject
+                {
+                    ["groupInterjectionCooldownSeconds"] = ZbaFieldSet(7)
+                }
+            },
+            ["secrets"] = new JsonArray()
+        }.ToJsonString();
+        var (staleCode, staleBody) = await ZbaRequestAsync(panelPort, "POST", "/configuration/save",
+            SyntheticZbaAdminToken, stalePayload);
         var stale = JsonNode.Parse(staleBody)?.AsObject() ?? new JsonObject();
         Check("带过期版本的保存返回 409 冲突", staleCode == 409 && (int?)stale["code"] == 3,
             $"HTTP {staleCode} body={staleBody}");
-        var (_, afterBody) = await PanelGetAsync($"{panel}/api/settings");
-        var afterRuntime = JsonNode.Parse(afterBody)?["runtime"];
-        Check("冲突的保存没有覆盖已落库的值", (int?)afterRuntime?["groupInterjectionCooldownSeconds"] == 6,
-            $"groupInterjectionCooldownSeconds={afterRuntime?["groupInterjectionCooldownSeconds"]}");
+
+        var (_, afterBody) = await ZbaReadConfigAsync(panelPort);
+        Check("冲突的保存没有覆盖已落库的值", ZbaReadSettingInt(afterBody, "behavior", "groupInterjectionCooldownSeconds") == 6,
+            $"groupInterjectionCooldownSeconds={ZbaReadSettingInt(afterBody, "behavior", "groupInterjectionCooldownSeconds")}");
 
         // ④ 版本字段本身不合法时明确 400，而不是当成「没带版本」静默放行。
-        var invalidRequest = new JsonObject { ["groupInterjectionCooldownSeconds"] = 8, ["expectedVersion"] = "abc" };
-        var (invalidCode, invalidBody) = await PanelPostJsonAsync($"{panel}/api/settings",
-            invalidRequest.ToJsonString());
-        Check("不合法的 expectedVersion 返回 400", invalidCode == 400
-            && (string?)JsonNode.Parse(invalidBody)?["error"] == "invalid_expected_version",
+        var invalidPayload = new JsonObject
+        {
+            ["contractRevision"] = revision,
+            ["expectedVersion"] = "abc",
+            ["key"] = $"cfg1:{generation}:{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}:{Guid.NewGuid():N}",
+            ["changes"] = new JsonObject
+            {
+                ["behavior"] = new JsonObject
+                {
+                    ["groupInterjectionCooldownSeconds"] = ZbaFieldSet(8)
+                }
+            },
+            ["secrets"] = new JsonArray()
+        }.ToJsonString();
+        var (invalidCode, invalidBody) = await ZbaRequestAsync(panelPort, "POST", "/configuration/save",
+            SyntheticZbaAdminToken, invalidPayload);
+        Check("不合法的 expectedVersion 返回 400", invalidCode == 400,
             $"HTTP {invalidCode} body={invalidBody}");
     }
 }

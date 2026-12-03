@@ -34,23 +34,18 @@ public static class DbProbe
 
     /// <summary>查一列文本（取第一行第一列）。查不到返回 null。</summary>
     public static string? Text(string dataDir, string sql, params (string Name, object? Value)[] args)
-    {
-        using var conn = Open(dataDir);
-        if (conn is null)
+        => WithSqliteRetry(() =>
         {
-            return null;
-        }
+            using var conn = Open(dataDir);
+            if (conn is null) return null;
 
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = sql;
-        foreach (var (name, value) in args)
-        {
-            cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
-        }
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = sql;
+            foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
 
-        var result = cmd.ExecuteScalar();
-        return result is null or DBNull ? null : Convert.ToString(result);
-    }
+            var result = cmd.ExecuteScalar();
+            return result is null or DBNull ? null : Convert.ToString(result);
+        });
 
     /// <summary>查一个整数（查不到返回 0）。</summary>
     public static long Count(string dataDir, string sql, params (string Name, object? Value)[] args)
@@ -58,38 +53,43 @@ public static class DbProbe
 
     /// <summary>把整张结果集拼成一段文本（断言里做 Contains 用）。</summary>
     public static string Dump(string dataDir, string sql, params (string Name, object? Value)[] args)
-    {
-        using var conn = Open(dataDir);
-        if (conn is null)
+        => WithSqliteRetry(() =>
         {
-            return string.Empty;
-        }
+            using var conn = Open(dataDir);
+            if (conn is null) return string.Empty;
 
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = sql;
-        foreach (var (name, value) in args)
-        {
-            cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
-        }
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = sql;
+            foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
 
-        var sb = new System.Text.StringBuilder();
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
-        {
-            for (var i = 0; i < reader.FieldCount; i++)
+            var sb = new System.Text.StringBuilder();
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
             {
-                if (i > 0)
+                for (var i = 0; i < reader.FieldCount; i++)
                 {
-                    sb.Append('|');
+                    if (i > 0) sb.Append('|');
+                    sb.Append(reader.IsDBNull(i) ? "(null)" : reader.GetValue(i).ToString());
                 }
 
-                sb.Append(reader.IsDBNull(i) ? "(null)" : reader.GetValue(i).ToString());
+                sb.Append('\n');
             }
 
-            sb.Append('\n');
-        }
+            return sb.ToString();
+        });
 
-        return sb.ToString();
+    private static T WithSqliteRetry<T>(Func<T> action)
+    {
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            try { return action(); }
+            catch (SqliteException) when (attempt < 7)
+            {
+                SqliteConnection.ClearAllPools();
+                Thread.Sleep(150);
+            }
+        }
+        return action();
     }
 
     /// <summary>表里有多少行。</summary>

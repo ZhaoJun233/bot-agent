@@ -208,7 +208,7 @@ public static partial class Program
             $"过期日志：{expiredLogged}；触发后的请求数 {promptsAfterExpiry.Count}；" +
             $"还带着旧心情吗：{moodSections.Any(s => s.Contains("测试心情xyz"))}；实际心情段：{string.Join(" ｜ ", moodSections)}");
 
-        var (_, moodBody) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/settings");
+        var (_, moodBody) = await ZbaOpsGetAsync(panelPort, "/dashboard");
         Check("过期后设置接口里的心情字段也被清空（面板不再显示一句不算数的心情）",
             moodBody.Contains("\"mood\":\"\""),
             Truncate(System.Text.RegularExpressions.Regex.Match(moodBody, "\"mood\":[^,]*").Value, 80));
@@ -284,7 +284,7 @@ public static partial class Program
             zbaPokeStatus == 200 && enablePokeVal == true && pokeCooldownVal == 0,
             $"enablePoke={enablePokeVal}, pokeCooldownSeconds={pokeCooldownVal}");
 
-        var (_, settingsBody) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/settings");
+        var (_, settingsBody) = await ZbaOpsGetAsync(panelPort, "/dashboard");
         Check("设置接口能读写成心情",
             settingsBody.Contains("\"mood\":") && settingsBody.Contains("\"moodSummary\":"),
             "payload 里没有 mood / moodSummary");

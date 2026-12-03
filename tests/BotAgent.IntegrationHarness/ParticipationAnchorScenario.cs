@@ -83,10 +83,13 @@ public static partial class Program
             bot.OutputLines.LastOrDefault(l => l.Contains("model_timeout")) ?? "(没有 model_timeout 行)");
 
         // ── ② Retired participation controls reject atomically; pacing remains editable. ──
-        var (_, observationBody) = await PanelGetAsync($"{panel}/api/participation");
+        var (_, observationBody) = await ZbaOpsGetAsync(panelPort, "/participation");
         var observationPolicy = JsonNode.Parse(observationBody)?["policy"]?.GetValue<string>();
-        var (saveCode, _) = await PanelPostJsonAsync($"{panel}/api/settings",
-            """{"participationMaxConsecutiveReplies":6,"participationCooldownSeconds":30}""");
+        var (saveCode, _, _) = await ZbaSaveSectionAsync(panelPort, "behavior", new JsonObject
+        {
+            ["participationMaxConsecutiveReplies"] = ZbaFieldSet(6),
+            ["participationCooldownSeconds"] = ZbaFieldSet(30)
+        });
         Check("旧参与上限已退役", saveCode == 400, $"HTTP {saveCode}");
         var refreshStart = bot.OutputLines.Count;
         var (pacingCode, _, _) = await ZbaSetAsync(panelPort, "behavior", ("groupContinuationWaitSeconds", 1));
@@ -95,7 +98,7 @@ public static partial class Program
         Check("配置热更新只刷新观测台账，不恢复旧调度限制",
             await WaitUntilAsync(() => bot.OutputLines.Skip(refreshStart).Any(l =>
                 l.Contains("已刷新只读观测台账") && l.Contains("不参与回复调度")), TimeSpan.FromSeconds(20)));
-        var (_, refreshedBody) = await PanelGetAsync($"{panel}/api/participation");
+        var (_, refreshedBody) = await ZbaOpsGetAsync(panelPort, "/participation");
         Check("被拒绝的旧配置与新版节奏保存都不改变固定观测策略",
             !string.IsNullOrWhiteSpace(observationPolicy) &&
             JsonNode.Parse(refreshedBody)?["policy"]?.GetValue<string>() == observationPolicy);
@@ -129,7 +132,7 @@ public static partial class Program
         // （为什么不用日志证明 IrrelevantMessage：状态没变时状态机不打日志 —— 那不代表没喂事件。）
         async Task<string> SessionReasonAsync()
         {
-            var (_, body) = await PanelGetAsync($"{panel}/api/participation");
+            var (_, body) = await ZbaOpsGetAsync(panelPort, "/participation");
             var arr = (JsonNode.Parse(body) as JsonObject)?["sessions"] as JsonArray;
             return arr is { Count: > 0 } ? arr[0]!["reason"]?.GetValue<string>() ?? string.Empty : string.Empty;
         }
@@ -169,9 +172,9 @@ public static partial class Program
 
         openAi.ResponseDelayMs = 0;
         // ── ⑤ 只读状态接口：能看到这个会话、而且只有结构化字段 ──
-        var (partCode, partBody) = await PanelGetAsync($"{panel}/api/participation");
+        var (partCode, partBody) = await ZbaOpsGetAsync(panelPort, "/participation");
         var part = JsonNode.Parse(partBody) as JsonObject ?? new JsonObject();
-        Check("GET /api/participation 可访问（面板「参与状态」那块的数据源）", partCode == 200, $"HTTP {partCode}");
+        Check("GET /zba/v1/ops/participation 可访问（面板「参与状态」那块的数据源）", partCode == 200, $"HTTP {partCode}");
         Check("★ 只读接口给出了会话状态（状态 / 原因 / 计数 —— 不含正文）",
             (part["sessions"] as JsonArray)?.Count > 0
             && part["sessions"]!.AsArray()[0]!["state"] is not null

@@ -78,8 +78,7 @@ public static partial class Program
             string.Join(" | ", bot.OutputLines.Where(l => l.Contains("健康日报")).TakeLast(2)));
 
         // ── ② 面板拿到的是真状态，且按北京时间算 ──
-        using var http = CreatePanelHttpClient(panelPort, 15);
-        var (statusCode, statusBody) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/health-report");
+        var (statusCode, statusBody) = await ZbaOpsGetAsync(panelPort, "/health-report");
         var payload = JsonNode.Parse(statusBody) as JsonObject;
         Check("② 面板接口能读到配置（开关/时刻/收件人）",
             statusCode == 200 && payload?["enabled"]?.GetValue<bool>() == true &&
@@ -95,15 +94,12 @@ public static partial class Program
 
         // ── ③ 预览：只生成、不发送 ──
         var previewBefore = protocol.ActionsReceived.Count(a => a["action"]?.GetValue<string>() == "send_private_msg");
-        var previewResponse = await http.PostAsync(
-            $"http://127.0.0.1:{panelPort}/api/health-report",
-            new StringContent("{\"mode\":\"preview\"}", Encoding.UTF8, "application/json"));
-        var previewBody = await previewResponse.Content.ReadAsStringAsync();
+        var (previewCode, previewBody) = await ZbaOpsPostAsync(panelPort, "/health-report", "{\"mode\":\"preview\"}");
         var preview = JsonNode.Parse(previewBody) as JsonObject;
         var previewText = preview?["text"]?.ToString() ?? string.Empty;
 
         Check("③ 预览返回了正文，而且**一条 QQ 消息都没发**",
-            previewResponse.IsSuccessStatusCode &&
+            previewCode == 200 &&
             preview?["mode"]?.ToString() == "preview" &&
             protocol.ActionsReceived.Count(a => a["action"]?.GetValue<string>() == "send_private_msg") == previewBefore,
             $"预览 {(previewText.Length > 0 ? "有" : "没有")}正文；私聊发送数 {previewBefore} → " +
@@ -129,16 +125,13 @@ public static partial class Program
             previewText.Split('\n').FirstOrDefault());
 
         // ── ④ 「现在发一条」真的发到私聊 ──
-        var sendResponse = await http.PostAsync(
-            $"http://127.0.0.1:{panelPort}/api/health-report",
-            new StringContent("{\"mode\":\"send\"}", Encoding.UTF8, "application/json"));
-        var sendBody = await sendResponse.Content.ReadAsStringAsync();
+        var (sendCode, sendBody) = await ZbaOpsPostAsync(panelPort, "/health-report", "{\"mode\":\"send\"}");
 
         var manualSends = await WaitForSendsAsync(protocol, 1, TimeSpan.FromSeconds(20), "send_private_msg");
         var manual = manualSends.LastOrDefault();
         Check("④ ★ 手动发送走进私聊（user_id = 配置的那个 QQ 号，且不是群消息）",
             manual is not null && manual["params"]?["user_id"]?.ToString() == ownerUid.ToString() && manualSends.Count == 1,
-            $"code={sendResponse.StatusCode}；{Snippet(sendBody, "text")}；params={manual?["params"]?.ToJsonString()}");
+            $"code={sendCode}；{Snippet(sendBody, "text")}；params={manual?["params"]?.ToJsonString()}");
 
         Check("④ ★ 发出去的就是那份状态（不是“已发送”这种空话）",
             MessageText(manual).Contains("服务器健康日报") && MessageText(manual).Contains("资源："),
@@ -209,7 +202,7 @@ public static partial class Program
 
     private static async Task<string> ReadHealthReportAsync(int panelPort)
     {
-        var (_, body) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/health-report");
+        var (_, body) = await ZbaOpsGetAsync(panelPort, "/health-report");
         return body;
     }
 

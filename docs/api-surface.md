@@ -5,15 +5,15 @@
 
 | 面 | 权威来源 | 说明 |
 | :--- | :--- | :--- |
-| ZBA（新面板契约） | `GET /zba/v1/openapi.json` | 由 `src/BotAgent.Panel/ZbaOpenApi.cs` 根据端点构造时冻结的路由与 schema 目录**运行时生成** OpenAPI 3.1；含 operationId / summary / tags / security / `x-zba-scope` / requestBody schema |
-| 旧 `/api/*` | `src/BotAgent.Headless/Adapters/Panel/PanelRoutes.cs` | 表驱动、无 OpenAPI。**已冻结**，见下方声明 |
+| ZBA（唯一控制面契约） | `GET /zba/v1/openapi.json` | 由 `src/BotAgent.Panel/ZbaOpenApi.cs` 根据端点构造时冻结的路由与 schema 目录**运行时生成** OpenAPI 3.1；含 operationId / summary / tags / security / `x-zba-scope` / requestBody schema |
+| 宿主最小探针与平台回调 | `src/BotAgent.Headless/Adapters/Panel/PanelRoutes.cs` + `PlatformWebhookRegistry.cs` | 仅保留 `/favicon.ico`、`/healthz`、`/readyz`、`/status`、`/metrics` 与声明式平台 Webhook；旧 `/api/*` 控制面已于 Stage 6B 退役 |
 
-前端只认 ZBA：`src/web/src` 里对旧 `/api/*` 的引用是 **0 处**。
+前端只认 ZBA：`src/web/src` 与测试套件均已清零对已退役旧 `/api/*` 的依赖。
 `src/web/src/api/compat.ts` 用 `EXPECTED_CONTRACT` 校验契约版本，版本不匹配即拒绝连接。
 
 ---
 
-## 一、ZBA 契约（69 条路由条目，`/zba/v1/*`）
+## 一、ZBA 契约（95 条路由条目，`/zba/v1/*`）
 
 下表对应当前宿主的显式组合。三个配额端点与六个 schema 由 `contracts/quota/QuotaHttpContract.cs` 提供；通用 Panel 不隐式注册配额路由。路由、meta 能力、405 Allow 与 OpenAPI 使用同一冻结目录，见 [HTTP 契约注册](architecture/http-contract-registration.md)。D2 已落地运行期独立插件 UI 会话/资产交付（`/zba/v1/plugins/{id}/ui/...`）与多包组合事务（`/zba/v1/plugins/bundle/...`）；动态安装时注册任意新业务 HTTP 路由仍保留在后续阶段。
 
@@ -91,6 +91,32 @@
 | `POST` | `/zba/v1/workspace/messages/clear` | Admin · 需令牌 | `workspace.messages.clear` | 清空本人 `workspace:owner` 工作台会话缓存 |
 | `GET` | `/zba/v1/workspace/identity` | Read · 需令牌 | `workspace.identity.read` | 读取 ADR-0006 可选跨平台本人身份关联与共享开关状态 |
 | `POST` | `/zba/v1/workspace/identity/toggle` | Admin · 需令牌 | `workspace.identity.toggle` | 启停跨平台本人身份关联及待办/知识库/偏好共享项 |
+| `GET` | `/zba/v1/ops/backup` | Read · 需令牌 | `ops.backup.status` | 读取每日热备调度状态、过期判定与运维水位 |
+| `POST` | `/zba/v1/ops/backup` | Admin · 需令牌 | `ops.backup.run` | 立即执行一次受控 SQLite 热备 |
+| `GET` | `/zba/v1/ops/health-report` | Read · 需令牌 | `ops.health_report.status` | 读取服务器健康日报配置、目标与下次运行时刻 |
+| `POST` | `/zba/v1/ops/health-report` | Admin · 需令牌 | `ops.health_report.run` | 预览或立即发送一次健康日报 |
+| `GET` | `/zba/v1/ops/deploy` | Read · 需令牌 | `ops.deploy.status` | 读取面板一键部署开关与镜像/产物状态 |
+| `POST` | `/zba/v1/ops/deploy/upload` | Admin · 需令牌 | `ops.deploy.upload` | 上传 gzip 打包发布产物以重建宿主镜像 |
+| `POST` | `/zba/v1/ops/deploy/url` | Admin · 需令牌 | `ops.deploy.url` | 从 http(s) 地址拉取发布产物执行部署 |
+| `POST` | `/zba/v1/ops/deploy/rollback` | Admin · 需令牌 | `ops.deploy.rollback` | 回滚容器至上一个本地保留镜像标签 |
+| `POST` | `/zba/v1/ops/restart` | Admin · 需令牌 | `ops.restart` | 触发受控宿主进程重启 |
+| `GET` | `/zba/v1/ops/tools` | Read · 需令牌 | `ops.tools.list` | 只读工具目录、MCP 分列与会话策略计数摘要 |
+| `GET` | `/zba/v1/ops/dashboard` | Read · 需令牌 | `ops.dashboard.read` | 只读运行仪表盘汇总与当前心情摘要（不含聊天正文） |
+| `GET` | `/zba/v1/ops/participation` | Read · 需令牌 | `ops.participation.read` | 只读参与状态机快照（会话键脱敏、不含正文） |
+| `GET` | `/zba/v1/ops/local` | Read · 需令牌 | `ops.local.status` | 读取本地通道开关与脱敏元数据出箱形状 |
+| `POST` | `/zba/v1/ops/local/message` | Admin · 需令牌 | `ops.local.inject` | 经白名单与统一入站链路注入一条本地消息 |
+| `POST` | `/zba/v1/ops/qqlogin` | Admin · 需令牌 | `ops.qqlogin.snapshot` | 通过 NapCat WebUI 代理获取 QQ 登录二维码状态与可选 SVG |
+| `GET` | `/zba/v1/ops/agent/status` | Read · 需令牌 | `ops.agent.status` | 读取服务器内置 Agent 能力与 Docker 可用状态 |
+| `GET` | `/zba/v1/ops/stickers` | Read · 需令牌 | `ops.stickers.status` | 读取表情包库计数与巡检状态（只给数值形状） |
+| `POST` | `/zba/v1/ops/stickers/curate` | Admin · 需令牌 | `ops.stickers.curate` | 将一次性表情包库自巡检排入后台队列 |
+| `GET` | `/zba/v1/ops/conversations` | Admin · 需令牌 | `ops.conversations.list` | 列出脱敏会话元数据（不含历史聊天消息正文） |
+| `POST` | `/zba/v1/ops/conversations/action` | Admin · 需令牌 | `ops.conversations.action` | 执行会话改名、清空、删除或受白名单门控代发 |
+| `GET` | `/zba/v1/diagnostics/voice` | Read · 需令牌 | `diagnostics.voice.health` | 查询云端 TTS 健康状态与可用音色列表 |
+| `POST` | `/zba/v1/diagnostics/voice/test` | Admin · 需令牌 | `diagnostics.voice.test` | 合成试听 WAV 音频片段（仅返回受控诊断数据，不发群） |
+| `POST` | `/zba/v1/diagnostics/music/qr` | Admin · 需令牌 | `diagnostics.music.qr` | 向自建网易云接口请求扫码登录二维码 |
+| `POST` | `/zba/v1/diagnostics/music/qr/check` | Admin · 需令牌 | `diagnostics.music.qr_check` | 轮询网易云扫码状态并在 803 时安全持久化密钥库 cookie |
+| `POST` | `/zba/v1/diagnostics/music/test` | Admin · 需令牌 | `diagnostics.music.test` | 执行音乐搜索、歌词与音源链路诊断自测 |
+| `POST` | `/zba/v1/diagnostics/search` | Admin · 需令牌 | `research.test` | 执行联网搜索或网页正文抽取自测（受 SSRF 门禁约束） |
 
 **安全导入迁移（#152 M2）**：新增只读发现与预览仍要求 Admin 身份。`previewId` 绑定完整技术清单、来源快照、调用者与安装状态代际，有效期 10 分钟；来源、候选、依赖或代际变化须重新预览。首次确认在回执预留和 ZIP 下载前校验预览；已完成的同幂等键请求优先回放原回执。新安装在发布 Pending 状态前通过既有配置协调器清除残留启用意图，之后须另行启用。停用不是进程隔离：加载程序集、模块初始化、构造器或属性访问仍可能执行第三方代码，权限声明不构成沙箱。旧 `plugins/sources/resolve` 仅保留只读单候选兼容，不能绕过预览。M2 当时未迁移更新协议；当前 M3 候选补充如下。
 
@@ -103,76 +129,21 @@
 
 ---
 
-## 二、旧 `/api/*`（51 条路由条目 / 50 条唯一路径，已冻结）
+## 二、宿主保留的最小探针、指标与平台回调（6 条非 ZBA 端点）
 
-> **冻结声明**
->
-> 这一组接口**不是前端契约**（`src/web` 一处都没引用），只为部署、运维、兼容与外部集成保留。
-> **新增接口必须走 ZBA**（`src/BotAgent.Panel/ZbaRoutes.cs` + `ZbaOpenApi.cs`），
-> 不要再往 `PanelRoutes.cs` 的这张表里加行 —— 它没有 OpenAPI、没有契约版本、也没有前端类型。
-> 既有行只做「随功能下线一起删」的维护，不做能力扩展。
+> **Stage 6B 退役声明**：旧 `/api/*` 控制面与 `PanelLegacy*.cs` 已全面退役移除（未匹配路径统一返回 `404`）。
+> 宿主 `PanelRoutes.cs` 与 `PlatformWebhookRegistry.cs` 仅保留容器健康检查、运维指标、`/favicon.ico` 及外部平台入站 Webhook：
 
-51 条路由条目里 `/api/quotas` 的 `GET` 与 `POST` 共用同一条路径，所以唯一路径是 50 条。
-
-匹配模式：`Exact` 精确匹配、`Prefix` 前缀匹配（`r.Rest` 拿到剩余段）、`ExactFile` 精确文件；
-方法为 `*` 表示同一处理器按 `r.Method` 自行分派（通常是 GET 读 / POST 写）。
-
-| 方法 | 路径 | 匹配 | 用途 |
+| 方法 | 路径 | 归属 | 用途 |
 | :--- | :--- | :--- | :--- |
-| `*` | `/favicon.ico` | ExactFile | 返回 204 空图标（浏览器无条件请求；旧面板页面已随 S6 删除） |
-| `GET` | `/api/auth/status` | Exact | 面板登录状态：是否需要改口令、是否已有会话 |
-| `POST` | `/api/auth/login` | Exact | 面板口令登录，成功后写入会话 Cookie |
-| `POST` | `/api/auth/change-password` | Exact | 修改面板口令（初始化后写入 `secrets` 表的哈希） |
-| `GET` | `/healthz` | Exact | 存活探针：**始终 200**，容器 HEALTHCHECK 用它 |
-| `GET` | `/readyz` | Exact | 就绪探针：聚合所有已启用平台驱动连接状态，全部就绪返回 200（`ready`/`onebot`/`platforms`），否则 **503** |
-| `GET` | `/status` | Exact | 宿主运行状态摘要（需面板令牌） |
-| `GET` | `/metrics` | Exact | 进程内计数器文本（队列、延迟、错误数等） |
-| `GET` | `/api/audit/verify` | Exact | 校验 `security_audit_log` 的追加链完整性 |
-| `GET` | `/api/qqlogin` | Exact | 向 NapCat WebUI 取 QQ 登录状态（容器网络里只有本进程能到 napcat:6099） |
-| `GET` | `/api/qqlogin/qrcode.svg` | Exact | 同上，返回登录二维码 SVG |
-| `GET` | `/api/state` | Exact | 旧面板首屏聚合状态（运行、连接、会话计数） |
-| `GET` | `/api/logs` | Exact | 最近的日志行（已按隐私开关脱敏） |
-| `*` | `/api/deploy` | Prefix | 一键部署：上传/拉取产物、重建镜像、留回滚点（高权限，默认关） |
-| `*` | `/api/restart` | Exact | 请求宿主重启（`POST`）或读取可重启状态 |
-| `*` | `/api/settings` | Exact | `GET` 读配置快照、`POST` 保存（面板保存的唯一写入口） |
-| `GET` | `/api/quotas` | Exact | 读已登记 SourceKey 的每日 Token 配额与用量 |
-| `POST` | `/api/quotas` | Exact | 写单个配额上限（CAS + 持久化回执） |
-| `*` | `/api/health-report` | Exact | `GET` 读健康日报配置、`POST` 触发/保存 |
-| `*` | `/api/backup` | Exact | `GET` 读热备状态（最近成功时间、是否过期、保留份数）、`POST` 立刻做一次热备 |
-| `GET` | `/api/agent/status` | Exact | 服务器内置 Agent 的运行状态 |
-| `POST` | `/api/agent/test` | Exact | 对 Agent 当前模型做一次连通性测试 |
-| `*` | `/api/agent/models` | Exact | `GET` 列上游可用模型、`POST` 触发模型列表刷新 |
-| `*` | `/api/agent/sessions` | Exact | `GET` 列服务器 Agent 会话（脱敏）、`DELETE` 删除 |
-| `GET` | `/api/participation` | Exact | 参与状态机快照（**只读**，只观测不拦截） |
-| `GET` | `/api/tools` | Exact | 工具目录：名字 / 类别 / 参数 / 是否要审批 / 执行者 |
-| `GET` | `/api/plugins` | Exact | 已装插件与启用状态（**只读**） |
-| `GET` | `/api/traces` | Exact | 决策轨迹：一轮一条的六节点形状（`?limit=` 1–50，默认 20） |
-| `GET` | `/api/dashboard` | Exact | 健康仪表盘聚合：运行、队列、模型延迟、内存、工具、权限、轨迹容量 |
-| `GET` | `/api/approvals` | Exact | 待审批单的形状（不含正文） |
-| `POST` | `/api/approvals/decide` | Exact | 批准/拒绝一条待批（高权限写路径，fail-closed） |
-| `GET` | `/api/local` | Exact | 本地演练场通道开关与出箱形状 |
-| `POST` | `/api/local/message` | Exact | 把一条本地消息注入成入站消息（入口，fail-closed） |
-| `GET` | `/api/platforms` | Exact | 多平台注册表与各实例连接状态 |
-| `POST` | `/api/webhooks/feishu` | Exact | 飞书事件回调入口（验签 + 去重） |
-| `POST` | `/api/ai-mode` | Exact | AI 总开关（开/关对话） |
-| `*` | `/api/conversations/` | Prefix | 会话列表与消息（按会话 key；显示层脱敏、内部 key 不变） |
-| `GET` | `/api/profiles/` | Prefix | 单个人物档案摘要（`allScopes` 视图不用于模型注入） |
-| `GET` | `/api/archive` | Exact | 读归档会话（`?key=` 与 `?limit=` 1–2000，默认 200） |
-| `*` | `/api/netease/qr` | Prefix | 网易云扫码登录（取二维码 / 轮询状态） |
-| `*` | `/api/music/test` | Exact | 点歌链路自测：搜索 → 歌词 → 音源 → 波形 |
-| `*` | `/api/search/test` | Exact | 联网搜索自测：把结果原样贴出 |
-| `*` | `/api/voice/test` | Exact | TTS 自测：只合成、不发群 |
-| `GET` | `/api/voice/health` | Exact | 云端 TTS 服务健康与配置形状 |
-| `GET` | `/api/voice/clones` | Exact | 已登记的音色复刻列表 |
-| `*` | `/api/voice/clone/delete` | Exact | 删除一个音色复刻 |
-| `*` | `/api/voice/clone` | Exact | 创建/查询音色复刻 |
-| `*` | `/api/stickers` | Exact | 表情包库：列表 / 取图 / 删除 / 巡检 / 导入 |
-| `*` | `/api/stickers/` | Prefix | 同上，按表情 id 的子路径 |
-| `*` | `/api/jargons` | Exact | 圈子黑话库：列表 / 审核 / 录入 / 删除 |
-| `*` | `/api/jargons/` | Prefix | 同上，按词条 id 的子路径 |
+| `*` | `/favicon.ico` | `PanelRoutes.cs` (ExactFile) | 返回 204 空图标（浏览器无条件请求；旧内置面板页面已移除） |
+| `GET` | `/healthz` | `PanelRoutes.cs` (Exact) | 存活探针：**始终 200**，容器 HEALTHCHECK 用它 |
+| `GET` | `/readyz` | `PanelRoutes.cs` (Exact) | 就绪探针：聚合所有已启用平台驱动连接状态，全部就绪返回 200，否则 **503** |
+| `GET` | `/status` | `PanelRoutes.cs` (Exact) | 宿主运行状态摘要（配口令/面板令牌时需凭证） |
+| `GET` | `/metrics` | `PanelRoutes.cs` (Exact) | Prometheus 格式进程内计数器与耗时分位指标 |
+| `POST` | `/api/webhooks/feishu` | `PlatformWebhookRegistry.cs` | 飞书声明式外部事件回调入口（验签 + 去重，不属面板控制面） |
 
-**断言**：`tests/BotAgent.ArchitectureProbe` 校验 `PanelRoutes.cs` 的每条路径都出现在上面这张表里
-（**只查覆盖、不禁止新增** —— 新增行不会因此变红，但漏写文档会）。
+**断言**：`tests/BotAgent.ArchitectureProbe` 校验 `PanelRoutes.cs` 每条声明路径都在上表、不存在任何 `PanelLegacy*.cs`、且不再绑定任何旧 `/api/*` 控制面路由。
 
 ---
 

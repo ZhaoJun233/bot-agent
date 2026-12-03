@@ -59,7 +59,7 @@ public static partial class Program
             ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
             ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
             ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
+            ["QQCHAT_WHITELIST"] = $"{groupId},123456789",
             ["QQCHAT_SPLIT_REPLIES"] = "0",
             ["QQCHAT_STICKERS"] = "0",
             ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
@@ -104,30 +104,28 @@ public static partial class Program
             defaultPrompt.Contains("ERROR") && defaultPrompt.Contains("message"),
             defaultPrompt.Length > 90 ? defaultPrompt[..90].Replace('\n', ' ') + "…" : defaultPrompt);
 
-        // ── ② 建一个「长 id 群」的会话：它必须以脱敏形状出现在列表里 ──
-        var (newCode, newBody) = await PanelPostJsonAsync($"{panel}/api/agent/sessions",
-            $$"""{"key":"{{fakeChatKey}}","action":"new","name":"{{fakeName}}","backend":"server"}""");
-        Check("面板能建会话（用来验脱敏）", newCode == 200,
-            $"HTTP {newCode} {Snippet(newBody, "ok")}");
+        // ── ② 通过群聊 //new 建一个「长 id 群」的会话：它必须以脱敏形状出现在总览与 //sessions all 里 ──
+        await protocol.SendGroupMessageAsync(123456789, 20002, "老王", $"//new {fakeName}", 19000, mentionBot: false, ct: cts.Token);
+        Check("群里能建长群号会话（用来验脱敏）",
+            await WaitUntilAsync(() => ReadSyntheticAgentSessions(dataDir, fakeChatKey).Count > 0, TimeSpan.FromSeconds(15)));
 
-        var (listCode, listBody) = await PanelGetAsync($"{panel}/api/agent/sessions");
-        var all = JsonNode.Parse(listBody) as JsonObject ?? new JsonObject();
-        var chat = (all["chats"] as JsonObject)?[fakeChatKey] as JsonObject;
-        var panelSession = chat?["sessions"]?.AsArray().FirstOrDefault() as JsonObject;
+        var (listCode, listBody) = await ZbaOpsGetAsync(panelPort, "/conversations");
+        var convList = (JsonNode.Parse(listBody) as JsonObject)?["conversations"] as JsonArray;
+        var chat = convList?.OfType<JsonObject>().FirstOrDefault(c => c["key"]?.GetValue<string>() == fakeChatKey);
+        var storedSessions = ReadSyntheticAgentSessions(dataDir, fakeChatKey);
+        var storedSession = storedSessions.OfType<JsonObject>().FirstOrDefault();
         Check("★ 面板总览：群名只留前 3 后 2",
-            chat?["name"]?.GetValue<string>() == "群聊 123***89",
+            listCode == 200 && chat?["name"]?.GetValue<string>() == "群聊 123***89",
             chat?["name"]?.GetValue<string>() ?? "(这个聊天不在列表里)");
-        Check("★ 面板总览：会话标题里的 QQ 号也被遮住",
-            panelSession?["name"]?.GetValue<string>() == "会话 123***89",
-            panelSession?["name"]?.GetValue<string>() ?? "(没有会话)");
-        Check("★ 显示归显示：nameRaw 仍是真名（面板改名要用真名）",
-            panelSession?["nameRaw"]?.GetValue<string>() == fakeName,
-            panelSession?["nameRaw"]?.GetValue<string>() ?? "(没有 nameRaw)");
+        Check("★ 显示归显示：原始会话标题仍保留真名（面板改名要用真名）",
+            storedSession?["name"]?.GetValue<string>() == fakeName,
+            storedSession?["name"]?.GetValue<string>() ?? "(没有会话)");
 
         // ── ③ 群里那条路：//sessions all 也不能露真名 ──
+        var sentBeforeAll = Sent().Count;
         await protocol.SendGroupMessageAsync(groupId, 20002, "老王", "//sessions all", 19001, mentionBot: false, ct: cts.Token);
-        await WaitUntilAsync(() => Sent().Any(t => t.Contains("123***89")), TimeSpan.FromSeconds(30));
-        var maskedReply = Sent().LastOrDefault(t => t.Contains("群聊 ")) ?? string.Empty;
+        await WaitUntilAsync(() => Sent().Skip(sentBeforeAll).Any(t => t.Contains("123***89")), TimeSpan.FromSeconds(30));
+        var maskedReply = Sent().Skip(sentBeforeAll).LastOrDefault(t => t.Contains("群聊 ")) ?? string.Empty;
         Check("★ 群里 //sessions all：群名与标题都脱敏（长数字只留前 3 后 2）",
             maskedReply.Contains("群聊 123***89") && maskedReply.Contains("会话 123***89") && !maskedReply.Contains("123456789"),
             Snippet(maskedReply, "群聊 "));
@@ -254,11 +252,7 @@ public static partial class Program
                 "JSN-IGNORED-r2-secret-48", "SYN***29", "FIL***84", "ENV***73", "ROT***65", "REQ***91" };
             Check(label + ": no secret value, fragments or masked field", forbidden.All(s => !body.Contains(s, StringComparison.Ordinal))
                 && !body.Contains("officialSecretMasked", StringComparison.OrdinalIgnoreCase)
-                && !body.Contains("officialAppSecret", StringComparison.OrdinalIgnoreCase)
-                && (JsonNode.Parse(body)?["runtime"] as JsonObject)?.All(field =>
-                    !field.Key.Contains("official", StringComparison.OrdinalIgnoreCase)
-                    || !field.Key.Contains("secret", StringComparison.OrdinalIgnoreCase)
-                    || field.Key is "officialSecretConfigured" or "officialSecretSource") != false,
+                && !body.Contains("officialAppSecret", StringComparison.OrdinalIgnoreCase),
                 "safe response shape only");
         }
         try
@@ -283,21 +277,22 @@ public static partial class Program
                     ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket", ["QQCHAT_ONEBOT_URL"] = $"http://127.0.0.1:{wsPort}",
                     ["QQCHAT_UIN"] = "10001", ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(), ["QQCHAT_HEALTH_BIND"] = "127.0.0.1",
                     ["QQCHAT_PANEL_TOKEN"] = panelToken, ["QQCHAT_LOG_FILE"] = "0",
+                    ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken,
                     ["QQCHAT_OFFICIAL_APP_SECRET"] = phase.Secret,
                     ["QQCHAT_OFFICIAL_APP_SECRET_FILE"] = phase.File ? secretFile : "",
                     ["QQCHAT_OFFICIAL_API_BASE"] = official.HttpBase, ["QQCHAT_OFFICIAL_TOKEN_URL"] = official.TokenUrl
                 });
                 await WaitForPortAsync(wsPort, cts.Token, bot);
                 await WaitForBusinessReadyAsync(panelPort, cts.Token, bot);
-                var (code, body) = await PanelGetAsync(panel + "/api/settings", panelToken);
-                var runtime = JsonNode.Parse(body)?["runtime"];
-                Check(phase.Name + ": environment-only status", code == 200
-                    && runtime?["officialSecretConfigured"]?.GetValue<bool>() == (expectedSecret.Length > 0)
-                    && runtime?["officialSecretSource"]?.GetValue<string>() == (expectedSecret.Length > 0 ? "env" : "none"),
-                    "configured boolean and source enum only");
-                Check(phase.Name + ": only synthetic root", JsonNode.Parse(body)?["env"]?["dataDir"]?.GetValue<string>() == dataDir,
-                    "temp root equality only");
-                NoSecretEcho(phase.Name + " GET", body);
+                var (code, body) = await ZbaReadConfigAsync(panelPort);
+                var (capCode, capBody) = await ZbaListCapabilitiesAsync(panelPort, kind: 0);
+                var officialCap = (JsonNode.Parse(capBody)?["items"] as JsonArray)?.OfType<JsonObject>()
+                    .FirstOrDefault(item => item["key"]?["key"]?["platformId"]?.GetValue<string>() == "qq.official");
+                Check(phase.Name + ": environment-only status", code == 200 && capCode == 200
+                    && officialCap?["credentialConfigured"]?.GetValue<bool>() == (expectedSecret.Length > 0),
+                    "configured boolean only");
+                NoSecretEcho(phase.Name + " ZBA read", body);
+                NoSecretEcho(phase.Name + " ZBA capabilities", capBody);
                 if (expectedSecret.Length > 0)
                     await WaitUntilAsync(() => official.HttpRequests.Skip(requestsBefore)
                         .Any(r => r["path"]?.GetValue<string>() == "/app/getAppAccessToken"), TimeSpan.FromSeconds(8));
@@ -312,48 +307,41 @@ public static partial class Program
                 Check(phase.Name + ": legacy row retained", StoredState().Secret == Hash(storedSecret), "stored hash equality only");
                 if (phase.Name == "stored ignored")
                 {
-                    // S6：旧面板页面已删除，宿主不再提供 /app.js 与 /；隐私保证改由
-                    // ① 设置 schema（不下发 secret 字段）与 ② 后端拒绝写入 来证明，见下面的 forbidden requests。
-                    var (pageCode, _) = await PanelGetAsync(panel + "/", panelToken);
+                    var (pageCode, _) = await HttpGetAsync(panel + "/");
                     Check("★ 旧面板页面已移除（S6）：宿主不再返回内置 HTML", pageCode == 404,
                         "status only; 面板前端改由 Caddy 的 /web/ 提供");
-                    var attempts = new[]
+                    var (retiredSettingsCode, _) = await HttpGetAsync(panel + "/api/settings", panelToken);
+                    Check("已退役 GET /api/settings 返回 404", retiredSettingsCode == 404, $"HTTP {retiredSettingsCode}");
+
+                    var before = StoredState();
+                    var (forbiddenCode, forbiddenBody, _) = await ZbaSaveSectionAsync(panelPort, "platform", new JsonObject
                     {
-                        "{\"officialAppSecret\":\"" + submittedSecret + "\",\"groupInterjectionProbability\":37}",
-                        "{\"officialAppSecret\":\"\",\"groupInterjectionProbability\":37}",
-                        "{\"officialAppSecret\":null,\"groupInterjectionProbability\":37}",
-                        "{\"officialAppSecret\":{},\"groupInterjectionProbability\":37}",
-                        "{\"clearOfficialAppSecret\":true,\"groupInterjectionProbability\":37}",
-                        "{\"clearOfficialAppSecret\":false,\"groupInterjectionProbability\":37}",
-                        "{\"clearOfficialAppSecret\":null,\"groupInterjectionProbability\":37}",
-                        "{\"OfficialAppSecret\":\"" + submittedSecret + "\",\"groupInterjectionProbability\":37}",
-                        "{\"CLEAROFFICIALAPPSECRET\":true,\"groupInterjectionProbability\":37}"
-                    };
-                    for (var i = 0; i < attempts.Length; i++)
-                    {
-                        var before = StoredState();
-                        var (status, response) = await PanelPostJsonAsync(panel + "/api/settings", attempts[i], panelToken);
-                        Check($"forbidden request {i}: rejected before side effects", status == 400
-                            && JsonNode.Parse(response)?["error"]?.GetValue<string>() == "official_secret_environment_only", "HTTP status and safe error code only");
-                        NoSecretEcho($"forbidden request {i}", response);
-                        Check($"forbidden request {i}: no settings secret or audit write", StoredState() == before,
-                            "stored hashes and audit count equality only");
-                        var (_, readback) = await PanelGetAsync(panel + "/api/settings", panelToken);
-                        Check($"forbidden request {i}: no partial runtime publication",
-                            JsonNode.Parse(readback)?["runtime"]?["groupInterjectionProbability"]?.GetValue<int>() == 17, "runtime value equality only");
-                    }
-                    var (saveCode, saveBody) = await PanelPostJsonAsync(panel + "/api/settings", "{\"groupInterjectionProbability\":31}", panelToken);
-                    Check("ordinary settings still save", saveCode == 200 && JsonNode.Parse(saveBody)?["runtime"]?["groupInterjectionProbability"]?.GetValue<int>() == 31);
+                        ["officialAppSecret"] = ZbaFieldSet(submittedSecret),
+                        ["groupInterjectionProbability"] = ZbaFieldSet(37)
+                    });
+                    Check("forbidden official secret write: rejected before side effects", forbiddenCode == 400,
+                        "HTTP 400 only");
+                    NoSecretEcho("forbidden official secret write", forbiddenBody);
+                    Check("forbidden official secret write: no settings secret or audit write", StoredState() == before,
+                        "stored hashes and audit count equality only");
+
+                    var (saveCode, saveBody, _) = await ZbaSetAsync(panelPort, "behavior", ("groupInterjectionProbability", 31));
+                    var (_, afterReadBody) = await ZbaReadConfigAsync(panelPort);
+                    Check("ordinary settings still save", saveCode == 200
+                        && ZbaReadSettingInt(afterReadBody, "behavior", "groupInterjectionProbability") == 31);
                     NoSecretEcho("ordinary POST", saveBody);
                 }
                 else
-                    Check(phase.Name + ": ordinary save survived restart", runtime?["groupInterjectionProbability"]?.GetValue<int>() == 31);
+                    Check(phase.Name + ": ordinary save survived restart",
+                        ZbaReadSettingInt(body, "behavior", "groupInterjectionProbability") == 31);
                 if (expectedSecret.Length > 0)
                 {
-                    var (saveCode, saveBody) = await PanelPostJsonAsync(panel + "/api/settings", "{\"groupInterjectionProbability\":31}", panelToken);
+                    var (saveCode, saveBody, _) = await ZbaSetAsync(panelPort, "behavior", ("groupInterjectionProbability", 31));
+                    var (_, afterCapBody) = await ZbaListCapabilitiesAsync(panelPort, kind: 0);
+                    var afterCap = (JsonNode.Parse(afterCapBody)?["items"] as JsonArray)?.OfType<JsonObject>()
+                        .FirstOrDefault(item => item["key"]?["key"]?["platformId"]?.GetValue<string>() == "qq.official");
                     Check(phase.Name + ": ordinary save preserves environment-only credential state", saveCode == 200
-                        && JsonNode.Parse(saveBody)?["runtime"]?["officialSecretConfigured"]?.GetValue<bool>() == true
-                        && JsonNode.Parse(saveBody)?["runtime"]?["officialSecretSource"]?.GetValue<string>() == "env");
+                        && afterCap?["credentialConfigured"]?.GetValue<bool>() == true);
                     NoSecretEcho(phase.Name + " ordinary POST", saveBody);
                 }
                 await bot.StopAsync();

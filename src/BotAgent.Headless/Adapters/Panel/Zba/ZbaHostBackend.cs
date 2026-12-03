@@ -10,6 +10,7 @@ using BotAgent.Domain.Plugins;
 using BotAgent.Domain.Ports;
 using BotAgent.Panel;
 using BotAgent.Services;
+using BotAgent.Services.Net;
 using BotAgent.Services.Permissions;
 using BotAgent.Services.Platforms;
 using BotAgent.Services.Settings;
@@ -28,7 +29,10 @@ internal sealed partial class ZbaHostBackend : IZbaBackend, IZbaHttpContribution
         {
             var list = new List<BotAgent.Domain.Plugins.PluginHttpBinding<ConfigurationCaller>>
             {
-                QuotaHttpContract.Bind<ConfigurationCaller>(ListQuotasAsync, SaveQuotaAsync, FindQuotaAsync)
+                QuotaHttpContract.Bind<ConfigurationCaller>(ListQuotasAsync, SaveQuotaAsync, FindQuotaAsync),
+                ResearchHttpContract.Bind<ConfigurationCaller>(_ => ResearchDiagnostics),
+                CreateOpsBinding(),
+                CreateDiagnosticsBinding(),
             };
             if (_mcpManaged is not null && _mcpStore is not null)
             {

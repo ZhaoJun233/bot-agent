@@ -214,25 +214,15 @@ public static partial class Program
             musicCard is null ? "(无)" : musicCard.Substring(Math.Max(0, musicCard.Length - 160)));
 
         // ---- 6) 网易云登录态：扫码成功后必须存在**机器人库里**，并且每个请求都带上 ----
-        // 管理员反馈“网易云老是掉登录”：cookie 以前只活在自建 API 容器的进程内存里，
-        // 容器一重建就得重扫；现在存在库里的 secrets 表（面板扫码那条链路写进去）。
-        using (var qrResp = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/netease/qr",
-                   new StringContent("{}", Encoding.UTF8, "application/json"), cts.Token))
-        {
-            var qrBody = await qrResp.Content.ReadAsStringAsync(cts.Token);
-            Check("★ 面板能拿到网易云登录二维码",
-                qrResp.IsSuccessStatusCode && qrBody.Contains("\"ok\":true") && qrBody.Contains("mock-unikey"),
-                qrBody.Length > 160 ? qrBody[..160] : qrBody);
-        }
+        var (qrCode, qrBody) = await ZbaDiagPostAsync(panelPort, "/music/qr");
+        Check("★ 面板能拿到网易云登录二维码",
+            qrCode == 200 && qrBody.Contains("\"ok\":true") && qrBody.Contains("mock-unikey"),
+            qrBody.Length > 160 ? qrBody[..160] : qrBody);
 
-        using (var ckResp = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/netease/qr/check",
-                   new StringContent("{\"key\":\"mock-unikey\"}", Encoding.UTF8, "application/json"), cts.Token))
-        {
-            var ckBody = await ckResp.Content.ReadAsStringAsync(cts.Token);
-            Check("★ 扫码成功（803）时把登录态存进了库（响应里 saved=true）",
-                ckBody.Contains("803") && ckBody.Contains("\"saved\":true"),
-                ckBody.Length > 200 ? ckBody[..200] : ckBody);
-        }
+        var (ckCode, ckBody) = await ZbaDiagPostAsync(panelPort, "/music/qr/check", "{\"key\":\"mock-unikey\"}");
+        Check("★ 扫码成功（803）时把登录态存进了库（响应里 saved=true）",
+            ckCode == 200 && ckBody.Contains("803") && ckBody.Contains("\"saved\":true"),
+            ckBody.Length > 200 ? ckBody[..200] : ckBody);
 
         var storedCookie = DbProbe.Text(dataDir, "SELECT value FROM secrets WHERE name = 'neteaseCookie'");
         Check("★ 登录态真的落在库里（secrets 表，不是只在内存）",
@@ -241,11 +231,7 @@ public static partial class Program
 
         // 拿到登录态后，后续请求必须真的把它带上（不然 VIP 歌拿不到地址）
         music.LastCookieReset();
-        using (var mtResp = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/music/test",
-                   new StringContent("{\"song\":\"测试小夜曲 测试歌手\"}", Encoding.UTF8, "application/json"), cts.Token))
-        {
-            await mtResp.Content.ReadAsStringAsync(cts.Token);
-        }
+        await ZbaDiagPostAsync(panelPort, "/music/test", "{\"song\":\"测试小夜曲 测试歌手\"}");
 
         Check("★ 队列的请求真的带上了登录态（Cookie 头里有 MUSIC_U）",
             music.LastCookie.Contains("MUSIC_U=mock-login-token-abc"),
@@ -267,25 +253,19 @@ public static partial class Program
             ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
             ["QQCHAT_NETEASE_BASE_URL"] = music.BaseUrl,
             ["QQCHAT_MUSIC_SOURCES"] = music.SourceTemplate(songWithAudio),
-            ["QQCHAT_MUSIC_MODEL"] = "mock-audio-model"
+            ["QQCHAT_MUSIC_MODEL"] = "mock-audio-model",
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         await WaitForPortAsync(panelPort, cts.Token, bot2);
         await Task.Delay(1000);
 
-        using (var stResp = await http.GetAsync($"http://127.0.0.1:{panelPort}/api/settings", cts.Token))
-        {
-            var stBody = await stResp.Content.ReadAsStringAsync(cts.Token);
-            Check("★ 重启后面板仍认为“登录态已设置”", stBody.Contains("\"neteaseCookieSet\":true"),
-                stBody.Contains("neteaseCookieSet") ? Snippet(stBody, "neteaseCookieSet") : "(没这个字段)");
-        }
+        var (stCode, stBody) = await ZbaOpsGetAsync(panelPort, "/dashboard");
+        Check("★ 重启后面板仍认为“登录态已设置”", stCode == 200 && stBody.Contains("\"neteaseCookieSet\":true"),
+            stBody.Contains("neteaseCookieSet") ? Snippet(stBody, "neteaseCookieSet") : "(没这个字段)");
 
         music.LastCookieReset();
-        using (var mt2 = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/music/test",
-                   new StringContent("{\"song\":\"测试小夜曲 测试歌手\"}", Encoding.UTF8, "application/json"), cts.Token))
-        {
-            await mt2.Content.ReadAsStringAsync(cts.Token);
-        }
+        await ZbaDiagPostAsync(panelPort, "/music/test", "{\"song\":\"测试小夜曲 测试歌手\"}");
 
         Check("★ 重启后照样带登录态发请求（这就是“不再老是掉登录”的那一刀）",
             music.LastCookie.Contains("MUSIC_U=mock-login-token-abc"),
@@ -293,7 +273,6 @@ public static partial class Program
         bot2.Dispose();
 
         // ---- 7) 没扫码（库里没登录态）时仍然认环境变量 QQCHAT_NETEASE_COOKIE ----
-        // 优先级：面板扫码存的 > 环境变量（与 API Key 同一套规矩），这条钉住“老部署不会因为这次改动而变差”。
         var envDir = NewDataDir("s22-env");
         using var bot3 = StartBot(new Dictionary<string, string>
         {
@@ -310,18 +289,14 @@ public static partial class Program
             ["QQCHAT_NETEASE_BASE_URL"] = music.BaseUrl,
             ["QQCHAT_MUSIC_SOURCES"] = music.SourceTemplate(songWithAudio),
             ["QQCHAT_MUSIC_MODEL"] = "mock-audio-model",
-            ["QQCHAT_NETEASE_COOKIE"] = "MUSIC_U=from-env-cookie; __csrf=envcsrf"
+            ["QQCHAT_NETEASE_COOKIE"] = "MUSIC_U=from-env-cookie; __csrf=envcsrf",
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         await WaitForPortAsync(18140, cts.Token, bot3);
         await Task.Delay(800);
         music.LastCookieReset();
-        using var envPanelHttp = CreatePanelHttpClient(18140, 10);
-        using (var mt3 = await envPanelHttp.PostAsync("http://127.0.0.1:18140/api/music/test",
-                   new StringContent("{\"song\":\"测试小夜曲 测试歌手\"}", Encoding.UTF8, "application/json"), cts.Token))
-        {
-            await mt3.Content.ReadAsStringAsync(cts.Token);
-        }
+        await ZbaDiagPostAsync(18140, "/music/test", "{\"song\":\"测试小夜曲 测试歌手\"}");
 
         Check("★ 没扫码时依旧用环境变量里的登录态（老部署不受影响）",
             music.LastCookie.Contains("MUSIC_U=from-env-cookie"),

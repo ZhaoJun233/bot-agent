@@ -51,7 +51,8 @@ public static partial class Program
             ["QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "1",
             // 兜底源：SearxNG 形状（模型搜索不可用时才走它）
             ["QQCHAT_SEARCH_SOURCES"] = search.SearxSource,
-            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken,
+            ["BOTAGENT_ZBA_READ_TOKEN"] = SyntheticZbaReadToken
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
@@ -265,24 +266,26 @@ public static partial class Program
 
         // ---- 5) 面板自测入口 + SSRF 闸门 ----
         await CheckResearchHttpCompatibilityAsync(http, panelPort, openAi, search, cts.Token);
-        using var testResp = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/search/test",
-            new StringContent(new JsonObject { ["query"] = "测试面板搜索" }.ToJsonString(), Encoding.UTF8, "application/json"), cts.Token);
-        var testBody = await testResp.Content.ReadAsStringAsync(cts.Token);
+        var (testStatus, testBody) = await ZbaDiagPostAsync(panelPort, "/search",
+            new JsonObject { ["query"] = "测试面板搜索" }.ToJsonString());
+        var testNode = JsonNode.Parse(testBody) as JsonObject;
+        var testText = (testNode?["note"]?.GetValue<string>() ?? string.Empty) + "\n"
+            + (testNode?["answer"]?.GetValue<string>() ?? string.Empty);
         Check("★ 面板「搜一下」能跑通并回真实结果",
-            testResp.IsSuccessStatusCode && testBody.Contains("\"ok\":true") && testBody.Contains("小仓唯"),
+            testStatus == 200 && testNode?["ok"]?.GetValue<bool>() == true && testText.Contains("小仓唯"),
             testBody.Length > 240 ? testBody[^240..] : testBody);
 
-        using var readResp = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/search/test",
-            new StringContent(new JsonObject { ["url"] = search.PageUrl }.ToJsonString(), Encoding.UTF8, "application/json"), cts.Token);
-        var readBody = await readResp.Content.ReadAsStringAsync(cts.Token);
+        var (readStatus, readBody) = await ZbaDiagPostAsync(panelPort, "/search",
+            new JsonObject { ["url"] = search.PageUrl }.ToJsonString());
+        var readNode = JsonNode.Parse(readBody) as JsonObject;
+        var readText = readNode?["text"]?.GetValue<string>() ?? string.Empty;
         Check("★ 面板「读页面」也能读（返回抽好的正文）",
-            readResp.IsSuccessStatusCode && readBody.Contains("阿拜多斯"));
+            readStatus == 200 && readNode?["ok"]?.GetValue<bool>() == true && readText.Contains("阿拜多斯"));
 
-        using var refusedResp = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/search/test",
-            new StringContent(new JsonObject { ["url"] = "http://127.0.0.1:9/none" }.ToJsonString(), Encoding.UTF8, "application/json"), cts.Token);
-        var refusedBody = await refusedResp.Content.ReadAsStringAsync(cts.Token);
+        var (refusedStatus, refusedBody) = await ZbaDiagPostAsync(panelPort, "/search",
+            new JsonObject { ["url"] = "http://127.0.0.1:9/none" }.ToJsonString());
         Check("★ 读不到的页面如实报错（不返回空正文）",
-            refusedBody.Contains("\"ok\":false") && refusedBody.Contains("error"),
+            refusedStatus == 200 && refusedBody.Contains("\"ok\":false") && refusedBody.Contains("error"),
             refusedBody.Length > 200 ? refusedBody[^200..] : refusedBody);
 
         // ---- 6) 关掉开关 → 模型再要搜索也不动 ----
@@ -323,13 +326,19 @@ public static partial class Program
             afterOff is not null && afterOff.Contains("知识截止时间") && afterOff.Contains("还没更新"),
             afterOff is null ? "(没等到请求)" : SectionOf(afterOff, "[现在的时间]"));
 
-        // ---- 6c) 面板日志页的历史：/api/logs 能拿到之前的行（以前一刷新页面就空白）----
-        var (logStatus, logBody) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/logs?limit=200");
-        Check("★ GET /api/logs 返回历史日志（刷新面板不再空白）",
-            logStatus == 200 && logBody.Contains("\"lines\"") && logBody.Contains("[Search]"),
+        // ---- 6c) ZBA 安全日志摘要：能拿到 [Agent]/[Zba] 来源组件标签，且不泄露正文 ----
+        var (logStatus, logBody) = await ZbaListLogsAsync(panelPort, 200);
+        var logItems = ((JsonNode.Parse(logBody) as JsonObject)?["items"] as JsonArray)?.OfType<JsonObject>().ToList()
+            ?? new List<JsonObject>();
+        var logSources = logItems.Select(item => item["source"]?.GetValue<string>() ?? string.Empty).ToHashSet(StringComparer.Ordinal);
+        var logMessages = logItems.Select(item => item["message"]?.GetValue<string>() ?? string.Empty).ToList();
+        Check("★ GET /zba/v1/logs 返回历史安全摘要日志",
+            logStatus == 200 && logItems.Count > 0 && logSources.Contains("agent")
+            && !logBody.Contains("砂狼白子", StringComparison.Ordinal)
+            && logMessages.All(m => !m.Contains("砂狼白子", StringComparison.Ordinal) && !m.Contains("小仓唯", StringComparison.Ordinal)),
             logBody.Length > 240 ? logBody[^240..] : logBody);
-        Check("★ 历史日志带组件标签（[Agent]/[Search]…，与实时流同一份文本）",
-            logBody.Contains("[Agent]"),
+        Check("★ 历史安全日志带组件标签（agent/zba）",
+            logSources.Contains("agent") && logSources.Contains("zba"),
             logBody.Length > 200 ? logBody[..200] : logBody);
 
         // ---- 7) SSRF 闸门（另起一个 allowPrivate=0 的进程：默认部署就是这状态）----
@@ -348,27 +357,21 @@ public static partial class Program
             ["QQCHAT_HEALTH_PORT"] = ssrfPort.ToString(),
             ["QQCHAT_WEB_SEARCH"] = "1",
             ["QQCHAT_SEARCH_SOURCES"] = search.SearxSource,
-            ["QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "0"
+            ["QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "0",
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         await WaitForBusinessReadyAsync(ssrfPort, cts.Token, ssrfBot);
-        using var ssrfPanelHttp = CreatePanelHttpClient(ssrfPort, 90);
-        using (var ssrfBody = new StringContent(
-                   new JsonObject { ["url"] = "http://napcat:3001/" }.ToJsonString(), Encoding.UTF8, "application/json"))
-        {
-        using var ssrfResp = await ssrfPanelHttp.PostAsync($"http://127.0.0.1:{ssrfPort}/api/search/test", ssrfBody, cts.Token);
-            var text = await ssrfResp.Content.ReadAsStringAsync(cts.Token);
-            Check("★ SSRF 闸门：默认部署读不了内网地址（单标签主机名直接拒）",
-                text.Contains("单标签主机名"), text.Length > 200 ? text[^200..] : text);
-        }
+        var (_, ssrfText) = await ZbaDiagPostAsync(ssrfPort, "/search",
+            new JsonObject { ["url"] = "http://napcat:3001/" }.ToJsonString());
+        var ssrfError = (JsonNode.Parse(ssrfText) as JsonObject)?["error"]?.GetValue<string>() ?? string.Empty;
+        Check("★ SSRF 闸门：默认部署读不了内网地址（单标签主机名直接拒）",
+            ssrfError.Contains("单标签主机名"), ssrfText.Length > 200 ? ssrfText[^200..] : ssrfText);
 
-        using (var localBody = new StringContent(
-                   new JsonObject { ["url"] = search.PageUrl }.ToJsonString(), Encoding.UTF8, "application/json"))
-        {
-            using var localResp = await ssrfPanelHttp.PostAsync($"http://127.0.0.1:{ssrfPort}/api/search/test", localBody, cts.Token);
-            var text = await localResp.Content.ReadAsStringAsync(cts.Token);
-            Check("★ SSRF 闸门：回环地址也读不了（防止让服务器替群友访问本机）",
-                text.Contains("回环") || text.Contains("私有"), text.Length > 200 ? text[^200..] : text);
-        }
+        var (_, localText) = await ZbaDiagPostAsync(ssrfPort, "/search",
+            new JsonObject { ["url"] = search.PageUrl }.ToJsonString());
+        var localError = (JsonNode.Parse(localText) as JsonObject)?["error"]?.GetValue<string>() ?? string.Empty;
+        Check("★ SSRF 闸门：回环地址也读不了（防止让服务器替群友访问本机）",
+            localError.Contains("回环") || localError.Contains("私有"), localText.Length > 200 ? localText[^200..] : localText);
     }
 }

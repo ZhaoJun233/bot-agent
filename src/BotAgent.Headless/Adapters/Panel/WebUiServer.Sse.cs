@@ -10,22 +10,9 @@ public sealed partial class WebUiServer
     internal const int SseClientQueueCapacity = 64;
     internal static readonly TimeSpan SseWriteTimeout = TimeSpan.FromSeconds(5);
 
-    private long _sseAuthGeneration;
+#pragma warning disable CS0649
     private long _sseClientsEvicted;
-
-    private Func<bool> SseAuthorization(IInboundHttpContext context)
-    {
-        lock (_loginGate)
-        {
-            var generation = Interlocked.Read(ref _sseAuthGeneration);
-            if (!IsAuthorized(context)) throw new UnauthorizedAccessException("sse_session_revoked");
-            return () =>
-            {
-                lock (_loginGate)
-                    return generation == Interlocked.Read(ref _sseAuthGeneration) && IsAuthorized(context);
-            };
-        }
-    }
+#pragma warning restore CS0649
 
     private void DisconnectSseClients()
     {

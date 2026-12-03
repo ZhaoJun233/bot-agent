@@ -112,7 +112,8 @@ internal static partial class CompositionRoot
         OpenAiClient? brain = null,
         Action<Action>? registerWorkspaceNotifier = null,
         Action<string>? onClearWorkspaceDocuments = null,
-        ITokenUsageRecorder? usage = null)
+        ITokenUsageRecorder? usage = null,
+        ZbaOpsDependencies? ops = null)
     {
         // 提供商发现复用测试通道的受限出网（同一条拒绝私网/禁跳转的策略），不另开 socket。
         var discovery = management.ProviderTransport is { } providerHttp
@@ -141,7 +142,8 @@ internal static partial class CompositionRoot
             brain: brain,
             registerWorkspaceNotifier: registerWorkspaceNotifier,
             onClearWorkspaceDocuments: onClearWorkspaceDocuments,
-            usage: usage);
+            usage: usage,
+            ops: ops);
         web.AttachZba(runtime.Endpoint);
         return runtime;
     }
@@ -204,79 +206,32 @@ internal static partial class CompositionRoot
         AppSettings settings,
         SettingsBox settingsBox,
         IQqChatSource source,
-        BotAgentHost agent,
         LoginQrService loginQr,
         SettingsHotReload settingsHotReload,
-        PanelNotifier ui,
         StickerService stickers,
-        MoodStore mood,
-        VoiceUseCase voice,
-        MusicUseCase music,
-        ResearchUseCase research,
         ConversationRegistry registry,
-        MemberProfileStore profiles,
         ISecretsRepository secrets,
-        SettingsStore settingsStore,
         BotIdentity identity,
         BotScheduler scheduler,
         ReplyPipeline reply,
-        ParticipationUseCase participation,
-        AgentCommandService agentCmds,
-        IQuotaOperations quotas,
-        HealthReportService healthReports,
         DatabaseBackupService backups,
-        SessionPolicyLedger sessionPolicies,
         TurnTraceStore traces,
         HostMetrics hostFacts,
-        AuditLogStore audit,
-        ApprovalUseCase approvals,
-        IReadOnlyList<IPlatformDriverBinding> bindings,
         IPlatformRegistry platformRegistry,
-        PlatformPolicyResolver platformPolicies,
         Func<IReadOnlyList<Domain.Ops.CircuitStatusSnapshot>> circuitStatusProvider,
-        BackgroundEvaluatorQueue background,
-        Domain.Plugins.IPluginRegistry? plugins = null,
-        BotAgent.Services.Mcp.McpToolUseCase? mcp = null,
         Action<IDisposable>? registerTransport = null)
     {
-        // 面板自己的两条出网（模型列表探测 20s / 自建网易云登录 15s）
-        var panelHttp = new HttpFetcher(TimeSpan.FromSeconds(20), msg => FileLog.Write("Net", msg), "panel-models");
+        // 网易云登录出网复用；部署完成后由 ZbaHostBackend.Diagnostics 消费
         var neteaseHttp = new HttpFetcher(TimeSpan.FromSeconds(15), msg => FileLog.Write("Net", msg), "panel-netease");
-        registerTransport?.Invoke(panelHttp);
         registerTransport?.Invoke(neteaseHttp);
 
-        return new WebUiServer(settings.HealthPort, settingsBox, source, agent, loginQr, panelHttp, neteaseHttp,
-            settingsHotReload, ui, stickers, mood, voice, music, research, registry, profiles, secrets, settingsStore, identity, scheduler,
-            reply, participation, agentCmds, quotas, healthReports,
+        return new WebUiServer(settings.HealthPort, settingsBox, source, loginQr, neteaseHttp,
+            settingsHotReload, stickers, registry, secrets, identity, scheduler, reply,
             backups: backups,
-            sessionPolicies: sessionPolicies,
             traces: traces,
             hostFacts: hostFacts,
-            audit: audit,
-            approvals: approvals,
-            onRestart: () =>
-            {
-                FileLog.Write("Host", "一键重启：即将退出，让 Docker 把容器重新拉起来…");
-                foreach (var binding in bindings)
-                {
-                    try
-                    {
-                        binding.DisposeAsync().AsTask().GetAwaiter().GetResult();
-                    }
-                    catch (Exception)
-                    {
-                        // 退出路径，收尾失败不阻塞
-                    }
-                }
-
-                Environment.Exit(0);
-            },
             circuitStatusProvider: circuitStatusProvider,
-            platformRegistry: platformRegistry,
-            platformPolicies: platformPolicies,
-            plugins: plugins,
-            background: background,
-            mcp: mcp);
+            platformRegistry: platformRegistry);
     }
 
     /// <summary>
@@ -308,11 +263,9 @@ internal static partial class CompositionRoot
             version => InspectModelProjectionWithPlugins(version, a.ModelRegistry, a.Box, a.Secrets, a.PluginRuntime.HasStarted ? a.Plugins : null),
             () => a.PluginRuntime.ReloadAsync());
         a.CircuitStatus = BuildCircuitStatusProvider(a.Brain, a.TtsBreaker, a.SttBreaker, a.SearchBreaker, a.RiskBackoff);
-        a.Web = BuildWebUiServer(a.Settings, a.Box, a.Source, a.Agent, a.LoginQr,
-            a.HotReload, a.Ui, a.Stickers, a.Mood, a.Voice, a.Music, a.Research, a.Registry, a.Profiles,
-            a.Secrets, a.SettingsStore, a.Identity, a.Scheduler, a.Reply, a.Participation, a.AgentCmds, a.Quotas,
-            a.HealthReports, a.Backups, a.SessionPolicies, a.Traces, a.HostFacts, a.Audit, a.Approvals,
-            a.PlatformBindings, a.PlatformRegistry, a.PlatformPolicies, a.CircuitStatus, a.Background, a.Plugins, a.Mcp.UseCase,
+        a.Web = BuildWebUiServer(a.Settings, a.Box, a.Source, a.LoginQr,
+            a.HotReload, a.Stickers, a.Registry, a.Secrets, a.Identity, a.Scheduler, a.Reply,
+            a.Backups, a.Traces, a.HostFacts, a.PlatformRegistry, a.CircuitStatus,
             a.OwnedTransports.Add);
 
         a.Management = BuildManagedCapabilityBinding(a.Configuration, a.Authorization, a.DriverOperations, a.Box,
@@ -342,7 +295,38 @@ internal static partial class CompositionRoot
             brain: a.Brain,
             registerWorkspaceNotifier: fn => a.NotifyWorkspaceAppended = fn,
             onClearWorkspaceDocuments: key => a.DocumentPorts?.EvictConversation(key),
-            usage: a.Usage);
+            usage: a.Usage,
+            ops: new ZbaOpsDependencies(
+                Registry: a.Registry,
+                HealthReports: a.HealthReports,
+                Participation: a.Participation,
+                LoginQr: a.LoginQr,
+                Research: a.Research,
+                Voice: a.Voice,
+                Music: a.Music,
+                NeteaseHttp: a.Web.NeteaseHttp,
+                Secrets: a.Secrets,
+                Stickers: a.Stickers,
+                Mood: a.Mood,
+                SessionPolicies: a.SessionPolicies,
+                HostFacts: a.HostFacts,
+                PlatformRegistry: a.PlatformRegistry,
+                Reply: a.Reply,
+                Scheduler: a.Scheduler,
+                Mcp: a.Mcp.UseCase,
+                Background: a.Background,
+                DeployHost: a.Web,
+                OnRestart: () =>
+                {
+                    FileLog.Write("Host", "一键重启：即将退出，让 Docker 把容器重新拉起来…");
+                    foreach (var binding in a.PlatformBindings)
+                    {
+                        try { binding.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+                        catch (Exception) { /* 退出路径，收尾失败不阻塞 */ }
+                    }
+                    Environment.Exit(0);
+                },
+                SendAsBot: (key, text) => a.Agent.SendAsBotAsync(key, text)));
     }
 
     private static bool ReadDeclaredBool(
