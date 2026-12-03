@@ -15,7 +15,7 @@
 
 ## 一、ZBA 契约（95 条路由条目，`/zba/v1/*`）
 
-下表对应当前宿主的显式组合。三个配额端点与六个 schema 由 `contracts/quota/QuotaHttpContract.cs` 提供；通用 Panel 不隐式注册配额路由。路由、meta 能力、405 Allow 与 OpenAPI 使用同一冻结目录，见 [HTTP 契约注册](architecture/http-contract-registration.md)。D2 已落地运行期独立插件 UI 会话/资产交付（`/zba/v1/plugins/{id}/ui/...`）与多包组合事务（`/zba/v1/plugins/bundle/...`）；动态安装时注册任意新业务 HTTP 路由仍保留在后续阶段。
+下表对应当前宿主的显式组合。三个配额端点与六个 schema 由 `contracts/quota/QuotaHttpContract.cs` 提供；通用 Panel 不隐式注册配额路由。路由、meta 能力、405 Allow 与 OpenAPI 使用同一冻结目录，见 [HTTP 契约注册](architecture/http-contract-registration.md)。D2 已落地运行期独立插件 UI 会话/资产交付（`/zba/v1/plugins/{id}/ui/...`）与多包组合事务（`/zba/v1/plugins/bundle/...`）；按 [ADR-0011](decisions/0011-plugin-spi-v2-legacy-retirement-and-testkit.md)（Q10），宿主永久不向第三方插件开放动态注册任意业务 HTTP 路由的能力。
 
 鉴权：`Authorization: Bearer <ZBA 令牌>`。作用域两档 —— `Read`（只读）与 `Admin`（写）。
 **默认失败关闭**：宿主没有配置 ZBA 令牌时，除 `/zba/v1/health` 外全部返回 503。
@@ -120,7 +120,7 @@
 
 **安全导入迁移（#152 M2）**：新增只读发现与预览仍要求 Admin 身份。`previewId` 绑定完整技术清单、来源快照、调用者与安装状态代际，有效期 10 分钟；来源、候选、依赖或代际变化须重新预览。首次确认在回执预留和 ZIP 下载前校验预览；已完成的同幂等键请求优先回放原回执。新安装在发布 Pending 状态前通过既有配置协调器清除残留启用意图，之后须另行启用。停用不是进程隔离：加载程序集、模块初始化、构造器或属性访问仍可能执行第三方代码，权限声明不构成沙箱。旧 `plugins/sources/resolve` 仅保留只读单候选兼容，不能绕过预览。M2 当时未迁移更新协议；当前 M3 候选补充如下。
 
-**生命周期迁移（#152 M3，本地候选）**：升级、回滚和卸载都先走 `plugins/lifecycle/preview`；新写请求必须带同一 `previewId` 与显式风险确认，已完成旧请求仍优先回放原回执。预览绑定调用者、完整新旧清单、来源、安装修订、设置修订及启用意图；所有技术字段差异、精确版本依赖和反向依赖都须核对。普通回滚只接受安装记录中的 Previous 与已保存 ZIP；已知失败升级留下 Active + Pending 时，可显式预览恢复到仍可用的 Active，但必须绑定对应调用者的终态失败回执与同一包状态。首次安装失败、仅有 Pending 而无 Active 时，也保留显式预览卸载入口；只能凭同一调用者、同一包状态的终态失败依据确认，并标明未生效安装候选。缺失、过期、未知或进行中的依据不能授权清理；不自动丢弃 Pending。确认时重新核验本地缓存完整性，不把任意旧版本或孤立目录当成可回滚候选，也不把包回滚称为用户数据回滚。配置、秘密引用、用户数据及启用意图不被生命周期操作重写；已保存配置与目标 schema 不兼容时在暂存前阻断，不自动清空或强制迁移。新增 `previousManifest` / `pendingManifest` 仅来自本地安装记录；生命周期预览另绑定并显示当时的 Pending。缺失时不能推断支持普通回滚或失败恢复。生效结果仍以原生回执、安装状态及 `restartRequired` 为准；不自动重启，未知结果必须核对原操作键。
+**生命周期迁移（#152 M3）**：升级、回滚和卸载都先走 `plugins/lifecycle/preview`；新写请求必须带同一 `previewId` 与显式风险确认，已完成旧请求仍优先回放原回执。预览绑定调用者、完整新旧清单、来源、安装修订、设置修订及启用意图；所有技术字段差异、精确版本依赖和反向依赖都须核对。普通回滚只接受安装记录中的 Previous 与已保存 ZIP；已知失败升级留下 Active + Pending 时，可显式预览恢复到仍可用的 Active，但必须绑定对应调用者的终态失败回执与同一包状态。首次安装失败、仅有 Pending 而无 Active 时，也保留显式预览卸载入口；只能凭同一调用者、同一包状态的终态失败依据确认，并标明未生效安装候选。缺失、过期、未知或进行中的依据不能授权清理；不自动丢弃 Pending。确认时重新核验本地缓存完整性，不把任意旧版本或孤立目录当成可回滚候选，也不把包回滚称为用户数据回滚。配置、秘密引用、用户数据及启用意图不被生命周期操作重写；已保存配置与目标 schema 不兼容时在暂存前阻断，不自动清空或强制迁移。新增 `previousManifest` / `pendingManifest` 仅来自本地安装记录；生命周期预览另绑定并显示当时的 Pending。缺失时不能推断支持普通回滚或失败恢复。生效结果仍以原生回执、安装状态及 `restartRequired` 为准；不自动重启，未知结果必须核对原操作键。
 
 **配置运行态元数据（#146）**：`configuration.read` 可选返回 `runtimeEffects` 数组；每项只有字段地址 `field`（含可选平台策略目标）、`state`（`current` / `restartRequired` / `applyFailed` / `unknown`）以及需重启时的 `restartTarget: "botAgent"`。不包含字段原值、密钥或异常正文，且只为该身份可见的字段提供状态。状态依据当前运行快照和已确认应用结果，不等同于最近一次保存回执；无关字段的成功保存不能清除待重启或应用失败状态。旧服务端缺失元数据、未来未知状态均显示待核对，不能推断为已生效。服务重启或配置改回运行值后，后续读取再确认状态。
 
@@ -166,6 +166,6 @@
 ## 四、改这一页的规矩
 
 1. **加 ZBA 路由** → 先改 `ZbaRoutes.cs` 与 `ZbaOpenApi.cs`，再补上表一行；`ZbaProbe` 会同时校验两边。
-2. **加旧 `/api/*` 路由** → 不要加。真需要就先开 issue 讨论为什么不能走 ZBA。
+2. **加旧 `/api/*` 路由** → 不要加（Stage 6B 已彻底退役旧 `/api/*` 控制面，全部管理控制面统一走 ZBA v1）。
 3. **删路由** → 同步删上表对应行，否则 `ArchitectureProbe` 的覆盖断言会红（这是故意的）。
 4. **不要**把 OpenAPI 的 schema 抄进这一页 —— 抄一次就开始腐烂，权威版永远是 `/zba/v1/openapi.json`。

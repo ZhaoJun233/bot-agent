@@ -10,17 +10,17 @@ Runtime 上线、确认它真的在工作、并在出问题时把它撤掉或回
 
 ## 1. 部署
 
-### 1.1 当前数据库 schema（14，**只前向**）
+### 1.1 当前数据库 schema（15，**只前向**）
 
 | 项 | 值 |
 | --- | --- |
 | 旧版本 | 以本次升级前快照的 `PRAGMA user_version` 为准；历史 #119 的旧版为 11 |
-| 新版本 | `PRAGMA user_version = 14`（#119 为 12、#135 为 13；当前以 Storage AppDatabase 为准） |
+| 新版本 | `PRAGMA user_version = 15`（#119 为 12、#135 为 13、v1.5.0 起为 15；以 Storage `AppDatabase` 为准） |
 | 新增表 | `agent_tasks`（一行一个任务，**只存形状与计数**，不落提示词/模型输出/结果正文） |
 | 新增索引 | `idx_agent_tasks_updated(updated_at)` |
-| 版本闸 | 当前宿主读 `user_version`：**大于 14 直接拒绝启动**（`database_schema_newer`）；旧候选的闸值须另查 |
+| 版本闸 | 当前宿主读 `user_version`：**大于 15 直接拒绝启动**（`database_schema_newer`）；旧候选的闸值须另查 |
 
-升级是**自动**的：当前 `AppDatabase` 按已有迁移逐步推进到 14，不需要手工执行 SQL。
+升级是**自动**的：当前 `AppDatabase` 按已有迁移逐步推进到 15，不需要手工执行 SQL。
 但**升级前必须先按 [回滚预案](rollback-playbook.md) 第 1 节备好快照** —— 这一步是回滚的前置条件。
 
 ### 1.2 配置项
@@ -101,7 +101,7 @@ curl -sS "$BASE/zba/v1/tasks/$TASK_ID" -H "Authorization: Bearer $ZBA_TOKEN"
 ### 2.4 审批闭环（#137）
 
 只有「任务有效工具作用域含高风险工具 + 审批总开关打开」时才需要走这一段。省略或空 `toolScope` 会继承配置白名单，并不代表无工具；显式只读作用域不包含高危工具时才可免审批。
-此处仅指 `POST /zba/v1/tasks`；普通 `//` 与 `POST /api/agent/test` 未接入 Web Runtime 任务级审批，仍走各自放行策略。
+此处仅指 `POST /zba/v1/tasks`；普通 `//` 指令未接入 Web Runtime 任务级审批，仍走各自放行策略（旧 `/api/agent/test` 入口已于 Stage 6B 退役）。
 
 ```sh
 # 1) 在配置页管理员模式保存“启用人工审批”，核对回执。
@@ -147,7 +147,7 @@ curl -sS -X POST "$BASE/zba/v1/approvals/<requestId>/decide" \
 
 | 项 | 事实 | 回滚限制 |
 | --- | --- | --- |
-| schema 版本 | 当前候选为 14，只前向迁移，**没有 down migration** | 需要降级时使用与目标旧候选兼容的升级前快照；不要手改 `user_version` |
+| schema 版本 | 当前候选为 15（除用量表离线逆迁移外只前向迁移） | 需要降级时使用与目标旧候选兼容的升级前快照；不要手改 `user_version` |
 | 旧二进制读新库 | 各候选的版本闸不同；历史 #119 二进制的闸为 `> 12`，不能据此推断当前兼容性 | 先核对目标候选的版本闸与数据语义，再准备兼容数据，最后启动旧候选 |
 | 已写入的台账行 | 状态持续更新，启动时裁至 256 行，持久化失败不阻断内存任务 | 恢复快照只恢复到快照时点，之后产生的记录不会随之保留；缺失不证明未执行 |
 | 待批单（#137） | **不落库**：`agent_tasks` 表结构一个字节没动，审批字段只在内存快照里 | 回滚期间停在 `WaitingApproval` 的任务，旧二进制会收口成 `Cancelled` + `cancelled_before_dispatch`（新二进制是 `approval_lost_on_restart`）—— 两者都是「不执行」，只是原因码不同 |
@@ -191,7 +191,7 @@ curl -sS -X POST "$BASE/zba/v1/approvals/<requestId>/decide" \
 
 - [ ] 升级前快照已就位（`VACUUM INTO`，可被 `sqlite3` 打开），并记下实际 `user_version`；
 - [ ] 旧二进制 / 旧镜像 tag 已保留（`qqchat-agent:prev` 之类）；
-- [ ] 新版本没有 schema 版本闸报错；当前候选 `PRAGMA user_version` = 14；
+- [ ] 新版本没有 schema 版本闸报错；当前候选 `PRAGMA user_version` = 15；
 - [ ] `agent_tasks` 表存在（`SELECT COUNT(*)` 能跑通）；
 - [ ] `/healthz` 200 且 `version` 正确；`/zba/v1/tasks` 200（或按预期 503）；
 - [ ] 提交一个合成任务并看到 `queued → running → 终态`；`cancel` 在终态后被拒绝；

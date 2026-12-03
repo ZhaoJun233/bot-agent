@@ -13,7 +13,7 @@
    - `dotnet run --project tests/BotAgent.ArchitectureProbe/BotAgent.ArchitectureProbe.csproj -c Release`
    - `python tests/BotAgent.ServerFilesProbe/test_server_files.py` 与 `python tests/BotAgent.ServerFilesProbe/test_cd_pipeline.py`
    - `src/web` 下执行 `npm run typecheck`、`npm run test:unit`、`npm run build`
-4. **本地提交并脱敏推送至公开 `dev`**：在工作区运行 `publish-botagent.py` 干跑 0 命中后，经 `push-desensitized.py --branch dev` 推送并等待公开 `CI` 10/10 全绿。
+4. **本地提交并脱敏推送至公开 `dev`**：在工作区运行 `publish-botagent.py` 干跑 0 命中后，经 `push-desensitized.py --branch dev` 推送并等待公开 `CI`（13 个执行 Job / 10 项必需汇总门禁）全绿。
 
 ---
 
@@ -27,9 +27,9 @@
    git push origin vX.Y.Z
    ```
 3. **CD 流水线（[.github/workflows/cd.yml](../../.github/workflows/cd.yml)）自动执行**：
-   - `verify-ci-gate`：核验同提交 SHA 的 `CI`（10/10 Job）全绿；
-   - `build-artifacts`：调用 [build/package-release.py](../../build/package-release.py) 生成 6 件套资产包，并使用 [Dockerfile.app](../../Dockerfile.app) 启动容器执行 `/healthz` 冒烟验证；
-   - `publish-release`：在 `release` Environment 发布 GitHub Release（`botagent-vX.Y.Z-linux-x64.tar.gz`、`botagent-vX.Y.Z-web.tar.gz`、`Dockerfile.app.txt`、`INSTALL.md`、`BUILD-INFO.json`、`SHA256SUMS.txt`）并重下载校验全部 SHA-256；
+   - `verify-ci-gate`：核验同提交 SHA 的 `CI` 10 项必需汇总门禁全部成功；
+   - `build-artifacts`：调用 [build/package-release.py](../../build/package-release.py) 生成 **7 件套**资产包，并使用 [Dockerfile.app](../../Dockerfile.app) 启动容器执行 `/healthz` 冒烟验证；
+   - `publish-release`：在 `release` Environment 发布 GitHub Release（`botagent-vX.Y.Z-linux-x64.tar.gz`、`botagent-vX.Y.Z-web.tar.gz`、`botagent-vX.Y.Z-plugin-sdk.tar.gz`、`Dockerfile.app.txt`、`INSTALL.md`、`BUILD-INFO.json`、`SHA256SUMS.txt`）并重下载校验全部 SHA-256；
    - `publish-ghcr`：构建并推送 `ghcr.io/zhaojun233/bot-agent:X.Y.Z`、`:X.Y`、`:sha-<short>`（正式版同步更新 `:latest`）。
 
 ---
@@ -38,7 +38,7 @@
 
 1. **Tag 审批上线**：`publish-release` 与 `publish-ghcr` 完成后，`deploy-production` 会在 `production` Environment 暂停等待维护者审批；人工在 GitHub Actions 页面点击 Approve 后执行 [tools/deploy-remote.py](../../tools/deploy-remote.py) 完成双回滚点备份与无损上线。
 2. **手动热修或仅构建**：在 Actions 页面运行 `CD` 工作流（`workflow_dispatch`）：
-   - `action=build-only`：仅构建 6 件套产物（可选勾选 `publish_ghcr`），不动线上；
+   - `action=build-only`：仅构建 7 件套产物（可选勾选 `publish_ghcr`），不动线上；
    - `action=deploy` + `scope=all|backend|web`：对指定分支（如 `dev`）经 `production` 审批后执行受控上线；
    - `action=rollback` + `rollback_stamp=<UTC>`（如 `20261126T065246Z`）：经 `production` 审批后直接调用远端双回滚快照恢复。
 3. **上线后核对**：查看 `deploy-receipt` Artifact（仅含阶段状态、版本号、SHA-256 与 HTTP 状态码，零敏感泄露），并按[运维排障手册](runbook.md)巡检 `/healthz`、`/readyz` 与脱敏错误日志计数。

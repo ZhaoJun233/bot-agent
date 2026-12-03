@@ -11,7 +11,7 @@
 
 | 项 | 值 | 说明 |
 | --- | --- | --- |
-| 活跃文件 | `logs/qqchat.log` | 面板「日志」页与 `/api/logs` 读的就是它 |
+| 活跃文件 | `logs/qqchat.log` | 面板「运行日志」页与 `GET /zba/v1/logs`（及 `/logs/feed`）读取脱敏摘要 |
 | 滚动触发 | 单文件 ≥ **10 MiB** 或**跨天** | 两个条件谁先到都滚，滚动本身不改写内容 |
 | 归档名 | `qqchat-YYYY-MM-DD.log` → `qqchat-YYYY-MM-DD.log.gz` | 同一天滚多次会加 `-2`/`-3` 后缀，不覆盖 |
 | 保留期 | **7 天**（按天算，不是按份数） | 每天最多清理一次，删的是「最后写入时间早于 7 天前」的归档 |
@@ -55,15 +55,14 @@
 | 结果记录 | `meta` 表两个键：`backup_last_success_utc_ms`、`backup_last_failure` |
 | 并发保护 | 同一时刻只跑一个（`RunOnce` 在 `_runGate` 锁内 + `IsRunning` 标记），定时器/面板按钮/重启后的新实例同时点火也只备一份 |
 
-手动触发（不改代码、不用登机器）：
+手动触发（不改代码、不用登机器；旧 `/api/backup` 已随 Stage 6B 退役，现行通过 ZBA Admin Bearer 调用）：
 
 ```sh
 # 读状态
-curl -s -H "X-Panel-Token: $TOKEN" http://127.0.0.1:18245/api/backup
+curl -s -H "Authorization: Bearer $BOTAGENT_ZBA_READ_TOKEN" http://127.0.0.1:18245/zba/v1/ops/backup
 
 # 立刻备一份
-curl -s -X POST -H "X-Panel-Token: $TOKEN" http://127.0.0.1:18245/api/backup
-
+curl -s -X POST -H "Authorization: Bearer $BOTAGENT_ZBA_TOKEN" http://127.0.0.1:18245/zba/v1/ops/backup
 ```
 
 `POST` 是「立即备一份」的强制入口（`RunNowAsync(force: true)`）：它会绕过「今天已经备过」的去重，
@@ -95,8 +94,8 @@ curl -s -X POST -H "X-Panel-Token: $TOKEN" http://127.0.0.1:18245/api/backup
 `BOTAGENT_IT_ONLY=s60` → 11 条断言全绿）钉住的是这条链路：
 
 1. 面板改一条配置（`groupCooldownSeconds=7`）→ 立刻可读；
-2. 连打 4 次 `POST /api/backup` → 每次成功，且目录里**恰好 3 份**；
-3. `GET /api/backup` 报最近成功时间且 `stale=false`；`/status` 的 `ops` 段有库大小/日志大小/最近备份；
+2. 连打 4 次 `POST /zba/v1/ops/backup` → 每次成功，且目录里**恰好 3 份**；
+3. `GET /zba/v1/ops/backup` 报最近成功时间且 `stale=false`；`/status` 的 `ops` 段有库大小/日志大小/最近备份；
 4. 进程退出后独立打开备份：`PRAGMA integrity_check = ok`、`user_version` 与源库一致、`meta` 行数一致；
 5. 把备份复制到**全新的数据目录**、用**新进程**起起来：`/healthz` 200，
    面板读回的 `groupCooldownSeconds` 仍是 7。

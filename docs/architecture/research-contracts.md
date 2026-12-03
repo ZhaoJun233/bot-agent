@@ -1,4 +1,6 @@
-# Research contract ownership
+# Research contract ownership (Retired in Stage 6C)
+
+> **Stage 6C Retirement Notice (ADR-0011)**: `BotAgent.Research.Contracts 1.0.0` was removed during the Stage 6C contract consolidation (19 → 7 SPI `2.0.0` contracts), and `POST /api/search/test` was retired with legacy `/api/*` in favor of `POST /zba/v1/diagnostics/search`. The notes below preserve historical compatibility context for earlier `1.x` plugin packages.
 
 BotAgent.Research.Contracts 1.0.0 owns IWebSearch, IResearchUseCase, IResearchDiagnostics, ILinkPreviewer, ResearchOptions, WebSearchHit and WebSearchResult. Namespaces, method signatures and the existing result description behavior remain unchanged. Core forwards all seven old type identities; Engine retains its existing search, research and link forwards. The contract depends only on BotAgent.Plugin.Contracts. It contains no network implementation, host settings, store or service locator.
 

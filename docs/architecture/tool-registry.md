@@ -50,7 +50,7 @@
 - 描述来自外部服务器，只留**单行短摘要**（≤120 字），不原样进面板/提示词；
 - 与内建撞名不会被静默覆盖，而是进 `Duplicates` 列表（面板可见）。
 
-面板 `GET /api/tools` 因此有两个层次：
+面板 `GET /zba/v1/ops/tools`（旧 `GET /api/tools` 已退役）因此有两个层次：
 
 ```
 count           = 26            // 内建目录，保持不变
@@ -67,7 +67,7 @@ inventory.duplicates / mcpTools / entries[{id,origin,category,summary}]
 | 6 条可见性行为（未知 id、开关、联网就绪、停机、审批映射、策略关闭） | `tests/BotAgent.EngineProbe/ToolVisibilityTests.cs` |
 | MCP 追加不改内建 26、投影字段、撞名报告 | 同上 `InventoryAppendsMcpWithoutChangingBuiltinAsync` |
 | 可见性单入口、兼容壳不含开关读取、10 条 FeatureKey、查询面与面板分列 | `tests/BotAgent.ArchitectureProbe/Program.cs` 的 `ToolRegistryChecks` |
-| `/api/tools` 的 `inventory` 块（内建 26 / MCP 0 / 无重名） | `tests/BotAgent.IntegrationHarness/PanelToolsScenario.cs`（s46） |
+| `ops/tools` 的 `inventory` 块（内建 26 / MCP 0 / 无重名） | `tests/BotAgent.IntegrationHarness/PanelToolsScenario.cs`（s46） |
 | 作用域三条安全性质（只收窄 / 未知忽略 / 未声明=不限）、`//` 单入口把 qq 动作一起收窄、docker 两把锁 | `tests/BotAgent.EngineProbe/ToolScopeTests.cs` |
 | 声明了 `toolScope` 的任务真的把系统提示里的工具清单收窄（端到端，合成 mock 模型） | `tests/BotAgent.IntegrationHarness/ZbaScenario.cs`（s54） |
 

@@ -6,16 +6,17 @@ BotAgent 管理控制台采用 Vue 3 / TypeScript / Vite 构建，遵循 ZBA 1.0
 
 设计方向为克制、高密度的现代开发者工作台：冷白浅蓝底色与独立深色语义表、清晰层次边界、统一控件与状态标签。颜色只承担导航、操作与状态语义，不堆叠装饰图表或虚构数据。
 
-### 三组八项导航（领域解耦）
+### 三组九项导航（领域解耦）
 
-控制台按“模型供应商 / 消息平台 / 插件中心 / 系统配置”四域拆分，不再将所有后端包平铺到单一能力卡片墙：
+控制台按“模型供应商 / 消息平台 / 插件中心 / 系统配置”四域拆分，并独立提供个人工作台，不再将所有后端包平铺到单一能力卡片墙：
 
 | 分组 | 页面 | 核心职责 |
 | --- | --- | --- |
 | 工作台 | 系统概览 | 健康结论、四项真实指标、可下钻组件表、最近错误摘要与操作恢复查询 |
+| 工作台 | 个人工作台 | 本人专属隔离会话（`workspace:owner`）、文档附件发送与跨端关联开关 |
 | 接入与扩展 | 模型供应商 | 统一管理模型供应商（主/备协议、默认模型、优先级、凭据与连通测试）、默认路由设置与 `system.model-services` 路由引擎状态 |
 | 接入与扩展 | 消息平台 | 独立展示 QQ 私域、QQ 官方开放平台、飞书与本地调试等平台驱动，聚焦连接启停、接入凭据、访问策略与消息能力声明 |
-| 接入与扩展 | 插件中心 | 专注 8 个内置对话功能插件与第三方扩展，提供卡片开关、一键“打开界面”、内置抽屉详情、插件市场与仓库导入分栏 |
+| 接入与扩展 | 插件中心 | 专注按需安装的 13 个官方市场 `preset.feature.*` 插件与社区扩展，提供卡片开关、一键“打开界面”、内置抽屉详情、插件市场与仓库导入分栏 |
 | 接入与扩展 | 系统配置 | 五分区纵向配置页（基础行为与人设、对话编排、内置 Agent 与工具、健康日报、高级与系统包只读总览） |
 | 运行与观测 | Agent 任务 | 宽屏任务提交、工具审批队列、历史分页筛选、幂等键恢复与节点明细 |
 | 运行与观测 | 轨迹与缓存 | 摘要卡片、缓存命中率、点击行展开节点级耗时与调用明细抽屉 |
@@ -60,10 +61,10 @@ BotAgent 管理控制台采用 Vue 3 / TypeScript / Vite 构建，遵循 ZBA 1.0
 - 表单与操作：`UiSwitch`（原生 checkbox + `role="switch"`）、`UiConfirmDialog`、`ManagementDialog`（支持居中弹窗与右侧抽屉模式，含焦点陷阱与关闭焦点恢复）
 - 展示与状态：`AppIcon`（全站线性 SVG 图标库）、`BrandMark`、`StatusBadge`、`ErrorNotice`、`BreakableId`、`ThemeToggle`（`useTheme` 仅将 `light`/`dark` 写入 `localStorage['botagent-appearance']`，令牌绝不持久化）
 
-运行时插件沙箱 iframe（`PluginUiFrame.vue`）通过 `MutationObserver` 同步宿主 `<html data-theme>` 属性并经由安全消息桥下发主题状态；`packages/token-quota/web/style.css` 与 `packages/stickers/web/style.css` 使用与控制台一致的浅/深色变量体系。
+运行时插件沙箱 iframe（`PluginUiFrame.vue`）通过 `MutationObserver` 同步宿主 `<html data-theme>` 属性并经由安全消息桥下发主题状态；官方市场插件包（`ZhaoJun233/bot-agent-plugins` 内的 `token-quota`、`stickers`、`scheduler`、`personal-todo`）前端 `web/` 样式沿用与控制台一致的浅/深色变量体系。
 
 ## 验证与限制
 
-- 静态与单元验证：`npm run typecheck`、`npm run test:unit`（91 个测试文件 / 1,304 项单元、组件与契约测试）、`npm run build`、隔离插件 UI 构建（`quota-ui` / `research-ui`）以及 `BotAgent.ArchitectureProbe`。
+- 静态与单元验证：`npm run typecheck`、`npm run test:unit`（当前 99 个测试文件 / 1,344 项单元、组件与契约测试）、`npm run build` 以及 `BotAgent.ArchitectureProbe`。
 - 端到端与视觉验证：真实隔离 Headless 宿主的三浏览器 Playwright 矩阵（`chromium`、`firefox`、`webkit`、`chromium-rate-limit` 与 `BOTAGENT_WEB_TEST_RECOVERY=1` 恢复用例），以及 `playwright.visual.config.ts` 视觉与对比度矩阵（覆盖 `1440 / 1024 / 768 / 390 / 375 / 320` 六宽度 × 浅/深双主题，含 320px/200% 缩放无溢出、弹窗边界与 WCAG 对比度审计）。
 - 全部测试均使用合成令牌与临时数据目录，不读取任何真实会话或成员隐私数据。视口模拟不替代真机输入法或屏幕阅读器实测。

@@ -14,7 +14,23 @@
 
 ### Added
 
-- **全链路 CD 工程（`.github/workflows/cd.yml`）**：新增可复用确定性发布构建器 `build/package-release.py` 与远端双回滚原子部署引擎 `tools/deploy-remote.py`，支持 `v*` Tag 自动检验 `CI` 门禁后构建 6 件套 GitHub Release 与推送 `ghcr.io/zhaojun233/bot-agent` 镜像，经 `production` Environment 审批后安全部署或按时间戳一键回退；同步补齐 [docs/operations/release-checklist.md](docs/operations/release-checklist.md) 与离线回归测试 `tests/BotAgent.ServerFilesProbe/test_cd_pipeline.py`。
+- **全链路 CD 工程（`.github/workflows/cd.yml`）**：新增可复用确定性发布构建器 `build/package-release.py` 与远端双回滚原子部署引擎 `tools/deploy-remote.py`，支持 `v*` Tag 检验 `CI` 门禁后构建 **7 件套** GitHub Release（`linux-x64`、`web`、`plugin-sdk` 三个 `.tar.gz` + `Dockerfile.app.txt`、`BUILD-INFO.json`、`INSTALL.md`、`SHA256SUMS.txt`）与推送 `ghcr.io/zhaojun233/bot-agent` 镜像，经 `production` Environment 审批部署或按时间戳回退；补齐 [docs/operations/release-checklist.md](docs/operations/release-checklist.md) 与 `tests/BotAgent.ServerFilesProbe/test_cd_pipeline.py`。
+- **插件 SPI `2.0.0` 与 `BotAgent.TestKit`（ADR-0011 Stage 6C）**：将 `contracts/*` 收敛为 **7 个 SPI `2.0.0` 契约工程**（`Plugin`、`Quota`、`Media`、`Profiles`、`Agent`、`Conversation`、`Platforms`）并保留 `1.x` 旧包加载桥接；新增原生轮次上下文/发送贡献者（`ITurnContextContributor`、`ITurnDeliveryContributor`）、插件命令转发桥、生命周期/定时事件、防污染注入转义与异常隔离；新增 `src/BotAgent.TestKit` 随 `plugin-sdk.tar.gz` 分发供插件离线确定性测试。
+- **统一入站驱动与精简 Kestrel（ADR-0010 Stage 5C）**：引入 `IInboundHttpServer`、`IPlatformWebhookRegistry` 与零 MVC/Razor 精简 `KestrelInboundHttpServer` 替代宿主 HTTP 主监听，`Dockerfile.app` 切换至 `aspnet:10.0` 固定 digest 基座。
+- **平台主干反转与结构化 `MessageSegment`（ADR-0009 Stage 5A/5B）**：宿主/引擎反转依赖至 `IPlatformAdapter`、`IPlatformMessenger`（4 层出站拦截链：`RiskBackoff → AuditAndMask DLP → OwnMessageLedger → TraceMetrics`）、`IPlatformEventBus` 与不可变 `PlatformEvent` 树；`messages` 表幂等新增 `segments_json TEXT` 支持结构化消息段持久化；`/readyz` 聚合全部已启用平台驱动状态。
+- **SQLite 增量持久化与逆序停机（ADR-0008 Stage 3–4）**：新增 `IConversationBatchRepository` 增量写入与 WAL/Trace/SSE 背压限流、不可变 `TurnExecutionContext` 及 `IHostedComponent` 6 阶段逆序优雅停机。
+- **写工具审批闭环与能力策略（ADR-0007 Stage 2）**：将 `knowledge` 写工具接入 `realApprovableIds`，冻结建单参数并防伪造确认；放行插件自定义非保留 `FeatureKey`。
+
+### Changed
+
+- **IntegrationHarness 全量迁往 ZBA v1（Stage 6A）**：集成套件与测试夹具全部迁移至 `/zba/v1/*`，并扩展至 88 个已注册合成场景（`S1–S166`）。
+- **核心存储瘦身与棘轮收紧（Stage 6B）**：完成 `ConfigurationStore`（`<= 1000`）与 `SettingsStore`（`<= 1000`）职责拆分；`Baseline.cs` `MaxFileLines` 自 `1591` 收紧至 **`1355`**（`OpenAiClient.cs`）。
+- **个人工作台与控制面完善**：前端控制台收口为 3 组 9 项导航（新增独立 `workspace:owner` 个人工作台视图）、托管 MCP 服务器管理与增量日志流（`/zba/v1/logs/feed`），Vite 开发代理全面切向 `/zba`。
+
+### Removed
+
+- **彻底退役旧 `/api/*` 控制面（Stage 6B）**：删除全部 `PanelLegacy*.cs` 兼容路由与 `/api/*` 管理端点（仅保留声明式外部平台 Webhook `/api/webhooks/feishu`）；未匹配控制面路径统一返回 `404`。
+- **移除 `BotAgent.Research.Contracts` 独立契约包**：相关能力收归通用 SPI 2.0 工具/诊断机制（诊断接口迁至 `/zba/v1/diagnostics/search`）。
 
 ## [1.5.0] - 2026-11-25
 

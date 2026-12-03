@@ -147,7 +147,7 @@ Headless 才知道具体的 agent 命令服务——所以换通道不用动运�
 | 前置审批（#137） | 受理时先过 `IAgentTaskApprovalGate`：有效工具作用域包含 bash/write/docker 且审批开关开启的任务**不排执行**，直接落 `WaitingApproval` 并进待批列表；批准后 `Resume` 从同一条记录继续跑（`alreadyRunning: true`，不重发不新建），拒绝/超期/取消分别收口成 `approval_rejected` / `approval_expired` / `approval_cancelled` |
 | 取消 | `Cancel` 映射 `Requested → (state, true, "cancel_requested")`、`TooLate → (state, false, "too_late")`、`NotFound → 404 task_not_found` |
 
-面板直跑（`POST /api/agent/test`）与 `//` 命令**没有**接进 Web ZBA 运行时，这是 ADR-0002 的明确取舍：
+普通 `//` 命令**没有**接进 Web ZBA 运行时（旧 `POST /api/agent/test` 已随 Stage 6B 退役），这是 ADR-0002 的明确取舍：
 聊天与 fire-and-forget 链路的行为本轮一点不改，先把唯一对外暴露任务语义的通道迁过来。
 
 ## 7. 任务级前置审批（#137）

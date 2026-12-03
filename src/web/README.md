@@ -1,13 +1,13 @@
 # BotAgent Web 管理控制台
 
-基于 Vue 3 + TypeScript + Vite 构建的独立前端控制台，仅使用 ZBA `zba-1.0`（`cfg-0.3.3`），不调用旧 `/api`，不读取聊天正文。
+基于 Vue 3 + TypeScript + Vite 构建的独立前端控制台，仅使用 ZBA v1（`/zba/v1/*`，`cfg-0.3.3`），不调用已退役的旧 `/api/*` 控制面，也不读取群聊正文。
 
-采用 **3 组 8 项领域化导航**：
-- **工作台**：`系统概览`
+采用 **3 组 9 项领域化导航**：
+- **工作台**：`系统概览`、`个人工作台`（`workspace:owner`）
 - **接入与扩展**：`模型供应商`、`消息平台`、`插件中心`、`系统配置`
 - **运行与观测**：`Agent 任务`、`轨迹与缓存`、`运行日志`
 
-通过 `src/features/capabilities/domain-catalog.ts` 结合 `GET /zba/v1/plugins/installed` 元数据，将 17 个内置包及第三方扩展精准归类至对应领域，避免把模型引擎、平台驱动与系统核心包堆砌在单一插件列表里。
+通过 `src/features/capabilities/domain-catalog.ts` 结合 `GET /zba/v1/plugins/installed` 元数据，将宿主内置的 **9 个 `system.*` 包**与官方市场按需安装的 **13 个 `preset.feature.*` 插件**及社区扩展精准归类至对应领域，避免把模型引擎、平台驱动与系统核心包堆砌在单一插件列表里。
 
 ## 环境要求
 
@@ -71,7 +71,7 @@ Dependabot 暂不提出 TypeScript >=7 的升级。TypeScript 7.0.2 不提供 vu
     - `高级与系统包`（`system-packages`）：9 个 `system.*` 核心引擎包的只读版本与运行状态总览，支持按归属一键跳转至「模型供应商」「消息平台」或对应配置分区。
   - **模型供应商**（`ProvidersPage.vue` + `ProviderEditorDialog.vue`）：每张供应商卡片直接展示并编辑各自的 `API 根地址`、`默认模型` 与 `API 凭据`（`primary` 直接在编辑器内托管 `modelBaseUrl`、`model` 与 `Slot 0` 主模型 API Key，且锁定优先级/启用态/删除；其它供应商支持直接填写独立 API Key 并自动派生 `credentialKey` 单步原子保存、复用主供应商凭据或 Ollama 无密钥）；页头「路由与采样参数」（`models`）仅保留快模型、采样、超时等全局路由与生成参数，不再重复列出主模型 URL/默认模型/Slot 0 或旧注册表；同步展示 `system.model-services` 路由引擎状态。
   - **消息平台**（`PlatformsPage.vue` + `driver-registry.ts`）：集中管理 QQ 私域、QQ 官方开放平台、飞书与本地调试驱动卡片，覆盖连接启停与消息能力声明；4 个平台驱动包各自在 `packages/platform-*/frontend/presentation.ts` 独立声明归属字段、秘密槽位（仅飞书拥有槽位 3/4/5）、文案与策略切片，每张卡片的「接入与策略」直达该驱动专属配置抽屉，互不混入其它驱动字段、秘密或策略条目（仅当存在未归属字段/孤立策略时才按需展示 `platform` 兜底入口）。
-  - **插件中心**（`PluginsPage.vue`）：聚焦 8 个内置对话功能插件（音乐、语音含 TTS 密钥、表情包、戳一戳、氛围、画像、搜索、Token 配额）与第三方扩展，卡片内置启停开关、参数设置、一键「打开界面」（如表情包、Token 配额沙箱界面，且深浅主题通过 `PluginUiFrame.vue` 实时同步）及「已安装 / 插件市场 / 仓库与导入」三栏切换（配额细节参见 [Token 配额文档](../../docs/token-quota-plugin.md)）。
+  - **插件中心**（`PluginsPage.vue`）：聚焦官方市场按需安装的 **13 个 `preset.feature.*` 功能插件**（`ZhaoJun233/bot-agent-plugins`，含 `token-quota`、`stickers`、`scheduler`、`personal-todo`、`websearch`、`voice` 等）与社区扩展，卡片内置启停开关、参数设置、一键「打开界面」（通过 `PluginUiFrame.vue` 在 `origin === "null"` 沙箱 iframe 中渲染并实时同步深浅主题）及「已安装 / 插件市场 / 仓库与导入」三栏切换（配额细节参见 [Token 配额文档](../../docs/token-quota-plugin.md)）。
   - 架构设计与映射细节见 [配置 UI 归属](../../docs/configuration-ui-ownership.md)。
 - **动态插件归属**：配置能力目录动态跟随插件注册表，支持模块加载后扩展插件的动态登记、撤销与重新配置，确保扩展插件配置即时可访问。
 - 读取：`POST /configuration/read`（kind=1 可编辑投影）；标准模式只读，管理员模式才能改字段与秘密槽位。
@@ -115,17 +115,7 @@ Dependabot 暂不提出 TypeScript >=7 的升级。TypeScript 7.0.2 不提供 vu
 
 ## 阶段范围
 
-- 已实现：认证门、health/meta/status、契约兼容、概览组件下钻/错误/空态、顶栏全局只读/管理员模式切换、锁定、四域拆分（模型供应商 / 消息平台 / 插件中心 / 系统配置五分区）、模块化 CSS 样式分层与共享 UI 原语、插件沙箱 iframe 深浅主题实时同步、Token 配额与表情包卡片直达界面、插件市场与仓库导入分栏、任务提交/审批/取消/事件恢复、轨迹节点级明细抽屉、脱敏运行日志终端（含自动换行切换）、chromium/firefox/webkit 三浏览器 E2E 与六宽度双主题视觉矩阵。
+- 已实现：认证门、health/meta/status、契约兼容、概览组件下钻/错误/空态、个人工作台（`workspace:owner`）、顶栏全局只读/管理员模式切换、锁定、四域拆分（模型供应商 / 消息平台 / 插件中心 / 系统配置五分区含托管 MCP CRUD/测试/热重载）、模块化 CSS 样式分层与共享 UI 原语、插件沙箱 iframe（`/zba/v1/plugins/{id}/ui/...`）深浅主题实时同步、卡片直达界面、插件市场与仓库导入/生命周期/组合包预览、任务提交/审批/取消/事件恢复、轨迹节点级明细抽屉、脱敏运行日志终端（含增量 feed 与自动换行切换）、chromium/firefox/webkit 三浏览器 E2E 与六宽度双主题视觉矩阵。
 - 静态生产承载：线上由 Caddy 从静态目录托管 `dist/`（`/web/*`），与后端容器解耦，可独立发布与回退；发布后必须跑 `tools/verify-web-deploy.sh`——只验 `/web/` 返回 200 不够，资源 MIME/路径错了照样白屏。
 - E2E 覆盖全量领域页、市场分栏、配置恢复、三浏览器兼容、无障碍（320px/200% 缩放与 WCAG 对比度/触控目标）及 `BOTAGENT_WEB_TEST_RECOVERY=1` 故障恢复路径。
-- 未实现：独立 MCP 管理页；资源预算只有本地测量，未设门禁。
-
-## 契约（`zba-1.0` 增量）
-
-- `GET /providers/{key}/models` → `{ models: string[], errorCode?: string }`；服务端永不 5xx，失败以 `errorCode` 表达。
-- `GET /plugins/catalog`、`POST /plugins/sources/resolve`、`GET /plugins/installed`、`POST /plugins/install|update`、`POST /plugins/{id}/uninstall`、`GET /plugins/operations/{idempotencyKey}`、`GET|PUT /plugins/{id}/settings`。
-  - 目录来源默认是公开市场索引，可用 `BOTAGENT_PLUGIN_CATALOG_URL`（兼容 `QQCHAT_PLUGIN_CATALOG_URL`）换成别的 https 索引；索引只有 `SchemaVersion` 与 `Plugins[]`，因此分类固定回落到“未分类”，搜索按插件 ID 过滤。
-  - 操作回执是有界文件（`data/plugins/operations.json`，256 条 / 7 天，原子替换）：`plugin_operation_not_found`(404) 表示这个键确实没有回执，服务端重启不会丢掉最近一次暂存的证据。
-  - 暂存卸载会保留清单直到重启，所以“待卸载”在面板里始终可见；重启后 `Active` 被清掉、配置与上一版本保留。
-- `registered.modelCredentials` 与 `registered.providers[].credentialKey / credentialConfigured / protocol / options` 为 `configuration/read` 的追加字段。
-- `GET /quotas`、`POST /quotas/save`、`POST /quotas/find`：Token 配额管理端点，支持按 SourceKey 查询与保存每日额度、用量及幂等回执。
+- 边界说明：资源预算目前仅做本地测量，未设为硬门禁；全量 95 条 ZBA v1 契约路由索引统一维护于 [接口地图](../../docs/api-surface.md) 与宿主运行时 `GET /zba/v1/openapi.json`（本文不再重复抄录增量路由清单）。

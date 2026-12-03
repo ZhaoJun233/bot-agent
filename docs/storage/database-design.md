@@ -177,7 +177,7 @@ erDiagram
 | 表名 | 主键 / 约束 | 关键字段（类型 / 默认值 / 约束） | 索引 | 业务语义 |
 | :--- | :--- | :--- | :--- | :--- |
 | `conversations` | `PK (id)`<br/>`UNIQUE(source_key)` | `kind TEXT`, `name TEXT`, `avatar_text TEXT`, `avatar_url TEXT`, `avatar_index INTEGER(0)`, `last_time_unix INTEGER(0)`, `unread_count INTEGER(0)`, `history_loaded INTEGER(0)`, `max_messages INTEGER(500)`, `next_seq INTEGER(0)`, `updated_unix INTEGER(0)` | `source_key` 唯一索引 | 会话注册与序号高水位游标；`next_seq` 防止重启后消息序号归零覆盖历史或冻结画像 |
-| `messages` | `PK (source_key, seq)` | `role TEXT`, `text TEXT`, `time_unix INTEGER`, `sender_name TEXT`, `sender_id INTEGER`, `qq_message_id INTEGER`, `recalled INTEGER(0)`, `images TEXT`, `archived INTEGER(0)` | `ix_messages_live(source_key, archived, seq)`<br/>`ix_messages_mid(qq_message_id)` | 会话消息流；撤回/归档仅改标记位不物理删行，群历史补录可用负 `seq` |
+| `messages` | `PK (source_key, seq)` | `role TEXT`, `text TEXT`, `time_unix INTEGER`, `sender_name TEXT`, `sender_id INTEGER`, `qq_message_id INTEGER`, `recalled INTEGER(0)`, `images TEXT`, `archived INTEGER(0)`, `segments_json TEXT` | `ix_messages_live(source_key, archived, seq)`<br/>`ix_messages_mid(qq_message_id)` | 会话消息流；`segments_json` 由 `EnsureMessageSegmentsColumn` 幂等补列持久化结构化 `MessageSegment`；撤回/归档仅改标记位不物理删行，群历史补录可用负 `seq` |
 
 ### 3.4 成员身份与人物画像表（4 张表）
 
@@ -217,7 +217,7 @@ erDiagram
 | 表名 | 主键 / 约束 | 关键字段（类型 / 默认值 / 约束） | 归属方 | 业务语义 |
 | :--- | :--- | :--- | :--- | :--- |
 | `token_usage` | `PK (tenant_id)` | `used_prompt_tokens INTEGER DEFAULT 0 CHECK(0..2147483647)`, `used_completion_tokens INTEGER DEFAULT 0 CHECK(0..2147483647)`, `reset_date TEXT('')`, `updated_at` | `host.token-usage`（宿主） | 各平台/会话租户 UTC 日 Token 实际计量账本；与配额策略拆表防止插件卸载误伤计量 |
-| `tenant_quotas` | `PK (tenant_id)` | `daily_token_limit INTEGER DEFAULT 50000`, `updated_at` | `preset.token-quota`（预设插件） | 各租户每日 Token 限额策略配置 |
+| `tenant_quotas` | `PK (tenant_id)` | `daily_token_limit INTEGER DEFAULT 50000`, `updated_at` | `preset.feature.token-quota`（市场插件；迁移前缀 `preset.token-quota`） | 各租户每日 Token 限额策略配置 |
 
 ---
 

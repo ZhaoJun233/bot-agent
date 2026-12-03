@@ -46,7 +46,7 @@ QQCHAT_MODEL=replace-with-your-model
 QQCHAT_IDLE_FALLBACK=0
 ```
 
-`QQCHAT_PANEL_PASSWORD` 用于首次初始化；无密码时宿主强制绑定容器内的 127.0.0.1，单独设置 bind 或 ZBA 令牌不能使 Docker 发布端口可达。初始化后密码状态持久保存。旧密码认证入口是 `POST /api/auth/login` 与 `POST /api/auth/change-password`，后者使用 `currentPassword` / `newPassword`；Web 令牌界面与该密码认证分开。由维护者在私有认证会话中完成首次密码修改。管理员令牌与只读令牌是不同权限。
+`QQCHAT_PANEL_PASSWORD` 仅用作初始化口令种子并决定是否放开非回环监听（无密码时强制绑定 `127.0.0.1`）以及 `/status` 校验（旧 `/api/auth/login` 与 `/api/auth/change-password` 接口已于 Stage 6B 退役）。Web 控制台仅通过 `BOTAGENT_ZBA_TOKEN`（管理员）与 `BOTAGENT_ZBA_READ_TOKEN`（只读）分权鉴权。
 
 ```sh
 chmod 600 .env
@@ -60,7 +60,7 @@ docker run -d --name botagent-example --restart unless-stopped \
 
 ## 3. 单独提供前端
 
-Headless 的 `/` 不提供页面。把前端 dist 复制到 Caddy 的静态目录，通过 `/web/` 提供；`/zba/*` 与 `/api/*` 反向代理到宿主。以下为只监听回环的最小示例，路径按本机替换：
+Headless 的 `/` 不提供页面。把前端 dist 复制到 Caddy 的静态目录，通过 `/web/` 提供；其余控制面请求（`/zba/*`，以及启用飞书 Webhook 时的 `/api/webhooks/feishu`）反向代理到宿主（旧 `/api/*` 控制面已退役）。以下为只监听回环的最小示例，路径按本机替换：
 
 ```caddy
 http://127.0.0.1:8081 {
@@ -103,7 +103,7 @@ Web 任务只在服务器 Agent 已配置并启用后可执行。先在任务页
 
 ## 5. 升级与恢复
 
-保存旧镜像 ID、源码与包哈希，按[回滚预案](rollback-playbook.md)完成升级前备份。当前数据库版本为 14；历史候选的版本闸另查，禁止只凭版本号推断可回退。
+保存旧镜像 ID、源码与包哈希，按[回滚预案](rollback-playbook.md)完成升级前备份。当前数据库版本为 15；历史候选的版本闸另查，禁止只凭版本号推断可回退。
 
 先在合成数据根验证：旧候选写入配置并完成任务；停写并保留一致快照；新候选复用该根，核对配置与原任务关联；停止新候选，在另一个新目录恢复快照并启动旧候选，再核对配置和任务。保留原失败和每次命令退出码。仅换旧镜像不等于恢复数据库。
 

@@ -23,9 +23,10 @@ This document summarizes Bot Agent's repository layout, coding standards & autom
 │   ├── BotAgent.Platforms/         # OneBot v11, QQ Official, Feishu (WS/Webhook/Crypto) & Local channel (Core-only deps)
 │   ├── BotAgent.Model/             # OpenAI / Anthropic / Gemini compatible clients, prompt builders, stream parsers
 │   ├── BotAgent.Storage/           # SQLite AppDatabase, WAL migrations, BM25 knowledge store & meta JSON ledgers
-│   ├── BotAgent.Mcp/               # Streamable HTTP MCP & isolated Python worker lifecycle
-│   ├── BotAgent.Panel/             # ZBA v1 contracts, PanelRoutes, OpenAPI generator & adapters (Core-only deps)
-│   ├── BotAgent.Headless/          # Headless host, partial CompositionRoot phases & HTTP runtime
+│   ├── BotAgent.Mcp/               # Streamable HTTP MCP client & connection/invocation lifecycle
+│   ├── BotAgent.Panel/             # ZBA v1 contracts, OpenAPI generator & HTTP adapter boundary (Core-only deps)
+│   ├── BotAgent.Headless/          # Headless host, partial CompositionRoot phases, Kestrel & PanelRoutes
+│   ├── BotAgent.TestKit/           # Offline plugin test harness shipped in plugin-sdk (TestKitHarness / FakeClock)
 │   └── web/                        # Standalone Vue 3 + TypeScript + Vite console & sandbox iframe bridge (/web/)
 ├── tools/
 │   ├── BotAgent.PluginBundle/      # Bundled plugin release packager
@@ -34,18 +35,16 @@ This document summarizes Bot Agent's repository layout, coding standards & autom
 │   └── gencert.sh                  # Self-signed TLS cert generator for local reverse proxies
 ├── tests/
 │   ├── BotAgent.ArchitectureProbe/ # Sub-second dependency, ratchet, version, CI & doc-link gatekeeper
-│   ├── BotAgent.IntegrationHarness/# Process-level synthetic scenario runner (S1–S166)
-│   └── *Probe/                     # 38 focused white-box probes (Safety/Zba/Mcp/Scheduler/ReviewRemediation, etc.)
+│   ├── BotAgent.IntegrationHarness/# Process-level synthetic scenario runner (88 scenarios across S1–S166)
+│   └── *Probe/                     # 40 focused white-box probes & evals (including ArchitectureProbe & PipelineEval)
 └── docs/
     ├── index.md / index.en.md      # Unified documentation hub
     ├── glossary.md                 # Domain glossary & security invariants
-    ├── open-questions.md / .en.md  # Consolidated cross-doc open questions
     ├── domain/                     # Core business rules (with .en.md mirror)
     ├── storage/                    # Database design & persistence (with .en.md mirror)
     ├── architecture/               # Module boundaries, resolvers, web design system & plugin SDK
     ├── decisions/                  # ADR 0001–0011 & this index (with .en.md mirror)
-    ├── operations/                 # Deployment, CI gates, migrations, recovery & runbook (with .en.md mirror)
-    └── baseline/                   # Performance baselines
+    └── operations/                 # Deployment, CI gates, migrations, recovery & runbook (with .en.md mirror)
 ```
 
 ---
@@ -96,7 +95,7 @@ flowchart LR
 
 - **Commit Convention**: Conventional Commits (`feat(scope): ...`, `fix(scope): ...`, `docs(scope): ...`), scoped cleanly to one concern.
 - **Refactoring PR Discipline**: Must attach before/after outputs for the same `IntegrationHarness` scenarios and **never modify assertions inside a refactor PR**.
-- **13 Required CI Checks**: `Build and synthetic probes`, `Web build and browser tests`, Playwright matrix jobs (Chromium/Firefox/WebKit 3 shards + summary), 3 `Synthetic integration test` shards, and the Windows recovery job must all pass (see [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) and [`CONTRIBUTING.en.md`](../../CONTRIBUTING.en.md)).
+- **13 CI Execution Jobs (10 Required Summary Gates in `cd.yml`)**: `Build and synthetic probes`, `Official delivery recovery on Windows`, `Web build and browser tests`, Playwright matrix jobs (Chromium/Firefox/WebKit 3 shards + summary), and 3 `Synthetic integration test` shards must all pass (see [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) and [`CONTRIBUTING.en.md`](../../CONTRIBUTING.en.md)).
 
 ---
 

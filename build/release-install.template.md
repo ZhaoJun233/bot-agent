@@ -19,7 +19,7 @@ docker build -f Dockerfile.app -t botagent:{{VERSION}} .
 
 ## 首次安装
 
-准备权限为 `600` 的本地 `botagent.env`，填写 `BOTAGENT_API_KEY`、`BOTAGENT_BASE_URL`、`BOTAGENT_MODEL`、首次初始化密码 `QQCHAT_PANEL_PASSWORD`，以及独立的 `BOTAGENT_ZBA_TOKEN` / `BOTAGENT_ZBA_READ_TOKEN`。密码和令牌需自行生成且仅在部署环境配置。未初始化密码或模型配置缺失时按宿主安全边界受限/终止启动，完整字段与首次修改密码步骤见下方指南。
+准备权限为 `600` 的本地 `botagent.env`，填写 `BOTAGENT_API_KEY`、`BOTAGENT_BASE_URL`、`BOTAGENT_MODEL`、初始化密码种子 `QQCHAT_PANEL_PASSWORD`（用于控制非回环监听与 `/status` 凭据，旧 `/api/auth/*` 接口已退役），以及独立的 `BOTAGENT_ZBA_TOKEN` / `BOTAGENT_ZBA_READ_TOKEN`。密码和令牌需自行生成且仅在部署环境配置；未设置对应凭据或模型配置缺失时按宿主安全边界受限/终止启动，完整字段说明见下方指南。
 
 ```sh
 mkdir -p runtime

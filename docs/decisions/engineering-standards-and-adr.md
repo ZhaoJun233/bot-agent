@@ -25,7 +25,8 @@
 │   ├── BotAgent.Storage/           # SQLite 数据库（AppDatabase）、WAL 迁移、BM25 知识库与隔离 JSON 账本
 │   ├── BotAgent.Mcp/               # MCP Streamable HTTP 协议客户端与连接/调用生命周期管理
 │   ├── BotAgent.Panel/             # ZBA v1 HTTP 契约模型、路由表、OpenAPI 生成器与适配边界（仅依赖 Core）
-│   ├── BotAgent.Headless/          # 无界面运行宿主、CompositionRoot 分域装配、静态独立部署说明
+│   ├── BotAgent.Headless/          # 无界面运行宿主、CompositionRoot 分域装配与 Kestrel 入站路由
+│   ├── BotAgent.TestKit/           # 随 plugin-sdk 分发的插件离线测试工具包（TestKitHarness / FakeClock 等）
 │   └── web/                        # Vue 3 + TypeScript + Vite 管理控制台与沙箱 iframe 桥接（完全静态化部署）
 ├── tools/
 │   ├── BotAgent.PluginBundle/      # 插件产物打包工具
@@ -34,18 +35,16 @@
 │   └── gencert.sh                  # 本地调试用自签 TLS 证书生成脚本
 ├── tests/
 │   ├── BotAgent.ArchitectureProbe/ # 毫秒级结构/依赖/大文件/版本/CI/文档链接棘轮门禁
-│   ├── BotAgent.IntegrationHarness/# 进程级端到端合成测试套件（S1–S166 矩阵）
-│   └── *Probe/                     # 38 个专项白盒探针（Safety/Zba/Mcp/Scheduler/ReviewRemediation 等）
+│   ├── BotAgent.IntegrationHarness/# 进程级端到端合成测试套件（88 个已注册场景，S1–S166 矩阵）
+│   └── *Probe/                     # 40 个专项白盒探针与评测工程（含 ArchitectureProbe 与 PipelineEval）
 └── docs/
     ├── index.md / index.en.md      # 统一文档中心总目录
     ├── glossary.md                 # 全仓领域术语与安全不变量词汇表
-    ├── open-questions.md / .en.md  # 跨文档待确认项集中追踪清单
     ├── domain/                     # 核心业务规则与领域说明（含 .en.md 镜像）
     ├── storage/                    # 数据库表结构与持久化设计（含 .en.md 镜像）
     ├── architecture/               # 模块边界、平台解析、前端设计系统与插件契约文档
     ├── decisions/                  # ADR 0001–0011 与本文档（含 .en.md 镜像）
-    ├── operations/                 # 部署、CI 门禁、迁移、恢复演练、回滚与运维手册（含 .en.md 镜像）
-    └── baseline/                   # 性能与回归验收基线报告
+    └── operations/                 # 部署、CI 门禁、迁移、恢复演练、回滚与运维手册（含 .en.md 镜像）
 ```
 
 ---
@@ -96,7 +95,7 @@ flowchart LR
 
 - **提交规范**：遵循 Conventional Commits（`feat(scope): ...`、`fix(scope): ...`、`docs(scope): ...`），单提交聚焦单一问题。
 - **重构 PR 纪律**：必须附带重构前后同一组 `IntegrationHarness` 场景（ID、通过数、差异项）输出对比，且**禁止在重构 PR 内顺带修改断言**。
-- **13 项 CI 必需检查**：`Build and synthetic probes`、`Web build and browser tests`、Playwright 浏览器矩阵（Chromium/Firefox/WebKit 3 shard + summary）、3 组集成场景矩阵与 Windows 恢复作业必须全绿（见 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 与 [`CONTRIBUTING.md`](../../CONTRIBUTING.md)）。
+- **13 个 CI 执行 Job（`cd.yml` 校验其中 10 项必需汇总门禁）**：`Build and synthetic probes`、`Official delivery recovery on Windows`、`Web build and browser tests`、Playwright 浏览器矩阵（Chromium/Firefox/WebKit 3 shard + summary）与 3 组集成场景矩阵必须全绿（见 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 与 [`CONTRIBUTING.md`](../../CONTRIBUTING.md)）。
 
 ---
 
