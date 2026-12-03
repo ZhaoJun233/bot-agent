@@ -19,8 +19,22 @@ internal partial class Program
         void Check(bool condition, string label) { if (!condition) throw new InvalidOperationException(label); checks++; }
         var sdk = typeof(IPluginContribution).Assembly;
         var types = new[] { typeof(IPluginContribution), typeof(IPluginControlContribution), typeof(AuditEvent), typeof(AuditVerification), typeof(IAuditChain) };
-        Check(sdk.GetName().Name == "BotAgent.Plugin.Contracts" && sdk.GetName().Version == new Version(1, 0, 0, 0)
+        Check(sdk.GetName().Name == "BotAgent.Plugin.Contracts" && sdk.GetName().Version == new Version(2, 0, 0, 0)
             && types.All(t => t.Assembly == sdk), "five generic contracts have one independently versioned owner");
+        Type[] spi2Types =
+        [
+            typeof(BotAgent.Domain.Permissions.ToolCategory),
+            typeof(ICommandContribution),
+            typeof(IEventHandlerContribution),
+            typeof(BotAgent.Services.Reply.ITurnContextContributor),
+            typeof(IConversationLifecycleContribution),
+        ];
+        Check(spi2Types.All(t => t.Assembly == sdk), "SPI 2.0 orthogonal contracts live in BotAgent.Plugin.Contracts v2");
+        Check(typeof(IBotPlugin).Assembly.GetType(typeof(BotAgent.Domain.Permissions.ToolCategory).FullName!) == typeof(BotAgent.Domain.Permissions.ToolCategory),
+            "Core forwards ToolCategory to BotAgent.Plugin.Contracts v2");
+        Check(typeof(BotAgent.Services.Reply.IConversationContribution).Assembly.GetType(typeof(BotAgent.Services.Reply.ITurnContextContributor).FullName!)
+            == typeof(BotAgent.Services.Reply.ITurnContextContributor),
+            "Conversation.Contracts forwards ITurnContextContributor to BotAgent.Plugin.Contracts v2");
         Check(!sdk.GetReferencedAssemblies().Any(a => a.Name!.StartsWith("BotAgent.", StringComparison.Ordinal)), "SDK has no dependency back into host or business");
         Check(types.All(t => Type.GetType(t.FullName + ", BotAgent.Core", true) == t), "all old Core type names forward to the same SDK identity");
         Check(new[] { typeof(AuditEvent), typeof(AuditVerification), typeof(IAuditChain) }
@@ -48,7 +62,7 @@ internal partial class Program
             if (Path.GetExtension(file) is ".cs" or ".csproj") File.Copy(file, Path.Combine(foreign, Path.GetFileName(file)));
         var foreignProject = Path.Combine(foreign, "BotAgent.Plugin.Contracts.csproj");
         var xml = XDocument.Load(foreignProject);
-        xml.Descendants("Version").Single().Value = "2.0.0";
+        xml.Descendants("Version").Single().Value = "3.0.0";
         xml.Save(foreignProject);
         await BuildSdkFixture(foreign, foreignProject, repository.FullName);
         var foreignSdk = Path.Combine(foreign, "out/BotAgent.Plugin.Contracts.dll");

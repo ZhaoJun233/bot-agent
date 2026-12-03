@@ -2,23 +2,11 @@
   <Folder Name="/contracts/">
     <Project Path="contracts/plugin/BotAgent.Plugin.Contracts.csproj" />
     <Project Path="contracts/quota/BotAgent.Quota.Contracts.csproj" />
-    <Project Path="contracts/research/BotAgent.Research.Contracts.csproj" />
-    <Project Path="contracts/poke/BotAgent.Poke.Contracts.csproj" />
-    <Project Path="contracts/vibes/BotAgent.Vibes.Contracts.csproj" />
-    <Project Path="contracts/stickers/BotAgent.Stickers.Contracts.csproj" />
-    <Project Path="contracts/music/BotAgent.Music.Contracts.csproj" />
-    <Project Path="contracts/voice/BotAgent.Voice.Contracts.csproj" />
+    <Project Path="contracts/media/BotAgent.Media.Contracts.csproj" />
     <Project Path="contracts/profiles/BotAgent.Profiles.Contracts.csproj" />
-    <Project Path="contracts/healthreporting/BotAgent.HealthReporting.Contracts.csproj" />
-    <Project Path="contracts/modelservices/BotAgent.ModelServices.Contracts.csproj" />
     <Project Path="contracts/agent/BotAgent.Agent.Contracts.csproj" />
     <Project Path="contracts/conversation/BotAgent.Conversation.Contracts.csproj" />
     <Project Path="contracts/platforms/BotAgent.Platforms.Contracts.csproj" />
-    <Project Path="contracts/documents/BotAgent.Documents.Contracts.csproj" />
-    <Project Path="contracts/digest/BotAgent.Digest.Contracts.csproj" />
-    <Project Path="contracts/knowledge/BotAgent.Knowledge.Contracts.csproj" />
-    <Project Path="contracts/scheduler/BotAgent.Scheduler.Contracts.csproj" />
-    <Project Path="contracts/personaltodo/BotAgent.PersonalTodo.Contracts.csproj" />
   </Folder>
   <Folder Name="/packages/">
     <Project Path="packages/health-reporting/backend/BotAgent.Package.HealthReporting.csproj" />
@@ -44,6 +32,7 @@
     <Project Path="src/BotAgent.Panel/BotAgent.Panel.csproj" />
     <Project Path="src/BotAgent.Platforms/BotAgent.Platforms.csproj" />
     <Project Path="src/BotAgent.Storage/BotAgent.Storage.csproj" />
+    <Project Path="src/BotAgent.TestKit/BotAgent.TestKit.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/BotAgent.ConfigurationProbe/BotAgent.ConfigurationProbe.csproj" />

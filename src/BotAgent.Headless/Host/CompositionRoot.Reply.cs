@@ -122,6 +122,7 @@ internal static partial class CompositionRoot
                 new DelegateInboundCommandHandler(220, ctx => a.SchedulerCommands.TryHandle(ctx.Message)),
                 new DelegateInboundCommandHandler(230, ctx => a.TodoCommands.TryHandle(ctx.Message)),
                 new DelegateInboundCommandHandler(240, ctx => a.IdentityCommands.TryHandle(ctx.Message)),
+                new PluginCommandBridge(a.Plugins, (msg, text) => _ = SendPluginCommandReplyAsync(a.Source, msg, PlatformSourceExecution.Current, text, a.Ui.EmitLog), a.Ui.EmitLog),
             ]),
             contextBindings: new ReplyContextBindings(
                 UnifiedMemory: a.UnifiedMemory,
@@ -165,10 +166,38 @@ internal static partial class CompositionRoot
         // （**只在这里接一次** —— 它与配置无关，不再是"每次保存设置都重接一遍"）
         a.Brain.RefreshImageUrls = (messageId, ct) => a.Source.RefreshImageUrlsAsync(messageId, ct);
 
+        var pluginEvents = new PluginEventDispatcher(a.Plugins, allowsMessageText: _ => false, log: a.Ui.EmitLog);
+        a.EventBus.EventReceived += evt => pluginEvents.Dispatch(evt);
+
         a.Agent = new BotAgentHost(a.EventBus, a.Brain, a.Ui, a.Registry, a.Reply, a.Scheduler, a.Poke, a.Stickers,
             a.Identity, a.Lifetime);
 
         // 启动自述（"AI=开/关、两份名单、模型、表情包库…"）：它读的就是上面这些件
         a.BootReport = new BootReport(a.Box, a.Whitelist, a.Stickers);
+    }
+
+    private static async Task SendPluginCommandReplyAsync(
+        IQqChatSource source,
+        QqChatMessage msg,
+        PlatformSourceLease? lease,
+        string reply,
+        Action<string> log)
+    {
+        try
+        {
+            if (lease is not null && !lease.IsCurrent) return;
+            using var scope = PlatformSourceExecution.Enter(lease);
+            if (msg.Envelope is { } env && source is IPlatformSourceRouter router)
+            {
+                var target = router.CompatibilityTarget(BotAgent.Domain.Messaging.ConversationIdCodec.Encode(env.Message.Ref.Conversation));
+                await source.SendTextAsync(target.IsGroup, target.Id, reply).ConfigureAwait(false);
+                return;
+            }
+            await source.SendTextAsync(msg.IsGroup, msg.IsGroup ? msg.GroupId : msg.UserId, reply).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            log($"[SPI2] command reply failed: {error.Message}");
+        }
     }
 }

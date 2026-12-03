@@ -1,3 +1,4 @@
+using BotAgent.Domain.Plugins;
 using BotAgent.Services.Digest;
 using BotAgent.Services.Knowledge;
 using BotAgent.Services.Music;
@@ -32,8 +33,17 @@ public sealed class PluginConversationDeletionListener(PluginManager plugins) : 
     public void OnConversationDeleted(string sourceKey)
     {
         if (string.IsNullOrWhiteSpace(sourceKey)) return;
+        var handledIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (pluginId, lifecycle) in _plugins.GetNamedContributions<IConversationLifecycleContribution>())
+        {
+            handledIds.Add(pluginId);
+            try { lifecycle.OnConversationDeleted(sourceKey); }
+            catch { /* Single plugin cleanup failure must not block remaining plugins. */ }
+        }
+
         foreach (var info in _plugins.GetAll().OrderBy(p => p.Id, StringComparer.Ordinal))
         {
+            if (handledIds.Contains(info.Id)) continue;
             try
             {
                 InvokePluginCleanup(info.Id, sourceKey);

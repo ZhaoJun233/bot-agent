@@ -14,33 +14,17 @@ internal static class Baseline
     {
         ["BotAgent.Core"] = new[]
         {
-            "BotAgent.Plugin.Contracts", "BotAgent.Quota.Contracts", "BotAgent.Research.Contracts",
-            "BotAgent.Poke.Contracts", "BotAgent.Vibes.Contracts", "BotAgent.Stickers.Contracts",
-            "BotAgent.Music.Contracts", "BotAgent.Voice.Contracts", "BotAgent.Profiles.Contracts",
-            "BotAgent.HealthReporting.Contracts", "BotAgent.ModelServices.Contracts",
-            "BotAgent.Agent.Contracts", "BotAgent.Conversation.Contracts", "BotAgent.Platforms.Contracts",
-            "BotAgent.Documents.Contracts", "BotAgent.Digest.Contracts", "BotAgent.Knowledge.Contracts",
-            "BotAgent.Scheduler.Contracts", "BotAgent.PersonalTodo.Contracts",
+            "BotAgent.Plugin.Contracts", "BotAgent.Quota.Contracts", "BotAgent.Media.Contracts",
+            "BotAgent.Profiles.Contracts", "BotAgent.Agent.Contracts", "BotAgent.Conversation.Contracts",
+            "BotAgent.Platforms.Contracts",
         },
         ["BotAgent.Plugin.Contracts"] = Array.Empty<string>(),
         ["BotAgent.Quota.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.Research.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.Poke.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.Vibes.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.Stickers.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.Music.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.Voice.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
+        ["BotAgent.Media.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
         ["BotAgent.Profiles.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.HealthReporting.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.ModelServices.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
         ["BotAgent.Agent.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
         ["BotAgent.Conversation.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
         ["BotAgent.Platforms.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.Documents.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.Digest.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.Knowledge.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.Scheduler.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.PersonalTodo.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
         ["BotAgent.Storage"] = new[] { "BotAgent.Core" },
         ["BotAgent.Platforms"] = new[] { "BotAgent.Core" },
         ["BotAgent.Model"] = new[] { "BotAgent.Core" },
@@ -57,6 +41,7 @@ internal static class Baseline
         ["BotAgent.Package.PlatformFeishu"] = new[] { "BotAgent.Core" },
         ["BotAgent.Package.PlatformLocal"] = new[] { "BotAgent.Core" },
         ["BotAgent.PluginBundle"] = new[] { "BotAgent.Core" },
+        ["BotAgent.TestKit"] = new[] { "BotAgent.Core" },
         ["BotAgent.Headless"] = new[] { "BotAgent.Core", "BotAgent.Storage", "BotAgent.Platforms", "BotAgent.Model", "BotAgent.Engine", "BotAgent.Mcp", "BotAgent.Panel" },
     };
 
@@ -299,7 +284,7 @@ internal static class Baseline
     public const string AgentProject = "packages/agent/backend/BotAgent.Package.Agent.csproj";
     public const string PluginContractsProject = "contracts/plugin/BotAgent.Plugin.Contracts.csproj";
     public const string QuotaContractsProject = "contracts/quota/BotAgent.Quota.Contracts.csproj";
-    public const string ResearchContractsProject = "contracts/research/BotAgent.Research.Contracts.csproj";
+    public const string MediaContractsProject = "contracts/media/BotAgent.Media.Contracts.csproj";
     public const string BundleProject = "tools/BotAgent.PluginBundle/BotAgent.PluginBundle.csproj";
     public const string ConversationProject = "packages/conversation/backend/BotAgent.Package.Conversation.csproj";
 
@@ -307,29 +292,17 @@ internal static class Baseline
     {
         [PluginContractsProject] = "BotAgent.Plugin.Contracts",
         [QuotaContractsProject] = "BotAgent.Quota.Contracts",
-        [ResearchContractsProject] = "BotAgent.Research.Contracts",
-        ["contracts/poke/BotAgent.Poke.Contracts.csproj"] = "BotAgent.Poke.Contracts",
-        ["contracts/vibes/BotAgent.Vibes.Contracts.csproj"] = "BotAgent.Vibes.Contracts",
-        ["contracts/stickers/BotAgent.Stickers.Contracts.csproj"] = "BotAgent.Stickers.Contracts",
-        ["contracts/music/BotAgent.Music.Contracts.csproj"] = "BotAgent.Music.Contracts",
-        ["contracts/voice/BotAgent.Voice.Contracts.csproj"] = "BotAgent.Voice.Contracts",
+        [MediaContractsProject] = "BotAgent.Media.Contracts",
         ["contracts/profiles/BotAgent.Profiles.Contracts.csproj"] = "BotAgent.Profiles.Contracts",
-        ["contracts/healthreporting/BotAgent.HealthReporting.Contracts.csproj"] = "BotAgent.HealthReporting.Contracts",
-        ["contracts/modelservices/BotAgent.ModelServices.Contracts.csproj"] = "BotAgent.ModelServices.Contracts",
         ["contracts/agent/BotAgent.Agent.Contracts.csproj"] = "BotAgent.Agent.Contracts",
         ["contracts/conversation/BotAgent.Conversation.Contracts.csproj"] = "BotAgent.Conversation.Contracts",
         ["contracts/platforms/BotAgent.Platforms.Contracts.csproj"] = "BotAgent.Platforms.Contracts",
-        ["contracts/documents/BotAgent.Documents.Contracts.csproj"] = "BotAgent.Documents.Contracts",
-        ["contracts/digest/BotAgent.Digest.Contracts.csproj"] = "BotAgent.Digest.Contracts",
-        ["contracts/knowledge/BotAgent.Knowledge.Contracts.csproj"] = "BotAgent.Knowledge.Contracts",
-        ["contracts/scheduler/BotAgent.Scheduler.Contracts.csproj"] = "BotAgent.Scheduler.Contracts",
-        ["contracts/personaltodo/BotAgent.PersonalTodo.Contracts.csproj"] = "BotAgent.PersonalTodo.Contracts",
     };
 
-    public static readonly IReadOnlyDictionary<string, string> RegisteredPackageContracts = new Dictionary<string, string>(StringComparer.Ordinal)
+    public static readonly IReadOnlyDictionary<string, string?> RegisteredPackageContracts = new Dictionary<string, string?>(StringComparer.Ordinal)
     {
-        ["packages/health-reporting/backend/BotAgent.Package.HealthReporting.csproj"] = "BotAgent.HealthReporting.Contracts",
-        ["packages/model-services/backend/BotAgent.Package.ModelServices.csproj"] = "BotAgent.ModelServices.Contracts",
+        ["packages/health-reporting/backend/BotAgent.Package.HealthReporting.csproj"] = null,
+        ["packages/model-services/backend/BotAgent.Package.ModelServices.csproj"] = null,
         [AgentProject] = "BotAgent.Agent.Contracts",
         ["packages/mcp-tools/backend/BotAgent.Package.McpTools.csproj"] = "BotAgent.Agent.Contracts",
         [ConversationProject] = "BotAgent.Conversation.Contracts",

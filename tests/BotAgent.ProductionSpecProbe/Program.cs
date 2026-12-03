@@ -442,12 +442,15 @@ public static class Program
         var capacityRevision = final.Revision;
         for (var i = 0; i < QuotaFixture.MaximumReceiptsPerCaller; i++)
             first.SaveManagement(tenant, 1000, capacityRevision++, "capacity-" + i, capacityScope);
-        ExpectQuota("quota_receipt_capacity", () => first.SaveManagement(tenant, 1001, capacityRevision, "capacity-over", capacityScope));
-        Check(second.FindManagement("capacity-0", capacityScope) is not null
-            && first.GetQuota(tenant).DailyTokenLimit == 1000,
-            "quota receipt capacity fails closed and preserves oldest receipt");
-        var replay = second.SaveManagement(tenant, 1000, final.Revision, "capacity-0", capacityScope);
-        Check(replay.Revision == final.Revision + 1, "quota replay remains available at receipt capacity");
+        var evictedOver = first.SaveManagement(tenant, 1001, capacityRevision, "capacity-over", capacityScope);
+        Check(evictedOver.Quota.DailyTokenLimit == 1001
+            && second.FindManagement("capacity-0", capacityScope) is null
+            && second.FindManagement("capacity-over", capacityScope) == evictedOver
+            && first.GetQuota(tenant).DailyTokenLimit == 1001,
+            "quota receipt capacity evicts oldest FIFO receipt and commits newer write");
+        var replay = second.SaveManagement(tenant, 1000, final.Revision + 1, "capacity-1", capacityScope);
+        Check(replay.Revision == final.Revision + 2 && first.GetQuota(tenant).DailyTokenLimit == 1001,
+            "retained receipts remain replayable after FIFO eviction");
     }
 
     private static void ExpectQuota(string code, Action operation)

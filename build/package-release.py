@@ -160,6 +160,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--skip-npm-ci', action='store_true', help='Reuse existing src/web/node_modules if present')
     parser.add_argument('--prebuilt-app', default='', help='Use prebuilt linux-x64 app directory (for offline tests)')
     parser.add_argument('--prebuilt-web', default='', help='Use prebuilt web dist directory (for offline tests)')
+    parser.add_argument('--prebuilt-sdk', default='', help='Use prebuilt plugin-sdk directory (for offline tests)')
     args = parser.parse_args(argv)
 
     source = Path(args.source).resolve()
@@ -229,6 +230,8 @@ def main(argv: list[str] | None = None) -> int:
 
         if (app_dir / 'deployment.json').exists():
             raise RuntimeError('Unexpected pre-existing deployment.json in publish output')
+        if (app_dir / 'BotAgent.TestKit.dll').exists():
+            raise RuntimeError('BotAgent.TestKit.dll must not enter Headless runtime output')
         validate_output_tree(app_dir, forbid_wwwroot=True)
         if not (app_dir / 'BotAgent.Headless.dll').is_file():
             raise RuntimeError('Missing BotAgent.Headless.dll in publish output')
@@ -263,9 +266,58 @@ def main(argv: list[str] | None = None) -> int:
         validate_web_dist(web_dist)
         validate_output_tree(web_dist)
 
+        sdk_dir = tmp_root / 'sdk'
+        sdk_assemblies = (
+            'BotAgent.Core.dll',
+            'BotAgent.Plugin.Contracts.dll',
+            'BotAgent.Quota.Contracts.dll',
+            'BotAgent.Media.Contracts.dll',
+            'BotAgent.Profiles.Contracts.dll',
+            'BotAgent.Agent.Contracts.dll',
+            'BotAgent.Conversation.Contracts.dll',
+            'BotAgent.Platforms.Contracts.dll',
+            'BotAgent.TestKit.dll',
+        )
+        if args.prebuilt_sdk:
+            shutil.copytree(Path(args.prebuilt_sdk).resolve(), sdk_dir)
+        else:
+            sdk_build = tmp_root / 'sdk-build'
+            run_cmd(
+                [
+                    'dotnet',
+                    'build',
+                    'src/BotAgent.TestKit/BotAgent.TestKit.csproj',
+                    '-c',
+                    'Release',
+                    '-o',
+                    str(sdk_build),
+                    '-p:ContinuousIntegrationBuild=true',
+                    '-p:DebugType=None',
+                    '-p:DebugSymbols=false',
+                    f'-p:SourceRevisionId={commit}',
+                    f'-p:PathMap={source.as_posix()}=/_/src',
+                ],
+                source,
+                env,
+            )
+            sdk_dir.mkdir(parents=True, exist_ok=True)
+            for dll_name in sdk_assemblies:
+                src_dll = sdk_build / dll_name
+                if not src_dll.is_file():
+                    raise RuntimeError(f'Missing SDK assembly in build output: {dll_name}')
+                shutil.copy2(src_dll, sdk_dir / dll_name)
+        for required_dll in ('BotAgent.Core.dll', 'BotAgent.Plugin.Contracts.dll', 'BotAgent.TestKit.dll'):
+            if not (sdk_dir / required_dll).is_file():
+                raise RuntimeError(f'Missing required SDK assembly: {required_dll}')
+        validate_output_tree(sdk_dir)
+
         packages: list[dict[str, object]] = []
         inventory: dict[str, dict[str, str]] = {}
-        for suffix, folder, exe in [('linux-x64', app_dir, 'BotAgent.Headless'), ('web', web_dist, None)]:
+        for suffix, folder, exe in [
+            ('linux-x64', app_dir, 'BotAgent.Headless'),
+            ('web', web_dist, None),
+            ('plugin-sdk', sdk_dir, None),
+        ]:
             name = f'botagent-{label}-{suffix}.tar.gz'
             archive_path = assets / name
             count, files_map = create_deterministic_tar_gz(folder, archive_path, epoch, exe_name=exe)
@@ -295,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         (assets / 'INSTALL.md').write_text(install_text, encoding='utf-8')
 
-        dotnet_sdk = 'prebuilt' if args.prebuilt_app else run_cmd(['dotnet', '--version'], source, env)
+        dotnet_sdk = 'prebuilt' if (args.prebuilt_app and args.prebuilt_sdk) else run_cmd(['dotnet', '--version'], source, env)
         node_ver = 'prebuilt' if args.prebuilt_web else run_cmd(['node', '--version'], source, env).removeprefix('v')
         build_info = {
             'version': version,

@@ -242,6 +242,7 @@ internal sealed class SourceIndex
             || reference.Parent.Parent?.Name != "Project" || reference.Parent.Parent.Attributes().Any(a => a.Name == "Condition")) return false;
         var binary = reference.Document!.Descendants("Reference").ToArray();
         var names = isContract ? new[] { "BotAgent.Plugin.Contracts" }
+            : string.IsNullOrEmpty(contractName) ? new[] { "BotAgent.Core", "BotAgent.Plugin.Contracts" }
             : new[] { "BotAgent.Core", "BotAgent.Plugin.Contracts", contractName! };
         return binary.Length == names.Length && names.All(name => binary.Count(item =>
             !item.HasElements && item.Attributes().Count() == 3 && item.Attribute("Include")?.Value == name

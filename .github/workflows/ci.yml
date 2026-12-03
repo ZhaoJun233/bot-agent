@@ -52,7 +52,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bot-agent-plugins
-          key: official-plugins-${{ runner.os }}-dotnet10-3c62467b49d39fa715d14250287df820004ad5ec
+          key: official-plugins-${{ runner.os }}-dotnet10-9efe33e2edca8b0bc4ba7a8d73d68b2bed430d96
       - name: Build official marketplace plugins for test fixtures
         working-directory: .
         shell: bash
@@ -61,7 +61,7 @@ jobs:
           if [ "${{ steps.official-plugins-cache.outputs.cache-hit }}" != "true" ]; then
             rm -rf "$RUNNER_TEMP/bot-agent-plugins"
             git init "$RUNNER_TEMP/bot-agent-plugins"
-            git -C "$RUNNER_TEMP/bot-agent-plugins" fetch --depth 1 https://github.com/ZhaoJun233/bot-agent-plugins.git 3c62467b49d39fa715d14250287df820004ad5ec
+            git -C "$RUNNER_TEMP/bot-agent-plugins" fetch --depth 1 https://github.com/ZhaoJun233/bot-agent-plugins.git 9efe33e2edca8b0bc4ba7a8d73d68b2bed430d96
             git -C "$RUNNER_TEMP/bot-agent-plugins" checkout --detach FETCH_HEAD
             python3 -m pip install --quiet jsonschema referencing
             dotnet build "$RUNNER_TEMP/bot-agent-plugins/OfficialPlugins.slnx" -c Release
@@ -364,7 +364,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bot-agent-plugins
-          key: official-plugins-${{ runner.os }}-dotnet10-3c62467b49d39fa715d14250287df820004ad5ec
+          key: official-plugins-${{ runner.os }}-dotnet10-9efe33e2edca8b0bc4ba7a8d73d68b2bed430d96
       - name: Build official marketplace plugins for test fixtures
         working-directory: .
         shell: bash
@@ -373,7 +373,7 @@ jobs:
           if [ "${{ steps.official-plugins-cache.outputs.cache-hit }}" != "true" ]; then
             rm -rf "$RUNNER_TEMP/bot-agent-plugins"
             git init "$RUNNER_TEMP/bot-agent-plugins"
-            git -C "$RUNNER_TEMP/bot-agent-plugins" fetch --depth 1 https://github.com/ZhaoJun233/bot-agent-plugins.git 3c62467b49d39fa715d14250287df820004ad5ec
+            git -C "$RUNNER_TEMP/bot-agent-plugins" fetch --depth 1 https://github.com/ZhaoJun233/bot-agent-plugins.git 9efe33e2edca8b0bc4ba7a8d73d68b2bed430d96
             git -C "$RUNNER_TEMP/bot-agent-plugins" checkout --detach FETCH_HEAD
             python3 -m pip install --quiet jsonschema referencing
             dotnet build "$RUNNER_TEMP/bot-agent-plugins/OfficialPlugins.slnx" -c Release
@@ -502,7 +502,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bot-agent-plugins
-          key: official-plugins-${{ runner.os }}-dotnet10-3c62467b49d39fa715d14250287df820004ad5ec
+          key: official-plugins-${{ runner.os }}-dotnet10-9efe33e2edca8b0bc4ba7a8d73d68b2bed430d96
       - name: Build official marketplace plugins for test fixtures
         working-directory: .
         shell: bash
@@ -511,7 +511,7 @@ jobs:
           if [ "${{ steps.official-plugins-cache.outputs.cache-hit }}" != "true" ]; then
             rm -rf "$RUNNER_TEMP/bot-agent-plugins"
             git init "$RUNNER_TEMP/bot-agent-plugins"
-            git -C "$RUNNER_TEMP/bot-agent-plugins" fetch --depth 1 https://github.com/ZhaoJun233/bot-agent-plugins.git 3c62467b49d39fa715d14250287df820004ad5ec
+            git -C "$RUNNER_TEMP/bot-agent-plugins" fetch --depth 1 https://github.com/ZhaoJun233/bot-agent-plugins.git 9efe33e2edca8b0bc4ba7a8d73d68b2bed430d96
             git -C "$RUNNER_TEMP/bot-agent-plugins" checkout --detach FETCH_HEAD
             python3 -m pip install --quiet jsonschema referencing
             dotnet build "$RUNNER_TEMP/bot-agent-plugins/OfficialPlugins.slnx" -c Release
@@ -606,7 +606,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bot-agent-plugins
-          key: official-plugins-${{ runner.os }}-dotnet10-3c62467b49d39fa715d14250287df820004ad5ec
+          key: official-plugins-${{ runner.os }}-dotnet10-9efe33e2edca8b0bc4ba7a8d73d68b2bed430d96
       - name: Build official marketplace plugins for test fixtures
         working-directory: .
         shell: bash
@@ -615,7 +615,7 @@ jobs:
           if [ "${{ steps.official-plugins-cache.outputs.cache-hit }}" != "true" ]; then
             rm -rf "$RUNNER_TEMP/bot-agent-plugins"
             git init "$RUNNER_TEMP/bot-agent-plugins"
-            git -C "$RUNNER_TEMP/bot-agent-plugins" fetch --depth 1 https://github.com/ZhaoJun233/bot-agent-plugins.git 3c62467b49d39fa715d14250287df820004ad5ec
+            git -C "$RUNNER_TEMP/bot-agent-plugins" fetch --depth 1 https://github.com/ZhaoJun233/bot-agent-plugins.git 9efe33e2edca8b0bc4ba7a8d73d68b2bed430d96
             git -C "$RUNNER_TEMP/bot-agent-plugins" checkout --detach FETCH_HEAD
             python3 -m pip install --quiet jsonschema referencing
             dotnet build "$RUNNER_TEMP/bot-agent-plugins/OfficialPlugins.slnx" -c Release

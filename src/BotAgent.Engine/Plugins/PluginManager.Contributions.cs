@@ -55,6 +55,13 @@ public sealed partial class PluginManager
 
     /// <summary>Discovers all currently ready contributions implementing <typeparamref name="T"/> in deterministic plugin ID order.</summary>
     public IReadOnlyList<T> GetContributions<T>() where T : class, IPluginContribution
+        => CollectContributions<T, T>((_, proxy) => proxy);
+
+    /// <summary>Discovers ready contributions paired with their owning plugin ID in deterministic order.</summary>
+    public IReadOnlyList<(string PluginId, T Contribution)> GetNamedContributions<T>() where T : class, IPluginContribution
+        => CollectContributions<T, (string, T)>((id, proxy) => (id, proxy));
+
+    private IReadOnlyList<TResult> CollectContributions<T, TResult>(Func<string, T, TResult> selector) where T : class, IPluginContribution
     {
         var contract = typeof(T);
         ValidateContributionContract(contract);
@@ -67,7 +74,7 @@ public sealed partial class PluginManager
                 .ToList();
         }
 
-        var results = new List<T>();
+        var results = new List<TResult>();
         foreach (var entry in readyEntries)
         {
             var gate = new InvocationGate(this, entry, control: false);
@@ -88,7 +95,7 @@ public sealed partial class PluginManager
             var provider = entry;
             var proxy = DispatchProxy.Create<T, PluginContributionProxy>();
             ((PluginContributionProxy)(object)proxy).Dispatch = (method, args) => InvokeContribution(provider, gate, contract, method, args, control: false);
-            results.Add(proxy);
+            results.Add(selector(entry.Info.Id, proxy));
         }
 
         return results;

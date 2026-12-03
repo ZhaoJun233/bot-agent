@@ -117,19 +117,19 @@ public static partial class Program
         try { LoadFixture(contractsRoot); } catch (InvalidOperationException) { rejected = true; }
         Check("配额业务契约不能反向依赖 Core", rejected);
         File.WriteAllText(quotaContract, "<Project />");
-        var researchContract = Path.Combine(contractsRoot, Baseline.ResearchContractsProject);
-        Directory.CreateDirectory(Path.GetDirectoryName(researchContract)!);
-        File.WriteAllText(researchContract, "<Project><ItemGroup><ProjectReference Include=\"../plugin/BotAgent.Plugin.Contracts.csproj\" /></ItemGroup></Project>");
-        File.WriteAllText(Path.Combine(Path.GetDirectoryName(researchContract)!, "Research.cs"), "public interface IResearchUseCase { }");
-        File.WriteAllText(sdkSolution, File.ReadAllText(sdkSolution).Replace("</Solution>", $"<Project Path=\"{Baseline.ResearchContractsProject}\" /></Solution>"));
+        var mediaContract = Path.Combine(contractsRoot, Baseline.MediaContractsProject);
+        Directory.CreateDirectory(Path.GetDirectoryName(mediaContract)!);
+        File.WriteAllText(mediaContract, "<Project><ItemGroup><ProjectReference Include=\"../plugin/BotAgent.Plugin.Contracts.csproj\" /></ItemGroup></Project>");
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(mediaContract)!, "Media.cs"), "public interface IVoicePolicyContribution { }");
+        File.WriteAllText(sdkSolution, File.ReadAllText(sdkSolution).Replace("</Solution>", $"<Project Path=\"{Baseline.MediaContractsProject}\" /></Solution>"));
         File.WriteAllText(coreProject, File.ReadAllText(coreProject).Replace("</Project>",
-            "<ItemGroup><ProjectReference Include=\"../../contracts/research/BotAgent.Research.Contracts.csproj\" GlobalPropertiesToRemove=\"Version;AssemblyVersion;FileVersion;InformationalVersion\" /></ItemGroup></Project>"));
+            $"<ItemGroup><ProjectReference Include=\"../../{Baseline.MediaContractsProject}\" GlobalPropertiesToRemove=\"Version;AssemblyVersion;FileVersion;InformationalVersion\" /></ItemGroup></Project>"));
         contractsSnapshot = LoadFixture(contractsRoot);
-        Check("研究契约具有独立 owner 且只依赖通用 SDK", contractsSnapshot.ByPath("contracts/research/Research.cs")?.ProjectName == "BotAgent.Research.Contracts"
-            && contractsSnapshot.Projects.Single(p => p.Name == "BotAgent.Research.Contracts").References.SequenceEqual([Baseline.PluginContractsProject]));
-        File.WriteAllText(researchContract, "<Project><ItemGroup><ProjectReference Include=\"../../src/BotAgent.Core/BotAgent.Core.csproj\" /></ItemGroup></Project>");
+        Check("富媒体契约具有独立 owner 且只依赖通用 SDK", contractsSnapshot.ByPath("contracts/media/Media.cs")?.ProjectName == "BotAgent.Media.Contracts"
+            && contractsSnapshot.Projects.Single(p => p.Name == "BotAgent.Media.Contracts").References.SequenceEqual([Baseline.PluginContractsProject]));
+        File.WriteAllText(mediaContract, "<Project><ItemGroup><ProjectReference Include=\"../../src/BotAgent.Core/BotAgent.Core.csproj\" /></ItemGroup></Project>");
         rejected = false;
         try { LoadFixture(contractsRoot); } catch (InvalidOperationException) { rejected = true; }
-        Check("研究业务契约不能反向依赖 Core", rejected);
+        Check("富媒体业务契约不能反向依赖 Core", rejected);
     }
 }

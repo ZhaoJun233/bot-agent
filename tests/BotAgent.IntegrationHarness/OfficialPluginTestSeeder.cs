@@ -42,15 +42,17 @@ internal static class OfficialPluginTestSeeder
 
             var sourceDir = Path.Combine(releasesRoot, id);
             if (!Directory.Exists(sourceDir))
-                sourceDir = Path.Combine(releasesRoot, id + "-1.1.0");
+                sourceDir = Path.Combine(releasesRoot, id + "-2.0.0");
             var manifestPath = Path.Combine(sourceDir, "manifest.json");
-            var zipPath = Path.Combine(sourceDir, id + "-1.1.0.zip");
-            if (!File.Exists(manifestPath) || !File.Exists(zipPath))
-                throw new FileNotFoundException($"Missing official marketplace artifact for {id} under {sourceDir}.");
+            if (!File.Exists(manifestPath))
+                throw new FileNotFoundException($"Missing official marketplace manifest for {id} under {sourceDir}.");
 
             var manifestNode = JsonNode.Parse(File.ReadAllBytes(manifestPath))?.AsObject()
                 ?? throw new InvalidDataException($"Invalid official manifest: {manifestPath}");
-            var version = (manifestNode["version"] ?? manifestNode["Version"])?.GetValue<string>() ?? "1.1.0";
+            var version = (manifestNode["version"] ?? manifestNode["Version"])?.GetValue<string>() ?? "2.0.0";
+            var zipPath = Path.Combine(sourceDir, $"{id}-{version}.zip");
+            if (!File.Exists(zipPath))
+                throw new FileNotFoundException($"Missing official marketplace archive for {id} under {sourceDir}.");
             var shaLower = ((manifestNode["sha256"] ?? manifestNode["Sha256"])?.GetValue<string>()
                 ?? throw new InvalidDataException($"Missing sha256 in {manifestPath}")).ToLowerInvariant();
 

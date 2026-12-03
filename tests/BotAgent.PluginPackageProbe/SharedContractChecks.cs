@@ -72,7 +72,7 @@ internal static class SharedContractChecks
             check(AssemblyLoadContext.Default.Assemblies.Count(a => a.GetName().Name == contract.Name) == 1, "duplicate archive DLL does not create duplicate contract type");
 
             foreach (var (changed, code) in new[] { (contract with { Sha256 = new string('0', 64) }, "plugin_contract_hash_mismatch"),
-                (contract with { Version = "2.0.0.0" }, "plugin_contract_identity_mismatch"), (contract with { Name = "Missing.Contracts" }, "plugin_contract_hash_mismatch") })
+                (contract with { Version = new Version(2, 0, 0, 0).ToString() }, "plugin_contract_identity_mismatch"), (contract with { Name = "Missing.Contracts" }, "plugin_contract_hash_mismatch") })
                 await Reject(() => Stage(provider with { Id = "test.contract.invalid", SharedContracts = [changed with { Owner = "test.contract.invalid" }] }, providerZip), code,
                     "archive refuses contract hash, identity or missing file mismatch");
             var malformedDirectory = Directory.CreateDirectory(Path.Combine(root, "malformed")).FullName;
@@ -84,7 +84,7 @@ internal static class SharedContractChecks
                 "plugin_contract_identity_mismatch", "non-assembly contract is a structured validation failure");
             var wrongZip = Zip(built.Consumer, built.ContractV2, built.ConsumerPrivate);
             var wrong = Manifest("test.contract.changed", wrongZip, consumer: true) with
-                { EntryType = "ChangedConsumer", SharedContracts = [contract with { Version = "2.0.0.0", Sha256 = Digest(File.ReadAllBytes(built.ContractV2)) }] };
+                { EntryType = "ChangedConsumer", SharedContracts = [contract with { Version = new Version(2, 0, 0, 0).ToString(), Sha256 = Digest(File.ReadAllBytes(built.ContractV2)) }] };
             await Stage(wrong, wrongZip);
             await Reject(() => packages.ApplyAtStartupAsync(wrong.Id, context, registry, true), "plugin_contract_restart_required", "incompatible contract version cannot replace loaded identity");
             var hidden = Manifest("test.contract.undeclared", consumerZip, consumer: true) with { EntryType = "UndeclaredConsumer", SharedContracts = null };
@@ -129,7 +129,7 @@ internal static class SharedContractChecks
     private static void VerifyHistoricalHostContractUpgradeValidation(Action<bool, string> check)
     {
         var stalePlatformsContract = new PluginSharedContract(
-            "BotAgent.Platforms.Contracts", "1.0.0.0", new string('a', 64), "system.platform-local");
+            "BotAgent.Platforms.Contracts", new Version(2, 0, 0, 0).ToString(), new string('a', 64), "system.platform-local");
         var publicConsumer = new PluginPackageManifest(
             "test.platform.consumer", "1.0.0", "Consumer.dll", "Consumer",
             new string('b', 64), "https://example.com/consumer.zip")

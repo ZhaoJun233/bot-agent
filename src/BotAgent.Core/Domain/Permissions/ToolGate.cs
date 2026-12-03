@@ -59,7 +59,10 @@ public static class ToolGate
             return new ToolDecision(false, "category_denied", descriptor.Category.ToString());
         }
 
-        if (descriptor.Category == ToolCategory.SendMessage &&
+        if (descriptor.Category is ToolCategory.SendMessage
+                or ToolCategory.KnowledgeWrite
+                or ToolCategory.SchedulerWrite
+                or ToolCategory.TodoWrite &&
             !string.IsNullOrWhiteSpace(request.TargetConversationKey) &&
             !string.Equals(request.TargetConversationKey, request.ConversationKey, StringComparison.Ordinal))
         {

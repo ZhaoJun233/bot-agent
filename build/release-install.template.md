@@ -13,7 +13,7 @@ docker build -f Dockerfile.app -t botagent:{{VERSION}} .
 
 ## 裸宿主与官方插件市场
 
-- 本版本宿主内置 `9` 个 `system.*` 核心与平台包及 `19` 个 `contracts/*` 工程。
+- 本版本宿主内置 `9` 个 `system.*` 核心与平台包及 `7` 个 `contracts/*` 工程（SPI 2.0）。
 - 全新初始化的裸宿主默认预装 `0` 个功能插件，且启动阶段**不会**自动联网下载外部插件包。
 - 13 项对话功能插件（`preset.feature.*`，`1.1.0`）已迁出至官方插件市场仓库 `ZhaoJun233/bot-agent-plugins`，请在 `/web/` 管理控制台「插件中心」按需安装或升级。详见[宿主分发架构](https://github.com/{{REPO}}/blob/{{TAG}}/docs/architecture/host-plugin-distribution.md)。
 
