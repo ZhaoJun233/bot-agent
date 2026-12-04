@@ -129,7 +129,7 @@ internal static class SharedContractChecks
     private static void VerifyHistoricalHostContractUpgradeValidation(Action<bool, string> check)
     {
         var stalePlatformsContract = new PluginSharedContract(
-            "BotAgent.Platforms.Contracts", new Version(2, 0, 0, 0).ToString(), new string('a', 64), "system.platform-local");
+            "BotAgent.Platforms.Contracts", new Version(1, 0, 0, 0).ToString(), new string('a', 64), "system.platform-local");
         var publicConsumer = new PluginPackageManifest(
             "test.platform.consumer", "1.0.0", "Consumer.dll", "Consumer",
             new string('b', 64), "https://example.com/consumer.zip")
@@ -158,19 +158,44 @@ internal static class SharedContractChecks
         var strictRejected = false;
         try { validateInternal.Invoke(null, [platformConsumer, false, true, false]); }
         catch (TargetInvocationException ex) when (ex.InnerException is InvalidDataException ide && ide.Message == "plugin_contract_declaration_invalid") { strictRejected = true; }
-        check(strictRejected, "strict internal validation rejects stale host contract digest");
+        check(strictRejected, "strict internal validation rejects stale historical host contract");
 
-        validateInternal.Invoke(null, [platformConsumer, false, true, true]);
-        check(true, "historical host upgrade validation accepts matching host contract identity with stale digest");
-
-        var wrongOwner = platformConsumer with
+        foreach (var (id, entryAssembly, entryType) in new[]
         {
-            SharedContracts = [stalePlatformsContract with { Owner = "system.other" }]
-        };
-        var wrongOwnerRejected = false;
-        try { validateInternal.Invoke(null, [wrongOwner, false, true, true]); }
-        catch (TargetInvocationException ex) when (ex.InnerException is InvalidDataException ide && ide.Message == "plugin_contract_declaration_invalid") { wrongOwnerRejected = true; }
-        check(wrongOwnerRejected, "historical host upgrade validation rejects mismatched host contract owner");
+            ("system.platform-qq-private", "BotAgent.Package.PlatformQqPrivate.dll", "BotAgent.Packages.PlatformQqPrivate.PlatformQqPrivatePlugin"),
+            ("system.platform-feishu", "BotAgent.Package.PlatformFeishu.dll", "BotAgent.Packages.PlatformFeishu.PlatformFeishuPlugin"),
+            ("system.platform-qq-official", "BotAgent.Package.PlatformQqOfficial.dll", "BotAgent.Packages.PlatformQqOfficial.PlatformQqOfficialPlugin"),
+        })
+        {
+            var manifest = platformConsumer with
+            {
+                Id = id,
+                EntryAssembly = entryAssembly,
+                EntryType = entryType,
+                DownloadUrl = $"host-distribution://{id}/1.0.0"
+            };
+            validateInternal.Invoke(null, [manifest, false, true, true]);
+            check(true, $"historical host upgrade validation accepts v1 BotAgent.Platforms.Contracts for {id}");
+        }
+
+        var staleV2Contract = stalePlatformsContract with { Version = new Version(2, 0, 0, 0).ToString() };
+        validateInternal.Invoke(null, [platformConsumer with { SharedContracts = [staleV2Contract] }, false, true, true]);
+        check(true, "historical host upgrade validation accepts matching v2 host contract identity with stale digest");
+
+        foreach (var (caseLabel, invalidContract) in new[]
+        {
+            ("higher host contract version", stalePlatformsContract with { Version = new Version(3, 0, 0, 0).ToString() }),
+            ("mismatched host contract owner", stalePlatformsContract with { Owner = "system.other" }),
+            ("unknown host contract name", stalePlatformsContract with { Name = "BotAgent.Forged.Contracts" }),
+            ("unowned legacy official contract", new PluginSharedContract("BotAgent.Quota.Contracts", new Version(1, 0, 0, 0).ToString(), new string('a', 64), "preset.feature.token-quota")),
+        })
+        {
+            var invalid = platformConsumer with { SharedContracts = [invalidContract] };
+            var rejected = false;
+            try { validateInternal.Invoke(null, [invalid, false, true, true]); }
+            catch (TargetInvocationException ex) when (ex.InnerException is InvalidDataException ide && ide.Message == "plugin_contract_declaration_invalid") { rejected = true; }
+            check(rejected, "historical host upgrade validation rejects " + caseLabel);
+        }
     }
 
     private static byte[] Zip(params string[] files)
