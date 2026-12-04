@@ -189,6 +189,7 @@ internal static class Program
             await RunAsync("stage 5c inbound transport invariants", () => Stage5CInboundTransportTests.RunAsync(Check));
             await RunAsync("stage 6b2 configuration slice invariants", () => Stage6B2ConfigurationSliceTests.RunAsync(Check));
             await RunAsync("phase A v16 agent storage & coordinator kernel", () => PhaseAAgentStorageTests.RunAsync(Check));
+            await RunAsync("phase B v17 execution target, model client & tool suspension", () => PhaseBStorageExecutionTests.RunAsync(Check));
             Console.WriteLine($"Passed {_passed}; failed {_failed}");
             return _failed == 0 ? 0 : 1;
         }

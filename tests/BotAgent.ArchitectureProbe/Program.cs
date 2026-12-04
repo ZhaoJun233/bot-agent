@@ -460,7 +460,8 @@ public static partial class Program
             && !Baseline.AllowsSql("src/BotAgent.Storage/TokenUsageMigration.cs")
             && !Baseline.AllowsSql("src/BotAgent.Storage/AgentSchemaMigration.cs")
             && !Baseline.AllowsSql("src/BotAgent.Storage/LegacyAgentSessionImporter.cs")
-            && Baseline.SchemaSqlOwners.Count == 5 && Baseline.SchemaSqlOwners.Keys.All(Baseline.AllowsSql)
+            && Baseline.SchemaSqlOwners.Count == 6 && Baseline.SchemaSqlOwners.Keys.All(Baseline.AllowsSql)
+            && !Baseline.FileIoAllowedFiles.ContainsKey("src/BotAgent.Headless/Services/Agent/ServerAgentRunner.cs")
             && !Baseline.AllowsSql("src/BotAgent.Storage/Schema/unregistered.sql")
             && !Baseline.AllowsSql("src/BotAgent.Storage/TokenUsageOther.cs")
             && !Baseline.AllowsFileIo("src/BotAgent.Storage/TokenUsageStore.cs"));
@@ -471,8 +472,9 @@ public static partial class Program
             // #116 v12 任务台账：138 → 141（agent_tasks DDL + 迁移分支；DAO 的查询/写入在 Adapters/Persistence）。
             // #135 v13 轨迹归档缓存用量：141 → 145（trace_archive DDL 抽成独立方法 + 三条 ALTER 补列）。
             // ADR-0012 v16 持久 Agent 会话内核：139 → 177（host.agent.15-16.up.sql=1 与三份精确登记仓储=37）。
+            // ADR-0013 v17 工具级审批与环境快照：177 → 189（host.agent.16-17.up.sql=1、AgentToolSuspensionStore=8、AgentEnvSnapshotStore=3）。
             // 这些都落在 R2 允许的位置，不属于「SQL 散出去」。
-            && Baseline.SqlLiteralTotal <= 177 && Baseline.FileIoTotal <= 62
+            && Baseline.SqlLiteralTotal <= 189 && Baseline.FileIoTotal <= 62
             && Baseline.ClockReads <= 3 && Baseline.HttpClientNews <= 4 && Baseline.PanelAgentCalls == 0
             && Baseline.ConcreteIoNews == 0 && Baseline.SettingsAssignments == 0 && Baseline.PanelSqlLiterals == 0
             && Baseline.PanelFileIo == 0 && Baseline.PanelClockReads == 0 && Baseline.PanelExemptFileIo <= 15

@@ -51,7 +51,7 @@ try
     using (var cmd = conn.CreateCommand())
     {
         cmd.CommandText = "PRAGMA user_version;";
-        Check(Convert.ToInt64(cmd.ExecuteScalar()) == 16, "SQLite user_version upgrades to 16");
+        Check(Convert.ToInt64(cmd.ExecuteScalar()) == 17, "SQLite user_version upgrades to 17");
     }
 
     var tz = CronSchedule.TryResolveTimeZone("Asia/Shanghai", out var shanghaiTz)

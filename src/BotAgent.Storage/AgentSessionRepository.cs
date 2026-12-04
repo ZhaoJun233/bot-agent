@@ -265,12 +265,17 @@ public sealed class AgentSessionRepository : IAgentSessionRepository
     public int ReconcileRestartStates(DateTimeOffset now)
     {
         var updated = 0;
-        AppDatabase.Write(conn => updated = AppDatabase.ExecCount(conn, """
-            UPDATE agent_sessions
-               SET active_run_id = NULL, updated_unix = $now
-             WHERE active_run_id IS NOT NULL;
-            """,
-            ("$now", now.ToUnixTimeSeconds())));
+        var nowUnix = now.ToUnixTimeSeconds();
+        AppDatabase.Write(conn =>
+        {
+            updated = AppDatabase.ExecCount(conn, """
+                UPDATE agent_sessions
+                   SET active_run_id = NULL, updated_unix = $now
+                 WHERE active_run_id IS NOT NULL;
+                """,
+                ("$now", nowUnix));
+            updated += AgentToolSuspensionStore.ReconcileOnConnection(conn, nowUnix);
+        });
         return updated;
     }
 

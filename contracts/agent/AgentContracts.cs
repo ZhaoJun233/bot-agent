@@ -28,3 +28,36 @@ public interface IMcpToolsContribution : IPluginContribution
 
     string[] MergeToolSources(IEnumerable<string> configuredServers, IEnumerable<string> pluginPythonSources);
 }
+
+public sealed record ExecutionTargetDescriptor(
+    string TargetId,
+    string Kind,
+    string DisplayName,
+    bool SupportsAsyncProcess,
+    bool SupportsEditFile);
+
+/// <summary>向 Agent 暴露附加执行目标元信息（由 system.agent 或扩展执行包实现）。</summary>
+public interface IExecutionTargetDescriptor : IPluginContribution
+{
+    IReadOnlyList<ExecutionTargetDescriptor> DescribeTargets();
+}
+
+public sealed record SkillContributionItem(
+    string SkillId,
+    string Name,
+    string Description,
+    string Scope,
+    string EntryPath);
+
+/// <summary>由受信任插件声明只读内置技能目录条目（遵循 Q6 分级信任边界）。</summary>
+public interface ISkillProviderContribution : IPluginContribution
+{
+    IReadOnlyList<SkillContributionItem> GetDeclaredSkills();
+}
+
+/// <summary>可选覆盖默认留存/并发配额上限（仅允许收窄，不允许突破宿主全局硬顶）。</summary>
+public interface IAgentSessionPolicyContribution : IPluginContribution
+{
+    int? MaxStepsCap => null;
+    int? MaxActiveSubagentsCap => null;
+}

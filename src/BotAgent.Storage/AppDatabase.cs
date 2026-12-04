@@ -104,7 +104,7 @@ public static class AppDatabase
                     DefaultTimeout = 30
                 }.ToString();
                 using var conn = Open();
-                if (SchemaVersion() > 16) throw new InvalidOperationException("database_schema_newer");
+                if (SchemaVersion() > 17) throw new InvalidOperationException("database_schema_newer");
                 ValidateConfigurationModule(conn);
                 Exec(conn, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
                 Migrate(conn);
@@ -530,6 +530,7 @@ public static class AppDatabase
         EnsureMessageSegmentsColumn(conn);
         if (version < 15) Write(TokenUsageMigration.Apply);
         if (version < 16) Write(AgentSchemaMigration.Apply);
+        if (version < 17) Write(AgentSchemaMigration.ApplyV17);
     }
 
     private static void EnsureMessageSegmentsColumn(SqliteConnection conn)
@@ -867,7 +868,7 @@ public static class AppDatabase
 
     internal static void SetSchemaVersion(SqliteConnection connection, int version)
     {
-        if (version is not (1 or 2 or 3 or 4 or 6 or 7 or 9 or 10 or 11 or 12 or 13 or 14 or 15 or 16)) throw new ArgumentException("invalid_legacy_schema");
+        if (version is not (1 or 2 or 3 or 4 or 6 or 7 or 9 or 10 or 11 or 12 or 13 or 14 or 15 or 16 or 17)) throw new ArgumentException("invalid_legacy_schema");
         Exec(connection, $"PRAGMA user_version = {version};");
     }
 

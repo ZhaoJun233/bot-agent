@@ -252,6 +252,7 @@ internal static partial class CompositionRoot
         public ToolCircuitBreaker SttBreaker { get; set; } = null!;
         public ToolCircuitBreaker SearchBreaker { get; set; } = null!;
         public OpenAiClient Brain { get; set; } = null!;
+        public IAgentModelClient AgentModel { get; set; } = null!;
         public ConversationStore Store { get; set; } = null!;
         public MemberProfileStore Profiles { get; set; } = null!;
         public IUnifiedMemory UnifiedMemory { get; set; } = null!;
@@ -308,6 +309,11 @@ internal static partial class CompositionRoot
         public Services.Memory.ScopedCommunityMemoryService CommunityMemory { get; set; } = null!;
         public Services.Profiles.AttestedProfileProvenanceRegistry ProfileProvenance { get; set; } = null!;
         public StorageModule.BotAgent.Adapters.Persistence.AgentSessionRepository? SessionRepository { get; set; }
+        public BotAgent.Headless.Adapters.Execution.LocalContainerExecutionTarget? ExecutionTarget { get; set; }
+        public BotAgent.Headless.Adapters.Execution.ExecutionTargetRegistry? ExecutionTargets { get; set; }
+        public BotAgent.Engine.Agent.ToolApprovalCoordinator? ToolApprovals { get; set; }
+        public BotAgent.Engine.Agent.AgentExecutionLoop? ExecutionLoop { get; set; }
+        public Action<BotAgent.Domain.Agent.ToolSuspensionState>? OnToolApprovalWaiting { get; set; }
         public BotAgent.Engine.Agent.AgentSessionCoordinator? SessionCoordinator { get; set; }
         public AgentSessionStore Sessions { get; set; } = null!;
         public ServerAgentRunner ServerAgent { get; set; } = null!;

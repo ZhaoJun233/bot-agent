@@ -11,9 +11,9 @@ This directory centralizes Bot Agent's domain business rules, database design, o
 | Document | English | Chinese | Scope |
 | :--- | :--- | :--- | :--- |
 | **Core Business Rules & Domain Guide** | [core-business-rules.en.md](domain/core-business-rules.en.md) | [core-business-rules.md](domain/core-business-rules.md) | 5-channel inbound trust boundaries, 3-layer config & `ConversationProfile`, reply pacing, memory taint matrix, Agent task state machine, scheduler/todo/identity linking |
-| **Database Design** | [database-design.en.md](storage/database-design.en.md) | [database-design.md](storage/database-design.md) | SQLite WAL runtime config, Schema v1–v16 evolution, ER diagram, 35 physical tables, v16 Agent Session kernel, `meta` JSON ledgers, and on-disk layout |
+| **Database Design** | [database-design.en.md](storage/database-design.en.md) | [database-design.md](storage/database-design.md) | SQLite WAL runtime config, Schema v1–v17 evolution, ER diagram, 37 physical tables, v16–v17 Agent kernel & tool approvals, `meta` JSON ledgers, and on-disk layout |
 | **Operations & Incident Runbook** | [runbook.en.md](operations/runbook.en.md) | [runbook.md](operations/runbook.md) | Core observability metrics, privacy-safe `mask-cjk.py` log rules, 12-scenario troubleshooting table, and rollback decision flowchart |
-| **Engineering Standards & ADR Index** | [engineering-standards-and-adr.en.md](decisions/engineering-standards-and-adr.en.md) | [engineering-standards-and-adr.md](decisions/engineering-standards-and-adr.md) | Directory topology, `ArchitectureProbe` ratchets, Git/CI release workflow, trade-offs, and **ADR 0001–0012** index |
+| **Engineering Standards & ADR Index** | [engineering-standards-and-adr.en.md](decisions/engineering-standards-and-adr.en.md) | [engineering-standards-and-adr.md](decisions/engineering-standards-and-adr.md) | Directory topology, `ArchitectureProbe` ratchets, Git/CI release workflow, trade-offs, and **ADR 0001–0013** index |
 | **API Surface Map** | — | [api-surface.md](api-surface.md) | Complete ZBA v1 surface (95 route entries) + 6 host probes/metrics/webhooks (legacy `/api/*` control plane retired) |
 | **Glossary** | — | [glossary.md](glossary.md) | Domain terminology, security invariants, ZBA, SPI 2.0, and `BotAgent.TestKit` |
 
@@ -21,9 +21,9 @@ This directory centralizes Bot Agent's domain business rules, database design, o
 
 ## 2. Specialized Specs, Architecture & Operations Docs
 
-### 2.1 Architecture Decision Records (ADR 0001–0012)
+### 2.1 Architecture Decision Records (ADR 0001–0013)
 
-- **Foundation & Tasks**: [ADR-0001 Composition Root Split](decisions/0001-composition-root-assembly-split.md) · [ADR-0002 Agent Task Runtime](decisions/0002-agent-task-runtime.md) · [ADR-0003 Agent Task Persistence](decisions/0003-agent-task-persistence.md) · [ADR-0012 Persistent Agent Session Kernel & Input Queue](decisions/0012-persistent-agent-session-kernel-and-input-queue.md)
+- **Foundation & Tasks**: [ADR-0001 Composition Root Split](decisions/0001-composition-root-assembly-split.md) · [ADR-0002 Agent Task Runtime](decisions/0002-agent-task-runtime.md) · [ADR-0003 Agent Task Persistence](decisions/0003-agent-task-persistence.md) · [ADR-0012 Persistent Agent Session Kernel & Input Queue](decisions/0012-persistent-agent-session-kernel-and-input-queue.md) · [ADR-0013 ExecutionTarget, Env Snapshot & Tool Approval](decisions/0013-execution-target-env-snapshot-native-tools-and-tool-approval.md)
 - **Memory & Identity**: [ADR-0004 Unified Memory Authorization](decisions/0004-unified-memory-authorization.md) · [ADR-0005 Memory Taint & Tool Egress Matrix](decisions/0005-memory-tool-coexistence-taint-tiers.md) · [ADR-0006 Optional Identity Linking](decisions/0006-optional-cross-platform-identity-linking.md)
 - **Evolution & Decoupling (Stages 2–6C)**: [ADR-0007 Write-Tool Approval & Capability Policy](decisions/0007-write-tool-approval-and-plugin-capability-policy.md) · [ADR-0008 SQLite Incremental Persistence & Reverse Shutdown](decisions/0008-incremental-persistence-io-isolation-and-turn-context.md) · [ADR-0009 Platform Trunk Inversion & `MessageSegment`](decisions/0009-platform-trunk-inversion-and-message-segments.md) · [ADR-0010 Minimal Kestrel Inbound Driver](decisions/0010-unified-inbound-transport-driver.md) · [ADR-0011 Plugin SPI 2.0, Legacy Retirement & TestKit](decisions/0011-plugin-spi-v2-legacy-retirement-and-testkit.md)
 

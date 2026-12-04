@@ -40,6 +40,7 @@ using BotAgent.Services.Settings;
 using BotAgent.Services.Plugins;
 using BotAgent.Services.Evaluation;
 using BotAgent.Services.Mcp;
+using BotAgent.Services.Tools;
 namespace BotAgent.Host;
 
 internal static partial class CompositionRoot
@@ -140,16 +141,8 @@ internal static partial class CompositionRoot
         a.ProfileProvenance = new Services.Profiles.AttestedProfileProvenanceRegistry(
             () => AppDatabase.GetMeta(Services.Profiles.AttestedProfileProvenanceRegistry.MetaKey),
             val => AppDatabase.SetMeta(Services.Profiles.AttestedProfileProvenanceRegistry.MetaKey, val));
-        // agent 命令（//）：一次性导入 legacy agent-sessions.json -> SQLite v16 + 重启状态安全收敛
-        var legacySessionsPath = Path.Combine(AppPaths.DataDir, "agent-sessions.json");
-        StorageModule::BotAgent.Adapters.Persistence.LegacyAgentSessionImporter.ImportIfNeeded(
-            legacySessionsPath, msg => FileLog.Write("Agent", msg));
-        var sessionRepo = new StorageModule::BotAgent.Adapters.Persistence.AgentSessionRepository();
-        a.SessionRepository = sessionRepo;
-        a.SessionCoordinator = new BotAgent.Engine.Agent.AgentSessionCoordinator(
-            sessionRepo, () => BotAgent.Adapters.Time.Clock.Now, log: msg => FileLog.Write("AgentCoordinator", msg));
-        a.SessionCoordinator.ReconcileOnStartup();
-        a.Sessions = new AgentSessionStore(legacySessionsPath, msg => FileLog.Write("Agent", msg));
+        var localTarget = AssembleExecutionAndSessionKernel(a);
+        a.Sessions = new AgentSessionStore(Path.Combine(AppPaths.DataDir, "agent-sessions.json"), msg => FileLog.Write("Agent", msg));
         var serverAgentHttp = new HttpFetcher(
             TimeSpan.FromSeconds(60),
             msg => FileLog.Write("Net", msg),
@@ -161,7 +154,8 @@ internal static partial class CompositionRoot
             serverAgentHttp,
             msg => FileLog.Write("ServerAgent", msg), a.Mcp.UseCase,
             (sourceKey, toolId, args, token) => ExecuteSameScopeReadPluginToolAsync(a, sourceKey, toolId, args, token),
-            sourceKey => ListSameScopeReadPluginTools(a, sourceKey));
+            sourceKey => ListSameScopeReadPluginTools(a, sourceKey),
+            executionTarget: localTarget);
         a.AgentCmds = new AgentCommandService(a.Box, a.Source, a.Brain, a.Registry, a.Ui, a.Sessions, a.ServerAgent,
             new AgentImageStore(),
             new AgentHooks(
@@ -205,7 +199,7 @@ internal static partial class CompositionRoot
             var prev = Volatile.Read(ref lastAgentPruneUnix);
             if (nowUnix - prev >= 21600 && Interlocked.CompareExchange(ref lastAgentPruneUnix, nowUnix, prev) == prev)
             {
-                var (deletedAttempts, deletedRollout, workspaceBytes) = sessionRepo.PruneRetention(now);
+                var (deletedAttempts, deletedRollout, workspaceBytes) = a.SessionRepository!.PruneRetention(now);
                 if (deletedAttempts > 0 || deletedRollout > 0)
                     FileLog.Write("AgentStorage", $"Q8 留存裁剪：attempts={deletedAttempts}，chat_rollout={deletedRollout}，workspace_bytes={workspaceBytes}");
                 if (BotAgent.Domain.Agent.AgentRetentionPolicy.IsWorkspaceSoftLimitExceeded(workspaceBytes))
@@ -404,5 +398,76 @@ internal static partial class CompositionRoot
             }
         }
         return count == 1 ? (match?.InstanceId ?? string.Empty) : string.Empty;
+    }
+
+    private static BotAgent.Headless.Adapters.Execution.LocalContainerExecutionTarget AssembleExecutionAndSessionKernel(Assembly a)
+    {
+        var legacySessionsPath = Path.Combine(AppPaths.DataDir, "agent-sessions.json");
+        StorageModule::BotAgent.Adapters.Persistence.LegacyAgentSessionImporter.ImportIfNeeded(
+            legacySessionsPath, msg => FileLog.Write("Agent", msg));
+        var sessionRepo = new StorageModule::BotAgent.Adapters.Persistence.AgentSessionRepository();
+        var suspensionRepo = new StorageModule::BotAgent.Adapters.Persistence.AgentToolSuspensionStore();
+        var envSnapshotRepo = new StorageModule::BotAgent.Adapters.Persistence.AgentEnvSnapshotStore();
+        var skillDiscovery = new BotAgent.Headless.Adapters.Execution.SkillDiscoveryAdapter(() =>
+            a.Plugins.GetContributions<ISkillProviderContribution>()
+                .SelectMany(c => c.GetDeclaredSkills())
+                .ToArray());
+        var localTarget = new BotAgent.Headless.Adapters.Execution.LocalContainerExecutionTarget(
+            () => string.IsNullOrWhiteSpace(a.Box.Current.AgentServerWorkDir) ? "/data" : a.Box.Current.AgentServerWorkDir.Trim(),
+            discovery: skillDiscovery);
+        a.OwnedTransports.Add(localTarget);
+        a.ExecutionTarget = localTarget;
+        var targetRegistry = new BotAgent.Headless.Adapters.Execution.ExecutionTargetRegistry();
+        targetRegistry.Register(localTarget, "local.container", "Local Container");
+        a.ExecutionTargets = targetRegistry;
+        var envBuilder = new BotAgent.Engine.Agent.EnvironmentSnapshotBuilder(
+            envSnapshotRepo,
+            sessionRepo,
+            () => BotAgent.Adapters.Time.Clock.Now,
+            () =>
+            {
+                var wd = a.Box.Current.AgentServerWorkDir;
+                return string.IsNullOrWhiteSpace(wd) ? [AppPaths.DataDir] : [wd.Trim(), AppPaths.DataDir];
+            });
+        var toolApprovals = new BotAgent.Engine.Agent.ToolApprovalCoordinator(
+            suspensionRepo,
+            sessionRepo,
+            a.Approvals.Store,
+            () => BotAgent.Adapters.Time.Clock.Now,
+            () => a.Approvals.Capabilities.Policy.PolicyVersion,
+            () => a.Approvals.Approvers(),
+            isLeaseValid: scopeKey =>
+            {
+                if (!scopeKey.StartsWith("qq", StringComparison.OrdinalIgnoreCase) && !scopeKey.StartsWith("group:", StringComparison.OrdinalIgnoreCase))
+                    return true;
+                var lease = PlatformSourceExecution.Current;
+                return lease is null || lease.IsCurrent;
+            },
+            onWaiting: s => a.OnToolApprovalWaiting?.Invoke(s));
+        a.ToolApprovals = toolApprovals;
+        var execLoop = new BotAgent.Engine.Agent.AgentExecutionLoop(
+            sessionRepo, a.AgentModel, targetRegistry, envBuilder, toolApprovals,
+            () => BotAgent.Adapters.Time.Clock.Now,
+            () => a.Box.Current.EnableApprovals);
+        a.ExecutionLoop = execLoop;
+        a.SessionRepository = sessionRepo;
+        a.SessionCoordinator = new BotAgent.Engine.Agent.AgentSessionCoordinator(
+            sessionRepo, () => BotAgent.Adapters.Time.Clock.Now,
+            log: msg => FileLog.Write("AgentCoordinator", msg),
+            toolApprovals: toolApprovals,
+            resumeDispatcher: (sess, resumeRunId, susp, ticket, token) =>
+            {
+                var access = ServerToolAccess.Resolve(a.Box.Current, DockerAvailability.IsAvailable);
+                var tools = BotAgent.Engine.Agent.BuiltinExecutionTools.CreateAll(localTarget, access.Tools);
+                var opts = new BotAgent.Engine.Agent.AgentLoopOptions(
+                    MaxSteps: Math.Clamp(a.Box.Current.AgentServerMaxSteps, 1, 30),
+                    MaxTokens: a.Box.Current.AgentServerMaxTokens,
+                    ReasoningEffort: a.Box.Current.AgentReasoningEffort);
+                return execLoop.ResumeAfterApprovalAsync(
+                    sess, resumeRunId, susp, ticket,
+                    "你是受控服务器执行 Agent。遵循工具策略与审批边界。", tools, opts, ct: token);
+            });
+        a.SessionCoordinator.ReconcileOnStartup();
+        return localTarget;
     }
 }

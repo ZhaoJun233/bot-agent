@@ -111,6 +111,7 @@ public static partial class Program
         StickerSafetyTests();
         PromptTemplateTests();
         Phase4SafetyTests();
+        PhaseBSafetyTests.RunAsync((ok, msg) => Check(msg, ok)).GetAwaiter().GetResult();
 
         Console.WriteLine();
         Console.WriteLine($"通过 {_passed}，失败 {_failed}");

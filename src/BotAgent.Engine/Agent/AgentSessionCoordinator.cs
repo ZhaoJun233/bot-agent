@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using BotAgent.Domain.Agent;
+using BotAgent.Domain.Permissions;
 using BotAgent.Domain.Ports;
 
 namespace BotAgent.Engine.Agent;
@@ -32,6 +33,8 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
     private readonly IAgentRunDispatcher? _dispatcher;
     private readonly Action<string>? _log;
     private readonly int _maxActiveRuns;
+    private readonly ToolApprovalCoordinator? _toolApprovals;
+    private readonly Func<AgentSessionRecord, string, ToolSuspensionState, ApprovalTicket, CancellationToken, ValueTask<AgentLoopResult>>? _resumeDispatcher;
     private readonly ConcurrentDictionary<string, ActiveRunSlot> _activeRuns = new(StringComparer.Ordinal);
 
     public AgentSessionCoordinator(
@@ -39,13 +42,17 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
         Func<DateTimeOffset> now,
         IAgentRunDispatcher? dispatcher = null,
         Action<string>? log = null,
-        int maxActiveRuns = HardMaxActiveRuns)
+        int maxActiveRuns = HardMaxActiveRuns,
+        ToolApprovalCoordinator? toolApprovals = null,
+        Func<AgentSessionRecord, string, ToolSuspensionState, ApprovalTicket, CancellationToken, ValueTask<AgentLoopResult>>? resumeDispatcher = null)
     {
         _repo = repo ?? throw new ArgumentNullException(nameof(repo));
         _now = now ?? throw new ArgumentNullException(nameof(now));
         _dispatcher = dispatcher;
         _log = log;
         _maxActiveRuns = Math.Clamp(maxActiveRuns, 1, HardMaxActiveRuns);
+        _toolApprovals = toolApprovals;
+        _resumeDispatcher = resumeDispatcher;
     }
 
     public int ReconcileOnStartup()
@@ -300,8 +307,82 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
         return forked;
     }
 
-    public ValueTask<bool> ResumeToolSuspensionAsync(string suspensionId, bool approved, string reasonCode, CancellationToken ct = default)
-        => ValueTask.FromResult(false);
+    public async ValueTask<bool> ResumeToolSuspensionAsync(string suspensionId, bool approved, string reasonCode, CancellationToken ct = default)
+    {
+        var result = await DecideAndResumeToolSuspensionAsync(
+            suspensionId, approved, approver: "system", approverRole: "owner", isLiveApprover: true, reasonCode, ct).ConfigureAwait(false);
+        return result.Ok;
+    }
+
+    public async ValueTask<ToolApprovalDecisionResult> DecideAndResumeToolSuspensionAsync(
+        string suspensionOrRequestId,
+        bool approved,
+        string approver,
+        string? approverRole,
+        bool isLiveApprover,
+        string? rejectReasonCode = null,
+        CancellationToken ct = default)
+    {
+        if (_toolApprovals is null) return new(false, "approvals_unavailable", null, null);
+        var decision = _toolApprovals.DecideAndConsume(
+            suspensionOrRequestId, approved, approver, approverRole, isLiveApprover);
+        if (!decision.Ok || decision.Suspension is null) return decision;
+
+        var session = _repo.GetSessionInternal(decision.Suspension.SessionId);
+        if (session is null || session.Status != AgentSessionStatus.Active)
+        {
+            return new(false, "session_not_active", decision.Suspension, null);
+        }
+
+        var now = _now();
+        if (!approved)
+        {
+            _repo.AppendRollout(session.SessionId, new AgentRolloutEntry
+            {
+                SessionId = session.SessionId,
+                EntryId = NewToken(),
+                Kind = AgentRolloutKind.ToolResult,
+                Role = AgentRolloutRole.Tool,
+                RunId = decision.Suspension.RunId,
+                ToolCallId = decision.Suspension.ToolCallId,
+                ToolName = decision.Suspension.ToolId,
+                ContentText = string.IsNullOrWhiteSpace(rejectReasonCode) ? "approval_rejected" : rejectReasonCode,
+                SourceSessionId = session.SessionId,
+            }, now);
+            return decision;
+        }
+
+        if (decision.Ticket is not { } ticket || _resumeDispatcher is null) return decision;
+        var resumeRunId = NewToken();
+        if (!_repo.TrySetActiveRun(session.SessionId, expectedRunId: null, nextRunId: resumeRunId, now))
+        {
+            return new(false, "session_busy", decision.Suspension, null);
+        }
+
+        try
+        {
+            var resumed = await _resumeDispatcher(session with { ActiveRunId = resumeRunId }, resumeRunId, decision.Suspension, ticket, ct)
+                .ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(resumed.Summary))
+            {
+                _repo.AppendRollout(session.SessionId, new AgentRolloutEntry
+                {
+                    SessionId = session.SessionId,
+                    EntryId = NewToken(),
+                    Kind = AgentRolloutKind.AssistantMessage,
+                    Role = AgentRolloutRole.Assistant,
+                    RunId = resumeRunId,
+                    ContentText = resumed.Summary,
+                    SourceSessionId = session.SessionId,
+                }, _now());
+            }
+            return decision;
+        }
+        finally
+        {
+            _repo.TrySetActiveRun(session.SessionId, resumeRunId, null, _now());
+        }
+    }
 
     public async Task WaitForActiveRunIdleAsync(string sessionId, CancellationToken ct = default)
     {

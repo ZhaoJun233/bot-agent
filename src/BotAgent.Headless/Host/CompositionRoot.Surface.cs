@@ -327,6 +327,8 @@ internal static partial class CompositionRoot
                     Environment.Exit(0);
                 },
                 SendAsBot: (key, text) => a.Agent.SendAsBotAsync(key, text)));
+        a.Zba.AttachToolApprovals(a.ToolApprovals, a.SessionCoordinator);
+        a.OnToolApprovalWaiting = s => a.Zba.EmitToolApprovalWaiting(s);
     }
 
     private static bool ReadDeclaredBool(

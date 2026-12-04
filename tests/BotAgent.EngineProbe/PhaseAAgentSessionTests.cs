@@ -147,7 +147,7 @@ internal static class PhaseAAgentSessionTests
             => handler(context, drainSteerInputs, ct);
     }
 
-    private sealed class InMemoryAgentSessionRepository : IAgentSessionRepository
+    internal sealed class InMemoryAgentSessionRepository : IAgentSessionRepository
     {
         private readonly object _gate = new();
         private readonly Dictionary<string, AgentSessionRecord> _sessions = new(StringComparer.Ordinal);
@@ -280,8 +280,14 @@ internal static class PhaseAAgentSessionTests
             }
         }
 
-        public void RecordAttempt(AgentModelAttempt attempt, DateTimeOffset now) { }
-        public IReadOnlyList<AgentModelAttempt> ListAttempts(AgentAccessContext access, string sessionId, int limit = 50) => [];
+        public void RecordAttempt(AgentModelAttempt attempt, DateTimeOffset now)
+        {
+            lock (_gate) { _attempts[attempt.SessionId].Add(attempt); }
+        }
+        public IReadOnlyList<AgentModelAttempt> ListAttempts(AgentAccessContext access, string sessionId, int limit = 50)
+        {
+            lock (_gate) { return _attempts.TryGetValue(sessionId, out var list) ? list.TakeLast(limit).ToArray() : []; }
+        }
 
         public AgentRolloutEntry CommitCompaction(string sessionId, string compactionId, string summaryText, long throughSeq, DateTimeOffset now)
         {

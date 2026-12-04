@@ -11,9 +11,9 @@
 | 文档 | 中文版 | 英文镜像 | 核心内容 |
 | :--- | :--- | :--- | :--- |
 | **核心业务规则与领域说明** | [core-business-rules.md](domain/core-business-rules.md) | [core-business-rules.en.md](domain/core-business-rules.en.md) | 5 通道入站信任边界、三层配置与会话 Profile 裁决、回复节奏、记忆敏感度矩阵、Agent 任务状态机与调度/待办/身份绑定 |
-| **数据库设计文档** | [database-design.md](storage/database-design.md) | [database-design.en.md](storage/database-design.en.md) | SQLite WAL 运行参数、Schema v1–v16 演进、ER 关系图、35 张物理表、v16 Agent Session 内核、隔离 JSON 账本与文件布局 |
+| **数据库设计文档** | [database-design.md](storage/database-design.md) | [database-design.en.md](storage/database-design.en.md) | SQLite WAL 运行参数、Schema v1–v17 演进、ER 关系图、37 张物理表、v16–v17 Agent 内核与工具审批表、隔离 JSON 账本与文件布局 |
 | **运维排障与应急手册** | [runbook.md](operations/runbook.md) | [runbook.en.md](operations/runbook.en.md) | 监控指标与隐私安全查日志规范、12 类常见故障排查对照表、双份回滚预案决策流 |
-| **工程规范与 ADR 索引** | [engineering-standards-and-adr.md](decisions/engineering-standards-and-adr.md) | [engineering-standards-and-adr.en.md](decisions/engineering-standards-and-adr.en.md) | 代码仓目录结构、`ArchitectureProbe` 护栏、Git 协作/发版流、技术选型依据与 **ADR 0001–0012** 索引 |
+| **工程规范与 ADR 索引** | [engineering-standards-and-adr.md](decisions/engineering-standards-and-adr.md) | [engineering-standards-and-adr.en.md](decisions/engineering-standards-and-adr.en.md) | 代码仓目录结构、`ArchitectureProbe` 护栏、Git 协作/发版流、技术选型依据与 **ADR 0001–0013** 索引 |
 | **接口地图** | [api-surface.md](api-surface.md) | — | ZBA v1 契约路由（95 条目）及宿主保留的 6 条探针/指标/平台 Webhook（旧 `/api/*` 控制面已退役） |
 | **核心术语表** | [glossary.md](glossary.md) | — | 全仓领域术语、安全不变量、ZBA、SPI 2.0 与 `BotAgent.TestKit` 约定 |
 
@@ -21,9 +21,9 @@
 
 ## 2. 专题规范、架构边界与运维手册
 
-### 2.1 架构决策记录（ADR 0001–0012）
+### 2.1 架构决策记录（ADR 0001–0013）
 
-- **基础与任务**：[ADR-0001 组合根与领域模块拆分](decisions/0001-composition-root-assembly-split.md) · [ADR-0002 Agent Task Runtime](decisions/0002-agent-task-runtime.md) · [ADR-0003 任务持久化边界](decisions/0003-agent-task-persistence.md) · [ADR-0012 持久 Agent Session 内核与输入队列](decisions/0012-persistent-agent-session-kernel-and-input-queue.md)
+- **基础与任务**：[ADR-0001 组合根与领域模块拆分](decisions/0001-composition-root-assembly-split.md) · [ADR-0002 Agent Task Runtime](decisions/0002-agent-task-runtime.md) · [ADR-0003 任务持久化边界](decisions/0003-agent-task-persistence.md) · [ADR-0012 持久 Agent Session 内核与输入队列](decisions/0012-persistent-agent-session-kernel-and-input-queue.md) · [ADR-0013 ExecutionTarget、环境快照与工具级审批](decisions/0013-execution-target-env-snapshot-native-tools-and-tool-approval.md)
 - **记忆与身份**：[ADR-0004 统一记忆分层授权](decisions/0004-unified-memory-authorization.md) · [ADR-0005 敏感度与工具流出面矩阵](decisions/0005-memory-tool-coexistence-taint-tiers.md) · [ADR-0006 可选跨端本人身份绑定](decisions/0006-optional-cross-platform-identity-linking.md)
 - **演进与解耦（Stage 2–6C）**：[ADR-0007 写工具审批闭环与策略](decisions/0007-write-tool-approval-and-plugin-capability-policy.md) · [ADR-0008 SQLite 增量持久化与逆序停机](decisions/0008-incremental-persistence-io-isolation-and-turn-context.md) · [ADR-0009 平台主干反转与 MessageSegment](decisions/0009-platform-trunk-inversion-and-message-segments.md) · [ADR-0010 精简 Kestrel 入站驱动](decisions/0010-unified-inbound-transport-driver.md) · [ADR-0011 插件 SPI 2.0、旧控制面退役与 TestKit](decisions/0011-plugin-spi-v2-legacy-retirement-and-testkit.md)
 

@@ -8,6 +8,7 @@ using BotAgent.Domain.Management;
 using BotAgent.Domain.Platforms;
 using BotAgent.Domain.Plugins;
 using BotAgent.Domain.Ports;
+using BotAgent.Engine.Agent;
 using BotAgent.Panel;
 using BotAgent.Services;
 using BotAgent.Services.Net;
@@ -82,6 +83,8 @@ internal sealed partial class ZbaHostBackend : IZbaBackend, IZbaHttpContribution
     private readonly BotAgent.Services.Ops.TurnTraceStore? _traces;
     private readonly Func<(bool MarkdownEnabled, bool MarkdownPermissionDenied)>? _officialRuntimeState;
     private readonly Func<(BotAgent.Domain.Memory.UnifiedMemoryGovernanceSummary Summary, bool AdminConfigured)>? _memoryGovernance;
+    private ToolApprovalCoordinator? _toolApprovals;
+    private AgentSessionCoordinator? _sessionCoordinator;
     private int _disposed;
 
     internal ZbaHostBackend(
@@ -138,6 +141,15 @@ internal sealed partial class ZbaHostBackend : IZbaBackend, IZbaHttpContribution
     }
 
     internal ZbaTaskRegistry Tasks => _tasks;
+
+    internal void AttachToolApprovals(ToolApprovalCoordinator? toolApprovals, AgentSessionCoordinator? coordinator)
+    {
+        _toolApprovals = toolApprovals;
+        _sessionCoordinator = coordinator;
+    }
+
+    internal void EmitToolApprovalWaiting(ToolSuspensionState suspension)
+        => _events.Append("agent.tool.approval.waiting", suspension.SessionId, "waiting", null, suspension.ToolId, _now());
 
     /// <summary>
     /// 只读轨迹投影：只出形状（轮次/耗时/token/命中/未知轮数），**不带会话 key 与正文**。
@@ -494,19 +506,40 @@ internal sealed partial class ZbaHostBackend : IZbaBackend, IZbaHttpContribution
                 approval.Summary,
                 $"task:{taskId}",
                 approval.ExpiresAt,
-                policyVersion));
+                policyVersion,
+                Granularity: "task_pre_gate"));
+        }
+
+        if (_toolApprovals is not null)
+        {
+            foreach (var suspension in _toolApprovals.ListWaiting())
+            {
+                items.Add(new ZbaApprovalSummary(
+                    suspension.ApprovalRequestId,
+                    suspension.ToolId,
+                    $"{suspension.ToolId} (session:{suspension.SessionId})",
+                    $"session:{suspension.SessionId}",
+                    DateTimeOffset.FromUnixTimeSeconds(suspension.ExpiresUnix),
+                    suspension.PolicyVersion,
+                    Granularity: "tool_level",
+                    SessionId: suspension.SessionId,
+                    SuspensionId: suspension.SuspensionId));
+            }
         }
 
         return ValueTask.FromResult<IReadOnlyList<ZbaApprovalSummary>>(items);
     }
 
-    public ValueTask<ZbaApprovalDecisionResult> DecideApprovalAsync(
+    public async ValueTask<ZbaApprovalDecisionResult> DecideApprovalAsync(
         ConfigurationCaller caller, string requestId, bool approve, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         if (_approvals is null) throw new ZbaBackendException(503, "approvals_unavailable", "审批组件不可用。");
         var isTaskApproval = _tasks.HasApproval(requestId);
-        if (!_box.Current.EnableApprovals && !isTaskApproval)
+        var toolSuspension = _toolApprovals?.Find(requestId);
+        if (!_box.Current.EnableApprovals && !isTaskApproval && toolSuspension is null)
+            throw new ZbaBackendException(403, "approvals_disabled", "人工审批总开关是关的。");
+        if (!_box.Current.EnableApprovals && toolSuspension is not null)
             throw new ZbaBackendException(403, "approvals_disabled", "人工审批总开关是关的。");
         var (ok, reason) = _box.Current.EnableApprovals
             ? _approvals.PanelDecide(requestId, approve)
@@ -534,6 +567,16 @@ internal sealed partial class ZbaHostBackend : IZbaBackend, IZbaHttpContribution
                     break;
             }
         }
+        if (!ok && reason == "unknown_request" && toolSuspension is not null && _toolApprovals is not null)
+        {
+            var toolDecision = _sessionCoordinator is not null
+                ? await _sessionCoordinator.DecideAndResumeToolSuspensionAsync(
+                    toolSuspension.SuspensionId, approve, caller.SubjectId ?? "zba", "owner", isLiveApprover: true, null, ct).ConfigureAwait(false)
+                : _toolApprovals.DecideAndConsume(
+                    toolSuspension.SuspensionId, approve, caller.SubjectId ?? "zba", "owner", isLiveApprover: true);
+            ok = toolDecision.Ok;
+            reason = toolDecision.ReasonCode;
+        }
         // #117：事件里的 state 如实反映失败原因（以前无论 expired / 越权 / 租约失效 / 未知编号
         // 一律写成 "rejected"，事后翻事件流分不出“被人拒绝”和“根本没等到人”）。
         var state = ok
@@ -546,6 +589,7 @@ internal sealed partial class ZbaHostBackend : IZbaBackend, IZbaHttpContribution
                 "unknown_request" => "unknown_request",
                 "approval_not_pending" => "approval_not_pending",
                 "approval_expired" => "approval_expired",
+                "approval_lost_on_restart" => "approval_lost_on_restart",
                 "disposed" => "disposed",
                 "source_retired" => "source_retired",
                 "source_unavailable" => "source_unavailable",
@@ -553,7 +597,7 @@ internal sealed partial class ZbaHostBackend : IZbaBackend, IZbaHttpContribution
             };
         _events.Append("approval.decided", null, state, null, reason, _now());
         if (!ok) _events.AppendError("approval", reason, _now());
-        return ValueTask.FromResult(new ZbaApprovalDecisionResult(ok, approve ? "approve" : "reject", reason));
+        return new ZbaApprovalDecisionResult(ok, approve ? "approve" : "reject", reason);
     }
 
     public ValueTask<ZbaEventPage> ReadEventsAsync(

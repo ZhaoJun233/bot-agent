@@ -2,10 +2,12 @@ extern alias StorageModule;
 
 using BotAgent.Adapters.Agent;
 using BotAgent.Adapters.Persistence;
+using BotAgent.Domain.Agent;
 using BotAgent.Domain.Configuration;
 using BotAgent.Domain.Management;
 using BotAgent.Domain.Plugins;
 using BotAgent.Domain.Ports;
+using BotAgent.Engine.Agent;
 using BotAgent.Engine.Runtime;
 using BotAgent.Panel;
 using BotAgent.Services;
@@ -30,6 +32,12 @@ internal sealed class ZbaRuntime : IAsyncDisposable
 
     internal ZbaEndpoint Endpoint { get; }
     internal IZbaBackend Backend => _backend;
+
+    internal void AttachToolApprovals(ToolApprovalCoordinator? toolApprovals, AgentSessionCoordinator? coordinator)
+        => _backend.AttachToolApprovals(toolApprovals, coordinator);
+
+    internal void EmitToolApprovalWaiting(ToolSuspensionState suspension)
+        => _backend.EmitToolApprovalWaiting(suspension);
 
     internal static ZbaRuntime Create(
         SettingsBox box,

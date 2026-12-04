@@ -125,6 +125,9 @@ public static class ToolGate
 
         return new ToolDecision(true, "allowed");
     }
+
+    /// <summary>Verifies an in-memory HMAC-signed <see cref="ApprovalTicket" /> without re-minting capabilities.</summary>
+    public static bool IsTicketSignatureValid(ApprovalTicket ticket) => ApprovalTicketSigner.Verify(ticket);
 }
 
 /// <summary>

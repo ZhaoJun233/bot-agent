@@ -173,6 +173,9 @@ public static partial class Program
         await Scenario("s167", RunPhaseASessionImportLifecycleScenarioAsync);
         await Scenario("s168", RunPhaseARestartReconcileIsolationScenarioAsync);
         await Scenario("s169", RunPhaseASqliteConstraintsScenarioAsync);
+        await Scenario("s170", RunPhaseBExecutionTargetScenarioAsync);
+        await Scenario("s171", RunPhaseBV17ConstraintsAndCascadeScenarioAsync);
+        await Scenario("s172", RunPhaseBZbaApprovalAndRestartScenarioAsync);
         }
         catch (Exception ex)
         {

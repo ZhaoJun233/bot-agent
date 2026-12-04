@@ -80,7 +80,7 @@ internal static class TokenUsageRecoveryChecks
                         == "DATABASE_OWNED", "actual initialized process holds shared database ownership");
                     var refused = Recover(path);
                     check(refused.Exit == 3 && refused.Error.Trim() == "database_in_use", "offline recovery refuses a live database user before mutation");
-                    check(Scalar(path, "PRAGMA user_version") == 16, "live-process refusal preserves schema");
+                    check(Scalar(path, "PRAGMA user_version") == 17, "live-process refusal preserves schema");
                     var alias = Path.Combine(root, "directory-alias");
                     CreateDirectoryAlias(alias, root);
                     try
@@ -102,10 +102,12 @@ internal static class TokenUsageRecoveryChecks
             using (TextSnapshotFile.AcquireExclusiveWriter(path))
                 check(Child("--usage-recovery-hold", path).Exit == 3, "maintenance ownership prevents a new host initialization");
 
-            check(Recover(path).Exit == 4 && Scalar(path, "PRAGMA user_version") == 16, "schema 16 is refused by 15->14 token-usage inverse");
-            Exec(path, "PRAGMA user_version=17");
-            check(Recover(path).Exit == 4 && Scalar(path, "PRAGMA user_version") == 17, "unknown schema is never downgraded");
+            check(Recover(path).Exit == 4 && Scalar(path, "PRAGMA user_version") == 17, "schema 17 is refused by 15->14 token-usage inverse");
+            Exec(path, "PRAGMA user_version=18");
+            check(Recover(path).Exit == 4 && Scalar(path, "PRAGMA user_version") == 18, "unknown schema is never downgraded");
             Exec(path, """
+                DROP TABLE IF EXISTS agent_env_snapshots;
+                DROP TABLE IF EXISTS agent_tool_suspensions;
                 DROP TABLE IF EXISTS agent_model_attempts;
                 DROP TABLE IF EXISTS agent_input_queue;
                 DROP TABLE IF EXISTS agent_rollout_entries;
@@ -142,9 +144,11 @@ internal static class TokenUsageRecoveryChecks
                 check(Capture(legacyReader, path).Exit == 0, "original schema-14 storage reads, replays and increments recovered data");
             else
                 Exec(path, "UPDATE tenant_quotas SET used_prompt_tokens=used_prompt_tokens+1,used_completion_tokens=used_completion_tokens+2 WHERE tenant_id='synthetic:usage'");
-            check(Child("--usage-recovery-reopen", path).Exit == 0 && Scalar(path, "PRAGMA user_version") == 16,
+            check(Child("--usage-recovery-reopen", path).Exit == 0 && Scalar(path, "PRAGMA user_version") == 17,
                 "re-upgrade retains legacy increments and original quota receipts");
             Exec(path, """
+                DROP TABLE IF EXISTS agent_env_snapshots;
+                DROP TABLE IF EXISTS agent_tool_suspensions;
                 DROP TABLE IF EXISTS agent_model_attempts;
                 DROP TABLE IF EXISTS agent_input_queue;
                 DROP TABLE IF EXISTS agent_rollout_entries;

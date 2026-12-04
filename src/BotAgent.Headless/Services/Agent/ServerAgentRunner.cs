@@ -1,7 +1,9 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using BotAgent.Domain.Agent;
 using BotAgent.Domain.Mcp;
 using BotAgent.Domain.Permissions;
+using BotAgent.Domain.Ports;
 using BotAgent.Domain.Reply;
 using BotAgent.Domain.Tools;
 using BotAgent.Model.Net;
@@ -27,12 +29,14 @@ public sealed class ServerAgentRunner : IToolExecutor
     private readonly Action<string> _log;
     private readonly Func<string, string, JsonObject, CancellationToken, Task<ToolOutcome?>>? _sameScopePluginTool;
     private readonly Func<string, IReadOnlyList<string>>? _listSameScopePluginTools;
+    private readonly IExecutionTarget? _executionTarget;
     private ServerAgentToolDispatcher? _dispatcher;
 
     public ServerAgentRunner(SettingsBox box, OpenAiClient brain, IHttpFetcher http, Action<string> log,
         McpToolUseCase? mcp = null,
         Func<string, string, JsonObject, CancellationToken, Task<ToolOutcome?>>? sameScopePluginTool = null,
-        Func<string, IReadOnlyList<string>>? listSameScopePluginTools = null)
+        Func<string, IReadOnlyList<string>>? listSameScopePluginTools = null,
+        IExecutionTarget? executionTarget = null)
     {
         _box = box;
         _brain = brain;
@@ -41,6 +45,7 @@ public sealed class ServerAgentRunner : IToolExecutor
         _mcp = mcp;
         _sameScopePluginTool = sameScopePluginTool;
         _listSameScopePluginTools = listSameScopePluginTools;
+        _executionTarget = executionTarget;
     }
 
     private AppSettings _settings => _box.Current;
@@ -322,70 +327,34 @@ public sealed class ServerAgentRunner : IToolExecutor
         }
     }
 
-    // 所有直接文件 IO 保留在 Runner 内以维持 Baseline.FileIoAllowedFiles 唯一例外至 Phase B 迁出。
+    // Phase B：所有直接文件 IO 已迁入 Adapters/Execution/LocalContainerExecutionTarget（零 FileIoAllowedFiles 例外）。
     private async Task<string> ReadFileToolAsync(string? arg, string workDir, CancellationToken ct)
     {
-        var path = Resolve(arg, workDir);
-        if (path is null)
+        if (string.IsNullOrWhiteSpace(arg)) return "缺少 path 字段";
+        if (_executionTarget is null) return "执行目标未就绪（execution_target_unavailable）";
+        var binding = await _executionTarget.BindAsync(workDir, ct).ConfigureAwait(false);
+        var result = await _executionTarget.ReadFileAsync(binding, arg, 4000, ct).ConfigureAwait(false);
+        if (!result.Ok)
         {
-            return "缺少 path 字段";
+            return result.ErrorCode == "file_not_found"
+                ? $"文件不存在：{arg}"
+                : $"读取失败（{result.ErrorCode ?? "read_failed"}）";
         }
 
-        try
-        {
-            var text = await ReadBoundedFilePrefixAsync(path, 64 * 1024, 4000, ct);
-            return ServerAgentToolDispatcher.Truncate(text, 4000, "（文件太大，只给了前 4000 字）");
-        }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return $"文件不存在：{path}";
-        }
+        return result.Truncated
+            ? result.Content + "\n（文件太大，只给了前 4000 字）"
+            : result.Content;
     }
 
     private async Task<string> WriteFileToolAsync(string? arg, string? command, string workDir, CancellationToken ct)
     {
-        var path = Resolve(arg, workDir);
-        if (path is null || command is null)
-        {
-            return "write 需要 path 和 content";
-        }
-
-        var dir = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(dir))
-        {
-            Directory.CreateDirectory(dir);
-        }
-
-        await File.WriteAllTextAsync(path, command, ct);
-        return $"已写入 {path}（{command.Length} 字）";
-    }
-
-    private static string? Resolve(string? path, string workDir)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return null;
-        }
-
-        var trimmed = path.Trim().Trim('"');
-        return Path.IsPathRooted(trimmed) ? Path.GetFullPath(trimmed) : Path.GetFullPath(Path.Combine(workDir, trimmed));
-    }
-
-    private static async Task<string> ReadBoundedFilePrefixAsync(string path, int maxBytes, int maxChars, CancellationToken ct)
-    {
-        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096, useAsync: true);
-        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        var sb = new StringBuilder(Math.Min(maxChars + 1, 4096));
-        var buffer = new char[1024];
-        while (sb.Length <= maxChars && stream.Position < maxBytes)
-        {
-            var remainingChars = maxChars + 1 - sb.Length;
-            var read = await reader.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, remainingChars)), ct).ConfigureAwait(false);
-            if (read <= 0) break;
-            sb.Append(buffer, 0, read);
-        }
-
-        return sb.ToString();
+        if (string.IsNullOrWhiteSpace(arg) || command is null) return "write 需要 path 和 content";
+        if (_executionTarget is null) return "执行目标未就绪（execution_target_unavailable）";
+        var binding = await _executionTarget.BindAsync(workDir, ct).ConfigureAwait(false);
+        var result = await _executionTarget.WriteFileAsync(binding, arg, command, ct).ConfigureAwait(false);
+        return result.Ok
+            ? $"已写入 {arg}（{command.Length} 字）"
+            : $"写入失败（{result.ErrorCode ?? "write_failed"}）";
     }
 
     // 保留私有静态转发供 McpProbe 与 Step22HostTests 反射用例直接调用。

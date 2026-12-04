@@ -271,7 +271,10 @@ public sealed record ZbaApprovalSummary(
     string Summary,
     string Session,
     DateTimeOffset ExpiresAt,
-    int PolicyVersion)
+    int PolicyVersion,
+    string? Granularity = null,
+    string? SessionId = null,
+    string? SuspensionId = null)
 {
     public override string ToString() => "ZbaApprovalSummary";
 }

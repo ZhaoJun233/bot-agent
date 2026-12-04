@@ -45,6 +45,7 @@ public sealed class ApprovalUseCase
     private readonly object _policySync = new();
 
     private readonly ApprovalStore _approvals = new();
+    public ApprovalStore Store => _approvals;
     private readonly PendingToolInvocationStore _pendingTools = new();
     private readonly ConcurrentDictionary<string, PlatformSourceLease> _sources = new(StringComparer.Ordinal);
     private readonly ToolCallBudget _toolBudget = new();
