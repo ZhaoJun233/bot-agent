@@ -50,4 +50,5 @@ public static class AppDatabase
     public static double Double(SqliteDataReader r, string name, double fallback = 0) => Database.Double(r, name, fallback);
     public static string VacuumIntoBackup(string? backupDir = null, int maxRetained = 3)
         => Database.VacuumIntoBackup(backupDir, maxRetained);
+    public static void CheckpointWal(bool truncate = false) => Database.CheckpointWal(truncate);
 }

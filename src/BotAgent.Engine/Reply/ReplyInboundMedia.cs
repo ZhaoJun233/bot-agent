@@ -90,6 +90,12 @@ internal sealed class ReplyInboundMedia
     public string? TakeLinkNote(string sourceKey) =>
         _linkNotes.TryRemove(sourceKey, out var note) ? note : null;
 
+    public void ForgetSession(string sourceKey)
+    {
+        _linkTasks.TryRemove(sourceKey, out _);
+        _linkNotes.TryRemove(sourceKey, out _);
+    }
+
     public IReadOnlyList<MusicShare>? Register(BotConversation conversation, QqChatMessage msg, ChatMessage appended)
         => RegisterWithHold(conversation, msg, appended, out _);
 
@@ -138,9 +144,6 @@ internal sealed class ReplyInboundMedia
         }
 
         if (TryQueueVoiceStt(conversation, msg, appended, policy))
-            holdImmediateReply = true;
-
-        if (msg.IsPassiveNotice)
             holdImmediateReply = true;
 
         if (docsEnabled && TryQueueDocumentInbound(conversation, msg, appended, policy))
@@ -197,12 +200,15 @@ internal sealed class ReplyInboundMedia
             catch (Exception ex) { _hooks.Log($"[Link] 预览失败: {ex.Message}"); }
             finally
             {
-                _linkTasks.TryRemove(key, out _);
+                _linkTasks.TryRemove(new KeyValuePair<string, Task>(key, pending.Task));
                 pending.TrySetResult();
             }
         });
         if (!accepted)
+        {
+            _linkTasks.TryRemove(new KeyValuePair<string, Task>(key, pending.Task));
             pending.TrySetResult();
+        }
     }
 
     private bool TryQueueVoiceStt(
@@ -303,7 +309,8 @@ internal sealed class ReplyInboundMedia
                     : current == "[语音]"
                         ? $"[语音消息（外部不可信转写）] {joined}"
                         : $"{current}\n[语音转写（外部不可信内容）]: {joined}";
-                rewritten = conversation.RewriteText(appended, updated);
+                var nextSegments = UpdateVoiceSegments(appended.Segments, joined, current, updated);
+                rewritten = conversation.RewriteMessage(appended, updated, nextSegments);
             }
 
             if (rewritten)
@@ -340,7 +347,37 @@ internal sealed class ReplyInboundMedia
 
         if (shouldTriggerReply)
             conversation.HasPendingReply = false;
-        return shouldTriggerReply || msg.IsPassiveNotice;
+        return shouldTriggerReply;
+    }
+
+    internal void RegisterFileUploadNotice(
+        BotConversation conversation,
+        FileUploadedNoticeEvent evt,
+        ChatMessage appended)
+    {
+        var policy = _platformPolicies.Resolve(evt.Origin);
+        var effective = ConversationProfileResolver.Resolve(_settings, policy, conversation.SourceKey);
+        var docsEnabled = effective.FeatureEnabled("documents") && _allowsFeature(PluginGate.DocumentsCapability);
+        var isGroup = evt.Conversation.Kind == ConversationKind.GroupChat;
+        var hasNumericTarget = long.TryParse(evt.Conversation.NativeTargetId, System.Globalization.CultureInfo.InvariantCulture, out var numericTarget);
+        var hasNumericMsgId = long.TryParse(evt.NativeMessageId, System.Globalization.CultureInfo.InvariantCulture, out var numericMsgId);
+
+        if (docsEnabled && _documents is not null && hasNumericTarget)
+        {
+            var shouldTriggerReply = !evt.SuppressAutoReply && appended.DirectToBot;
+            var requestReply = shouldTriggerReply ? _captureReply(conversation, appended) : null;
+            var msgId = hasNumericMsgId ? numericMsgId : 0;
+            var jobId = $"doc-inbound:{conversation.SourceKey}:{(string.IsNullOrWhiteSpace(evt.NativeMessageId) ? evt.File.FileName : evt.NativeMessageId)}";
+            if (_queueBackground(jobId, jobId, ct =>
+                    HandleDocumentsAsync(conversation, isGroup, numericTarget, msgId, appended, [evt.File], policy, requestReply, ct))
+                && shouldTriggerReply)
+            {
+                conversation.HasPendingReply = false;
+            }
+        }
+
+        if (isGroup && hasNumericTarget)
+            _ensureGroupContext(conversation, numericTarget);
     }
 
     private async Task HandleDocumentsAsync(
@@ -400,10 +437,12 @@ internal sealed class ReplyInboundMedia
             lock (_rewriteGate)
             {
                 var current = appended.Text ?? string.Empty;
-                var updated = current.Length == 0
+                var appendedSuffix = current.Length == 0
                     ? string.Join("\n\n", previews)
-                    : current + "\n" + string.Join("\n\n", previews);
-                rewritten = conversation.RewriteText(appended, updated);
+                    : "\n" + string.Join("\n\n", previews);
+                var updated = current + appendedSuffix;
+                var nextSegments = AppendDocumentPreviewSegments(appended.Segments, appendedSuffix);
+                rewritten = conversation.RewriteMessage(appended, updated, nextSegments);
             }
 
             if (rewritten)
@@ -511,5 +550,45 @@ internal sealed class ReplyInboundMedia
         }
 
         return enabled;
+    }
+
+    private static IReadOnlyList<MessageSegment>? UpdateVoiceSegments(
+        IReadOnlyList<MessageSegment>? existing,
+        string transcript,
+        string previousText,
+        string updatedText)
+    {
+        if (existing is not { Count: > 0 }) return existing;
+        var updated = new List<MessageSegment>(existing.Count);
+        var updatedVoice = false;
+        foreach (var seg in existing)
+        {
+            if (!updatedVoice && seg is VoiceSegment voice)
+            {
+                updated.Add(voice with { Transcript = transcript });
+                updatedVoice = true;
+            }
+            else if (seg is TextSegment t && t.Text == previousText)
+            {
+                updated.Add(t with { Text = updatedText });
+                updatedVoice = true;
+            }
+            else
+            {
+                updated.Add(seg);
+            }
+        }
+        return updated.AsReadOnly();
+    }
+
+    private static IReadOnlyList<MessageSegment>? AppendDocumentPreviewSegments(
+        IReadOnlyList<MessageSegment>? existing,
+        string suffix)
+    {
+        if (existing is not { Count: > 0 } || string.IsNullOrEmpty(suffix)) return existing;
+        var updated = new List<MessageSegment>(existing.Count + 1);
+        updated.AddRange(existing);
+        updated.Add(new TextSegment(suffix));
+        return updated.AsReadOnly();
     }
 }

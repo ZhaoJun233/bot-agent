@@ -101,5 +101,83 @@ internal static class EndpointChecks
             { BaseUrl = "https://example.com/v1", ApiKey = "synthetic-key", Model = "example-model" })
             .GenerateAsync(new GroundedTextRequest("synthetic", 0.2, 128), CancellationToken.None);
         check(invalidJson.ErrorCode == "model_malformed_response", "GeminiGroundedTextModel returns model_malformed_response on non-JSON body");
+
+        // Stage 4 Batch 4A: GeminiGroundedTextModel thought filtering, empty candidates/non-array resilience, native Google x-goog-api-key
+        string? capturedGoogleKey = null;
+        bool? capturedGoogleAuth = null;
+        var thoughtReply = """
+            {"candidates":[{"content":{"parts":[{"text":"internal chain","thought":true},{"text":"visible answer"},{"text":123}]},"groundingMetadata":{"groundingChunks":"not-an-array","webSearchQueries":42}}]}
+            """;
+        var nativeGoogleHttp = new FakeHttp((req, _) =>
+        {
+            capturedGoogleKey = req.Headers.TryGetValues("x-goog-api-key", out var vals) ? vals.SingleOrDefault() : null;
+            capturedGoogleAuth = req.Headers.Contains("Authorization");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(thoughtReply) });
+        });
+        var nativeGoogle = await new GeminiGroundedTextModel(nativeGoogleHttp, () => new ModelOptions
+            { BaseUrl = "https://generativelanguage.googleapis.com/v1", ApiKey = "synthetic-google-key", Model = "example-model" })
+            .GenerateAsync(new GroundedTextRequest("synthetic", 0.2, 128), CancellationToken.None);
+        check(nativeGoogle.ErrorCode is null
+            && nativeGoogle.Text == "visible answer"
+            && capturedGoogleKey == "synthetic-google-key"
+            && capturedGoogleAuth == false,
+            "GeminiGroundedTextModel uses x-goog-api-key on native Google host, skips thought parts and non-array metadata");
+
+        var emptyCandHttp = new FakeHttp((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            { Content = new StringContent("""{"candidates":[]}""") }));
+        var emptyCand = await new GeminiGroundedTextModel(emptyCandHttp, () => new ModelOptions
+            { BaseUrl = "https://example.com/v1", ApiKey = "synthetic-key", Model = "example-model" })
+            .GenerateAsync(new GroundedTextRequest("synthetic", 0.2, 128), CancellationToken.None);
+        check(emptyCand.ErrorCode is null && emptyCand.Text is null && emptyCand.Sources.Length == 0,
+            "GeminiGroundedTextModel skips empty candidates array without throwing");
+
+        var badCandHttp = new FakeHttp((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            { Content = new StringContent("""{"candidates":"not-array"}""") }));
+        var badCand = await new GeminiGroundedTextModel(badCandHttp, () => new ModelOptions
+            { BaseUrl = "https://example.com/v1", ApiKey = "synthetic-key", Model = "example-model" })
+            .GenerateAsync(new GroundedTextRequest("synthetic", 0.2, 128), CancellationToken.None);
+        check(badCand.ErrorCode == "model_malformed_response",
+            "GeminiGroundedTextModel returns model_malformed_response when candidates is not an array");
+
+        // Stage 4 Batch 4A: ProtocolEndpoint GeminiPath per-segment encoding preserves legal slashes and fails closed on unsafe segments
+        var groupedPayload = (JsonObject)payload.DeepClone();
+        groupedPayload["model"] = "group/example-model";
+        using var geminiGrouped = ModelProtocolAdapter.CreateRequest(legacy with { Protocol = ModelProtocol.GeminiGenerateContent, ModelName = "group/example-model" }, groupedPayload);
+        check(geminiGrouped.RequestUri!.AbsolutePath == "/v1/models/group/example-model:generateContent"
+            && !geminiGrouped.RequestUri.AbsoluteUri.Contains("%2F", StringComparison.OrdinalIgnoreCase),
+            "ProtocolEndpoint GeminiPath preserves legal slash separators across model segments");
+
+        var prefixedPayload = (JsonObject)payload.DeepClone();
+        prefixedPayload["model"] = "models/publishers/google/example-model";
+        using var geminiPrefixed = ModelProtocolAdapter.CreateRequest(legacy with { Protocol = ModelProtocol.GeminiGenerateContent }, prefixedPayload);
+        check(geminiPrefixed.RequestUri!.AbsolutePath == "/v1/models/publishers/google/example-model:generateContent",
+            "ProtocolEndpoint GeminiPath strips leading models/ prefix and preserves remaining segments");
+
+        foreach (var badGeminiModel in new[] { "../evil", "a//b", "bot?x=1", "bad%20seg" })
+        {
+            var badPayload = (JsonObject)payload.DeepClone();
+            badPayload["model"] = badGeminiModel;
+            try
+            {
+                using var _ = ModelProtocolAdapter.CreateRequest(legacy with { Protocol = ModelProtocol.GeminiGenerateContent }, badPayload);
+                check(false, "ProtocolEndpoint GeminiPath rejects unsafe model segment: " + badGeminiModel);
+            }
+            catch (ModelFault fault)
+            {
+                check(fault.ErrorCode == "model_route_unavailable",
+                    "ProtocolEndpoint GeminiPath rejects unsafe model segment fail-closed: " + badGeminiModel);
+            }
+        }
+
+        // Stage 4 Batch 4A: ModelChoiceContentExtractor string + multi-block array + thought skipping
+        check(ModelChoiceContentExtractor.ExtractText("""{"choices":[{"message":{"content":"hello world"}}]}""") == "hello world",
+            "ModelChoiceContentExtractor extracts plain string content");
+        check(ModelChoiceContentExtractor.ExtractText("""{"choices":[{"message":{"content":[{"type":"thought","text":"secret"},{"type":"thinking","text":"hidden"},{"thought":true,"text":"flag"},{"type":"reasoning","text":"why"},{"type":"text","text":"part1"},{"type":"text","text":123},{"type":"text","text":"-part2"}]}}]}""") == "part1-part2",
+            "ModelChoiceContentExtractor concatenates visible array blocks and skips thought/thinking/reasoning blocks");
+        check(ModelChoiceContentExtractor.ExtractText("""{"choices":[{"message":{"content":[{"type":"thought","text":"only thought"}]}}]}""") is null,
+            "ModelChoiceContentExtractor returns null for thought-only content array");
+        check(ModelChoiceContentExtractor.ExtractText("{not-json") is null
+            && ModelChoiceContentExtractor.ExtractText("""{"choices":[]}""") is null,
+            "ModelChoiceContentExtractor returns null safely on malformed or empty choices JSON");
     }
 }

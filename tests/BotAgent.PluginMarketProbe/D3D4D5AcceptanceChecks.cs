@@ -183,10 +183,10 @@ internal static partial class Program
         }
         static string ShaHex(byte[] b) => Convert.ToHexString(SHA256.HashData(b)).ToLowerInvariant();
 
-        var convContractBytes = await File.ReadAllBytesAsync(typeof(ITurnContextContributor).Assembly.Location);
+        var convContractBytes = await File.ReadAllBytesAsync(typeof(BotAgent.Services.Reply.IConversationContribution).Assembly.Location);
         var convContract = new PluginSharedContract(
             "BotAgent.Conversation.Contracts",
-            typeof(ITurnContextContributor).Assembly.GetName().Version!.ToString(),
+            typeof(BotAgent.Services.Reply.IConversationContribution).Assembly.GetName().Version!.ToString(),
             ShaHex(convContractBytes),
             "system.conversation");
         var noteZipV1 = MakeZip(("ext.dll", dllBytes), ("BotAgent.Conversation.Contracts.dll", convContractBytes));

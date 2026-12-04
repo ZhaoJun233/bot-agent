@@ -22,17 +22,14 @@ internal partial class Program
             throw new InvalidOperationException("expected_" + code);
         }
         var payloads = await BuildResearchPackages(Path.Combine(root, "research-independent"));
-        var contractBytes = await File.ReadAllBytesAsync(typeof(IResearchUseCase).Assembly.Location);
-        var contract = ResearchContractDeclaration(contractBytes);
+        var contractBytes = Array.Empty<byte>();
         var providerBytes = ResearchArchive(payloads.Provider, contractBytes, "Synthetic.Research.Transport.dll");
         var consumerBytes = ResearchArchive(payloads.Consumer, contractBytes);
-        var providerManifest = ReviewManifest(providerBytes, "probe.research.transport", "1.0.0", "Synthetic.Research.Transport.dll", "TransportPlugin")
-            with { SharedContracts = [contract] };
-        var manifest = ReviewManifest(consumerBytes, "preset.feature.websearch", "1.0.0", "BotAgent.Package.WebSearch.dll", "BotAgent.Packages.WebSearch.ResearchPlugin") with
+        var providerManifest = ReviewManifest(providerBytes, "probe.research.transport", "1.0.0", "Synthetic.Research.Transport.dll", "TransportPlugin");
+        var manifest = ReviewManifest(consumerBytes, "preset.feature.websearch", "2.0.0", "BotAgent.Package.WebSearch.dll", "BotAgent.Packages.WebSearch.ResearchPlugin") with
         {
             Dependencies = [new(providerManifest.Id, "1.0.0")],
             ToolApiVersion = 1,
-            SharedContracts = [contract],
             Settings = [new("providerId", "Provider", "string", providerManifest.Id, true)]
         };
         var index = JsonSerializer.SerializeToUtf8Bytes(new { formatVersion = 1, releases = new[] { manifest } });
@@ -86,7 +83,8 @@ internal partial class Program
             var page = await research.ReadPageAsync("synthetic:a", "https://example.com/page", default);
             Check(page is { Length: > 40 } && research.TakeNote("synthetic:a")!.Contains(page) && http.Calls == 2, "actual page extraction adds one note");
             var denied = await research.ReadPageAsync("synthetic:a", "file:///synthetic", default);
-            Check(denied is null && http.Calls == 2 && research.TakeNote("synthetic:a")!.Contains("如实说没读到"), "unsafe URL makes no network call");
+            Check(denied is null && http.Calls == 2 && research.TakeNote("synthetic:a") is null
+                && logs.Any(x => x.Contains("读页面失败", StringComparison.Ordinal)), "unsafe URL makes no network call and does not pollute notes");
             await diagnostics.TestSearchAsync("synthetic diagnostic", default);
             Check(http.Calls == 3 && research.TakeNote("synthetic:a") is null, "diagnostic does not add conversation notes");
             registry.SetEnabled(providerManifest.Id, false);
@@ -112,7 +110,7 @@ internal partial class Program
             Check(registry.GetContribution<IResearchUseCase>(manifest.Id).TakeNote("synthetic:a") is null, "retired notes do not leak into reactivation");
             Check(Type.GetType("BotAgent.Services.Net.IResearchUseCase, BotAgent.Engine") == typeof(IResearchUseCase)
                 && Type.GetType("BotAgent.Services.Net.IWebSearch, BotAgent.Engine") == typeof(IWebSearch)
-                && typeof(IResearchUseCase).Assembly.GetName().Name == "BotAgent.Research.Contracts", "Engine identities forward to independent research contracts");
+                && typeof(IResearchUseCase).Assembly.GetName().Name == "BotAgent.Plugin.Contracts", "Engine identities forward to consolidated plugin SDK contracts");
         }
         finally { await registry.StopAllAsync(CancellationToken.None); fixtureContext.Unload(); }
         return checks;
@@ -128,14 +126,16 @@ internal partial class Program
         var sdk = Path.Combine(directory, "sdk"); Directory.CreateDirectory(sdk);
         File.Copy(typeof(IBotPlugin).Assembly.Location, Path.Combine(sdk, "BotAgent.Core.dll"));
         File.Copy(typeof(IPluginContribution).Assembly.Location, Path.Combine(sdk, "BotAgent.Plugin.Contracts.dll"));
-        File.Copy(typeof(IResearchUseCase).Assembly.Location, Path.Combine(sdk, "BotAgent.Research.Contracts.dll"));
         foreach (var file in Directory.EnumerateFiles(OfficialMarketplaceTestHelper.PluginBackendSourceDirectory("preset.feature.websearch")))
             if (Path.GetExtension(file) is ".cs" or ".csproj") File.Copy(file, Path.Combine(consumer, Path.GetFileName(file)));
         var consumerProjectPath = Path.Combine(consumer, "BotAgent.Package.WebSearch.csproj");
         var consumerProject = XDocument.Load(consumerProjectPath);
-        consumerProject.Descendants("Version").Single().Value = "1.0.0";
+        consumerProject.Descendants("Version").Single().Value = "2.0.0";
+        consumerProject.Descendants("Reference")
+            .Where(r => r.Attribute("Include")?.Value == "BotAgent.Research.Contracts")
+            .Remove();
         consumerProject.Save(consumerProjectPath);
-        await File.WriteAllTextAsync(Path.Combine(provider, "Transport.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><AssemblyName>Synthetic.Research.Transport</AssemblyName><Version>1.0.0</Version></PropertyGroup><ItemGroup><Reference Include=\"BotAgent.Core\" HintPath=\"$(PluginSdkPath)/BotAgent.Core.dll\" Private=\"false\" /><Reference Include=\"BotAgent.Plugin.Contracts\" HintPath=\"$(PluginSdkPath)/BotAgent.Plugin.Contracts.dll\" Private=\"false\" /><Reference Include=\"BotAgent.Research.Contracts\" HintPath=\"$(PluginSdkPath)/BotAgent.Research.Contracts.dll\" Private=\"false\" /></ItemGroup></Project>");
+        await File.WriteAllTextAsync(Path.Combine(provider, "Transport.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><AssemblyName>Synthetic.Research.Transport</AssemblyName><Version>1.0.0</Version></PropertyGroup><ItemGroup><Reference Include=\"BotAgent.Core\" HintPath=\"$(PluginSdkPath)/BotAgent.Core.dll\" Private=\"false\" /><Reference Include=\"BotAgent.Plugin.Contracts\" HintPath=\"$(PluginSdkPath)/BotAgent.Plugin.Contracts.dll\" Private=\"false\" /></ItemGroup></Project>");
         await File.WriteAllTextAsync(Path.Combine(provider, "TransportPlugin.cs"), """
             using BotAgent.Domain.Plugins;
             using BotAgent.Services.Net;
@@ -184,7 +184,6 @@ internal partial class Program
                 }
             File.Copy(typeof(IBotPlugin).Assembly.Location, Path.Combine(evidence, "BotAgent.Core.dll"));
             File.Copy(typeof(IPluginContribution).Assembly.Location, Path.Combine(evidence, "BotAgent.Plugin.Contracts.dll"));
-            File.Copy(typeof(IResearchUseCase).Assembly.Location, Path.Combine(evidence, "BotAgent.Research.Contracts.dll"));
         }
         return (await File.ReadAllBytesAsync(Path.Combine(provider, "out/Synthetic.Research.Transport.dll")), await File.ReadAllBytesAsync(Path.Combine(consumer, "out/BotAgent.Package.WebSearch.dll")));
     }

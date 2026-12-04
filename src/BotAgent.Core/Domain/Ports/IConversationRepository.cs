@@ -32,3 +32,17 @@ public interface IConversationRepository
     /// <summary>清空某会话的活动与归档消息，但保留会话入口。</summary>
     void DeleteMessages(string sourceKey);
 }
+
+/// <summary>增量会话持久化批次：仅含发生变更的会话与消息子集，以及清空、删除键。</summary>
+public sealed record ConversationDirtyBatch(
+    IReadOnlyList<ConversationRecord> Upserts,
+    IReadOnlyList<string> ClearedMessageKeys,
+    IReadOnlyList<string> DeletedKeys);
+
+/// <summary>增量批量持久化扩展端口；未实现时由上层回退到 <see cref="IConversationRepository.RequestSave"/>。</summary>
+public interface IConversationBatchRepository
+{
+    Task SaveBatchAsync(ConversationDirtyBatch batch, CancellationToken ct = default);
+
+    void SaveBatch(ConversationDirtyBatch batch);
+}

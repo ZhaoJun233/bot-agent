@@ -19,16 +19,17 @@ using BotAgent.Services.Resilience;
 
 internal partial class Program
 {
-    private static PluginSharedContract ResearchContractDeclaration(byte[] bytes)
-        => new("BotAgent.Research.Contracts", "1.0.0.0", Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(), "preset.feature.websearch");
-
-    private static byte[] ResearchArchive(byte[] payload, byte[] shared, string entryAssembly = "BotAgent.Package.WebSearch.dll")
+    private static byte[] ResearchArchive(byte[] payload, byte[] shared, string entryAssembly = "BotAgent.Package.WebSearch.dll", string sharedFileName = "BotAgent.Quota.Contracts.dll")
     {
         using var output = new MemoryStream();
         using (var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
         {
             using (var entry = zip.CreateEntry(entryAssembly).Open()) entry.Write(payload);
-            using (var entry = zip.CreateEntry("BotAgent.Research.Contracts.dll").Open()) entry.Write(shared);
+            if (shared.Length > 0)
+            {
+                using var entry = zip.CreateEntry(sharedFileName).Open();
+                entry.Write(shared);
+            }
         }
         return output.ToArray();
     }
@@ -41,23 +42,22 @@ internal partial class Program
         var assembly = typeof(IResearchUseCase).Assembly;
         Type[] types = [typeof(IWebSearch), typeof(IResearchUseCase), typeof(IResearchDiagnostics), typeof(ILinkPreviewer),
             typeof(ResearchOptions), typeof(WebSearchHit), typeof(WebSearchResult)];
-        Check(assembly.GetName().Name == "BotAgent.Research.Contracts" && assembly.GetName().Version == new Version(1, 0, 0, 0)
-            && types.All(t => t.Assembly == assembly), "seven research public types have one independent versioned owner");
+        Check(assembly.GetName().Name == "BotAgent.Plugin.Contracts" && assembly.GetName().Version == new Version(2, 0, 0, 0)
+            && types.All(t => t.Assembly == assembly), "seven research public types consolidated into BotAgent.Plugin.Contracts v2");
         Check(types.All(t => typeof(IBotPlugin).Assembly.GetType(t.FullName!) == t), "all seven previous Core identities forward unchanged");
         Check(new[] { typeof(IWebSearch), typeof(IResearchUseCase), typeof(ILinkPreviewer) }.All(t =>
             Type.GetType(t.FullName + ", BotAgent.Engine") == t), "previous Engine forwarders retain the same research identities");
-        Check(assembly.GetReferencedAssemblies().Where(a => a.Name!.StartsWith("BotAgent.", StringComparison.Ordinal))
-            .Select(a => a.Name).SequenceEqual(["BotAgent.Plugin.Contracts"]), "research contract has no reverse dependency on host or business implementation");
+        Check(!assembly.GetReferencedAssemblies().Any(a => a.Name!.StartsWith("BotAgent.", StringComparison.Ordinal)),
+            "BotAgent.Plugin.Contracts has no reverse dependency on host or business implementation");
 
         var host = typeof(PluginPackageService).Assembly;
         Check(typeof(IBotPlugin).Assembly.GetType(typeof(PluginSettingDefinition).FullName!) == typeof(PluginSettingDefinition),
             "Core forwards the original declarative setting identity to the generic SDK");
         var (manifest, archive, _) = OfficialMarketplaceTestHelper.ReadRelease("preset.feature.websearch");
-        var contract = manifest.SharedContracts!.Single();
-        var contractBytes = await File.ReadAllBytesAsync(assembly.Location);
-        Check(contract.Name == assembly.GetName().Name && contract.Version == assembly.GetName().Version!.ToString()
-            && contract.Owner == manifest.Id && !string.IsNullOrEmpty(contract.Sha256),
-            "official research manifest pins contract name, version, and owner");
+        Check(manifest.SharedContracts is not { Count: > 0 }, "SPI 2.0 research package needs no separate feature SharedContracts");
+        var contract = new PluginSharedContract("BotAgent.Quota.Contracts", new Version(2, 0, 0, 0).ToString(),
+            Hash(await File.ReadAllBytesAsync(typeof(BotAgent.Domain.Ports.ITenantQuotaManagement).Assembly.Location)),
+            "preset.feature.token-quota");
         var index = JsonSerializer.SerializeToUtf8Bytes(new { formatVersion = 1, releases = new[] { manifest } },
             new JsonSerializerOptions(JsonSerializerDefaults.Web));
         byte[] payload;
@@ -65,51 +65,37 @@ internal partial class Program
         {
             using var entry = zip.GetEntry(manifest.EntryAssembly!)!.Open();
             using var bytes = new MemoryStream(); entry.CopyTo(bytes); payload = bytes.ToArray();
-            using var shared = zip.GetEntry(contract.Name + ".dll")!.Open();
-            using var sharedBytes = new MemoryStream(); shared.CopyTo(sharedBytes);
-            Check(zip.Entries.Count == 2 && Hash(sharedBytes.ToArray()) == contract.Sha256,
-                "official research ZIP carries exact declared contract and implementation");
+            Check(zip.Entries.Count == 1, "SPI 2.0 official research ZIP carries only its entry assembly");
         }
         await ExercisePackage("default", archive, index, manifest);
         using (var pe = new PEReader(new MemoryStream(payload)))
         {
             var reader = pe.GetMetadataReader();
-            Check(reader.AssemblyReferences.Any(h => reader.GetString(reader.GetAssemblyReference(h).Name) == contract.Name),
-                "new package directly references the declared research contract");
+            Check(reader.AssemblyReferences.Any(h => reader.GetString(reader.GetAssemblyReference(h).Name) == "BotAgent.Plugin.Contracts"),
+                "SPI 2.0 research package directly references BotAgent.Plugin.Contracts");
         }
-        Check(AssemblyLoadContext.Default.Assemblies.Count(a => a.GetName().Name == contract.Name) == 1
-            && AssemblyLoadContext.GetLoadContext(assembly) == AssemblyLoadContext.Default, "packaged research contract reuses one Default identity");
+        Check(AssemblyLoadContext.Default.Assemblies.Count(a => a.GetName().Name == "BotAgent.Plugin.Contracts") == 1
+            && AssemblyLoadContext.GetLoadContext(assembly) == AssemblyLoadContext.Default, "consolidated SDK contract reuses one Default identity");
 
         var repository = new DirectoryInfo(AppContext.BaseDirectory);
         while (repository is not null && !File.Exists(Path.Combine(repository.FullName, "BotAgent.slnx"))) repository = repository.Parent;
         if (repository is null) throw new InvalidOperationException("repository_missing");
         var artifacts = Path.Combine(root, "research-contract-fixtures"); Directory.CreateDirectory(artifacts);
+        var contractBytes = await File.ReadAllBytesAsync(assembly.Location);
         await File.WriteAllBytesAsync(Path.Combine(artifacts, "host-index.json"), index);
         await File.WriteAllBytesAsync(Path.Combine(artifacts, "host-contract.dll"), contractBytes);
         await CheckIndependentReference();
         var independent = await BuildContract("current", null);
-        var incompatible = await BuildContract("incompatible", "2.0.0");
         var candidatePayload = await BuildCandidate();
         using (var pe = new PEReader(new MemoryStream(independent)))
         {
             var reader = pe.GetMetadataReader();
-            Check(reader.GetAssemblyDefinition().Version == new Version(1, 0, 0, 0)
-                && reader.AssemblyReferences.Select(h => reader.GetString(reader.GetAssemblyReference(h).Name))
-                    .Where(n => n.StartsWith("BotAgent.", StringComparison.Ordinal)).SequenceEqual(["BotAgent.Plugin.Contracts"]),
-                "clean independent research contract build consumes only supplied plugin SDK binary");
+            Check(reader.GetAssemblyDefinition().Version == new Version(2, 0, 0, 0)
+                && !reader.AssemblyReferences.Any(h => reader.GetString(reader.GetAssemblyReference(h).Name).StartsWith("BotAgent.", StringComparison.Ordinal)),
+                "clean independent consolidated SDK build has zero host references");
         }
-        await RejectPackage("wrong-version", incompatible, contract with { Version = new Version(2, 0, 0, 0).ToString(), Sha256 = Hash(incompatible) }, "plugin_contract_host_mismatch");
-        var changedBytes = contractBytes.Concat(new byte[] { 0 }).ToArray();
-        await RejectPackage("wrong-hash", changedBytes, contract, "plugin_contract_hash_mismatch");
-        await RejectPackage("undeclared", contractBytes, null, "plugin_contract_undeclared");
-        var bind = host.GetType("BotAgent.Adapters.Plugins.PluginSharedContractRegistry")!.GetMethod("Bind", BindingFlags.Static | BindingFlags.NonPublic)!;
-        try
-        {
-            bind.Invoke(null, [Path.GetDirectoryName(assembly.Location), manifest with
-                { Id = "probe.research-owner", SharedContracts = [contract with { Owner = "probe.research-owner" }] }]);
-            throw new InvalidOperationException("foreign_research_owner_accepted");
-        }
-        catch (TargetInvocationException error) when (HasSdkCode(error, "plugin_contract_host_mismatch")) { checks++; }
+        var undeclaredBytes = await File.ReadAllBytesAsync(typeof(BotAgent.Domain.Ports.ITenantQuotaManagement).Assembly.Location);
+        await RejectPackage("undeclared", undeclaredBytes, null, "plugin_contract_undeclared");
 
         if (Environment.GetEnvironmentVariable("BOTAGENT_IT_LEGACY_RESEARCH") is { Length: > 0 } legacyDirectory)
         {
@@ -152,17 +138,19 @@ internal partial class Program
 
         async Task CheckIndependentReference()
         {
-            var reference = ReviewManifest(archive, "probe.research-contract-reference", "1.0.0", manifest.EntryAssembly!, manifest.EntryType!)
+            var quotaContractBytes = await File.ReadAllBytesAsync(typeof(BotAgent.Domain.Ports.ITenantQuotaManagement).Assembly.Location);
+            var refArchive = ResearchArchive(payload, quotaContractBytes, sharedFileName: "BotAgent.Quota.Contracts.dll");
+            var reference = ReviewManifest(refArchive, "probe.research-contract-reference", "1.0.0", manifest.EntryAssembly!, manifest.EntryType!)
                 with { SharedContracts = [contract] };
             var directory = Path.Combine(root, "research-host-contract-reference");
-            var service = new PluginPackageService(directory, new ReviewPackageHttp { Bytes = archive });
+            var service = new PluginPackageService(directory, new ReviewPackageHttp { Bytes = refArchive });
             await service.StageInstallAsync(reference);
             Check((reference.Dependencies?.Count ?? 0) == 0 && (await service.GetInstalledAsync()).Single().Pending?.SharedContracts?.Single() == contract,
                 "exact host contract can be staged without depending on its business implementation");
             var statePath = Path.Combine(directory, reference.Id, "installed.json");
             var pending = await File.ReadAllBytesAsync(statePath);
             foreach (var invalid in new[] { contract with { Name = "Unapproved.Research.Contracts" }, contract with { Owner = "preset.foreign-owner" },
-                contract with { Version = "2.0.0.0" },
+                contract with { Version = new Version(3, 0, 0, 0).ToString() },
                 contract with { Name = "Unapproved.Ordinary.Contracts", Owner = "probe.undeclared" } })
             {
                 try { await service.StageInstallAsync(reference with { SharedContracts = [invalid] }); throw new Exception("unapproved_host_contract_reference_accepted"); }
@@ -259,27 +247,41 @@ internal partial class Program
         async Task<byte[]> BuildContract(string name, string? version)
         {
             var directory = Path.Combine(artifacts, name); Directory.CreateDirectory(directory);
-            var source = Path.Combine(repository.FullName, "contracts/research");
+            var source = Path.Combine(repository.FullName, "contracts/plugin");
             foreach (var file in Directory.EnumerateFiles(source, "*.cs")) File.Copy(file, Path.Combine(directory, Path.GetFileName(file)));
-            var project = XDocument.Load(Path.Combine(source, "BotAgent.Research.Contracts.csproj"));
+            var project = XDocument.Load(Path.Combine(source, "BotAgent.Plugin.Contracts.csproj"));
             if (version is not null) project.Descendants("Version").Single().Value = version;
-            project.Save(Path.Combine(directory, "BotAgent.Research.Contracts.csproj"));
-            Directory.CreateDirectory(Path.Combine(directory, "sdk"));
-            File.Copy(typeof(IPluginContribution).Assembly.Location, Path.Combine(directory, "sdk/BotAgent.Plugin.Contracts.dll"));
-            await BuildSdkFixture(directory, "BotAgent.Research.Contracts.csproj", repository.FullName, "sdk");
-            return await File.ReadAllBytesAsync(Path.Combine(directory, "out/BotAgent.Research.Contracts.dll"));
+            project.Save(Path.Combine(directory, "BotAgent.Plugin.Contracts.csproj"));
+            await BuildSdkFixture(directory, "BotAgent.Plugin.Contracts.csproj", repository.FullName);
+            return await File.ReadAllBytesAsync(Path.Combine(directory, "out/BotAgent.Plugin.Contracts.dll"));
         }
         async Task<byte[]> BuildCandidate()
         {
             var directory = Path.Combine(artifacts, "candidate"); Directory.CreateDirectory(directory);
             var source = OfficialMarketplaceTestHelper.PluginBackendSourceDirectory("preset.feature.websearch");
             foreach (var file in Directory.EnumerateFiles(source, "*.cs")) File.Copy(file, Path.Combine(directory, Path.GetFileName(file)));
+            await File.WriteAllTextAsync(Path.Combine(directory, "CandidateContractTouch.cs"), """
+                internal static class CandidateContractTouch
+                {
+                #pragma warning disable CA2255
+                    [System.Runtime.CompilerServices.ModuleInitializer]
+                    internal static void Touch() => _ = typeof(BotAgent.Domain.Ports.ITenantQuotaManagement).FullName;
+                #pragma warning restore CA2255
+                }
+                """);
             var project = XDocument.Load(Path.Combine(source, "BotAgent.Package.WebSearch.csproj"));
             project.Descendants("Version").Single().Value = "1.0.1";
+            var sdkItemGroup = project.Descendants("ItemGroup")
+                .Single(g => g.Attribute("Condition")?.Value == "'$(PluginSdkPath)' != ''");
+            sdkItemGroup.Add(new XElement("Reference",
+                new XAttribute("Include", "BotAgent.Quota.Contracts"),
+                new XAttribute("HintPath", "$(PluginSdkPath)/BotAgent.Quota.Contracts.dll"),
+                new XAttribute("Private", "false")));
             project.Save(Path.Combine(directory, "BotAgent.Package.WebSearch.csproj"));
             Directory.CreateDirectory(Path.Combine(directory, "sdk"));
-            foreach (var sdk in new[] { typeof(IBotPlugin).Assembly, typeof(IPluginContribution).Assembly, assembly })
-                File.Copy(sdk.Location, Path.Combine(directory, "sdk", sdk.GetName().Name + ".dll"));
+            File.Copy(typeof(IBotPlugin).Assembly.Location, Path.Combine(directory, "sdk", "BotAgent.Core.dll"), overwrite: true);
+            File.Copy(typeof(IPluginContribution).Assembly.Location, Path.Combine(directory, "sdk", "BotAgent.Plugin.Contracts.dll"), overwrite: true);
+            File.Copy(typeof(BotAgent.Domain.Ports.ITenantQuotaManagement).Assembly.Location, Path.Combine(directory, "sdk", "BotAgent.Quota.Contracts.dll"), overwrite: true);
             await BuildSdkFixture(directory, "BotAgent.Package.WebSearch.csproj", repository.FullName, "sdk");
             return await File.ReadAllBytesAsync(Path.Combine(directory, "out/BotAgent.Package.WebSearch.dll"));
         }

@@ -14,33 +14,17 @@ internal static class Baseline
     {
         ["BotAgent.Core"] = new[]
         {
-            "BotAgent.Plugin.Contracts", "BotAgent.Quota.Contracts", "BotAgent.Research.Contracts",
-            "BotAgent.Poke.Contracts", "BotAgent.Vibes.Contracts", "BotAgent.Stickers.Contracts",
-            "BotAgent.Music.Contracts", "BotAgent.Voice.Contracts", "BotAgent.Profiles.Contracts",
-            "BotAgent.HealthReporting.Contracts", "BotAgent.ModelServices.Contracts",
-            "BotAgent.Agent.Contracts", "BotAgent.Conversation.Contracts", "BotAgent.Platforms.Contracts",
-            "BotAgent.Documents.Contracts", "BotAgent.Digest.Contracts", "BotAgent.Knowledge.Contracts",
-            "BotAgent.Scheduler.Contracts", "BotAgent.PersonalTodo.Contracts",
+            "BotAgent.Plugin.Contracts", "BotAgent.Quota.Contracts", "BotAgent.Media.Contracts",
+            "BotAgent.Profiles.Contracts", "BotAgent.Agent.Contracts", "BotAgent.Conversation.Contracts",
+            "BotAgent.Platforms.Contracts",
         },
         ["BotAgent.Plugin.Contracts"] = Array.Empty<string>(),
         ["BotAgent.Quota.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.Research.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.Poke.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.Vibes.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.Stickers.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.Music.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.Voice.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
+        ["BotAgent.Media.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
         ["BotAgent.Profiles.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.HealthReporting.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.ModelServices.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
         ["BotAgent.Agent.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
         ["BotAgent.Conversation.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
         ["BotAgent.Platforms.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.Documents.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.Digest.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.Knowledge.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.Scheduler.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
-        ["BotAgent.PersonalTodo.Contracts"] = new[] { "BotAgent.Plugin.Contracts" },
         ["BotAgent.Storage"] = new[] { "BotAgent.Core" },
         ["BotAgent.Platforms"] = new[] { "BotAgent.Core" },
         ["BotAgent.Model"] = new[] { "BotAgent.Core" },
@@ -57,6 +41,7 @@ internal static class Baseline
         ["BotAgent.Package.PlatformFeishu"] = new[] { "BotAgent.Core" },
         ["BotAgent.Package.PlatformLocal"] = new[] { "BotAgent.Core" },
         ["BotAgent.PluginBundle"] = new[] { "BotAgent.Core" },
+        ["BotAgent.TestKit"] = new[] { "BotAgent.Core" },
         ["BotAgent.Headless"] = new[] { "BotAgent.Core", "BotAgent.Storage", "BotAgent.Platforms", "BotAgent.Model", "BotAgent.Engine", "BotAgent.Mcp", "BotAgent.Panel" },
     };
 
@@ -84,9 +69,11 @@ internal static class Baseline
     /// 模型调用（20 行具名实参 + 轨迹埋点）搬进 `AgentTurnLoop.cs`，
     /// “当场做掉只读工具”搬进 `InlineTurnTools.cs`。
     /// 2026-11-24（Phase 5 收口后下调）：实测最大文件回落到 `src/BotAgent.Storage/ConfigurationStore.cs`（1591 行），
-    /// 棘轮随实测下调至 1591（只许往下调，不许往回抬）。
+    /// 2026-12-03（Stage 6B-2 收紧）：`ConfigurationStore.cs`（851 行）与 `SettingsStore.cs`（750 行）均压降至 ≤ 1000 行，
+    /// 依 ADR-0011 §2 不机械切分既有未改动的大文件，全 `src` 实测最大源文件回落至 `src/BotAgent.Model/OpenAiClient.cs`（1355 行），
+    /// 棘轮随实测下调至 1355（只许往下调，不许往回抬）。
     /// </summary>
-    public const int MaxFileLines = 1591;
+    public const int MaxFileLines = 1355;
     public const string BotAgentHostPath = "src/BotAgent.Headless/Services/BotAgentHost.cs";
     // 2026-09-23 批次 5 第 3 步达成 DoD：面板直连组件 + 删掉 façade 转发之后，
     // 807 → 242 行 / 43 → 10 字段 / 48 → 10 方法（同时把"启动自述"搬去 Services/Ops/BootReport.cs）。
@@ -94,12 +81,12 @@ internal static class Baseline
     /// 2026-09-23 R9 收口如实登记：242 → **243**（+1 = `using BotAgent.Domain.Ports;`，
     /// 它现在吃的是 <c>IModelClient</c> 而不是具体的 `OpenAiClient`）。DoD：≤ 400 ✅
     /// </summary>
-    public const int BotAgentHostLines = 241;                  // DoD：≤ 400 ✅
+    public const int BotAgentHostLines = 172;                  // Stage 5A 收紧：241 → 172（只降不升）
     // ⚠ 2026-09-23 口径修正：字段类型里以前不许有括号，于是 `ConcurrentDictionary<string, (long A, DateTimeOffset B)>`
     //    这种**元组状态**在计数里凭空消失（本文件当时漏数 3 条）。修正后 HEAD 实测 96，本批（戳一戳用例）95。
     public const int BotAgentHostFields = 10;                  // 只数实例字段；DoD：≤ 10 ✅
-    public const int BotAgentHostMethods = 10;                 // DoD：≤ 25 ✅
-    public const int LongestMethodLines = 30;              // DoD：≤ 200（SendAsBotAsync —— 代发那一路留在它身上）
+    public const int BotAgentHostMethods = 9;                  // Stage 5A 收紧：10 → 9（只降不升）
+    public const int LongestMethodLines = 26;                  // Stage 5A 收紧：30 → 26（RefreshSelfIdAsync）
 
     /// <summary>
     /// **全 src** 最长方法（DoD §8.3：≤ 200 行）。只钉 BotAgentHost 是不够的 —— 那些大方法
@@ -213,8 +200,9 @@ internal static class Baseline
     /// v12 任务台账（#116）：138 → 141（agent_tasks 建表语句 + 迁移分支；DAO 三条语句在 Adapters/Persistence）。
     /// v13 轨迹归档缓存用量（#135）：141 → 145（trace_archive DDL 从 CreateSchema 抽成独立方法 + 三条 ALTER 补列）。
     /// 功能插件迁出：TokenQuota 包外迁后全 src 实测 SQL 字面量从 141 降至 140。
+    /// Stage 4 Batch 4C 收紧：全 src 实测 SQL 字面量已降至 139，同步下调基线（只降不升）。
     /// </summary>
-    public const int SqlLiteralTotal = 140;
+    public const int SqlLiteralTotal = 139;
 
     // ── R3：直接文件 IO 只允许出现在 Adapters/** 与下列具名例外 ──
     public const string FileIoAllowedPrefix = "src/BotAgent.Headless/Adapters/";
@@ -296,7 +284,7 @@ internal static class Baseline
     public const string AgentProject = "packages/agent/backend/BotAgent.Package.Agent.csproj";
     public const string PluginContractsProject = "contracts/plugin/BotAgent.Plugin.Contracts.csproj";
     public const string QuotaContractsProject = "contracts/quota/BotAgent.Quota.Contracts.csproj";
-    public const string ResearchContractsProject = "contracts/research/BotAgent.Research.Contracts.csproj";
+    public const string MediaContractsProject = "contracts/media/BotAgent.Media.Contracts.csproj";
     public const string BundleProject = "tools/BotAgent.PluginBundle/BotAgent.PluginBundle.csproj";
     public const string ConversationProject = "packages/conversation/backend/BotAgent.Package.Conversation.csproj";
 
@@ -304,29 +292,17 @@ internal static class Baseline
     {
         [PluginContractsProject] = "BotAgent.Plugin.Contracts",
         [QuotaContractsProject] = "BotAgent.Quota.Contracts",
-        [ResearchContractsProject] = "BotAgent.Research.Contracts",
-        ["contracts/poke/BotAgent.Poke.Contracts.csproj"] = "BotAgent.Poke.Contracts",
-        ["contracts/vibes/BotAgent.Vibes.Contracts.csproj"] = "BotAgent.Vibes.Contracts",
-        ["contracts/stickers/BotAgent.Stickers.Contracts.csproj"] = "BotAgent.Stickers.Contracts",
-        ["contracts/music/BotAgent.Music.Contracts.csproj"] = "BotAgent.Music.Contracts",
-        ["contracts/voice/BotAgent.Voice.Contracts.csproj"] = "BotAgent.Voice.Contracts",
+        [MediaContractsProject] = "BotAgent.Media.Contracts",
         ["contracts/profiles/BotAgent.Profiles.Contracts.csproj"] = "BotAgent.Profiles.Contracts",
-        ["contracts/healthreporting/BotAgent.HealthReporting.Contracts.csproj"] = "BotAgent.HealthReporting.Contracts",
-        ["contracts/modelservices/BotAgent.ModelServices.Contracts.csproj"] = "BotAgent.ModelServices.Contracts",
         ["contracts/agent/BotAgent.Agent.Contracts.csproj"] = "BotAgent.Agent.Contracts",
         ["contracts/conversation/BotAgent.Conversation.Contracts.csproj"] = "BotAgent.Conversation.Contracts",
         ["contracts/platforms/BotAgent.Platforms.Contracts.csproj"] = "BotAgent.Platforms.Contracts",
-        ["contracts/documents/BotAgent.Documents.Contracts.csproj"] = "BotAgent.Documents.Contracts",
-        ["contracts/digest/BotAgent.Digest.Contracts.csproj"] = "BotAgent.Digest.Contracts",
-        ["contracts/knowledge/BotAgent.Knowledge.Contracts.csproj"] = "BotAgent.Knowledge.Contracts",
-        ["contracts/scheduler/BotAgent.Scheduler.Contracts.csproj"] = "BotAgent.Scheduler.Contracts",
-        ["contracts/personaltodo/BotAgent.PersonalTodo.Contracts.csproj"] = "BotAgent.PersonalTodo.Contracts",
     };
 
-    public static readonly IReadOnlyDictionary<string, string> RegisteredPackageContracts = new Dictionary<string, string>(StringComparer.Ordinal)
+    public static readonly IReadOnlyDictionary<string, string?> RegisteredPackageContracts = new Dictionary<string, string?>(StringComparer.Ordinal)
     {
-        ["packages/health-reporting/backend/BotAgent.Package.HealthReporting.csproj"] = "BotAgent.HealthReporting.Contracts",
-        ["packages/model-services/backend/BotAgent.Package.ModelServices.csproj"] = "BotAgent.ModelServices.Contracts",
+        ["packages/health-reporting/backend/BotAgent.Package.HealthReporting.csproj"] = null,
+        ["packages/model-services/backend/BotAgent.Package.ModelServices.csproj"] = null,
         [AgentProject] = "BotAgent.Agent.Contracts",
         ["packages/mcp-tools/backend/BotAgent.Package.McpTools.csproj"] = "BotAgent.Agent.Contracts",
         [ConversationProject] = "BotAgent.Conversation.Contracts",

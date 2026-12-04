@@ -12,9 +12,9 @@ Token 配额以官方预设插件 `preset.feature.token-quota` 注册，默认�
 
 ## 数据兼容
 
-物理 schema 15 将 prompt/completion 用量和 UTC 重置日期原样迁至独立 `token_usage`，在同一事务内移除 `tenant_quotas` 的旧计数、日期和派生节能列；后者继续保留限额。`TokenUsageStore` 是唯一计数来源，宿主计量不依赖配额插件。SourceKey 保持原样，节能状态由当前用量与限额计算。管理版本和原操作回执仍保存在数据库元数据中，与额度变更及审计一起提交；用量增加不制造配置版本冲突。旧 `/api/quotas` 接口继续兼容，其额度变更也推进同一管理版本。
+物理 schema 15 将 prompt/completion 用量和 UTC 重置日期原样迁至独立 `token_usage`，在同一事务内移除 `tenant_quotas` 的旧计数、日期和派生节能列；后者继续保留限额。`TokenUsageStore` 是唯一计数来源，宿主计量不依赖配额插件。SourceKey 保持原样，节能状态由当前用量与限额计算。管理版本和原操作回执仍保存在数据库元数据中，与额度变更及审计一起提交；用量增加不制造配置版本冲突（旧 `/api/quotas` 接口已随 Stage 6B 退役，统一走 ZBA `/zba/v1/quotas*`）。
 
-需要降至 schema 14 时使用[离线用量恢复](operations/token-usage-recovery.md)，保留迁移后新增的计数、限额及回执。不能直接降低版本号或用旧整库快照覆盖其他业务的新数据。P08（`preset.feature.token-quota`）后端业务、契约与包内静态 UI（`packages/token-quota/web/`）现已作为默认分发包独立打包并在运行期通过受控代际加载；宿主前端内联组件与冻结兼容性路由仍作为过渡保留。
+需要降至 schema 14 时使用[离线用量恢复](operations/token-usage-recovery.md)，保留迁移后新增的计数、限额及回执。不能直接降低版本号或用旧整库快照覆盖其他业务的新数据。`preset.feature.token-quota` 后端业务、契约与包内静态 UI（`web/`）已独立迁至官方市场仓库 `ZhaoJun233/bot-agent-plugins` 分发并在运行期通过受控代际加载；共享配额类型位于宿主 `contracts/ui/quotas/` 与 `BotAgent.Quota.Contracts`（SPI 2.0）。
 
 默认每日上限仍为 50,000 Token，可配置范围仍为 1–1,000,000,000。额度是下一轮准入门限，不是按 Token 预留的硬账单上限；进行中的调用与直接提及可能继续增加用量。
 

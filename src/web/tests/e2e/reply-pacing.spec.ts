@@ -96,7 +96,7 @@ for (const width of [1280, 390]) {
   })
 }
 
-test('retired input rejects the whole structured or legacy save without advancing version', async ({ request }) => {
+test('retired input rejects the structured save without advancing version and legacy settings route is retired', async ({ request }) => {
   const before = await readConfiguration(request)
   for (const key of retiredReplyFields) {
     const value = key.startsWith('enable') || key === 'replyPacingEnabled' ? false : 1
@@ -106,11 +106,12 @@ test('retired input rejects the whole structured or legacy save without advancin
       changes: { behavior: { groupInterjectionProbability: { kind: 1, value: 75 }, [key]: { kind: 1, value } } }, secrets: []
     } })
     expect(response.status(), key).toBe(400)
-    const legacy = await request.post('http://127.0.0.1:18127/api/settings', {
+    const hostPort = Number(process.env.BOTAGENT_WEB_HOST_PORT ?? 18127)
+    const legacy = await request.post(`http://127.0.0.1:${hostPort}/api/settings`, {
       headers: { 'X-Panel-Token': 'synthetic-web-panel-token' },
       data: { groupInterjectionProbability: 75, [key]: value }
     })
-    expect(legacy.status(), key).toBe(400)
+    expect(legacy.status(), key).toBe(404)
     const after = await readConfiguration(request)
     expect(after.version).toBe(before.version)
     expect(after.view.behavior.groupInterjectionProbability?.value).toBe(before.view.behavior.groupInterjectionProbability?.value)

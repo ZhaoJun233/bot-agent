@@ -224,11 +224,11 @@ class _MockServerHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
 
 
-def _make_synthetic_repo(root: Path, version: str = '1.5.0') -> tuple[Path, Path, Path]:
+def _make_synthetic_repo(root: Path, version: str = '1.5.0') -> tuple[Path, Path, Path, Path]:
     (root / 'build').mkdir(parents=True, exist_ok=True)
     (root / 'Directory.Build.props').write_text(f'<Project><PropertyGroup><Version>{version}</Version></PropertyGroup></Project>\n', encoding='utf-8')
     (root / 'CHANGELOG.md').write_text(f'# Changelog\n\n## [Unreleased]\n\n## [{version}] - 2026-11-27\n\n- Test release.\n', encoding='utf-8')
-    (root / 'Dockerfile.app').write_text('FROM mcr.microsoft.com/dotnet/runtime:10.0@sha256:' + ('0' * 64) + '\n', encoding='utf-8')
+    (root / 'Dockerfile.app').write_text('FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:' + ('0' * 64) + '\n', encoding='utf-8')
     shutil.copyfile(REPO_ROOT / 'build' / 'release-install.template.md', root / 'build' / 'release-install.template.md')
 
     app_dir = root / 'prebuilt-app'
@@ -240,14 +240,29 @@ def _make_synthetic_repo(root: Path, version: str = '1.5.0') -> tuple[Path, Path
     (web_dir / 'assets').mkdir(parents=True)
     (web_dir / 'index.html').write_text('<!doctype html><script type="module" src="/web/assets/app-1234.js"></script>', encoding='utf-8')
     (web_dir / 'assets' / 'app-1234.js').write_text('console.log("ok");', encoding='utf-8')
-    return root, app_dir, web_dir
+
+    sdk_dir = root / 'prebuilt-sdk'
+    sdk_dir.mkdir()
+    for sdk_dll in (
+        'BotAgent.Core.dll',
+        'BotAgent.Plugin.Contracts.dll',
+        'BotAgent.Quota.Contracts.dll',
+        'BotAgent.Media.Contracts.dll',
+        'BotAgent.Profiles.Contracts.dll',
+        'BotAgent.Agent.Contracts.dll',
+        'BotAgent.Conversation.Contracts.dll',
+        'BotAgent.Platforms.Contracts.dll',
+        'BotAgent.TestKit.dll',
+    ):
+        (sdk_dir / sdk_dll).write_bytes(b'sdk-dll')
+    return root, app_dir, web_dir, sdk_dir
 
 
 class CdPipelineTests(unittest.TestCase):
     def test_package_release_deterministic_and_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory(prefix='cd-pkg-test-') as tmp:
             base = Path(tmp)
-            src, app_dir, web_dir = _make_synthetic_repo(base / 'repo', '1.5.0')
+            src, app_dir, web_dir, sdk_dir = _make_synthetic_repo(base / 'repo', '1.5.0')
             out1 = base / 'out1'
             out2 = base / 'out2'
             common = [
@@ -260,6 +275,7 @@ class CdPipelineTests(unittest.TestCase):
                 '--ref', 'refs/tags/v1.5.0',
                 '--prebuilt-app', str(app_dir),
                 '--prebuilt-web', str(web_dir),
+                '--prebuilt-sdk', str(sdk_dir),
             ]
             subprocess.run([*common, '--output', str(out1)], check=True, capture_output=True)
             subprocess.run([*common, '--output', str(out2)], check=True, capture_output=True)
@@ -267,7 +283,22 @@ class CdPipelineTests(unittest.TestCase):
             sha1 = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (out1 / 'assets').iterdir()}
             sha2 = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (out2 / 'assets').iterdir()}
             self.assertEqual(sha1, sha2)
-            self.assertEqual(len(sha1), 6)
+            self.assertEqual(len(sha1), 7)
+            sdk_tar = out1 / 'assets' / 'botagent-v1.5.0-plugin-sdk.tar.gz'
+            self.assertTrue(sdk_tar.is_file())
+            with tarfile.open(sdk_tar, 'r:gz') as tar:
+                names = set(tar.getnames())
+                self.assertEqual(names, {
+                    'BotAgent.Core.dll',
+                    'BotAgent.Plugin.Contracts.dll',
+                    'BotAgent.Quota.Contracts.dll',
+                    'BotAgent.Media.Contracts.dll',
+                    'BotAgent.Profiles.Contracts.dll',
+                    'BotAgent.Agent.Contracts.dll',
+                    'BotAgent.Conversation.Contracts.dll',
+                    'BotAgent.Platforms.Contracts.dll',
+                    'BotAgent.TestKit.dll',
+                })
 
             # Tag mismatch must fail-closed.
             bad_tag = subprocess.run(
@@ -276,13 +307,13 @@ class CdPipelineTests(unittest.TestCase):
                     '--source', str(src), '--output', str(base / 'out-bad-tag'),
                     '--commit', 'a' * 40, '--tree', 'b' * 40, '--epoch', '1764200000',
                     '--ref', 'refs/tags/v9.9.9',
-                    '--prebuilt-app', str(app_dir), '--prebuilt-web', str(web_dir),
+                    '--prebuilt-app', str(app_dir), '--prebuilt-web', str(web_dir), '--prebuilt-sdk', str(sdk_dir),
                 ],
                 capture_output=True, text=True,
             )
             self.assertNotEqual(bad_tag.returncode, 0)
 
-            # Debug .pdb in app output must fail-closed.
+            # Debug .pdb or TestKit leaked in app output must fail-closed.
             bad_app = base / 'bad-app'
             shutil.copytree(app_dir, bad_app)
             (bad_app / 'BotAgent.Headless.pdb').write_bytes(b'pdb')
@@ -292,11 +323,42 @@ class CdPipelineTests(unittest.TestCase):
                     '--source', str(src), '--output', str(base / 'out-bad-pdb'),
                     '--commit', 'a' * 40, '--tree', 'b' * 40, '--epoch', '1764200000',
                     '--ref', 'refs/tags/v1.5.0',
-                    '--prebuilt-app', str(bad_app), '--prebuilt-web', str(web_dir),
+                    '--prebuilt-app', str(bad_app), '--prebuilt-web', str(web_dir), '--prebuilt-sdk', str(sdk_dir),
                 ],
                 capture_output=True, text=True,
             )
             self.assertNotEqual(bad_pdb.returncode, 0)
+
+            leaked_app = base / 'leaked-app'
+            shutil.copytree(app_dir, leaked_app)
+            (leaked_app / 'nested').mkdir()
+            (leaked_app / 'nested' / 'BotAgent.TestKit.dll').write_bytes(b'leak')
+            bad_leak = subprocess.run(
+                [
+                    sys.executable, str(PACKAGE_SCRIPT),
+                    '--source', str(src), '--output', str(base / 'out-bad-leak'),
+                    '--commit', 'a' * 40, '--tree', 'b' * 40, '--epoch', '1764200000',
+                    '--ref', 'refs/tags/v1.5.0',
+                    '--prebuilt-app', str(leaked_app), '--prebuilt-web', str(web_dir), '--prebuilt-sdk', str(sdk_dir),
+                ],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(bad_leak.returncode, 0)
+
+            incomplete_sdk = base / 'incomplete-sdk'
+            shutil.copytree(sdk_dir, incomplete_sdk)
+            (incomplete_sdk / 'BotAgent.Quota.Contracts.dll').unlink()
+            bad_sdk = subprocess.run(
+                [
+                    sys.executable, str(PACKAGE_SCRIPT),
+                    '--source', str(src), '--output', str(base / 'out-bad-sdk'),
+                    '--commit', 'a' * 40, '--tree', 'b' * 40, '--epoch', '1764200000',
+                    '--ref', 'refs/tags/v1.5.0',
+                    '--prebuilt-app', str(app_dir), '--prebuilt-web', str(web_dir), '--prebuilt-sdk', str(incomplete_sdk),
+                ],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(bad_sdk.returncode, 0)
 
             # Web asset outside /web/ must fail-closed.
             bad_web = base / 'bad-web'
@@ -308,7 +370,7 @@ class CdPipelineTests(unittest.TestCase):
                     '--source', str(src), '--output', str(base / 'out-bad-web'),
                     '--commit', 'a' * 40, '--tree', 'b' * 40, '--epoch', '1764200000',
                     '--ref', 'refs/tags/v1.5.0',
-                    '--prebuilt-app', str(app_dir), '--prebuilt-web', str(bad_web),
+                    '--prebuilt-app', str(app_dir), '--prebuilt-web', str(bad_web), '--prebuilt-sdk', str(sdk_dir),
                 ],
                 capture_output=True, text=True,
             )
@@ -323,7 +385,7 @@ class CdPipelineTests(unittest.TestCase):
         existing_rollbacks: tuple[str, ...] = (),
     ) -> tuple[subprocess.CompletedProcess[str], Path, Path, Path, dict[str, object]]:
         tmp = Path(tempfile.mkdtemp(prefix='cd-deploy-test-'))
-        src, app_dir, web_dir = _make_synthetic_repo(tmp / 'repo', '1.5.0')
+        src, app_dir, web_dir, sdk_dir = _make_synthetic_repo(tmp / 'repo', '1.5.0')
         bundle_root = tmp / 'bundle'
         subprocess.run(
             [
@@ -331,7 +393,7 @@ class CdPipelineTests(unittest.TestCase):
                 '--source', str(src), '--output', str(bundle_root),
                 '--commit', 'a' * 40, '--tree', 'b' * 40, '--epoch', '1764200000',
                 '--ref', 'refs/tags/v1.5.0',
-                '--prebuilt-app', str(app_dir), '--prebuilt-web', str(web_dir),
+                '--prebuilt-app', str(app_dir), '--prebuilt-web', str(web_dir), '--prebuilt-sdk', str(sdk_dir),
             ],
             check=True, capture_output=True,
         )
@@ -710,6 +772,25 @@ class CdPipelineTests(unittest.TestCase):
                     os.environ.pop('BOTAGENT_DOCKER_BIN', None)
                 else:
                     os.environ['BOTAGENT_DOCKER_BIN'] = old_env_bin
+
+
+    def test_dockerfiles_use_pinned_aspnet_and_crlf_healthcheck(self) -> None:
+        import re
+
+        from_pattern = re.compile(
+            r'^FROM mcr\.microsoft\.com/dotnet/aspnet:10\.0@sha256:[0-9a-f]{64}(?:\s+AS\s+runtime)?\s*$',
+            re.MULTILINE,
+        )
+        old_pattern = re.compile(r'^FROM mcr\.microsoft\.com/dotnet/runtime:10\.0', re.MULTILINE)
+        for path in [REPO_ROOT / 'Dockerfile.app', REPO_ROOT / 'src' / 'BotAgent.Headless' / 'Dockerfile']:
+            text = path.read_text(encoding='utf-8')
+            self.assertRegex(text, from_pattern, msg=f'Expected pinned aspnet:10.0 base image in {path}')
+            self.assertNotRegex(text, old_pattern, msg=f'Unexpected runtime:10.0 base image remaining in {path}')
+            cmd_match = re.search(r'^\s*CMD\s+(\[.+\])\s*$', text, re.MULTILINE)
+            self.assertIsNotNone(cmd_match, msg=f'Missing HEALTHCHECK CMD array in {path}')
+            cmd = json.loads(cmd_match.group(1))
+            self.assertEqual(cmd[:2], ['bash', '-c'])
+            self.assertIn(r'GET /healthz HTTP/1.0\r\nHost: 127.0.0.1:%s\r\n\r\n', cmd[2])
 
 
 if __name__ == '__main__':

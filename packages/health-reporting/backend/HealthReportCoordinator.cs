@@ -203,13 +203,16 @@ public sealed class HealthReportCoordinator : IHealthReportingRuntimeContributio
             catch { }
         }
 
-        cts?.Dispose();
+        DisposeCtsSafely(cts, active);
     }
+
+    private static readonly TimeSpan DisposeWaitTimeout = TimeSpan.FromSeconds(2);
 
     public void Dispose()
     {
         Timer? previous;
         CancellationTokenSource? cts;
+        Task? active;
         lock (_lifecycleGate)
         {
             if (_disposed)
@@ -224,6 +227,7 @@ public sealed class HealthReportCoordinator : IHealthReportingRuntimeContributio
             _nextRunAt = null;
             cts = _shutdownCts;
             _shutdownCts = null;
+            active = _activeFire;
         }
 
         previous?.Dispose();
@@ -231,8 +235,41 @@ public sealed class HealthReportCoordinator : IHealthReportingRuntimeContributio
         {
             try { cts.Cancel(); }
             catch (ObjectDisposedException) { }
-            cts.Dispose();
         }
+
+        if (active is { IsCompleted: false })
+        {
+            try { active.Wait(DisposeWaitTimeout); }
+            catch { }
+        }
+
+        DisposeCtsSafely(cts, active);
+    }
+
+    private static void DisposeCtsSafely(CancellationTokenSource? cts, Task? active)
+    {
+        if (cts is null)
+        {
+            return;
+        }
+
+        if (active is null || active.IsCompleted)
+        {
+            cts.Dispose();
+            return;
+        }
+
+        // 在途任务超时未结束时延迟释放 CTS，避免其继续读取 Token 时撞出 ObjectDisposedException。
+        _ = active.ContinueWith(
+            static (_, state) =>
+            {
+                try { ((CancellationTokenSource)state!).Dispose(); }
+                catch (ObjectDisposedException) { }
+            },
+            cts,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     public async Task<string> PreviewAsync(CancellationToken ct)
@@ -405,7 +442,13 @@ public sealed class HealthReportCoordinator : IHealthReportingRuntimeContributio
             }
 
             var ct = (_shutdownCts ??= new CancellationTokenSource()).Token;
-            _activeFire = FireAsync(ct);
+            var task = FireAsync(ct);
+            // FireAsync 同步完成（例如 MaxSleep 提前唤醒）时，finally 已在重入锁内清理并重新武装；
+            // 绝不能把已完成的 Task 写回 _activeFire 导致后续定时永久锁死。
+            if (!task.IsCompleted)
+            {
+                _activeFire = task;
+            }
         }
     }
 

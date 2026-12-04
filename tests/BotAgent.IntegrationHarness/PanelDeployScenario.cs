@@ -40,7 +40,8 @@ public static partial class Program
             ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
             ["QQCHAT_UIN"] = "10001",
             ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_HEALTH_PORT"] = healthPort.ToString()
+            ["QQCHAT_HEALTH_PORT"] = healthPort.ToString(),
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
@@ -49,58 +50,57 @@ public static partial class Program
 
         var panel = $"http://127.0.0.1:{healthPort}";
 
-        async Task<(int Code, string Body)> PostRawAsync(string url, byte[] body, string contentType = "application/gzip")
-        {
-            using var http = CreatePanelHttpClient(healthPort, 30);
-            using var content = new ByteArrayContent(body);
-            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
-            using var resp = await http.PostAsync(url, content, cts.Token);
-            return ((int)resp.StatusCode, await resp.Content.ReadAsStringAsync(cts.Token));
-        }
+        Task<(int Code, string Body)> UploadArchiveAsync(byte[] bytes)
+            => ZbaOpsPostAsync(healthPort, "/deploy/upload",
+                new JsonObject { ["archiveBase64"] = Convert.ToBase64String(bytes) }.ToJsonString());
 
         // ── ① 默认关：三个动作全拒 ──
-        var (getCode, getBody) = await PanelGetAsync($"{panel}/api/deploy");
-        Check("GET /api/deploy 能读（面板卡片靠它；开关默认关）",
+        var (getCode, getBody) = await ZbaOpsGetAsync(healthPort, "/deploy");
+        Check("GET /zba/v1/ops/deploy 能读（面板卡片靠它；开关默认关）",
             getCode == 200 && getBody.Contains("\"enabled\":false"),
             $"HTTP {getCode} {getBody[..Math.Min(120, getBody.Length)]}");
 
-        var (upCode, upBody) = await PostRawAsync($"{panel}/api/deploy/upload", Encoding.UTF8.GetBytes("not-a-tarball"));
+        var (upCode, upBody) = await UploadArchiveAsync(Encoding.UTF8.GetBytes("not-a-tarball"));
         Check("★★ 关着时上传被拒（403，不落盘、不 build）",
             upCode == 403, $"HTTP {upCode} {upBody[..Math.Min(120, upBody.Length)]}");
 
-        var (urlOffCode, urlOffBody) = await PanelPostJsonAsync($"{panel}/api/deploy/url", """{"url":"https://example.com/app.tar.gz"}""");
+        var (urlOffCode, urlOffBody) = await ZbaOpsPostAsync(healthPort, "/deploy/url", """{"url":"https://example.com/app.tar.gz"}""");
         Check("★★ 关着时“从地址部署”也被拒（403）",
             urlOffCode == 403, $"HTTP {urlOffCode} {urlOffBody[..Math.Min(120, urlOffBody.Length)]}");
 
-        var (rbOffCode, rbOffBody) = await PanelPostJsonAsync($"{panel}/api/deploy/rollback", "{}");
+        var (rbOffCode, rbOffBody) = await ZbaOpsPostAsync(healthPort, "/deploy/rollback");
         Check("★★ 关着时回滚也被拒（403）",
             rbOffCode == 403, $"HTTP {rbOffCode} {rbOffBody[..Math.Min(120, rbOffBody.Length)]}");
 
         // ── ② 打开开关 ──
-        var (setCode, _) = await PanelPostJsonAsync($"{panel}/api/settings", """{"panelDeployEnabled":true}""");
+        var (setCode, _, _) = await ZbaSetAsync(healthPort, "agent", ("panelDeployEnabled", true));
         Check("面板能打开「面板一键部署」开关", setCode == 200, $"HTTP {setCode}");
-        var (_, afterBody) = await PanelGetAsync($"{panel}/api/settings");
-        var runtime = (JsonNode.Parse(afterBody) as JsonObject)?["runtime"] as JsonObject ?? new JsonObject();
+        var (_, afterBody) = await ZbaReadConfigAsync(healthPort);
+        var deployEnabled = ZbaReadSettingBool(afterBody, "agent", "panelDeployEnabled");
         Check("★ 开关回读是开的（保存真生效）",
-            runtime["panelDeployEnabled"]?.GetValue<bool>() == true,
-            runtime["panelDeployEnabled"]?.ToJsonString() ?? "(没有这个字段)");
+            deployEnabled == true,
+            deployEnabled?.ToString() ?? "(没有这个字段)");
 
         // ── ③ 产物校验：不是 gzip 就拒（这条能救命：拿错文件去 build 会造出一个起不来的镜像）──
-        var (badCode, badBody) = await PostRawAsync($"{panel}/api/deploy/upload", Encoding.UTF8.GetBytes("this is not a gzip file, just text"));
+        var (badCode, badBody) = await UploadArchiveAsync(Encoding.UTF8.GetBytes("this is not a gzip file, just text"));
         Check("★★ 非 gzip 的产物被拒（不会拿去 build）",
             badCode == 400 && badBody.Contains("gzip"),
             $"HTTP {badCode} {badBody[..Math.Min(160, badBody.Length)]}");
 
         // ── ④ 地址校验：只收 http(s) ──
-        var (ftpCode, ftpBody) = await PanelPostJsonAsync($"{panel}/api/deploy/url", """{"url":"ftp://example.com/app.tar.gz"}""");
+        var (ftpCode, ftpBody) = await ZbaOpsPostAsync(healthPort, "/deploy/url", """{"url":"ftp://example.com/app.tar.gz"}""");
         Check("★★ 非 http(s) 地址被拒（别让面板变成任意协议客户端）",
             ftpCode == 400 && ftpBody.Contains("http"),
             $"HTTP {ftpCode} {ftpBody[..Math.Min(160, ftpBody.Length)]}");
 
         // ── ⑤ 回滚点：测试环境没有 docker/prev，必须明确拒绝而不是瞎做 ──
-        var (rbCode, rbBody) = await PanelPostJsonAsync($"{panel}/api/deploy/rollback", "{}");
+        var (rbCode, rbBody) = await ZbaOpsPostAsync(healthPort, "/deploy/rollback");
+        var rbNode = JsonNode.Parse(rbBody) as JsonObject;
+        var rbMessage = rbNode?["error"]?["message"]?.GetValue<string>() ?? string.Empty;
         Check("★★ 没有回滚点（qqchat-agent:prev）时明确拒绝",
-            rbCode == 400 && rbBody.Contains("回滚"),
+            rbCode == 400
+            && rbNode?["error"]?["code"]?.GetValue<string>() == "deploy_no_rollback"
+            && rbMessage.Contains("回滚"),
             $"HTTP {rbCode} {rbBody[..Math.Min(200, rbBody.Length)]}");
 
         var (healthCode, _) = await HttpGetAsync($"{panel}/healthz");

@@ -69,7 +69,8 @@ public static partial class Program
             ["QQCHAT_ENABLE_VOICE"] = "0",
             ["QQCHAT_ENABLE_MUSIC"] = "0",
             ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_PANEL_TOKEN"] = panelToken
+            ["QQCHAT_PANEL_TOKEN"] = panelToken,
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
@@ -99,18 +100,13 @@ public static partial class Program
             bot.OutputLines.LastOrDefault(l => l.Contains("[决策]")) ?? "(没有 [决策] 行)");
 
         // ── ② 面板打开审批 + 回显要能拿到 ──
-        var (onCode, _) = await PostJsonAsync($"{panel}/api/settings?token={panelToken}", """{"enableApprovals":true}""");
+        var (onCode, _, _) = await ZbaSetAsync(panelPort, "behavior", ("enableApprovals", true));
         Check("面板能打开人工审批", onCode == 200, $"HTTP {onCode}");
 
-        var (_, panelBody) = await HttpGetAsync($"{panel}/api/settings?token={panelToken}");
-        var runtime = (JsonNode.Parse(panelBody) as JsonObject)?["runtime"] as JsonObject ?? new JsonObject();
-        Check("★ 面板回显：审批开着、覆盖的只有那个固定假工具",
-            runtime["enableApprovals"]?.GetValue<bool>() == true &&
-            runtime["approvalTool"]?.GetValue<string>() == "demo.echo",
-            $"enableApprovals={runtime["enableApprovals"]?.ToJsonString()} tool={runtime["approvalTool"]?.ToJsonString()}");
-        Check("★ 面板回显里写清了审批打开后到底多出什么能力（含 needApproval）",
-            (runtime["approvalCapabilities"]?.GetValue<string>() ?? string.Empty).Contains("demo.echo"),
-            runtime["approvalCapabilities"]?.GetValue<string>() ?? "(空)");
+        var (readCode, panelBody) = await ZbaReadConfigAsync(panelPort);
+        Check("★ 面板回显：审批开关已打开",
+            readCode == 200 && ZbaReadSettingBool(panelBody, "behavior", "enableApprovals") == true,
+            $"HTTP {readCode} enableApprovals={ZbaReadSettingBool(panelBody, "behavior", "enableApprovals")}");
 
         // ── ③ 同一条“我想调工具” → 群里出现待确认单 ──
         before = Sent().Count;
@@ -203,23 +199,22 @@ public static partial class Program
             Snippet(panelAnnouncement, "需要确认"));
         if (panelId.Length == 6)
         {
-            var (listCode, listBody) = await HttpGetAsync($"{panel}/api/approvals?token={panelToken}");
-            var listRoot = JsonNode.Parse(listBody) as JsonObject ?? new JsonObject();
-            var pending = listRoot["pending"] as JsonArray ?? new JsonArray();
+            var (listCode, listBody) = await ZbaListApprovalsAsync(panelPort);
+            var pending = JsonNode.Parse(listBody) as JsonArray ?? new JsonArray();
             var entry = pending.FirstOrDefault(n => n?["id"]?.GetValue<string>() == panelId) as JsonObject;
-            Check("★★ 面板能读到这张待批单（编号 / 工具 / 摘要 / 脱敏后的会话 key / 剩余秒数）",
-                listCode == 200 && listRoot["canDecide"]?.GetValue<bool>() == true && entry is not null
-                && entry["tool"]?.GetValue<string>() == "demo.echo"
+            Check("★★ 面板能读到这张待批单（编号 / 工具 / 摘要 / 脱敏后的会话 key / 有效期）",
+                listCode == 200 && entry is not null
+                && entry["toolId"]?.GetValue<string>() == "demo.echo"
                 && (entry["summary"]?.GetValue<string>() ?? string.Empty).Contains("demo.echo")
-                && (entry["key"]?.GetValue<string>() ?? string.Empty).Contains("***")
-                && entry["expiresInSeconds"]?.GetValue<int>() > 0,
+                && (entry["session"]?.GetValue<string>() ?? string.Empty).Contains("***")
+                && DateTimeOffset.TryParse(entry["expiresAt"]?.GetValue<string>(), out var expiresAt)
+                && expiresAt > DateTimeOffset.UtcNow,
                 $"HTTP {listCode} {listBody[..Math.Min(200, listBody.Length)]}");
 
             // 批准：与群里「同意 编号」走同一条判定 → 执行固定假工具 → 回执发回**原会话**
             before = Sent().Count;
-            var approveBody = "{\"id\":\"" + panelId + "\",\"approve\":true}";
             var (decideCode, decideBodyOut) =
-                await PostJsonAsync($"{panel}/api/approvals/decide?token={panelToken}", approveBody);
+                await ZbaDecideApprovalAsync(panelPort, panelId, approve: true);
             Check("★ 面板批准返回 200 与原因码", decideCode == 200, $"HTTP {decideCode} {decideBodyOut}");
             await WaitUntilAsync(
                 () => Sent().Skip(before).Any(t => t.Contains("已确认")), TimeSpan.FromSeconds(40));
@@ -234,12 +229,13 @@ public static partial class Program
             // 一次性：同一个编号在面板上再批一次 → 不再执行
             before = Sent().Count;
             var (againCode, againBody) =
-                await PostJsonAsync($"{panel}/api/approvals/decide?token={panelToken}", approveBody);
+                await ZbaDecideApprovalAsync(panelPort, panelId, approve: true);
             await Task.Delay(1500);
             Check("★★ 同一编号在面板上再批一次 → 不执行、如实回报（一次性没被放宽）",
                 Sent().Count == before
+                && againCode is 404 or 409
                 && (againBody.Contains("already_decided") || againBody.Contains("already_consumed")
-                    || againBody.Contains("unknown_request")),
+                    || againBody.Contains("unknown_request") || againBody.Contains("approval_not_found")),
                 $"HTTP {againCode} {againBody}");
         }
 
@@ -257,9 +253,8 @@ public static partial class Program
         if (rejectId.Length == 6)
         {
             before = Sent().Count;
-            var rejectBody = "{\"id\":\"" + rejectId + "\",\"approve\":false}";
             var (rejCode, rejBodyOut) =
-                await PostJsonAsync($"{panel}/api/approvals/decide?token={panelToken}", rejectBody);
+                await ZbaDecideApprovalAsync(panelPort, rejectId, approve: false);
             await WaitUntilAsync(
                 () => Sent().Skip(before).Any(t => t.Contains("已被拒绝")), TimeSpan.FromSeconds(30));
             Check("★★ 面板拒绝 → 不执行任何东西，只回一句「已被拒绝」",

@@ -28,10 +28,24 @@ public class ImageDownloader : IImageDownloader
     private readonly Queue<string> _cacheOrder = new();
     private long _cacheBytes;
 
+    private const int MaxFailedEntries = 512;
+
     /// <summary>已失败过的 URL（→ 下次重试不早于这个时间）：避免每轮生成都对着一张过期图重试+刷日志。</summary>
     private readonly Dictionary<string, DateTimeOffset> _failedUntil = new();
 
     private static readonly TimeSpan FailureBackoff = TimeSpan.FromMinutes(10);
+
+    /// <summary>当前失败退避表条目数（测试用）。</summary>
+    public int FailedBackoffCount
+    {
+        get
+        {
+            lock (_cacheGate)
+            {
+                return _failedUntil.Count;
+            }
+        }
+    }
 
     /// <summary>图片地址过期（400）时去找协议端**重新签发**地址的回调：入参是消息 id，返回该消息里所有图片的当前地址。</summary>
     public Func<long, CancellationToken, Task<IReadOnlyList<string>>>? RefreshUrls { get; set; }
@@ -72,9 +86,14 @@ public class ImageDownloader : IImageDownloader
 
             lock (_cacheGate)
             {
-                if (_failedUntil.TryGetValue(url, out var until) && Clock.Now < until)
+                if (_failedUntil.TryGetValue(url, out var until))
                 {
-                    return null;   // 刚失败过，别对着一张取不到的图每轮重试
+                    if (Clock.Now < until)
+                    {
+                        return null;   // 刚失败过，别对着一张取不到的图每轮重试
+                    }
+
+                    _failedUntil.Remove(url);
                 }
             }
 
@@ -104,11 +123,7 @@ public class ImageDownloader : IImageDownloader
             deadline.Token.ThrowIfCancellationRequested();
             if (result is not { } ok)
             {
-                lock (_cacheGate)
-                {
-                    _failedUntil[url] = Clock.Now + FailureBackoff;
-                }
-
+                RecordFailure(url);
                 return null;
             }
 
@@ -118,10 +133,7 @@ public class ImageDownloader : IImageDownloader
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline is { IsCancellationRequested: true })
         {
             Services.FileLog.Write("Vision", "image_download_timeout");
-            lock (_cacheGate)
-            {
-                _failedUntil[url] = Clock.Now + FailureBackoff;
-            }
+            RecordFailure(url);
             return null;
         }
         catch (OperationCanceledException)
@@ -318,6 +330,40 @@ public class ImageDownloader : IImageDownloader
             }
 
             _failedUntil.Remove(url);
+        }
+    }
+
+    private void RecordFailure(string url)
+    {
+        lock (_cacheGate)
+        {
+            var now = Clock.Now;
+            _failedUntil[url] = now + FailureBackoff;
+            if (_failedUntil.Count > MaxFailedEntries)
+            {
+                PruneFailedLocked(now);
+            }
+        }
+    }
+
+    private void PruneFailedLocked(DateTimeOffset now)
+    {
+        var expired = _failedUntil.Where(kv => kv.Value <= now).Select(kv => kv.Key).ToArray();
+        foreach (var key in expired)
+        {
+            _failedUntil.Remove(key);
+        }
+
+        if (_failedUntil.Count <= MaxFailedEntries)
+        {
+            return;
+        }
+
+        var overflow = _failedUntil.Count - MaxFailedEntries;
+        var oldest = _failedUntil.OrderBy(kv => kv.Value).Take(overflow).Select(kv => kv.Key).ToArray();
+        foreach (var key in oldest)
+        {
+            _failedUntil.Remove(key);
         }
     }
 

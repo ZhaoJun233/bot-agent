@@ -500,10 +500,10 @@ internal partial class Program
             {
                 await Start(runtime);
                 var state = (await Packages(runtime).GetInstalledAsync()).Single(p => p.Id == "preset.feature.music");
-                Check(state.Active?.Version == "1.1.0" && state.Previous?.Version == "1.0.0"
-                    && state.Active.DownloadUrl == OfficialMarketplaceTestHelper.ExpectedDownloadUrl("preset.feature.music", "1.1.0")
+                Check(state.Active?.Version == "2.0.0" && state.Previous?.Version == "1.0.0"
+                    && state.Active.DownloadUrl == OfficialMarketplaceTestHelper.ExpectedDownloadUrl("preset.feature.music", "2.0.0")
                     && Registry(runtime).IsReady("preset.feature.music"),
-                    "historical 1.0.0 package upgrades cleanly to official 1.1.0 release");
+                    "historical 1.0.0 package upgrades cleanly to official 2.0.0 release");
                 await Packages(runtime).StageUninstallAsync("preset.feature.music");
             }
             await using (var runtime = NewRuntime(dirLegacy))

@@ -1,7 +1,7 @@
 using System.Diagnostics;
-using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
+using BotAgent.Domain.Ports;
 using BotAgent.Services;
 
 namespace BotAgent.Adapters.Panel;
@@ -36,43 +36,7 @@ public sealed partial class WebUiServer
     private const string DeployLog = DeployDir + "/deploy.last.log";
     private const string DeployExit = DeployDir + "/deploy.last.exit";
 
-    private async Task HandlePanelDeployAsync(HttpListenerContext context, string path, string method)
-    {
-        if (method != "POST")
-        {
-            await WriteJsonAsync(context, 200, await BuildDeployStatusAsync());
-            return;
-        }
-
-        if (!_settings.PanelDeployEnabled)
-        {
-            await WriteJsonAsync(context, 403, new JsonObject
-            {
-                ["error"] = "面板一键部署没开：先在设置里打开「面板一键部署」（默认关）"
-            });
-            return;
-        }
-
-        if (path.EndsWith("/upload", StringComparison.OrdinalIgnoreCase))
-        {
-            await PanelDeployUploadAsync(context);
-            return;
-        }
-
-        if (path.EndsWith("/url", StringComparison.OrdinalIgnoreCase))
-        {
-            await PanelDeployFromUrlAsync(context);
-            return;
-        }
-
-        if (path.EndsWith("/rollback", StringComparison.OrdinalIgnoreCase))
-        {
-            await PanelDeployRollbackAsync(context);
-            return;
-        }
-
-        await WriteJsonAsync(context, 404, new JsonObject { ["error"] = "unknown deploy action" });
-    }
+    internal Task<JsonObject> GetDeployStatusAsync() => BuildDeployStatusAsync();
 
     // ───────────────────────── 状态 ─────────────────────────
 
@@ -114,127 +78,72 @@ public sealed partial class WebUiServer
 
     // ───────────────────────── 上传 → 部署 ─────────────────────────
 
-    private async Task PanelDeployUploadAsync(HttpListenerContext context)
+    internal async Task<(int Status, string Code, JsonObject Payload)> DeployUploadBytesAsync(byte[] archiveBytes)
     {
-        if (context.Request.ContentLength64 > DeployMaxBytes)
-        {
-            await WriteJsonAsync(context, 400, new JsonObject
-            {
-                ["error"] = $"太大：{context.Request.ContentLength64} 字节（上限 {DeployMaxBytes / 1024 / 1024}MB）"
-            });
-            return;
-        }
+        if (!_settings.PanelDeployEnabled)
+            return (403, "deploy_disabled", new JsonObject { ["error"] = "面板一键部署没开：先在设置里打开「面板一键部署」（默认关）" });
 
-        // 先落到系统临时目录并验 gzip 魔数（验不过就直接 400，不需要部署目录存在）
+        if (archiveBytes.LongLength > DeployMaxBytes)
+            return (400, "deploy_archive_too_large", new JsonObject { ["error"] = $"太大：{archiveBytes.LongLength} 字节（上限 {DeployMaxBytes / 1024 / 1024}MB）" });
+
+        if (archiveBytes.Length < 2 || archiveBytes[0] != 0x1f || archiveBytes[1] != 0x8b)
+            return (400, "deploy_invalid_gzip", new JsonObject { ["error"] = "这不是 gzip 包（app.tar.gz 应以 1f 8b 开头）：确认上传的是 dotnet publish 的产物包" });
+
+        if (archiveBytes.Length < 1024)
+            return (400, "deploy_archive_too_small", new JsonObject { ["error"] = "产物不像是 app.tar.gz（太小）" });
+
         var temp = Path.Combine(Path.GetTempPath(), $"qqchat-deploy-{Guid.NewGuid():N}.tar.gz");
         try
         {
             await using (var output = File.Create(temp))
             {
-                var buffer = new byte[81920];
-                long total = 0;
-                var checkedMagic = false;
-                int read;
-                while ((read = await context.Request.InputStream.ReadAsync(buffer)) > 0)
-                {
-                    total += read;
-                    if (total > DeployMaxBytes)
-                    {
-                        await WriteJsonAsync(context, 400, new JsonObject { ["error"] = "产物太大（超上限）" });
-                        return;
-                    }
-
-                    if (!checkedMagic && total >= 2)
-                    {
-                        checkedMagic = true;
-                        if (buffer[0] != 0x1f || buffer[1] != 0x8b)
-                        {
-                            await WriteJsonAsync(context, 400, new JsonObject
-                            {
-                                ["error"] = "这不是 gzip 包（app.tar.gz 应以 1f 8b 开头）：确认上传的是 dotnet publish 的产物包"
-                            });
-                            return;
-                        }
-                    }
-
-                    await output.WriteAsync(buffer.AsMemory(0, read));
-                }
-            }
-
-            if (new FileInfo(temp).Length < 1024)
-            {
-                await WriteJsonAsync(context, 400, new JsonObject { ["error"] = "产物不像是 app.tar.gz（太小）" });
-                return;
+                await output.WriteAsync(archiveBytes.AsMemory());
             }
 
             if (!Directory.Exists(DeployDir))
-            {
-                await WriteJsonAsync(context, 503, new JsonObject
-                {
-                    ["error"] = $"找不到部署目录 {DeployDir}（面板不在容器里，或挂载丢了）"
-                });
-                return;
-            }
+                return (503, "deploy_dir_missing", new JsonObject { ["error"] = $"找不到部署目录 {DeployDir}（面板不在容器里，或挂载丢了）" });
 
             File.Move(temp, DeployTarNew, overwrite: true);
             temp = string.Empty;
         }
         catch (Exception ex)
         {
-            await WriteJsonAsync(context, 500, new JsonObject { ["error"] = $"写入失败：{ex.Message}" });
-            return;
+            return (500, "deploy_write_failed", new JsonObject { ["error"] = $"写入失败：{ex.Message}" });
         }
         finally
         {
             if (temp.Length > 0)
             {
-                try
-                {
-                    File.Delete(temp);
-                }
-                catch
-                {
-                    // 删不掉就算了（临时文件）
-                }
+                try { File.Delete(temp); }
+                catch { /* temporary cleanup only */ }
             }
         }
 
         FileLog.Write("部署", $"[部署] 收到新产物（{new FileInfo(DeployTarNew).Length} 字节），开始重建");
         var started = await StartDeployAsync(build: true);
-        await WriteJsonAsync(context, started.Ok ? 200 : 500, started.Payload);
+        return (started.Ok ? 200 : 500, started.Ok ? "ok" : "deploy_start_failed", started.Payload);
     }
 
-    private async Task PanelDeployFromUrlAsync(HttpListenerContext context)
+    internal async Task<(int Status, string Code, JsonObject Payload)> DeployFromUrlAsync(string? requestedUrl)
     {
-        var body = await ReadJsonAsync(context);
-        var url = (body?["url"]?.GetValue<string>() ?? _settings.PanelDeployUrl ?? string.Empty).Trim();
+        if (!_settings.PanelDeployEnabled)
+            return (403, "deploy_disabled", new JsonObject { ["error"] = "面板一键部署没开：先在设置里打开「面板一键部署」（默认关）" });
+
+        var url = (requestedUrl ?? _settings.PanelDeployUrl ?? string.Empty).Trim();
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {
-            await WriteJsonAsync(context, 400, new JsonObject { ["error"] = "要一个 http(s) 的产物地址" });
-            return;
+            return (400, "deploy_invalid_url", new JsonObject { ["error"] = "要一个 http(s) 的产物地址" });
         }
 
         try
         {
             using var response = await DeployHttp.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead);
             if (!response.IsSuccessStatusCode)
-            {
-                await WriteJsonAsync(context, 400, new JsonObject
-                {
-                    ["error"] = $"下载失败：HTTP {(int)response.StatusCode}"
-                });
-                return;
-            }
+                return (400, "deploy_download_failed", new JsonObject { ["error"] = $"下载失败：HTTP {(int)response.StatusCode}" });
 
             if (response.Content.Headers.ContentLength is long length && length > DeployMaxBytes)
-            {
-                await WriteJsonAsync(context, 400, new JsonObject
-                {
-                    ["error"] = $"产物太大：{length} 字节（上限 {DeployMaxBytes / 1024 / 1024}MB）"
-                });
-                return;
-            }
+                return (400, "deploy_archive_too_large", new JsonObject { ["error"] = $"产物太大：{length} 字节（上限 {DeployMaxBytes / 1024 / 1024}MB）" });
 
             await using (var input = await response.Content.ReadAsStreamAsync())
             await using (var output = File.Create(DeployTarNew))
@@ -246,48 +155,38 @@ public sealed partial class WebUiServer
                 {
                     total += read;
                     if (total > DeployMaxBytes)
-                    {
-                        await WriteJsonAsync(context, 400, new JsonObject { ["error"] = "产物太大（超上限）" });
-                        return;
-                    }
-
+                        return (400, "deploy_archive_too_large", new JsonObject { ["error"] = "产物太大（超上限）" });
                     await output.WriteAsync(buffer.AsMemory(0, read));
                 }
             }
         }
         catch (Exception ex)
         {
-            await WriteJsonAsync(context, 500, new JsonObject { ["error"] = $"下载失败：{ex.GetType().Name} {ex.Message}" });
-            return;
+            return (500, "deploy_download_error", new JsonObject { ["error"] = $"下载失败：{ex.GetType().Name} {ex.Message}" });
         }
 
         var check = ValidateArtifact();
         if (check is not null)
-        {
-            await WriteJsonAsync(context, 400, new JsonObject { ["error"] = check });
-            return;
-        }
+            return (400, "deploy_invalid_artifact", new JsonObject { ["error"] = check });
 
-        // 记住这个地址：下次点一下就能拉
         _settingsHotReload.ApplyRuntimeSettings(s => s.PanelDeployUrl = url);
         FileLog.Write("部署", $"[部署] 从 {uri.Host} 拉到新产物（{new FileInfo(DeployTarNew).Length} 字节），开始重建");
-
         var started = await StartDeployAsync(build: true);
-        await WriteJsonAsync(context, started.Ok ? 200 : 500, started.Payload);
+        return (started.Ok ? 200 : 500, started.Ok ? "ok" : "deploy_start_failed", started.Payload);
     }
 
-    private async Task PanelDeployRollbackAsync(HttpListenerContext context)
+    internal async Task<(int Status, string Code, JsonObject Payload)> DeployRollbackAsync()
     {
+        if (!_settings.PanelDeployEnabled)
+            return (403, "deploy_disabled", new JsonObject { ["error"] = "面板一键部署没开：先在设置里打开「面板一键部署」（默认关）" });
+
         var prev = await RunDockerAsync("inspect --format \"{{.Id}}\" qqchat-agent:prev", 15);
         if (!prev.Ok || prev.Output.Trim().Length == 0)
-        {
-            await WriteJsonAsync(context, 400, new JsonObject { ["error"] = "没有上一个镜像可回滚（还没在这里部署过）" });
-            return;
-        }
+            return (400, "deploy_no_rollback", new JsonObject { ["error"] = "没有上一个镜像可回滚（还没在这里部署过）" });
 
         FileLog.Write("部署", "[部署] 回滚到上一个镜像（qqchat-agent:prev）");
         var started = await StartDeployAsync(build: false);
-        await WriteJsonAsync(context, started.Ok ? 200 : 500, started.Payload);
+        return (started.Ok ? 200 : 500, started.Ok ? "ok" : "deploy_rollback_failed", started.Payload);
     }
 
     /// <summary>产物合法性：gzip 魔数（app.tar.gz 必然是 gzip）。不合法就别拿去 build 了。</summary>

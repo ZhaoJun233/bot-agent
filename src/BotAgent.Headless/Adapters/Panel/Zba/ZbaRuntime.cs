@@ -66,7 +66,8 @@ internal sealed class ZbaRuntime : IAsyncDisposable
         IModelClient? brain = null,
         Action<Action>? registerWorkspaceNotifier = null,
         Action<string>? onClearWorkspaceDocuments = null,
-        ITokenUsageRecorder? usage = null)
+        ITokenUsageRecorder? usage = null,
+        ZbaOpsDependencies? ops = null)
     {
         var context = controlPlane?.Context ?? ZbaRuntimeContext.Create(now, hadStoredConfigurationBeforeStartup);
         var options = context.Options;
@@ -163,6 +164,10 @@ internal sealed class ZbaRuntime : IAsyncDisposable
         if (schedStore is not null || pTodoStore is not null || workspaceService is not null)
         {
             backend.AttachPhase5(schedStore, scheduledRunner, todoPorts, pTodoStore, identityLinks, workspaceService);
+        }
+        if (ops is not null)
+        {
+            backend.AttachOpsAndDiagnostics(ops);
         }
         var endpoint = controlPlane?.Endpoint ?? new ZbaEndpoint(backend, options, now, version, instanceId,
             message => FileLog.Write("Zba", message));

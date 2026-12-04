@@ -101,9 +101,13 @@ public static partial class Program
         var panelBase = $"http://127.0.0.1:{panelPort}";
 
         // Ensure approvals & 2-step inline tool execution are active in runtime settings
-        var (settingsStatus, _) = await PostJsonAsync(
-            $"{panelBase}/api/settings?token={panelToken}",
-            """{"enableApprovals":true,"maxAgentSteps":2}""");
+        var (settingsStatus, _, _) = await ZbaSaveSectionAsync(panelPort, "behavior",
+            new JsonObject
+            {
+                ["enableApprovals"] = ZbaFieldSet(true),
+                ["maxAgentSteps"] = ZbaFieldSet(2)
+            },
+            token: adminToken);
         Check("s163 面板可开启人工审批与多步内联工具", settingsStatus == 200, $"status={settingsStatus}");
 
         // 1. Reject invalid file:// scheme

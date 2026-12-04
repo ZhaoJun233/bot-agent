@@ -17,6 +17,9 @@ internal sealed partial class ZbaControlBackend : IZbaBackend, IZbaHttpContribut
     public IReadOnlyList<BotAgent.Domain.Plugins.PluginHttpBinding<ConfigurationCaller>> HttpContributions =>
     [
         QuotaHttpContract.Bind<ConfigurationCaller>(ListQuotasAsync, SaveQuotaAsync, FindQuotaAsync),
+        BindResearchForwarding(),
+        BindOpsForwarding(),
+        BindDiagnosticsForwarding(),
         McpHttpContract.Bind<ConfigurationCaller>(
             (c, ct) => (RequireBusiness(ct) as ZbaHostBackend)?.ListMcpServersAsync(c, ct)
                 ?? throw new ZbaBackendException(503, "mcp_management_unavailable", "MCP 管理不可用。"),

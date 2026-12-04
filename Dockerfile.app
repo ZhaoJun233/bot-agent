@@ -16,8 +16,8 @@
 # 构建（构建上下文里必须已有 `app.tar.gz`，由 `build/package-release.py` 生成并通过 `tools/deploy-remote.py` 部署）：
 #   docker build -f Dockerfile.app -t qqchat-agent:latest .
 # digest 钉死（#122）：浮动 tag 会让"同一份代码"在不同日期构建出不同镜像。
-# 需要升级基线镜像时：docker buildx imagetools inspect mcr.microsoft.com/dotnet/runtime:10.0 取 digest 再改这里。
-FROM mcr.microsoft.com/dotnet/runtime:10.0@sha256:a3f9f81954b9c810af2ed18849716c8dc74a4707bd0907fdbd69be81554c0f30
+# 需要升级基线镜像时：docker buildx imagetools inspect mcr.microsoft.com/dotnet/aspnet:10.0 取 digest 再改这里。
+FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:8f53668f73aeeaa7a97b2306c11c982889bbb9e2f30f2054e791ebc42658aa1c
 
 # ── docker CLI（可选能力：让容器里的 agent “透过 docker”看/改服务器）──
 # 为什么要它：要用 /var/run/docker.sock 就得有个客户端，而 mcr 的运行时镜像里什么都没有。
@@ -49,6 +49,6 @@ ENV DOTNET_EnableDiagnostics=0 \
 #   （~40MB RSS 尖峰）。部署机只有 1 核，健康探测不该比业务还贵；/dev/tcp 零额外内存。
 # 与 BotConfig 一致：首个 Int32 值优先，越界回退 18245；0 表示禁用。
 HEALTHCHECK --interval=60s --timeout=5s --start-period=25s --retries=3 \
-    CMD ["bash", "-c", "port=18245; for name in BOTAGENT_HEALTH_PORT QQCHAT_HEALTH_PORT HEALTH_PORT; do raw=${!name}; if [[ $raw =~ ^[[:space:]]*([+-]?)([0-9]+)[[:space:]]*$ ]]; then sign=${BASH_REMATCH[1]}; digits=${BASH_REMATCH[2]}; while [[ $digits == 0* && ${#digits} -gt 1 ]]; do digits=${digits#0}; done; if (( ${#digits} > 10 )); then continue; fi; value=$((10#$digits)); if [[ $sign == - ]]; then value=$((-value)); fi; if (( value < -2147483648 || value > 2147483647 )); then continue; fi; if (( value >= 0 && value <= 65535 )); then port=$value; fi; break; fi; done; if (( port == 0 )); then exit 0; fi; exec 3<>/dev/tcp/127.0.0.1/$port && printf 'GET /healthz HTTP/1.0\nHost: 127.0.0.1:%s\n\n' \"$port\" >&3 && head -n 1 <&3 | grep -q '^HTTP/[0-9.]* 200 '"]
+    CMD ["bash", "-c", "port=18245; for name in BOTAGENT_HEALTH_PORT QQCHAT_HEALTH_PORT HEALTH_PORT; do raw=${!name}; if [[ $raw =~ ^[[:space:]]*([+-]?)([0-9]+)[[:space:]]*$ ]]; then sign=${BASH_REMATCH[1]}; digits=${BASH_REMATCH[2]}; while [[ $digits == 0* && ${#digits} -gt 1 ]]; do digits=${digits#0}; done; if (( ${#digits} > 10 )); then continue; fi; value=$((10#$digits)); if [[ $sign == - ]]; then value=$((-value)); fi; if (( value < -2147483648 || value > 2147483647 )); then continue; fi; if (( value >= 0 && value <= 65535 )); then port=$value; fi; break; fi; done; if (( port == 0 )); then exit 0; fi; exec 3<>/dev/tcp/127.0.0.1/$port && printf 'GET /healthz HTTP/1.0\\r\\nHost: 127.0.0.1:%s\\r\\n\\r\\n' \"$port\" >&3 && head -n 1 <&3 | grep -q '^HTTP/[0-9.]* 200 '"]
 
 ENTRYPOINT ["dotnet", "BotAgent.Headless.dll"]

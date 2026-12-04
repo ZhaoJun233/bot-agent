@@ -34,6 +34,15 @@ public static class LogRotation
     /// </summary>
     public static string? Roll(string logsDirectory, DateOnly day, string activeFileName = ActiveFileName)
     {
+        var plain = RenameActiveForRoll(logsDirectory, day, activeFileName);
+        return plain is null ? null : CompressPlainArchive(plain, CompressionLevel.Fastest);
+    }
+
+    /// <summary>
+    /// 锁内快路径：仅对活跃日志执行同目录原子重命名，不进行 GZip 压缩，返回待压缩明文归档路径。
+    /// </summary>
+    public static string? RenameActiveForRoll(string logsDirectory, DateOnly day, string activeFileName = ActiveFileName)
+    {
         var info = new FileInfo(Path.Combine(logsDirectory, activeFileName));
         if (!info.Exists || info.Length == 0)
         {
@@ -42,10 +51,24 @@ public static class LogRotation
 
         var plain = UniqueArchivePath(logsDirectory, ArchiveName(day));
         info.MoveTo(plain);
-        var gzipPath = plain + ".gz";
+        return plain;
+    }
+
+    /// <summary>
+    /// 锁外后台压缩单个已重命名的明文归档；压缩失败时删掉半截 .gz 并保留明文，绝不丢日志。
+    /// </summary>
+    public static string CompressPlainArchive(string plainPath, CompressionLevel level = CompressionLevel.Fastest)
+    {
+        var plainInfo = new FileInfo(plainPath);
+        var gzipPath = plainPath + ".gz";
+        if (!plainInfo.Exists)
+        {
+            return new FileInfo(gzipPath).Exists ? gzipPath : plainPath;
+        }
+
         try
         {
-            Compress(plain, gzipPath);
+            Compress(plainPath, gzipPath, level);
             return gzipPath;
         }
         catch
@@ -64,8 +87,35 @@ public static class LogRotation
                 // 连清理都失败就算了，返回明文路径
             }
 
-            return plain;
+            return plainPath;
         }
+    }
+
+    /// <summary>收尾压缩目录中遗留的未压缩历史明文归档（跳过活跃文件），返回成功压成 .gz 的数量。</summary>
+    public static int CompressPendingPlainArchives(string logsDirectory, CompressionLevel level = CompressionLevel.Fastest, string activeFileName = ActiveFileName)
+    {
+        var directory = new DirectoryInfo(logsDirectory);
+        if (!directory.Exists)
+        {
+            return 0;
+        }
+
+        var compressed = 0;
+        foreach (var file in directory.GetFiles("qqchat-*.log", SearchOption.TopDirectoryOnly))
+        {
+            if (string.Equals(file.Name, activeFileName, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var result = CompressPlainArchive(file.FullName, level);
+            if (result.EndsWith(".gz", StringComparison.OrdinalIgnoreCase))
+            {
+                compressed++;
+            }
+        }
+
+        return compressed;
     }
 
     /// <summary>删掉最后写入时间早于 now - retentionDays 的归档；返回删掉几个。活跃文件不匹配这个模式，不会被误删。</summary>
@@ -100,11 +150,11 @@ public static class LogRotation
         return removed;
     }
 
-    private static void Compress(string plainPath, string gzipPath)
+    private static void Compress(string plainPath, string gzipPath, CompressionLevel level)
     {
         using (var source = new FileInfo(plainPath).OpenRead())
         using (var target = new FileInfo(gzipPath).Create())
-        using (var gzip = new GZipStream(target, CompressionLevel.SmallestSize))
+        using (var gzip = new GZipStream(target, level))
         {
             source.CopyTo(gzip);
         }

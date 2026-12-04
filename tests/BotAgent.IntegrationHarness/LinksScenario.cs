@@ -48,7 +48,8 @@ public static partial class Program
             ["QQCHAT_LINK_PREVIEW_TIMEOUT"] = "5",
             ["QQCHAT_LINK_PREVIEW_MAX"] = "2",
             // 假网页在 127.0.0.1：默认的 SSRF 防护会拦（生产行为不变）
-            ["QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "1"
+            ["QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "1",
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
@@ -165,10 +166,8 @@ public static partial class Program
             linkReq is not null && linkReq.Contains(pages.PageUrl) && linkReq.Contains("刚发的链接"));
 
         // ---- 6) 关掉链接预览就不再抓（但消息照常处理）----
-        using var http = CreatePanelHttpClient(panelPort, 10);
-        var saveRes = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/settings",
-            new StringContent("""{"enableLinkPreview":false}""", System.Text.Encoding.UTF8, "application/json"), cts.Token);
-        Check("★ 面板可以关掉链接预览", saveRes.IsSuccessStatusCode, $"HTTP {(int)saveRes.StatusCode}");
+        var (saveStatus, _, _) = await ZbaSetAsync(panelPort, "behavior", ("enableLinkPreview", false));
+        Check("★ 面板可以关掉链接预览", saveStatus == 200, $"HTTP {saveStatus}");
 
         var hitsBefore = pages.Hits;
         openAi.ClearRequests();

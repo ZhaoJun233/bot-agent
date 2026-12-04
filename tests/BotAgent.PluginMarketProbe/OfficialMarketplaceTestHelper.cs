@@ -40,11 +40,11 @@ internal static class OfficialMarketplaceTestHelper
         .GetType("BotAgent.Adapters.Plugins.PluginStateEnvelope", throwOnError: true)!
         .GetMethod("Write", BindingFlags.Static | BindingFlags.NonPublic)!;
 
-    internal static string ExpectedDownloadUrl(string pluginId, string version = "1.1.0")
+    internal static string ExpectedDownloadUrl(string pluginId, string version = "2.0.0")
         => $"https://github.com/ZhaoJun233/bot-agent-plugins/releases/download/{pluginId}-{version}/{pluginId}-{version}.zip";
 
     internal static (PluginPackageManifest Manifest, byte[] ArchiveBytes, string Directory) ReadRelease(
-        string pluginId, string version = "1.1.0")
+        string pluginId, string version = "2.0.0")
     {
         if (!FeatureFolders.TryGetValue(pluginId, out var folder))
             throw new ArgumentException("Unknown official feature plugin ID: " + pluginId, nameof(pluginId));
@@ -100,26 +100,20 @@ internal static class OfficialMarketplaceTestHelper
         if (proc.ExitCode != 0)
             throw new InvalidOperationException($"Legacy 1.0.0 music build failed ({proc.ExitCode}):\n{stdout}\n{stderr}");
 
-        var contractBytes = File.ReadAllBytes(Path.Combine(hostBinDir, "BotAgent.Music.Contracts.dll"));
-        var contractSha = Convert.ToHexString(SHA256.HashData(contractBytes)).ToLowerInvariant();
         using var ms = new MemoryStream();
         using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
         {
             var entryDll = Path.Combine(outDir, "BotAgent.Package.Music.dll");
             WriteZipEntry(zip, "BotAgent.Package.Music.dll", File.ReadAllBytes(entryDll));
-            WriteZipEntry(zip, "BotAgent.Music.Contracts.dll", contractBytes);
         }
         var archiveBytes = ms.ToArray();
         var sha = Convert.ToHexString(SHA256.HashData(archiveBytes)).ToLowerInvariant();
-        var sharedContracts = (currentMusicManifest.SharedContracts ?? [])
-            .Select(c => c.Name == "BotAgent.Music.Contracts" ? c with { Sha256 = contractSha } : c)
-            .ToArray();
         var legacyManifest = currentMusicManifest with
         {
             Version = "1.0.0",
             Sha256 = sha,
             DownloadUrl = "host-distribution://preset.feature.music/1.0.0",
-            SharedContracts = sharedContracts
+            SharedContracts = null
         };
         return (legacyManifest, archiveBytes);
     }

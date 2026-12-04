@@ -126,6 +126,22 @@ internal sealed class PluginRuntime : IAsyncDisposable
         catch { return null; }
     }
 
+    /// <summary>Checks Fail-Closed whether the active manifest for <paramref name="pluginId"/> declares <paramref name="permission"/>.</summary>
+    internal bool HasDeclaredPermission(string pluginId, string permission)
+    {
+        if (string.IsNullOrWhiteSpace(pluginId) || string.IsNullOrWhiteSpace(permission)) return false;
+        try
+        {
+            var manifest = Packages.InstalledSnapshot.FirstOrDefault(p => string.Equals(p.Id, pluginId, StringComparison.Ordinal))?.Active
+                ?? _bundle.Releases.FirstOrDefault(r => string.Equals(r.Id, pluginId, StringComparison.Ordinal));
+            return manifest?.Permissions?.Contains(permission, StringComparer.Ordinal) == true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     internal void BindServices(IServiceProvider services)
     {
         ArgumentNullException.ThrowIfNull(services);

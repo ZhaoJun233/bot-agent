@@ -12,6 +12,11 @@ on:
 permissions:
   contents: read
 
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -42,34 +47,42 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
+      - name: Cache official marketplace plugins fixture
+        id: official-plugins-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bot-agent-plugins
+          key: official-plugins-${{ runner.os }}-dotnet10-fa646fdaf5c31725c85f22d996f19a2381d09c6c
       - name: Build official marketplace plugins for test fixtures
         working-directory: .
         shell: bash
         run: |
           set -euo pipefail
-          git init "$RUNNER_TEMP/bot-agent-plugins"
-          git -C "$RUNNER_TEMP/bot-agent-plugins" fetch --depth 1 https://github.com/ZhaoJun233/bot-agent-plugins.git 3c62467b49d39fa715d14250287df820004ad5ec
-          git -C "$RUNNER_TEMP/bot-agent-plugins" checkout --detach FETCH_HEAD
-          python3 -m pip install --quiet jsonschema referencing
-          dotnet build "$RUNNER_TEMP/bot-agent-plugins/OfficialPlugins.slnx" -c Release
-          python3 "$RUNNER_TEMP/bot-agent-plugins/tools/build_official_releases.py" --output "$RUNNER_TEMP/bot-agent-plugins/artifacts/official-releases"
+          if [ "${{ steps.official-plugins-cache.outputs.cache-hit }}" != "true" ]; then
+            rm -rf "$RUNNER_TEMP/bot-agent-plugins"
+            git init "$RUNNER_TEMP/bot-agent-plugins"
+            git -C "$RUNNER_TEMP/bot-agent-plugins" fetch --depth 1 https://github.com/ZhaoJun233/bot-agent-plugins.git fa646fdaf5c31725c85f22d996f19a2381d09c6c
+            git -C "$RUNNER_TEMP/bot-agent-plugins" checkout --detach FETCH_HEAD
+            python3 -m pip install --quiet jsonschema referencing
+            dotnet build "$RUNNER_TEMP/bot-agent-plugins/OfficialPlugins.slnx" -c Release
+            python3 "$RUNNER_TEMP/bot-agent-plugins/tools/build_official_releases.py" --output "$RUNNER_TEMP/bot-agent-plugins/artifacts/official-releases"
+          fi
+          test -d "$RUNNER_TEMP/bot-agent-plugins/artifacts/official-releases"
           echo "BOTAGENT_OFFICIAL_PLUGINS_DIR=$RUNNER_TEMP/bot-agent-plugins" >> "$GITHUB_ENV"
       - name: Restore the whole solution (high/critical NuGet audit gate)
-        # 一条 restore 覆盖 BotAgent.slnx 里的全部工程（#123 把 slnx 补到 30 个工程，
-        # 不再靠手写 22 行 restore 追着磁盘跑）。
+        # 一条 restore 覆盖 BotAgent.slnx 里的全部工程（#123 把 slnx 补到 30+ 个工程）。
         # Core restore audits all dependencies; NU1903/NU1904 are errors, not advisory scanner output.
         run: dotnet restore BotAgent.slnx
-      - name: Build core and harness (Release)
-        run: |
-          dotnet build src/BotAgent.Headless/BotAgent.Headless.csproj -c Release --no-restore
-          dotnet build tests/BotAgent.IntegrationHarness/BotAgent.IntegrationHarness.csproj -c Release --no-restore
+      - name: Build entire solution once (Release)
+        # 一次性并行编译全仓（含 Headless / IntegrationHarness 与全部探针），避免 40+ 次独立 MSBuild 开销。
+        run: dotnet build BotAgent.slnx -c Release --no-restore
       - name: Version ownership and host tag consistency
         # 每个明确登记的包/契约各有一个版本真源；宿主仍使用 Directory.Build.props。
         # 用编译出来的程序集反查 --version，等于同时验证"代码里没有偷偷写死版本"。
         shell: bash
         run: |
           set -euo pipefail
-          dotnet run --project tests/BotAgent.ArchitectureProbe/BotAgent.ArchitectureProbe.csproj -c Release --no-restore -- --versions
+          dotnet tests/BotAgent.ArchitectureProbe/bin/Release/net10.0/BotAgent.ArchitectureProbe.dll --versions
           props_version="$(sed -n 's#.*<Version>\([^<]*\)</Version>.*#\1#p' Directory.Build.props | head -1)"
           echo "Directory.Build.props <Version> = ${props_version:-<missing>}"
           if [ -z "${props_version:-}" ]; then
@@ -108,74 +121,139 @@ jobs:
           path: artifacts/dependencies.txt
           retention-days: 30
           if-no-files-found: error
-      - name: Architecture and safety probes
+      - name: Architecture, pipeline baseline and stress/fault probes (solo)
+        # 延迟基线（PipelineEval）与并发/混沌探针独占 CPU 运行，避免并行抖动造成误报。
+        shell: bash
         run: |
-          dotnet run --project tests/BotAgent.ArchitectureProbe/BotAgent.ArchitectureProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.SafetyProbe/BotAgent.SafetyProbe.csproj -c Release --no-restore
-      - name: Participation, engine and server-files probes
+          set -euo pipefail
+          run_dll() {
+            local csproj="$1"; shift
+            local dir="${csproj%/*}"
+            local name="${csproj##*/}"
+            name="${name%.csproj}"
+            dotnet "$dir/bin/Release/net10.0/$name.dll" "$@"
+          }
+          run_dll tests/BotAgent.ArchitectureProbe/BotAgent.ArchitectureProbe.csproj
+          run_dll tests/BotAgent.PipelineEval/BotAgent.PipelineEval.csproj
+          run_dll tests/BotAgent.ConcurrencyStressProbe/BotAgent.ConcurrencyStressProbe.csproj
+          run_dll tests/BotAgent.ChaosFaultProbe/BotAgent.ChaosFaultProbe.csproj
+      - name: Synthetic probes suite (bounded parallel, 3 workers)
+        # 其余隔离合成探针按 LPT（耗时优先）顺序以 3 并发运行（4 vCPU runner 留 1 核余量），
+        # 全部退出码独立验收、任一失败即红并完整回显日志。
+        # S6：旧面板（src/BotAgent.Headless/wwwroot）已删除，FrontendProbe 随之退役；
+        # 面板前端由 src/web 的 Vue 工程覆盖（web / e2e 两个 job）。
+        shell: bash
         run: |
-          dotnet run --project tests/BotAgent.ParticipationProbe/BotAgent.ParticipationProbe.csproj -c Release --no-restore
-          # EngineProbe（插件闸门 + 后台评测队列）此前从未进 CI —— #123 的"探针必须在 CI 出现"断言靠这条兜住
-          dotnet run --project tests/BotAgent.EngineProbe/BotAgent.EngineProbe.csproj -c Release --no-restore
-          python tests/BotAgent.ServerFilesProbe/test_server_files.py
-          python tests/BotAgent.ServerFilesProbe/test_cd_pipeline.py
-      - name: Synthetic persistence and resilience probes
-        run: |
-          dotnet run --project tests/BotAgent.ProductionSpecProbe/BotAgent.ProductionSpecProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.ConcurrencyStressProbe/BotAgent.ConcurrencyStressProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.ChaosFaultProbe/BotAgent.ChaosFaultProbe.csproj -c Release --no-restore
-          # S6：旧面板（src/BotAgent.Headless/wwwroot）已删除，FrontendProbe 随之退役；
-          # 面板前端由 src/web 的 Vue 工程覆盖（web / e2e 两个 job）。
-      - name: Reply pacing and configuration probes
-        run: |
-          dotnet run --project tests/BotAgent.ConfigurationProbe/BotAgent.ConfigurationProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.ConfigurationProbe/BotAgent.ConfigurationProbe.csproj -c Release --no-build -- --legacy-schema
-          dotnet run --project tests/BotAgent.ReplyDeliveryPacingProbe/BotAgent.ReplyDeliveryPacingProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.ReplyGenerationPacingProbe/BotAgent.ReplyGenerationPacingProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.ReplyPacingProbe/BotAgent.ReplyPacingProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.ReplyModeTransitionProbe/BotAgent.ReplyModeTransitionProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.ReplyPipelinePacingProbe/BotAgent.ReplyPipelinePacingProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.ReplyPromptProbe/BotAgent.ReplyPromptProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.ReplySchedulerProbe/BotAgent.ReplySchedulerProbe.csproj -c Release --no-restore
-      - name: Deterministic pipeline evaluation
-        run: |
-          dotnet run --project tests/BotAgent.PipelineEval/BotAgent.PipelineEval.csproj -c Release --no-restore
-      - name: Synthetic review remediation probes
-        run: |
-          dotnet run --project tests/BotAgent.ReviewRemediationProbe/BotAgent.ReviewRemediationProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.ReviewRemediationProbe/BotAgent.ReviewRemediationProbe.csproj -c Release --no-restore -- --memory-scheduler
-          dotnet run --project tests/BotAgent.ReverseTransportProbe/BotAgent.ReverseTransportProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.DeadlineGateProbe/BotAgent.DeadlineGateProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.FeishuRemediationProbe/BotAgent.FeishuRemediationProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.OfficialIdentityProbe/BotAgent.OfficialIdentityProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.SettingsScopeProbe/BotAgent.SettingsScopeProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.SettingsScopeProbe/BotAgent.SettingsScopeProbe.csproj -c Release --no-build -- --configuration-startup
-          dotnet run --project tests/BotAgent.SchedulerProbe/BotAgent.SchedulerProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.SsrfProbe/BotAgent.SsrfProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.McpProbe/BotAgent.McpProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.ZbaProbe/BotAgent.ZbaProbe.csproj -c Release --no-restore
-      - name: Synthetic unified memory authorization and delivery probes
-        run: |
-          dotnet run --project tests/BotAgent.MemoryCommandProbe/BotAgent.MemoryCommandProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.MemoryDeliveryProbe/BotAgent.MemoryDeliveryProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.MemoryTurnProbe/BotAgent.MemoryTurnProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.UnifiedMemoryProbe/BotAgent.UnifiedMemoryProbe.csproj -c Release --no-restore
-      - name: Provider protocol, plugin and snapshot probes
-        run: |
-          dotnet run --project tests/BotAgent.ProtocolProbe/BotAgent.ProtocolProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.PluginPackageProbe/BotAgent.PluginPackageProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.PluginPackageProbe/BotAgent.PluginPackageProbe.csproj -c Release --no-build -- --deployment-preflight
-          dotnet run --project tests/BotAgent.PluginMarketProbe/BotAgent.PluginMarketProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.PluginMarketProbe/BotAgent.PluginMarketProbe.csproj -c Release --no-build -- --default-bundle
-          dotnet run --project tests/BotAgent.PluginMarketProbe/BotAgent.PluginMarketProbe.csproj -c Release --no-build -- --d2-delivery-combo
-          dotnet run --project tests/BotAgent.PluginMarketProbe/BotAgent.PluginMarketProbe.csproj -c Release --no-build -- --d3-d5-acceptance
-          dotnet run --project tests/BotAgent.PluginMarketProbe/BotAgent.PluginMarketProbe.csproj -c Release --no-build -- --dynamic-configuration
-          dotnet run --project tests/BotAgent.PluginSettingsProbe/BotAgent.PluginSettingsProbe.csproj -c Release --no-restore
-          dotnet run --project tests/BotAgent.PythonWorkerProbe/BotAgent.PythonWorkerProbe.csproj -c Release --no-restore -- "$(command -v python)"
-          dotnet run --project tests/BotAgent.PythonCleanupProbe/BotAgent.PythonCleanupProbe.csproj -c Release --no-restore -- "$(command -v python)"
-          dotnet run --project tests/BotAgent.PythonAgentProbe/BotAgent.PythonAgentProbe.csproj -c Release --no-restore -- "$(command -v python)"
-          dotnet run --project tests/BotAgent.PythonMarketProbe/BotAgent.PythonMarketProbe.csproj -c Release --no-restore -- "$(command -v python)"
-          dotnet run --project tests/BotAgent.SnapshotProbe/BotAgent.SnapshotProbe.csproj -c Release --no-restore
+          set -euo pipefail
+          python3 - <<'PY'
+          import concurrent.futures
+          import shutil
+          import subprocess
+          import sys
+          import time
+          from pathlib import Path
+
+          py = shutil.which("python") or sys.executable
+
+          def probe_cmd(csproj: str, *args: str) -> list[str]:
+              p = Path(csproj)
+              dll = p.parent / "bin" / "Release" / "net10.0" / f"{p.stem}.dll"
+              if not dll.is_file():
+                  raise FileNotFoundError(f"Missing built probe DLL: {dll}")
+              return ["dotnet", str(dll), *args]
+
+          # 每个单元内部按序执行（同探针多标志不并发），单元间以 3 并发按 LPT 顺序调度。
+          units: list[tuple[str, list[list[str]]]] = [
+              ("ZbaProbe", [probe_cmd("tests/BotAgent.ZbaProbe/BotAgent.ZbaProbe.csproj")]),
+              ("PluginMarketProbe", [
+                  probe_cmd("tests/BotAgent.PluginMarketProbe/BotAgent.PluginMarketProbe.csproj"),
+                  probe_cmd("tests/BotAgent.PluginMarketProbe/BotAgent.PluginMarketProbe.csproj", "--default-bundle"),
+                  probe_cmd("tests/BotAgent.PluginMarketProbe/BotAgent.PluginMarketProbe.csproj", "--d2-delivery-combo"),
+                  probe_cmd("tests/BotAgent.PluginMarketProbe/BotAgent.PluginMarketProbe.csproj", "--d3-d5-acceptance"),
+                  probe_cmd("tests/BotAgent.PluginMarketProbe/BotAgent.PluginMarketProbe.csproj", "--dynamic-configuration"),
+              ]),
+              ("ReviewRemediationProbe", [
+                  probe_cmd("tests/BotAgent.ReviewRemediationProbe/BotAgent.ReviewRemediationProbe.csproj"),
+                  probe_cmd("tests/BotAgent.ReviewRemediationProbe/BotAgent.ReviewRemediationProbe.csproj", "--memory-scheduler"),
+              ]),
+              ("ServerFilesProbe", [
+                  [py, "tests/BotAgent.ServerFilesProbe/test_server_files.py"],
+                  [py, "tests/BotAgent.ServerFilesProbe/test_cd_pipeline.py"],
+                  [py, "tests/BotAgent.ServerFilesProbe/test_conversation_key_migration.py"],
+              ]),
+              ("ProductionSpecProbe", [probe_cmd("tests/BotAgent.ProductionSpecProbe/BotAgent.ProductionSpecProbe.csproj")]),
+              ("PluginPackageProbe", [
+                  probe_cmd("tests/BotAgent.PluginPackageProbe/BotAgent.PluginPackageProbe.csproj"),
+                  probe_cmd("tests/BotAgent.PluginPackageProbe/BotAgent.PluginPackageProbe.csproj", "--deployment-preflight"),
+              ]),
+              ("SafetyProbe", [probe_cmd("tests/BotAgent.SafetyProbe/BotAgent.SafetyProbe.csproj")]),
+              ("ConfigurationProbe", [
+                  probe_cmd("tests/BotAgent.ConfigurationProbe/BotAgent.ConfigurationProbe.csproj"),
+                  probe_cmd("tests/BotAgent.ConfigurationProbe/BotAgent.ConfigurationProbe.csproj", "--legacy-schema"),
+              ]),
+              ("SettingsScopeProbe", [
+                  probe_cmd("tests/BotAgent.SettingsScopeProbe/BotAgent.SettingsScopeProbe.csproj"),
+                  probe_cmd("tests/BotAgent.SettingsScopeProbe/BotAgent.SettingsScopeProbe.csproj", "--configuration-startup"),
+              ]),
+              ("ParticipationProbe", [probe_cmd("tests/BotAgent.ParticipationProbe/BotAgent.ParticipationProbe.csproj")]),
+              ("EngineProbe", [probe_cmd("tests/BotAgent.EngineProbe/BotAgent.EngineProbe.csproj")]),
+              ("ReplySchedulerProbe", [probe_cmd("tests/BotAgent.ReplySchedulerProbe/BotAgent.ReplySchedulerProbe.csproj")]),
+              ("ReplyPipelinePacingProbe", [probe_cmd("tests/BotAgent.ReplyPipelinePacingProbe/BotAgent.ReplyPipelinePacingProbe.csproj")]),
+              ("ReplyDeliveryPacingProbe", [probe_cmd("tests/BotAgent.ReplyDeliveryPacingProbe/BotAgent.ReplyDeliveryPacingProbe.csproj")]),
+              ("ReplyGenerationPacingProbe", [probe_cmd("tests/BotAgent.ReplyGenerationPacingProbe/BotAgent.ReplyGenerationPacingProbe.csproj")]),
+              ("ReplyPacingProbe", [probe_cmd("tests/BotAgent.ReplyPacingProbe/BotAgent.ReplyPacingProbe.csproj")]),
+              ("ReplyModeTransitionProbe", [probe_cmd("tests/BotAgent.ReplyModeTransitionProbe/BotAgent.ReplyModeTransitionProbe.csproj")]),
+              ("ReplyPromptProbe", [probe_cmd("tests/BotAgent.ReplyPromptProbe/BotAgent.ReplyPromptProbe.csproj")]),
+              ("ReverseTransportProbe", [probe_cmd("tests/BotAgent.ReverseTransportProbe/BotAgent.ReverseTransportProbe.csproj")]),
+              ("DeadlineGateProbe", [probe_cmd("tests/BotAgent.DeadlineGateProbe/BotAgent.DeadlineGateProbe.csproj")]),
+              ("FeishuRemediationProbe", [probe_cmd("tests/BotAgent.FeishuRemediationProbe/BotAgent.FeishuRemediationProbe.csproj")]),
+              ("OfficialIdentityProbe", [probe_cmd("tests/BotAgent.OfficialIdentityProbe/BotAgent.OfficialIdentityProbe.csproj")]),
+              ("SchedulerProbe", [probe_cmd("tests/BotAgent.SchedulerProbe/BotAgent.SchedulerProbe.csproj")]),
+              ("SsrfProbe", [probe_cmd("tests/BotAgent.SsrfProbe/BotAgent.SsrfProbe.csproj")]),
+              ("McpProbe", [probe_cmd("tests/BotAgent.McpProbe/BotAgent.McpProbe.csproj")]),
+              ("MemoryCommandProbe", [probe_cmd("tests/BotAgent.MemoryCommandProbe/BotAgent.MemoryCommandProbe.csproj")]),
+              ("MemoryDeliveryProbe", [probe_cmd("tests/BotAgent.MemoryDeliveryProbe/BotAgent.MemoryDeliveryProbe.csproj")]),
+              ("MemoryTurnProbe", [probe_cmd("tests/BotAgent.MemoryTurnProbe/BotAgent.MemoryTurnProbe.csproj")]),
+              ("UnifiedMemoryProbe", [probe_cmd("tests/BotAgent.UnifiedMemoryProbe/BotAgent.UnifiedMemoryProbe.csproj")]),
+              ("ProtocolProbe", [probe_cmd("tests/BotAgent.ProtocolProbe/BotAgent.ProtocolProbe.csproj")]),
+              ("PluginSettingsProbe", [probe_cmd("tests/BotAgent.PluginSettingsProbe/BotAgent.PluginSettingsProbe.csproj")]),
+              ("PythonWorkerProbe", [probe_cmd("tests/BotAgent.PythonWorkerProbe/BotAgent.PythonWorkerProbe.csproj", py)]),
+              ("PythonCleanupProbe", [probe_cmd("tests/BotAgent.PythonCleanupProbe/BotAgent.PythonCleanupProbe.csproj", py)]),
+              ("PythonAgentProbe", [probe_cmd("tests/BotAgent.PythonAgentProbe/BotAgent.PythonAgentProbe.csproj", py)]),
+              ("PythonMarketProbe", [probe_cmd("tests/BotAgent.PythonMarketProbe/BotAgent.PythonMarketProbe.csproj", py)]),
+              ("SnapshotProbe", [probe_cmd("tests/BotAgent.SnapshotProbe/BotAgent.SnapshotProbe.csproj")]),
+          ]
+
+          def run_unit(item: tuple[str, list[list[str]]]) -> tuple[str, int, float, str]:
+              name, cmds = item
+              t0 = time.monotonic()
+              chunks: list[str] = []
+              for cmd in cmds:
+                  proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+                  chunks.append(f"$ {' '.join(cmd)}\n{proc.stdout}")
+                  if proc.returncode != 0:
+                      return name, proc.returncode, time.monotonic() - t0, "\n".join(chunks)
+              return name, 0, time.monotonic() - t0, "\n".join(chunks)
+
+          t_all = time.monotonic()
+          failed: list[tuple[str, int, float, str]] = []
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              futs = [pool.submit(run_unit, u) for u in units]
+              for fut in concurrent.futures.as_completed(futs):
+                  name, rc, dt, out = fut.result()
+                  tail = next((ln.strip() for ln in reversed(out.splitlines()) if ln.strip()), "")
+                  if rc == 0:
+                      print(f"[PASS {dt:5.1f}s] {name} :: {tail}", flush=True)
+                  else:
+                      print(f"[FAIL {dt:5.1f}s] {name} (exit={rc})", flush=True)
+                      failed.append((name, rc, dt, out))
+
+          print(f"\nCompleted {len(units)} probe units in {time.monotonic() - t_all:.1f}s (failed={len(failed)})", flush=True)
+          if failed:
+              for name, rc, dt, out in failed:
+                  print(f"\n================ FAILED: {name} (exit={rc}, {dt:.1f}s) ================\n{out}", flush=True)
+              sys.exit(1)
+          PY
 
   official-windows-recovery:
     name: Official delivery recovery on Windows
@@ -193,6 +271,8 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
+          cache: true
+          cache-dependency-path: '**/*.csproj'
       - name: Build official identity and delivery probe
         run: dotnet build tests/BotAgent.OfficialIdentityProbe/BotAgent.OfficialIdentityProbe.csproj -c Release
       - name: Verify bounded exclusive ownership recovery
@@ -228,8 +308,8 @@ jobs:
         run: npm run build
 
   # playwright.config.ts 的 chromium / firefox / webkit 跑同一套用例、同一套断言。
-  # 三个引擎拆成独立 job：一是真并行（塞一个 job 串行跑会撞 20 分钟超时），
-  # 二是缺引擎时只有对应 job 红，不会被误读成"矩阵整体挂了"。
+  # chromium / firefox 保留既有 job 名称并做 2 路单机并行分片；webkit 单核较重，改拆到 3 台独立 runner 上跑，
+  # 再由同名汇总门禁 job `Browser end-to-end (webkit)` 统一收口（完全兼容分支保护与 cd.yml，零跳过用例）。
   e2e:
     name: Browser end-to-end (${{ matrix.browser }})
     runs-on: ubuntu-latest
@@ -240,12 +320,13 @@ jobs:
         include:
           - browser: chromium
             engine: chromium
+            shards: 2
           - browser: firefox
             engine: firefox
-          - browser: webkit
-            engine: webkit
+            shards: 2
           - browser: chromium-rate-limit
             engine: chromium
+            shards: 1
     defaults:
       run:
         working-directory: src/web
@@ -278,22 +359,95 @@ jobs:
       - name: Build Headless host for end-to-end tests
         working-directory: .
         run: dotnet build src/BotAgent.Headless/BotAgent.Headless.csproj -c Release
+      - name: Cache official marketplace plugins fixture
+        id: official-plugins-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bot-agent-plugins
+          key: official-plugins-${{ runner.os }}-dotnet10-fa646fdaf5c31725c85f22d996f19a2381d09c6c
       - name: Build official marketplace plugins for test fixtures
         working-directory: .
         shell: bash
         run: |
           set -euo pipefail
-          git init "$RUNNER_TEMP/bot-agent-plugins"
-          git -C "$RUNNER_TEMP/bot-agent-plugins" fetch --depth 1 https://github.com/ZhaoJun233/bot-agent-plugins.git 3c62467b49d39fa715d14250287df820004ad5ec
-          git -C "$RUNNER_TEMP/bot-agent-plugins" checkout --detach FETCH_HEAD
-          python3 -m pip install --quiet jsonschema referencing
-          dotnet build "$RUNNER_TEMP/bot-agent-plugins/OfficialPlugins.slnx" -c Release
-          python3 "$RUNNER_TEMP/bot-agent-plugins/tools/build_official_releases.py" --output "$RUNNER_TEMP/bot-agent-plugins/artifacts/official-releases"
+          if [ "${{ steps.official-plugins-cache.outputs.cache-hit }}" != "true" ]; then
+            rm -rf "$RUNNER_TEMP/bot-agent-plugins"
+            git init "$RUNNER_TEMP/bot-agent-plugins"
+            git -C "$RUNNER_TEMP/bot-agent-plugins" fetch --depth 1 https://github.com/ZhaoJun233/bot-agent-plugins.git fa646fdaf5c31725c85f22d996f19a2381d09c6c
+            git -C "$RUNNER_TEMP/bot-agent-plugins" checkout --detach FETCH_HEAD
+            python3 -m pip install --quiet jsonschema referencing
+            dotnet build "$RUNNER_TEMP/bot-agent-plugins/OfficialPlugins.slnx" -c Release
+            python3 "$RUNNER_TEMP/bot-agent-plugins/tools/build_official_releases.py" --output "$RUNNER_TEMP/bot-agent-plugins/artifacts/official-releases"
+          fi
+          test -d "$RUNNER_TEMP/bot-agent-plugins/artifacts/official-releases"
           echo "BOTAGENT_OFFICIAL_PLUGINS_DIR=$RUNNER_TEMP/bot-agent-plugins" >> "$GITHUB_ENV"
+      - name: Cache Playwright browser (${{ matrix.engine }})
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ matrix.engine }}-${{ hashFiles('src/web/package-lock.json') }}
       - name: Install Playwright browser
-        run: npx playwright install --with-deps ${{ matrix.engine }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" = "true" ]; then
+            npx playwright install-deps ${{ matrix.engine }}
+          else
+            npx playwright install --with-deps ${{ matrix.engine }}
+          fi
       - name: Browser end-to-end tests
-        run: npx playwright test --project=${{ matrix.browser }}
+        shell: bash
+        env:
+          PW_BROWSER: ${{ matrix.browser }}
+          PW_SHARDS: ${{ matrix.shards }}
+        run: |
+          set -euo pipefail
+          if [ "$PW_SHARDS" -le 1 ]; then
+            npx playwright test --project="$PW_BROWSER"
+            exit 0
+          fi
+          python3 - <<'PY'
+          import concurrent.futures
+          import os
+          import subprocess
+          import sys
+          import time
+
+          browser = os.environ["PW_BROWSER"]
+          shards = int(os.environ["PW_SHARDS"])
+
+          def run_shard(idx: int) -> tuple[int, int, float, str]:
+              env = os.environ.copy()
+              offset = (idx - 1) * 100
+              env["BOTAGENT_WEB_TEST_PORT"] = str(4174 + offset)
+              env["BOTAGENT_WEB_HOST_PORT"] = str(18127 + offset)
+              env["BOTAGENT_WEB_WS_PORT"] = str(13076 + offset)
+              cmd = [
+                  "npx", "playwright", "test",
+                  f"--project={browser}",
+                  f"--shard={idx}/{shards}",
+                  f"--output=test-results/shard-{idx}",
+              ]
+              t0 = time.monotonic()
+              proc = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+              return idx, proc.returncode, time.monotonic() - t0, proc.stdout
+
+          t_all = time.monotonic()
+          with concurrent.futures.ThreadPoolExecutor(max_workers=shards) as pool:
+              results = list(pool.map(run_shard, range(1, shards + 1)))
+
+          failed = False
+          for idx, rc, dt, out in sorted(results, key=lambda r: r[0]):
+              status = "PASS" if rc == 0 else f"FAIL(exit={rc})"
+              print(f"\n================ [{browser}] shard {idx}/{shards} {status} ({dt:.1f}s) ================\n{out}", flush=True)
+              if rc != 0:
+                  failed = True
+
+          print(f"\n[{browser}] {shards} shards finished in {time.monotonic() - t_all:.1f}s", flush=True)
+          if failed:
+              sys.exit(1)
+          PY
       - name: Upload Playwright artifacts on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -304,25 +458,125 @@ jobs:
             src/web/playwright-report
           retention-days: 7
 
+  e2e-webkit-shard:
+    name: Browser end-to-end (webkit shard ${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    defaults:
+      run:
+        working-directory: src/web
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install .NET 10
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+          cache: true
+          cache-dependency-path: '**/*.csproj'
+      - name: Install Node.js 22
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: src/web/package-lock.json
+      - name: Install Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: npm ci
+      - name: Build static assets
+        run: npm run build
+      - name: Build Headless host for end-to-end tests
+        working-directory: .
+        run: dotnet build src/BotAgent.Headless/BotAgent.Headless.csproj -c Release
+      - name: Cache official marketplace plugins fixture
+        id: official-plugins-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bot-agent-plugins
+          key: official-plugins-${{ runner.os }}-dotnet10-fa646fdaf5c31725c85f22d996f19a2381d09c6c
+      - name: Build official marketplace plugins for test fixtures
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.official-plugins-cache.outputs.cache-hit }}" != "true" ]; then
+            rm -rf "$RUNNER_TEMP/bot-agent-plugins"
+            git init "$RUNNER_TEMP/bot-agent-plugins"
+            git -C "$RUNNER_TEMP/bot-agent-plugins" fetch --depth 1 https://github.com/ZhaoJun233/bot-agent-plugins.git fa646fdaf5c31725c85f22d996f19a2381d09c6c
+            git -C "$RUNNER_TEMP/bot-agent-plugins" checkout --detach FETCH_HEAD
+            python3 -m pip install --quiet jsonschema referencing
+            dotnet build "$RUNNER_TEMP/bot-agent-plugins/OfficialPlugins.slnx" -c Release
+            python3 "$RUNNER_TEMP/bot-agent-plugins/tools/build_official_releases.py" --output "$RUNNER_TEMP/bot-agent-plugins/artifacts/official-releases"
+          fi
+          test -d "$RUNNER_TEMP/bot-agent-plugins/artifacts/official-releases"
+          echo "BOTAGENT_OFFICIAL_PLUGINS_DIR=$RUNNER_TEMP/bot-agent-plugins" >> "$GITHUB_ENV"
+      - name: Cache Playwright browser (webkit)
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-webkit-${{ hashFiles('src/web/package-lock.json') }}
+      - name: Install Playwright browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" = "true" ]; then
+            npx playwright install-deps webkit
+          else
+            npx playwright install --with-deps webkit
+          fi
+      - name: Browser end-to-end tests
+        run: npx playwright test --project=webkit --shard=${{ matrix.shard }}/3
+      - name: Upload Playwright artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-playwright-webkit-shard-${{ matrix.shard }}
+          path: |
+            src/web/test-results
+            src/web/playwright-report
+          retention-days: 7
+
+  e2e-webkit:
+    name: Browser end-to-end (webkit)
+    needs: e2e-webkit-shard
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify all webkit shards passed
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${{ needs.e2e-webkit-shard.result }}" = "success"
+
+  # 三个集成矩阵直接与 verify / e2e 并行启动，并将 87 个场景按实测耗时均衡分配到三个既有命名分片中，
+  # 既保持分支保护与 cd.yml 所需的精确 job 名称，又消除 verify 串行等待与第三分片长尾。
   integration:
     name: Synthetic integration test (${{ matrix.name }})
-    needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: "Core & Chat (S1-S17)"
-            scenarios: "s1,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,s16,s17"
-          - name: "Media & Tools (S18-S31)"
-            scenarios: "s18,s19,s20,s21,s22,s23,s24,s25,s26,s27,s28,s29,s30,s31"
-          # ⚠ 别改这个 name：分支保护的必需检查是按「Synthetic integration test (<name>)」命名的，
-          # 改名等于让必需检查永远缺失、PR 永远合不了。s56–s59（#126 的核心不变量）与 s60–s62
-          # （备份恢复 / 供应商热重建 / 旧入口版本校验）**故意**留在这组里，别再按名字里的范围理解。
+          # ⚠ 别改这三个 name：分支保护与 cd.yml 的必需检查按「Synthetic integration test (<name>)」匹配。
           # 新增场景必须加进本矩阵：ArchitectureProbe 会断言「Program.cs 注册的场景 == 矩阵场景」。
+          - name: "Core & Chat (S1-S17)"
+            scenarios: "s1,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,s16,s17,s153,s154,s155,s156,s157,s162,s164,s166"
+          - name: "Media & Tools (S18-S31)"
+            scenarios: "s18,s19,s20,s21,s22,s23,s24,s25,s26,s27,s28,s29,s30,s31,s163,s165"
           - name: "Governance & Multi-Platform (S32-S55)"
-            scenarios: "s32,s34,s35,s36,s37,s38,s39,s40,s41,s42,s43,s44,s45,s46,s47,s48,s49,s50,s51,s52,s53,s54,s55,s56,s57,s58,s59,s60,s61,s62,s63,s64,s65,s66,s67,s68,s69,s70,s71,s72,s73,s74,s75,s76,s77,s78,s79,s153,s154,s155,s156,s157,s162,s163,s164,s165,s166"
+            scenarios: "s32,s34,s35,s36,s37,s38,s39,s40,s41,s42,s43,s44,s45,s46,s47,s48,s49,s50,s51,s52,s53,s54,s55,s56,s57,s58,s59,s60,s61,s62,s63,s64,s65,s66,s67,s68,s69,s70,s71,s72,s73,s74,s75,s76,s77,s78,s79"
     steps:
       - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -347,17 +601,27 @@ jobs:
         run: |
           dotnet build src/BotAgent.Headless/BotAgent.Headless.csproj -c Release --no-restore
           dotnet build tests/BotAgent.IntegrationHarness/BotAgent.IntegrationHarness.csproj -c Release --no-restore
+      - name: Cache official marketplace plugins fixture
+        id: official-plugins-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bot-agent-plugins
+          key: official-plugins-${{ runner.os }}-dotnet10-fa646fdaf5c31725c85f22d996f19a2381d09c6c
       - name: Build official marketplace plugins for test fixtures
         working-directory: .
         shell: bash
         run: |
           set -euo pipefail
-          git init "$RUNNER_TEMP/bot-agent-plugins"
-          git -C "$RUNNER_TEMP/bot-agent-plugins" fetch --depth 1 https://github.com/ZhaoJun233/bot-agent-plugins.git 3c62467b49d39fa715d14250287df820004ad5ec
-          git -C "$RUNNER_TEMP/bot-agent-plugins" checkout --detach FETCH_HEAD
-          python3 -m pip install --quiet jsonschema referencing
-          dotnet build "$RUNNER_TEMP/bot-agent-plugins/OfficialPlugins.slnx" -c Release
-          python3 "$RUNNER_TEMP/bot-agent-plugins/tools/build_official_releases.py" --output "$RUNNER_TEMP/bot-agent-plugins/artifacts/official-releases"
+          if [ "${{ steps.official-plugins-cache.outputs.cache-hit }}" != "true" ]; then
+            rm -rf "$RUNNER_TEMP/bot-agent-plugins"
+            git init "$RUNNER_TEMP/bot-agent-plugins"
+            git -C "$RUNNER_TEMP/bot-agent-plugins" fetch --depth 1 https://github.com/ZhaoJun233/bot-agent-plugins.git fa646fdaf5c31725c85f22d996f19a2381d09c6c
+            git -C "$RUNNER_TEMP/bot-agent-plugins" checkout --detach FETCH_HEAD
+            python3 -m pip install --quiet jsonschema referencing
+            dotnet build "$RUNNER_TEMP/bot-agent-plugins/OfficialPlugins.slnx" -c Release
+            python3 "$RUNNER_TEMP/bot-agent-plugins/tools/build_official_releases.py" --output "$RUNNER_TEMP/bot-agent-plugins/artifacts/official-releases"
+          fi
+          test -d "$RUNNER_TEMP/bot-agent-plugins/artifacts/official-releases"
           echo "BOTAGENT_OFFICIAL_PLUGINS_DIR=$RUNNER_TEMP/bot-agent-plugins" >> "$GITHUB_ENV"
       - name: Run synthetic integration suite
         env:

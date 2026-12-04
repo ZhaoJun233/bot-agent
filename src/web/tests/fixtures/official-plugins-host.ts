@@ -37,7 +37,7 @@ function resolveReleasesRoot(): string {
   return releasesRoot
 }
 
-/** Seeds all 13 official 1.1.0 feature plugins into a test data directory for full-feature Playwright specs. */
+/** Seeds all 13 official 2.0.0 feature plugins into a test data directory for full-feature Playwright specs. */
 export function seedOfficialPlugins(dataDir: string): void {
   const releasesRoot = resolveReleasesRoot()
   const dataSub = path.join(dataDir, 'data')
@@ -52,9 +52,8 @@ export function seedOfficialPlugins(dataDir: string): void {
     if (fs.existsSync(installedPath)) continue
 
     let sourceDir = path.join(releasesRoot, id)
-    if (!fs.existsSync(sourceDir)) sourceDir = path.join(releasesRoot, `${id}-1.1.0`)
+    if (!fs.existsSync(sourceDir)) sourceDir = path.join(releasesRoot, `${id}-2.0.0`)
     const manifestPath = path.join(sourceDir, 'manifest.json')
-    const zipPath = path.join(sourceDir, `${id}-1.1.0.zip`)
     const manifestRaw = fs.readFileSync(manifestPath, 'utf8')
     const manifest = JSON.parse(manifestRaw) as {
       version?: string
@@ -62,7 +61,8 @@ export function seedOfficialPlugins(dataDir: string): void {
       sha256?: string
       Sha256?: string
     }
-    const version = manifest.version ?? manifest.Version ?? '1.1.0'
+    const version = manifest.version ?? manifest.Version ?? '2.0.0'
+    const zipPath = path.join(sourceDir, `${id}-${version}.zip`)
     const shaLower = (manifest.sha256 ?? manifest.Sha256 ?? '').toLowerCase()
     if (!shaLower) throw new Error(`Missing sha256 in ${manifestPath}`)
 

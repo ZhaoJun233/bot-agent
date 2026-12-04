@@ -15,15 +15,16 @@
 
 ## 1. 核心监控指标与观测入口
 
-宿主未额外引入 Prometheus/独立监控 Agent，指标统一通过以下轻量化健康端点、CLI、数据库表与日志暴露：
+宿主未额外引入重型外部监控 Agent，指标与健康信号统一通过内置 HTTP 探针、Prometheus 文本指标、ZBA 只读 CLI、数据库表与轮转日志暴露：
 
 | 监控对象 / 指标 | 获取入口 / 查询方式 | 正常口径 | 异常告警阈值 / 信号 |
 | :--- | :--- | :--- | :--- |
 | **进程存活与版本** | `GET /healthz`<br/>`GET /zba/v1/health` | `200 OK`，返回 `version` 与 `Directory.Build.props` 一致 | 非 200 或端口无响应 |
 | **协议连接就绪度** | `GET /readyz` | `200 OK` | `503`（进程活着但未连上 OneBot/启用的协议端） |
+| **Prometheus 运行指标** | `GET /metrics` | `200 OK`，输出进程、Trace 与 Prompt Cache 三态计数指标 | 拉取失败或异常波动 |
 | **系统组件与治理摘要** | `GET /zba/v1/status`（需 Read/Admin Bearer）或只读 CLI `--status` | `status: "ready"`，各组件非 `faulted`/`error` | `status: "degraded"`、`backup` 为 `stale`/`faulted`、`unified-memory` 报错 |
 | **数据库与日志体积** | `GET /status` → `ops.database.bytes`、`ops.logs.bytes` | 稳定增长；`logs/qqchat.log` ≥10 MiB 或跨天自动 gzip 轮转留 7 天 | 日志未轮转暴涨占满磁盘 |
-| **每日热备状态** | `GET /status` → `ops.backups`、`GET /api/backup`、`meta['backup_last_*']` | 首次启动 10 分钟后每小时检查并每日生成 1 份 `VACUUM INTO`（留 3 份） | `stale: true`（> 2 天未成功）或 `backup_last_failure` 非空（控制台顶部亮红条） |
+| **每日热备状态** | `GET /status` → `ops.backups`、`GET /zba/v1/ops/backup`、`meta['backup_last_*']` | 首次启动 10 分钟后每小时检查并每日生成 1 份 `VACUUM INTO`（留 3 份） | `stale: true`（> 2 天未成功）或 `backup_last_failure` 非空（控制台顶部亮红条） |
 | **内存、Swap 与重启次数** | `GET /status` → `ops.memory.{rssBytes,usedPercent,swapUsedBytes,swapTotalBytes}` & `ops.process.{uptimeSeconds,startups,restarts}` | `restarts` 稳定；RSS 在 `mem_limit: 768m` 内 | `restarts` 短时连续攀升（疑似 OOM Killer）或 Swap 持续高企 |
 | **事件环与运行时错误** | `GET /zba/v1/events?after=<seq>` 或 CLI `--events --after 0` | 游标连续推进 | `resyncRequired: true` 或频繁写入错误事件 |
 | **模型慢轨迹与缓存命中** | SQLite `trace_archive`（按 `created_at, status_code`） | 错误率低，Prompt Cache 命中合理 | `status_code` 非 200 激增或 `fallback_hops > 0` 频繁 |
@@ -53,12 +54,12 @@
 
 ## 3. 紧急回滚预案与决策流程
 
-遇到上线后功能严重异常、数据异常或需要退回上一版本（如自 `22 包 + Phase 1–5` 回退至 `v1.4.0` 的 `17 包`）时，严格按 [回滚预案](rollback-playbook.md) 执行“**停写 → 验快照 → 恢复库与插件 → 恢复旧二进制/镜像 → 探活观察**”流程。
+遇到上线后功能严重异常、数据异常或需要退回上一版本（例如在 9 内置 + 13 市场插件 / Phase 1–5 与历史 `v1.4.0` 间回退）时，严格按 [回滚预案](rollback-playbook.md) 执行“**停写 → 验快照 → 恢复库与插件 → 恢复旧二进制/镜像 → 探活观察**”流程。
 
 ```mermaid
 flowchart TD
-    A["发现线上严重故障，决定回滚"] --> B{"是否涉及 Schema 15 → 14 或 v1.4.0 17包回退?"}
-    B -- "是（含 17↔22包 / Phase 3记忆）" --> C["硬性前置：确认同时拥有升级前 botagent.db 快照 与 data/plugins/ 备份"]
+    A["发现线上严重故障，决定回滚"] --> B{"是否涉及 Schema 15 → 14 或跨版本插件包结构回退?"}
+    B -- "是（例如含 Phase 3 记忆或历史包清单）" --> C["硬性前置：确认同时拥有升级前 botagent.db 快照 与 data/plugins/ 备份"]
     B -- "否（同版本或仅用量表回退）" --> D["若仅回退 Schema 15→14，优先使用离线逆迁移工具保留最新计数"]
     C --> E["第1步 停写：docker stop 宿主（等优雅退出落盘）<br/>停掉或断开协议端，确认无活跃写入"]
     D --> E
@@ -72,7 +73,7 @@ flowchart TD
 
 1. **永远“先恢复数据快照，再启动旧版本程序”**：新版本库或高版本 `data/plugins/` 被旧版代码读取会触发 `database_schema_newer` 或 `plugin_metadata_unreadable`。
 2. **`v1.4.0` 与当前候选间回滚必须双份恢复**：两者 SQLite `user_version` 同为 `15`，若只退镜像不退 `data/plugins/` 与库，会引发现行包清单与 Phase 3 新增记忆枚举（`UnifiedMemoryFactCategory` 3..5）解析异常（`_faulted`）。
-3. **全新安装 vs 老实例升级的插件行为**：新宿主仅随包内置 9 个 `system.*` 系统与平台包，启动时**不预装**任何 `preset.feature.*` 插件、**不自动联网下载**，需按需前往控制台 `/web/`「插件中心」从官方市场 `ZhaoJun233/bot-agent-plugins`（`1.1.0+`）安装；已安装过 `1.0.0` 历史归档的老实例升级后，本地缓存包继续冷启动可用，并可在「插件中心」平滑升级至 `1.1.0` 或卸载。
+3. **全新安装 vs 老实例升级的插件行为**：新宿主仅随包内置 9 个 `system.*` 系统与平台包，启动时**不预装**任何 `preset.feature.*` 插件、**不自动联网下载**，需按需前往控制台 `/web/`「插件中心」从官方市场 `ZhaoJun233/bot-agent-plugins` 安装（`1.1.0+` 对应 `v1.5.x`；SPI 2.0 对应 `2.0.0`）；已安装过历史归档的老实例升级后，本地缓存包继续可用，并可在「插件中心」平滑升级或卸载。
 4. **跨机器迁移协议端**：先完全停掉旧机的 NapCat，再启动新机 NapCat，防止同一账号互踢触发平台风控。
 
 ---

@@ -85,13 +85,13 @@ public sealed partial class ConfigurationStore
     {
         if (Volatile.Read(ref _active) is null) throw new InvalidOperationException("configuration_writer_required");
         var stored = ReadBoundCarrier(connection);
-        LegacyPluginConfigurationFields.Apply(stored.Settings, patch.Behavior);
+        LegacyPluginConfigurationFields.Apply(stored.Settings, patch);
         var values = LegacyPluginConfigurationFields.Read(owner, declaration, stored.Settings, includeReadOnly: false);
         foreach (var binding in declaration.Bindings.Where(binding => !binding.ReadOnly))
             stored.Original[LegacyPluginConfigurationFields.StoredName(owner, binding)] = JsonNode.Parse(values[binding.Key].GetRawText());
         var json = stored.Original.ToJsonString();
         ConfigurationStorageBridge.WriteSettingsJson(connection, json, Clock.Now.ToUnixTimeSeconds());
-        PersistModes(connection, DesiredModes(patch));
+        PersistModes(connection, ConfigurationIntentNormalizer.DesiredModes(patch));
         var participant = Volatile.Read(ref _active);
         return () => participant?._participant.PublishBound(owner, declaration, values);
     }

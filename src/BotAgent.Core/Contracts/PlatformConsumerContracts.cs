@@ -32,3 +32,13 @@ public interface IFeishuTargetMap
 
     bool TryGetTargetAlias(ConversationId conversation, out long alias);
 }
+
+/// <summary>
+/// 平台中立契约：QQ 官方整数别名与原生 OpenID 会话之间的只读映射（用于新老 key 共存与平顺迁移）。
+/// </summary>
+public interface IOfficialTargetMap
+{
+    bool TryGetTargetConversation(bool isGroup, long alias, out ConversationId? target);
+
+    bool TryGetTargetAlias(ConversationId conversation, out long alias);
+}

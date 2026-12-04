@@ -1,40 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
+
+[assembly: TypeForwardedTo(typeof(BotAgent.Domain.Permissions.ToolCategory))]
 
 namespace BotAgent.Domain.Permissions;
-
-/// <summary>
-/// 能力的**类别**（V3 §9.1 的那张表）。类别决定“审批能不能放开它”——
-/// 高风险类别（文件/shell、远程桥、改设置、读别的会话）**无论谁批都不放开**。
-/// </summary>
-public enum ToolCategory
-{
-    /// <summary>读当前会话上下文（仍须脱敏与字段限制）。</summary>
-    ConversationRead = 0,
-
-    /// <summary>只读联网（web.search / web.read）：有预算、有 SSRF 防护。</summary>
-    WebRead = 1,
-
-    /// <summary>读**别的**会话：原则上禁止，不因审批任意开放。</summary>
-    OtherConversationRead = 2,
-
-    /// <summary>往当前会话发额外的消息（表情包/戳一戳/语音这类“额外的动作”）。</summary>
-    SendMessage = 3,
-
-    /// <summary>改设置 / 人设 / 白名单：只走受保护的管理入口，不由普通聊天审批。</summary>
-    SettingsWrite = 4,
-
-    /// <summary>
-    /// 文件读写 / shell / 进程控制：普通聊天**不接入**（保留 <c>//</c> 与旧 AgentBridge 的授权边界）。
-    /// 2026-09-24（批次 A）：统一目录里 <c>read</c> 也算这一档 —— 它读的是任意路径（含库文件与 .env），
-    /// 与“写文件”同属文件系统访问，宁可从严。
-    /// </summary>
-    FileOrShell = 5,
-
-    /// <summary>远程 Agent / 桥接控制：本轮不从新路径开放。</summary>
-    RemoteAgent = 6,
-}
 
 /// <summary>
 /// 一个能力的登记信息。**必须在服务端登记**才可能被执行（V3 §9.2 第一条）。

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -128,21 +129,38 @@ public sealed class VoiceService : IVoiceSynthesis
     {
         if (_circuit is null)
         {
-            return await SynthesizeCoreAsync(text, voiceOverride, speedOverride, ct).ConfigureAwait(false);
+            return (await SynthesizeCoreAsync(text, voiceOverride, speedOverride, ct).ConfigureAwait(false)).Result;
         }
 
-        var run = await _circuit.RunAsync(
-            token => SynthesizeCoreAsync(text, voiceOverride, speedOverride, token), ct).ConfigureAwait(false);
+        (byte[]? Data, string? Error)? faultResult = null;
+        var run = await _circuit.RunAsync(async token =>
+        {
+            var (result, transientFault) = await SynthesizeCoreAsync(text, voiceOverride, speedOverride, token).ConfigureAwait(false);
+            if (transientFault)
+            {
+                faultResult = result;
+                // 仅对 5xx/429/408/超时/网络异常抛受控瞬态异常触发熔断；4xx 业务拒答保持静默返回。
+                throw new TimeoutException(result.Error ?? "tts_transient_fault");
+            }
+
+            return result;
+        }, ct).ConfigureAwait(false);
+
         if (run.Succeeded)
         {
             return run.Value;
+        }
+
+        if (faultResult is not null)
+        {
+            return faultResult.Value;
         }
 
         _log($"[Voice] TTS 工具调用未完成（{run.ReasonCode}）");
         return (null, run.ReasonCode);
     }
 
-    private async Task<(byte[]? Data, string? Error)> SynthesizeCoreAsync(
+    private async Task<((byte[]? Data, string? Error) Result, bool TransientFault)> SynthesizeCoreAsync(
         string text,
         string? voiceOverride,
         int? speedOverride,
@@ -151,7 +169,7 @@ public sealed class VoiceService : IVoiceSynthesis
         var url = BuildSpeakUrl(text, voiceOverride, speedOverride);
         if (url is null)
         {
-            return (null, string.IsNullOrWhiteSpace(text) ? "没有要合成的文本" : "TTS 服务地址没配置（应形如 http://tts:5000）");
+            return ((null, string.IsNullOrWhiteSpace(text) ? "没有要合成的文本" : "TTS 服务地址没配置（应形如 http://tts:5000）"), false);
         }
 
         try
@@ -162,30 +180,33 @@ public sealed class VoiceService : IVoiceSynthesis
             if (tooLarge || !readOk)
             {
                 _log($"[Voice] TTS 响应过大，超过 {HttpContentBounds.DefaultMediaLimitBytes / 1024 / 1024}MB 上限");
-                return (null, "TTS 响应超过 20MB 上限");
+                return ((null, "TTS 响应超过 20MB 上限"), false);
             }
             if (!resp.IsSuccessStatusCode)
             {
                 // D0-VOICE-ERROR-10：绝不把上游原始错误正文写进日志或返回调用方（避免泄露密钥/金丝雀/内部堆栈）。
-                _log($"[Voice] TTS 合成失败 HTTP {(int)resp.StatusCode}（body_bytes={bytes.Length}）");
-                return (null, $"HTTP {(int)resp.StatusCode}：上游语音服务返回错误");
+                var status = (int)resp.StatusCode;
+                var transient = status >= 500
+                    || resp.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.RequestTimeout;
+                _log($"[Voice] TTS 合成失败 HTTP {status}（body_bytes={bytes.Length}）");
+                return ((null, $"HTTP {status}：上游语音服务返回错误"), transient);
             }
 
             if (bytes.Length < 44 || bytes[0] != 'R' || bytes[1] != 'I' || bytes[2] != 'F' || bytes[3] != 'F')
             {
-                return (null, $"TTS 返回的不是 wav（{bytes.Length} 字节，HTTP {resp.Content.Headers.ContentType}）");
+                return ((null, $"TTS 返回的不是 wav（{bytes.Length} 字节，HTTP {resp.Content.Headers.ContentType}）"), false);
             }
 
-            return (bytes, null);
+            return ((bytes, null), false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }
         catch (Exception ex)
         {
             _log($"[Voice] TTS 请求异常：{ex.GetType().Name}");
-            return (null, $"TTS 请求异常（{ex.GetType().Name}）");
+            return ((null, $"TTS 请求异常（{ex.GetType().Name}）"), true);
         }
     }
     /// <summary>问一下 TTS 服务自己：活着吗、有哪些音色（面板用来校验地址与音色名）。</summary>

@@ -790,15 +790,19 @@ public static partial class Program
             .OrderBy(p => p, StringComparer.Ordinal)
             .ToList();
 
-        // Legacy panel bindings can take their literal path from a package-owned HTTP description.
-        var legacyContracts = string.Join(Environment.NewLine, index.Files
+        // Research diagnostic path lives directly on ZBA (/zba/v1/diagnostics/search) and is bound via ZbaHostBackend.
+        var contractTexts = string.Join(Environment.NewLine, index.Files
             .Where(file => file.CodeOnly.Contains("PluginHttpDescription", StringComparison.Ordinal))
             .Select(file => file.NoComments));
-        var contributedLegacyPaths = Regex.Matches(legacyContracts, @"new\(\s*""[A-Z]+"",\s*""(?<path>/api/[^""]*)""")
-            .Select(match => match.Groups["path"].Value).Distinct(StringComparer.Ordinal).ToArray();
-        Check("研究诊断路径由研究契约声明并由面板绑定", contributedLegacyPaths.Contains("/api/search/test")
-            && routeText.Contains("ResearchHttp.Description.Routes[0].Path", StringComparison.Ordinal));
-        declaredPaths = declaredPaths.Concat(contributedLegacyPaths).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        var zbaHostBackend = index.ByPath("src/BotAgent.Headless/Adapters/Panel/Zba/ZbaHostBackend.cs")?.NoComments ?? string.Empty;
+        var zbaControlOps = index.ByPath("src/BotAgent.Headless/Adapters/Panel/Zba/ZbaControlBackend.OpsAndDiagnostics.cs")?.NoComments ?? string.Empty;
+        Check("研究诊断路径由研究契约声明并绑定到 ZBA 控制面",
+            contractTexts.Contains("\"/zba/v1/diagnostics/search\"", StringComparison.Ordinal)
+            && zbaHostBackend.Contains("ResearchHttpContract.Bind", StringComparison.Ordinal)
+            && zbaControlOps.Contains("ResearchHttpContract.Bind", StringComparison.Ordinal));
+        Check("Stage 6B 退役护栏：PanelLegacy*.cs 归零且 PanelRoutes.cs 不含旧 /api/* 控制面路由",
+            !index.Files.Any(file => file.RelativePath.Contains("PanelLegacy", StringComparison.Ordinal))
+            && !declaredPaths.Any(path => path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase)));
 
         var missingPaths = declaredPaths.Where(p => !surface.Contains(p, StringComparison.Ordinal)).ToList();
         Check($"PanelRoutes.cs 声明的 {declaredPaths.Count} 条路径全部出现在 docs/api-surface.md",
@@ -1406,14 +1410,14 @@ public static partial class Program
             && inventory.NoComments.Contains("ToolDirectory.Builtin", StringComparison.Ordinal),
             inventory is null ? "找不到 Engine/Tools/ToolInventory.cs" : "查询面在 Engine/Tools");
 
-        // 面板：内建计数与 MCP 必须分列（count 仍是目录条数）。
-        var panel = index.ByPath("src/BotAgent.Headless/Adapters/Panel/WebUiServer.Tools.cs");
+        // ZBA：内建计数与 MCP 必须分列（count 仍是目录条数）。
+        var panel = index.ByPath("src/BotAgent.Headless/Adapters/Panel/Zba/ZbaHostBackend.Ops.cs");
         var split = panel is not null
             && panel.NoComments.Contains("ToolInventory.Create", StringComparison.Ordinal)
             && panel.NoComments.Contains("inventory", StringComparison.Ordinal);
-        Check("面板工具页把内建计数与 MCP 分列（count 不变 + inventory 块）",
+        Check("ZBA 工具页把内建计数与 MCP 分列（count 不变 + inventory 块）",
             split && panel!.NoComments.Contains("directory.Specs.Count", StringComparison.Ordinal),
-            panel is null ? "找不到 WebUiServer.Tools.cs" : (split ? "count 与 inventory 分列" : "投影未接上"));
+            panel is null ? "找不到 ZbaHostBackend.Ops.cs" : (split ? "count 与 inventory 分列" : "投影未接上"));
     }
 
     private static void ToolDirectoryChecks(SourceIndex index)
@@ -1465,7 +1469,7 @@ public static partial class Program
         // 红线锚点：这三样是“一份目录、两路复用”的支点，重构里不许消失。
         Anchor(index, "ToolDirectory", "统一工具目录（一份目录：聊天 / QQ 动作 / 服务器工具）");
         Anchor(index, "BuiltinToolExecutors", "执行者登记（每个 ToolSpec 都要有执行者）");
-        Anchor(index, "/api/tools", "面板的工具目录只读页（批次 A5）");
+        Anchor(index, "/zba/v1/ops/tools", "ZBA 的工具目录只读页");
 
         // // 那路的工具名单：批次 D 起**来自统一目录**（ParseTools 不再内联数组）——
         // 少一个 = “能执行却没登记”，多一个 = “登记了却没人执行”，两种都在这一条上暴露。
@@ -1534,21 +1538,22 @@ public static partial class Program
     {
         Section("面板审批（批次 I）");
 
-        Anchor(index, "/api/approvals/decide", "面板审批写路径（高权限：前置 fail-closed）");
+        Anchor(index, "/zba/v1/approvals/{id}/decide", "ZBA 审批写路径（高权限：Bearer Admin + approvals 开关 fail-closed）");
         Anchor(index, "PanelDecide", "面板决策复用同一份校验（ApprovalFlow.Handle）");
-        Anchor(index, "panel_token_required", "未配面板令牌 → 面板审批不可用（fail-closed）");
+        Anchor(index, "zba_not_configured", "未配 ZBA 令牌 → 控制面失败关闭（503 zba_not_configured）");
         // #117：面板不是会话 —— 拿不到原始租约时必须失败关闭（旧实现 Enter(null) 后照批）；
         // 并且决策与执行之间要再核一次租约，不能只信决策那一刻的快照。
         Anchor(index, "source_unavailable", "#117 面板决策无原始租约 → 失败关闭");
         Anchor(index, "执行前平台源已换代", "#117 执行前复核平台源租约（决策≠执行）");
 
         // 前置校验必须长在**写路径自己**身上：只在 UI 拦 = 等于没拦（接口还能被直接打）。
-        var approvals = index.ByPath("src/BotAgent.Headless/Adapters/Panel/WebUiServer.Approvals.cs");
-        Check("写路径自己带两道前置（审批开关 + 面板令牌）",
-            approvals is not null
-            && approvals.NoComments.Contains("approvals_disabled", StringComparison.Ordinal)
-            && approvals.NoComments.Contains("panel_token_required", StringComparison.Ordinal),
-            approvals is null ? "找不到 Adapters/Panel/WebUiServer.Approvals.cs" : "两处都要在");
+        var zbaApprovals = index.ByPath("src/BotAgent.Headless/Adapters/Panel/Zba/ZbaHostBackend.cs");
+        var zbaSecurity = index.ByPath("src/BotAgent.Panel/ZbaSecurity.cs");
+        Check("写路径自己带两道前置（审批开关 + ZBA 未配置 fail-closed）",
+            zbaApprovals is not null && zbaSecurity is not null
+            && zbaApprovals.NoComments.Contains("approvals_disabled", StringComparison.Ordinal)
+            && zbaSecurity.NoComments.Contains("zba_not_configured", StringComparison.Ordinal),
+            zbaApprovals is null ? "找不到 ZbaHostBackend.cs" : "两处都要在");
     }
 
     // ─────────── 有限步进循环（通用 Agent 平台 · 批次 E） ───────────
@@ -1563,7 +1568,7 @@ public static partial class Program
         AnchorIn(index, "[循环] 当场搜索", "src/BotAgent.Engine/Reply/", "当场那条路的现场日志");
 
         // 默认值必须写在 AppSettings 里（§9.2：不许散在代码里）；上限必须在循环里被钳住。
-        // AppSettings 已拆成 Part1..Part5，这里按全部 partial 查（只认一条定义，防止默认值散落）。
+        // AppSettings 已按核心与绑定语义切片（AppSettings.*.cs），这里按全部 partial 查（只认一条定义，防止默认值散落）。
         var settingsParts = index.Files
             .Where(f => f.ProjectName == "BotAgent.Core"
                         && f.ProjectRelativePath.StartsWith("Contracts/AppSettings.", StringComparison.Ordinal))
@@ -1573,7 +1578,7 @@ public static partial class Program
             .ToList();
         Check("★ MaxAgentSteps 的默认值写在 AppSettings 且是 1",
             settingsParts.Count > 0 && maxStepDefaults.Count == 1,
-            settingsParts.Count == 0 ? "找不到 Contracts/AppSettings.Part*.cs"
+            settingsParts.Count == 0 ? "找不到 Contracts/AppSettings.*.cs"
             : maxStepDefaults.Count == 1 ? $"在 {maxStepDefaults[0].RelativePath}（= 1）"
             : "默认值缺失或重复");
 
@@ -1807,7 +1812,7 @@ public static partial class Program
         Section("第三条通道（批次 F）");
 
         Anchor(index, "LocalChannelSource", "本地通道（IQqChatSource 的第三个实现）");
-        Anchor(index, "/api/local/message", "本地通道入口（名单非空 + 面板令牌）9，两道前置）");
+        Anchor(index, "/zba/v1/ops/local/message", "ZBA 本地通道入口（名单非空 + Bearer Admin）");
         Anchor(index, "local_channel_disabled", "名单空 → 整条通道不建（fail-closed）");
         Anchor(index, "LocalBase", "本地号段（路由器按数字路由，三段互不相撞）");
         Anchor(index, "Channels.Declared", "通道归一（上行自报 → 内部通道）—— 全仓只该有一处");
@@ -1834,7 +1839,7 @@ public static partial class Program
 
         Anchor(index, "ReplyAuditRules", "回复审计规则（凭据 / 本机路径 → 整条不发）");
         Anchor(index, "TurnTraceStore", "决策轨迹台账（一轮一条，只有形状）");
-        Anchor(index, "/api/traces", "面板的轨迹只读端点（批次 H 的追踪页只读它）");
+        Anchor(index, "/zba/v1/traces", "ZBA 轨迹只读端点");
 
         // 审计必须真的接在发送缝上：规则写好但没人调 = 假绿（这个仓库踩过）。
         var sender = index.ByPath("src/BotAgent.Engine/Reply/PlainSender.cs");

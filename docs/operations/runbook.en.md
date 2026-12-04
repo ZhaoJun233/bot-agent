@@ -15,15 +15,16 @@ This runbook guides production on-call operations and incident recovery for Bot 
 
 ## 1. Core Observability Metrics & Endpoints
 
-Bot Agent avoids heavy external agents like Prometheus and exposes operational health through built-in HTTP probes, read-only ZBA CLI commands, SQLite tables, and rotating logs:
+Bot Agent avoids heavy external monitoring agents and exposes runtime health through built-in HTTP probes, Prometheus-format `/metrics`, read-only ZBA CLI commands, SQLite tables, and rotating logs:
 
 | Signal / Metric | Inspection Endpoint / Query | Healthy Baseline | Alert / Anomaly Threshold |
 | :--- | :--- | :--- | :--- |
 | **Liveness & Build Version** | `GET /healthz`<br/>`GET /zba/v1/health` | `200 OK`; `version` matches `Directory.Build.props` | Non-200 or port unresponsive |
 | **Protocol Readiness** | `GET /readyz` | `200 OK` | `503` (host alive, OneBot / enabled gateway disconnected) |
+| **Prometheus Metrics** | `GET /metrics` | `200 OK`, process, trace & tri-state prompt cache counters | Scrape failure or anomalous counter jumps |
 | **Component & Governance Summary** | `GET /zba/v1/status` (Read/Admin Bearer) or CLI `--status` | `status: "ready"`; no faulted components | `status: "degraded"`, `backup` `stale`/`faulted`, or `unified-memory` errors |
 | **DB & Log Footprint** | `GET /status` → `ops.database.bytes`, `ops.logs.bytes` | Steady growth; `logs/qqchat.log` rotates at `>= 10 MiB` or daily (7-day gzip retention) | Unrotated log spike filling host disk |
-| **Daily Hot Backup Health** | `GET /status` → `ops.backups`, `GET /api/backup`, `meta['backup_last_*']` | Hourly check after 10 min delay; 1 `VACUUM INTO` snapshot/day (retains 3) | `stale: true` (> 2 days since success) or non-empty `backup_last_failure` |
+| **Daily Hot Backup Health** | `GET /status` → `ops.backups`, `GET /zba/v1/ops/backup`, `meta['backup_last_*']` | Hourly check after 10 min delay; 1 `VACUUM INTO` snapshot/day (retains 3) | `stale: true` (> 2 days since success) or non-empty `backup_last_failure` |
 | **Memory, Swap & Restarts** | `GET /status` → `ops.memory.{rssBytes,usedPercent,swapUsedBytes,swapTotalBytes}` & `ops.process.{uptimeSeconds,startups,restarts}` | Stable `restarts`; RSS within `mem_limit: 768m` | Rapidly rising `restarts` (OOM Killer) or sustained swap saturation |
 | **Event Ring & Runtime Errors** | `GET /zba/v1/events?after=<seq>` or CLI `--events --after 0` | Continuous monotonic cursor advance | `resyncRequired: true` or recurring error events |
 | **Slow LLM Traces & Prompt Cache** | SQLite `trace_archive` (`created_at, status_code`) | Low error rate; expected cache hits | Surge in non-200 `status_code` or `fallback_hops > 0` |
@@ -53,12 +54,12 @@ Bot Agent avoids heavy external agents like Prometheus and exposes operational h
 
 ## 3. Emergency Rollback Playbook & Decision Flow
 
-When critical post-release issues occur—such as reverting from `22 packages + Phases 1–5` back to `v1.4.0` (`17 packages`)—strictly follow the [Rollback Playbook](rollback-playbook.md) sequence: **Stop Writes → Restore Dual Snapshot → Verify SQLite Integrity → Start Previous Image → Smoke Test**.
+When critical post-release issues occur—such as reverting between the decoupled `9 system.* + 13 marketplace plugins` layout (Phases 1–5) and `v1.4.0`—strictly follow the [Rollback Playbook](rollback-playbook.md) sequence: **Stop Writes → Restore Dual Snapshot → Verify SQLite Integrity → Start Previous Image → Smoke Test**.
 
 ```mermaid
 flowchart TD
-    A["Critical production regression, rollback triggered"] --> B{"Involves Schema 15 to 14 or v1.4.0 17-pkg downgrade?"}
-    B -- "Yes (e.g. 17 vs 22 pkgs / Phase 3)" --> C["Hard prerequisite: verify BOTH pre-upgrade botagent.db snapshot AND data/plugins/ backup exist"]
+    A["Critical production regression, rollback triggered"] --> B{"Involves Schema 15 to 14 or cross-layout plugin downgrade?"}
+    B -- "Yes (e.g. Phase 3 memory or legacy bundle layout)" --> C["Hard prerequisite: verify BOTH pre-upgrade botagent.db snapshot AND data/plugins/ backup exist"]
     B -- "No (same release or usage-only)" --> D["For Schema 15 to 14 only, prefer offline down-migration tool to keep latest counts"]
     C --> E["Step 1 Stop Writes: docker stop host cleanly<br/>Disconnect/stop gateway writes and verify idle"]
     D --> E
@@ -72,7 +73,7 @@ flowchart TD
 
 1. **Always restore data snapshots BEFORE starting old binaries**: Letting older binaries read newer databases or `data/plugins/` triggers `database_schema_newer` or `plugin_metadata_unreadable`.
 2. **Reverting between `v1.4.0` and current builds requires restoring BOTH DB and `data/plugins/`**: Both share SQLite `user_version = 15`; reverting only the container image breaks package manifests and Phase 3 memory enums (`UnifiedMemoryFactCategory` 3..5).
-3. **Fresh Install vs In-Place Upgrade Plugin Behavior**: The bare host ships only 9 `system.*` core & platform packages with **0 pre-installed `preset.feature.*` plugins** and **0 automatic startup downloads**—install needed features on demand via `/web/` Plugin Center from `ZhaoJun233/bot-agent-plugins` (`1.1.0+`). Existing instances upgraded in place keep cached `1.0.0` `host-distribution://` archives runnable and support smooth `1.0.0 -> 1.1.0` upgrade or uninstall via Plugin Center.
+3. **Fresh Install vs In-Place Upgrade Plugin Behavior**: The bare host ships only 9 `system.*` core & platform packages with **0 pre-installed `preset.feature.*` plugins** and **0 automatic startup downloads**—install needed features on demand via `/web/` Plugin Center from `ZhaoJun233/bot-agent-plugins` (`1.1.0+` for `v1.5.x`, `2.0.0` for SPI 2.0). Existing instances upgraded in place keep cached archives runnable and support smooth upgrades or clean uninstalls via Plugin Center.
 4. **Cross-host protocol migration**: Always shut down NapCat on the old host completely before starting NapCat on the new host.
 
 ---

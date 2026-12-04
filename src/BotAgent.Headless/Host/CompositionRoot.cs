@@ -56,8 +56,6 @@ internal sealed record AppGraph(
     AppSettings Settings,
     SettingsBox SettingsBox,
     IQqChatSource Source,
-    OneBotGateway Gateway,
-    OfficialBotGateway? Official,
     OpenAiClient Brain,
     BotAgentHost Agent,
     BootReport BootReport,
@@ -78,33 +76,52 @@ internal sealed record AppGraph(
     internal PluginManager Plugins => PluginRuntime.Registry;
     internal bool OwnsPluginRuntime { get; init; } = true;
     internal IReadOnlyList<IDisposable> OwnedTransports { get; init; } = Array.Empty<IDisposable>();
+    internal ConversationRegistry? Registry { get; init; }
+    internal TurnTraceStore? Traces { get; init; }
     private readonly object _disposeGate = new();
     private Task? _disposeTask;
     public ValueTask DisposeAsync()
     {
         lock (_disposeGate) return new(_disposeTask ??= DisposeCoreAsync());
     }
-    private async Task DisposeCoreAsync()
+    private Task DisposeCoreAsync()
+        => HostedShutdownCoordinator.StopAllAsync(BuildShutdownComponents(), "host_shutdown_incomplete");
+
+    private IEnumerable<IHostedComponent> BuildShutdownComponents()
     {
-        var failures = new List<Exception>();
-        try { Web.Dispose(); } catch (Exception exception) { failures.Add(exception); }
-        try { await Background.StopAsync().ConfigureAwait(false); } catch (Exception exception) { failures.Add(exception); }
-        try { if (ScheduledJobs is not null) await ScheduledJobs.DisposeAsync().ConfigureAwait(false); } catch (Exception exception) { failures.Add(exception); }
-        try { if (Zba is not null) await Zba.DisposeAsync().ConfigureAwait(false); } catch (Exception exception) { failures.Add(exception); }
-        try { if (TaskRuntime is not null) await TaskRuntime.DisposeAsync().ConfigureAwait(false); } catch (Exception exception) { failures.Add(exception); }
-        try { HealthReports.Dispose(); } catch (Exception exception) { failures.Add(exception); }
-        try { Backups.Dispose(); } catch (Exception exception) { failures.Add(exception); }
-        try { await Management.StopAsync().ConfigureAwait(false); } catch (Exception exception) { failures.Add(exception); }
-        try { await Management.DisposeAsync().ConfigureAwait(false); } catch (Exception exception) { failures.Add(exception); }
-        try { Agent.Dispose(); } catch (Exception exception) { failures.Add(exception); }
-        try { if (OwnsPluginRuntime) await PluginRuntime.DisposeAsync().ConfigureAwait(false); } catch (Exception exception) { failures.Add(exception); }
-        try { (Source as IDisposable)?.Dispose(); } catch (Exception exception) { failures.Add(exception); }
-        try { if (Mcp is not null) await Mcp.DisposeAsync().ConfigureAwait(false); } catch (Exception exception) { failures.Add(exception); }
-        foreach (var transport in OwnedTransports)
+        yield return DelegateHostedComponent.Async("web-surface", HostedShutdownOrder.WebSurface, ct => Web.StopAsync(ct));
+        yield return DelegateHostedComponent.Async("management-stop", HostedShutdownOrder.InboundIngress, _ => Management.StopAsync());
+        yield return DelegateHostedComponent.Async("platform-drivers-drain", HostedShutdownOrder.InboundIngress, ct => DriverOperations.StopAllAsync(ct));
+        yield return new DelegateHostedComponent("management-dispose", HostedShutdownOrder.InboundIngress, _ => Management.DisposeAsync());
+        yield return DelegateHostedComponent.Async("background-evaluator", HostedShutdownOrder.BackgroundWorkers, _ => Background.StopAsync());
+        if (ScheduledJobs is not null)
+            yield return new DelegateHostedComponent("scheduled-jobs", HostedShutdownOrder.BackgroundWorkers, _ => ScheduledJobs.DisposeAsync());
+        if (Zba is not null)
+            yield return new DelegateHostedComponent("zba-runtime", HostedShutdownOrder.BackgroundWorkers, _ => Zba.DisposeAsync());
+        if (TaskRuntime is not null)
+            yield return new DelegateHostedComponent("agent-task-runtime", HostedShutdownOrder.BackgroundWorkers, _ => TaskRuntime.DisposeAsync());
+        yield return DelegateHostedComponent.Sync("health-reports", HostedShutdownOrder.BackgroundWorkers, () => HealthReports.Dispose());
+        yield return DelegateHostedComponent.Sync("database-backups", HostedShutdownOrder.BackgroundWorkers, () => Backups.Dispose());
+        yield return DelegateHostedComponent.Sync("bot-agent-host", HostedShutdownOrder.AgentAndPlugins, () => Agent.Dispose());
+        yield return OwnsPluginRuntime
+            ? new DelegateHostedComponent("plugin-runtime-dispose", HostedShutdownOrder.AgentAndPlugins, _ => PluginRuntime.DisposeAsync())
+            : DelegateHostedComponent.Async("plugin-runtime-quiesce", HostedShutdownOrder.AgentAndPlugins, _ => PluginRuntime.QuiesceAsync());
+        if (Source is IDisposable disposableSource)
+            yield return DelegateHostedComponent.Sync("platform-source", HostedShutdownOrder.AgentAndPlugins, () => disposableSource.Dispose());
+        if (Mcp is not null)
+            yield return new DelegateHostedComponent("mcp-runtime", HostedShutdownOrder.AgentAndPlugins, _ => Mcp.DisposeAsync());
+        for (var i = 0; i < OwnedTransports.Count; i++)
         {
-            try { transport.Dispose(); } catch (Exception exception) { failures.Add(exception); }
+            var transport = OwnedTransports[i];
+            yield return DelegateHostedComponent.Sync($"owned-transport-{i}", HostedShutdownOrder.AgentAndPlugins, () => transport.Dispose());
         }
-        if (failures.Count > 0) throw new AggregateException("host_shutdown_incomplete", failures);
+        if (Registry is not null)
+            yield return DelegateHostedComponent.Async("conversation-registry-flush", HostedShutdownOrder.PersistenceFlush, ct => Registry.FlushAsync(ct));
+        if (Traces is not null)
+            yield return DelegateHostedComponent.Async("turn-trace-flush", HostedShutdownOrder.PersistenceFlush, ct => Traces.FlushAsync(ct));
+        yield return DelegateHostedComponent.Sync("sqlite-wal-truncate", HostedShutdownOrder.DatabaseShutdown, () => AppDatabase.CheckpointWal(truncate: true));
+        yield return DelegateHostedComponent.Sync("sqlite-clear-pools", HostedShutdownOrder.DatabaseShutdown, () => Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools());
+        yield return DelegateHostedComponent.Async("file-log-flush", HostedShutdownOrder.DatabaseShutdown, ct => FileLog.FlushAsync(ct));
     }
 }
 
@@ -218,12 +235,12 @@ internal static partial class CompositionRoot
         public ProtocolRiskBackoff RiskBackoff { get; set; } = null!;
         public FeishuWebhookDedupStore InboundDedup { get; set; } = null!;
 
-        // ② AssembleChannels：协议端与平台策略
-        public OneBotGateway Gateway { get; set; } = null!;
+        // ② AssembleChannels：统一平台驱动绑定与策略（零具体网关字段）
         public IQqChatSource Source { get; set; } = null!;
-        public OfficialBotGateway? Official { get; set; }
-        public LocalChannelSource? Local { get; set; }
-        public FeishuBotGateway? Feishu { get; set; }
+        public IPlatformEventBus EventBus { get; set; } = null!;
+        public IPlatformDriverConfigSource PlatformConfigSource { get; set; } = null!;
+        public IPlatformRuntimeFactory PlatformFactory { get; set; } = null!;
+        public IReadOnlyList<IPlatformDriverBinding> PlatformBindings { get; set; } = Array.Empty<IPlatformDriverBinding>();
         public IPlatformRegistry PlatformRegistry { get; set; } = null!;
         public PlatformDriverOperations DriverOperations { get; set; } = null!;
         public PlatformPolicyResolver PlatformPolicies { get; set; } = null!;
@@ -330,8 +347,8 @@ internal static partial class CompositionRoot
             Require(Configuration, "Core.Configuration");
             Require(RiskBackoff, "Core.RiskBackoff");
             Require(InboundDedup, "Core.InboundDedup");
-            Require(Gateway, "Channels.Gateway");
             Require(Source, "Channels.Source");
+            Require(EventBus, "Channels.EventBus");
             Require(PlatformRegistry, "Channels.PlatformRegistry");
             Require(DriverOperations, "Channels.DriverOperations");
             Require(PlatformPolicies, "Channels.PlatformPolicies");
@@ -382,10 +399,12 @@ internal static partial class CompositionRoot
             Require(CircuitStatus, "Surface.CircuitStatus");
             Require(Web, "Surface.Web");
             Require(Management, "Surface.Management");
-            return new AppGraph(Settings, Box, Source, Gateway, Official, Brain, Agent, BootReport, LoginQr,
+            return new AppGraph(Settings, Box, Source, Brain, Agent, BootReport, LoginQr,
                 HealthReports, Backups, Web, PluginRuntime, Background, DriverOperations, Management, Mcp.Runtime, Zba, TaskRuntime, Mcp.UseCase, ScheduledJobs)
             {
-                OwnedTransports = OwnedTransports.ToArray()
+                OwnedTransports = OwnedTransports.ToArray(),
+                Registry = Registry,
+                Traces = Traces
             };
         }
 

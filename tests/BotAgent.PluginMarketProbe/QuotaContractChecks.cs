@@ -21,7 +21,7 @@ internal partial class Program
         var assembly = typeof(ITenantQuotaManagement).Assembly;
         Type[] types = [typeof(ITenantQuotaManagement), typeof(ITenantQuotaLedger), typeof(TenantQuotaSnapshot),
             typeof(TenantQuotaPolicy), typeof(TenantQuotaManagementSnapshot), typeof(TenantQuotaManagementException)];
-        Check(assembly.GetName().Name == "BotAgent.Quota.Contracts" && assembly.GetName().Version == new Version(1, 0, 0, 0)
+        Check(assembly.GetName().Name == "BotAgent.Quota.Contracts" && assembly.GetName().Version == new Version(2, 0, 0, 0)
             && types.All(t => t.Assembly == assembly), "all six quota public types have one independent versioned owner");
         Check(types.All(t => typeof(IBotPlugin).Assembly.GetType(t.FullName!) == t), "all six old Core identities forward unchanged");
         Check(assembly.GetReferencedAssemblies().Where(a => a.Name!.StartsWith("BotAgent.", StringComparison.Ordinal))
@@ -73,16 +73,16 @@ internal partial class Program
         await File.WriteAllBytesAsync(Path.Combine(artifacts, "host-index.json"), index);
         await File.WriteAllBytesAsync(Path.Combine(artifacts, "host-contract.dll"), contractBytes);
         var independent = await BuildContract("current", null);
-        var incompatible = await BuildContract("incompatible", "2.0.0");
+        var incompatible = await BuildContract("incompatible", "3.0.0");
         using (var pe = new PEReader(new MemoryStream(independent)))
         {
             var reader = pe.GetMetadataReader();
-            Check(reader.GetAssemblyDefinition().Version == new Version(1, 0, 0, 0)
+            Check(reader.GetAssemblyDefinition().Version == new Version(2, 0, 0, 0)
                 && reader.AssemblyReferences.Select(h => reader.GetString(reader.GetAssemblyReference(h).Name))
                     .Where(n => n.StartsWith("BotAgent.", StringComparison.Ordinal)).SequenceEqual(["BotAgent.Plugin.Contracts"]),
                 "clean independent contract build consumes only supplied SDK binary");
         }
-        await RejectPackage("wrong-version", incompatible, contract with { Version = new Version(2, 0, 0, 0).ToString(), Sha256 = Hash(incompatible) }, "plugin_contract_host_mismatch");
+        await RejectPackage("wrong-version", incompatible, contract with { Version = new Version(3, 0, 0, 0).ToString(), Sha256 = Hash(incompatible) }, "plugin_contract_host_mismatch");
         var changedBytes = contractBytes.Concat(new byte[] { 0 }).ToArray();
         await RejectPackage("wrong-hash", changedBytes, contract, "plugin_contract_hash_mismatch");
         await RejectPackage("undeclared", contractBytes, null, "plugin_contract_undeclared");

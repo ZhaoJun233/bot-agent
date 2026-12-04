@@ -68,8 +68,10 @@ public sealed partial class MemberRoleUseCase
             return;
         }
 
-        // 同一人同一群只排一次（群里连发会疯狂触发）
-        if (!_pending.TryAdd((msg.GroupId, msg.UserId), Task.CompletedTask))
+        // 同一人同一群只排一次（群里连发会疯狂触发）：先原位占住唯一 Task，消除“快完成任务被重插泄漏”竞态。
+        var pendingKey = (msg.GroupId, msg.UserId);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!_pending.TryAdd(pendingKey, gate.Task))
         {
             return;
         }
@@ -77,7 +79,7 @@ public sealed partial class MemberRoleUseCase
         var groupId = msg.GroupId;
         var userId = msg.UserId;
         var name = msg.SenderName;
-        var lookup = Task.Run(async () =>
+        _ = Task.Run(async () =>
         {
             try
             {
@@ -104,12 +106,10 @@ public sealed partial class MemberRoleUseCase
             }
             finally
             {
-                _pending.TryRemove((groupId, userId), out _);
+                _pending.TryRemove(new KeyValuePair<(long Group, long UserId), Task>(pendingKey, gate.Task));
+                gate.TrySetResult();
             }
         });
-
-        // 把真任务放进去（TryAdd 时先占位，避免同一人连发时排队问多次）
-        _pending[(groupId, userId)] = lookup;
     }
 
     /// <summary>等本群待补身份查完（最多等 timeout，超时就算了，别拖慢回复）。</summary>

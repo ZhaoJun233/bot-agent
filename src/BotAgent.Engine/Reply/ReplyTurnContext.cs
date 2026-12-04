@@ -46,6 +46,7 @@ internal sealed class ReplyTurnContext
     private readonly Action<BotConversation, bool> _setThinking;
     private readonly Func<IProfilesPolicyContribution?>? _profilesPolicy;
     private readonly Func<IConversationContribution?>? _conversationPolicy;
+    private readonly IReadOnlyList<ITurnContextContributor>? _hostTurnContributors;
     private readonly Func<IReadOnlyList<ITurnContextContributor>>? _turnContextContributors;
     private readonly PluginToolNotes? _toolNotes;
     private readonly ReplyToolAvailability? _replyTools;
@@ -74,7 +75,8 @@ internal sealed class ReplyTurnContext
         Func<IConversationContribution?>? conversationPolicy = null,
         Func<IReadOnlyList<ITurnContextContributor>>? turnContextContributors = null,
         PluginToolNotes? toolNotes = null,
-        ReplyToolAvailability? replyTools = null)
+        ReplyToolAvailability? replyTools = null,
+        IReadOnlyList<ITurnContextContributor>? hostTurnContributors = null)
     {
         _profiles = profiles;
         _memoryParticipant = memoryParticipant;
@@ -91,6 +93,7 @@ internal sealed class ReplyTurnContext
         _setThinking = setThinking;
         _profilesPolicy = profilesPolicy;
         _conversationPolicy = conversationPolicy;
+        _hostTurnContributors = hostTurnContributors;
         _turnContextContributors = turnContextContributors;
         _toolNotes = toolNotes;
         _replyTools = replyTools;
@@ -98,6 +101,24 @@ internal sealed class ReplyTurnContext
 
     /// <summary>记下“刚有人撤回了一条消息”，下一轮交给模型（取走即清，过期作废）。</summary>
     public void RememberRecall(string sourceKey, string note) => _recallNotes[sourceKey] = (note, EngineClock.TickCount);
+
+    public void ForgetSession(string sourceKey) => _recallNotes.TryRemove(sourceKey, out _);
+
+    public int PruneExpiredRecalls(long nowTickMs)
+    {
+        var ttlMs = (long)RecallNoteTtl.TotalMilliseconds;
+        var removed = 0;
+        foreach (var pair in _recallNotes)
+        {
+            var elapsedMs = nowTickMs - pair.Value.RecordedTickMs;
+            if (elapsedMs < 0 || elapsedMs > ttlMs)
+            {
+                if (_recallNotes.TryRemove(new KeyValuePair<string, (string Note, long RecordedTickMs)>(pair.Key, pair.Value)))
+                    removed++;
+            }
+        }
+        return removed;
+    }
 
     private string? TakeValidRecallNote(string sourceKey)
     {
@@ -147,7 +168,7 @@ internal sealed class ReplyTurnContext
             return null;   // 上下文空 = 没什么可回的（与改造前一致：直接结束这一轮）
         }
         var latestPeerMessageId = context.LastOrDefault(m =>
-            m.Role == MessageRole.Peer && !m.Recalled && !MessageMarkers.IsAside(m.Text))?.QqMessageId;
+            m.Role == MessageRole.Peer && !m.Recalled && !BotAgent.Domain.Messaging.MessageSegmentProjector.IsAsideOnly(m))?.QqMessageId;
 
         // 当前上下文最早一条：档案只取比它更早的（按单调序号精确判定，避免时间戳秒级精度误判）
         var contextOldestSeq = context[0].Seq;
@@ -301,33 +322,76 @@ internal sealed class ReplyTurnContext
             profileChars += memoryPrompt.Length;
         }
 
-        if (_conversationPolicy is not null && _turnContextContributors is not null)
+        if (_conversationPolicy is not null && (_hostTurnContributors is { Count: > 0 } || _turnContextContributors is not null))
         {
-            try
-            {
-                var contributors = _turnContextContributors();
-                if (contributors.Count > 0 && _conversationPolicy() is { } convPolicy)
-                {
-                    const int MaxContributorChars = 2400;
-                    var contributorChars = 0;
-                    foreach (var fragment in convPolicy.CollectContextFragments(conversation.SourceKey, contributors, EngineClock.Now))
-                    {
-                        var rendered = $"[{fragment.SectionTitle}]\n{fragment.Content}";
-                        var remaining = MaxContributorChars - contributorChars;
-                        if (remaining <= 0) break;
-                        if (rendered.Length > remaining)
-                            rendered = rendered[..remaining] + "…";
-                        profiles.Add(rendered);
-                        profileChars += rendered.Length;
-                        contributorChars += rendered.Length;
-                    }
-                }
-            }
-            catch (InvalidOperationException ex) when (ex.Message is "plugin_contribution_unavailable" or "plugin_dependency_unavailable" or "plugin_contribution_missing")
-            {
-            }
+            AppendContributorFragments(conversation.SourceKey, profiles, ref profileChars);
         }
 
         return (profiles, profileChars);
+    }
+
+    private void AppendContributorFragments(string sourceKey, List<string> profiles, ref int profileChars)
+    {
+        const int MaxContributorChars = 2400;
+        const int MaxSinglePluginFragmentChars = 600;
+        var contributorChars = 0;
+        try
+        {
+            if (_conversationPolicy?.Invoke() is not { } convPolicy) return;
+
+            if (_hostTurnContributors is { Count: > 0 })
+            {
+                AppendFragments(
+                    convPolicy.CollectContextFragments(sourceKey, _hostTurnContributors, EngineClock.Now),
+                    maxPerFragment: MaxContributorChars,
+                    maxTotal: MaxContributorChars,
+                    profiles,
+                    ref profileChars,
+                    ref contributorChars);
+            }
+
+            if (_turnContextContributors is not null && contributorChars < MaxContributorChars)
+            {
+                var contributors = _turnContextContributors();
+                if (contributors.Count > 0)
+                {
+                    AppendFragments(
+                        convPolicy.CollectContextFragments(sourceKey, contributors, EngineClock.Now),
+                        maxPerFragment: MaxSinglePluginFragmentChars,
+                        maxTotal: MaxContributorChars,
+                        profiles,
+                        ref profileChars,
+                        ref contributorChars);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _hooks.Log($"[SPI2] turn context contributor failed: {ex.Message}");
+        }
+    }
+
+    private static void AppendFragments(
+        TurnContextFragment[] fragments,
+        int maxPerFragment,
+        int maxTotal,
+        List<string> profiles,
+        ref int profileChars,
+        ref int contributorChars)
+    {
+        foreach (var fragment in fragments)
+        {
+            var remaining = maxTotal - contributorChars;
+            if (remaining <= 0) break;
+            var safeTitle = MessageMarkers.EscapeExternalControlTags(fragment.SectionTitle);
+            var safeContent = MessageMarkers.EscapeExternalControlTags(fragment.Content);
+            var rendered = $"[{safeTitle}]\n{safeContent}";
+            var limit = Math.Min(remaining, maxPerFragment);
+            if (rendered.Length > limit)
+                rendered = rendered[..limit] + "…";
+            profiles.Add(rendered);
+            profileChars += rendered.Length;
+            contributorChars += rendered.Length;
+        }
     }
 }

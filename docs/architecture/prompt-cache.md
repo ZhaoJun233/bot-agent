@@ -110,7 +110,7 @@ BotAgentHost -> ReplyPipeline -> SourceScheduling -> ReplyTurnContext.BuildAsync
 | 出口 | 字段 | 语义 |
 | --- | --- | --- |
 | `GET /metrics` | `botagent_trace_archive_cached_prompt_tokens` / `…_cache_write_tokens` / `…_cache_unknown_turns` | 近 7 天归档的汇总；无任何已知行时命中量取 0（配合 unknown 分母读） |
-| `GET /api/dashboard` | `traces.cachedPromptTokens` / `cacheWriteTokens` / `cacheUnknownTurns` | 进程内台账；`null` 表示这一进程还没有一轮带缓存统计 |
+| `GET /zba/v1/ops/dashboard`（旧 `/api/dashboard` 已退役） | `traces.cachedPromptTokens` / `cacheWriteTokens` / `cacheUnknownTurns` | 进程内台账；`null` 表示这一进程还没有一轮带缓存统计 |
 
 迁移是**只前向**的：v13 的库用旧二进制会因 `database_schema_newer` 拒绝启动（回滚要先恢复快照再退二进制，见 `docs/operations/rollback-playbook.md`）。升级路径有独立用例：`tests/BotAgent.ReviewRemediationProbe` 的 `--database-legacy-cache` 子进程造一个 v12 老库（里面已经有一行旧轨迹），断言补列成功、版本到 13、旧行仍然是「未知」。
 
@@ -185,7 +185,7 @@ BotAgentHost -> ReplyPipeline -> SourceScheduling -> ReplyTurnContext.BuildAsync
 
 数据面新增一个**只读**的 ZBA 出口 `GET /zba/v1/traces`（scope Read，operationId `traces.list`）：返回最近若干轮的轨迹**形状**（runId / 结局 / 耗时 / token 数 / 缓存未知标记 / 节点列表）与缓存用量合计（完成轮、活跃轮、容量、命中量、写入量、**未知轮数**）。
 
-刻意**不返回会话 key、不返回消息正文** —— 轨迹页只回答「多少条 / 多少 token / 多少未知」。未知轮数与「命中 0」在响应里是两个不同的东西：响应里缓存用量未知时 `cachedPromptTokens` / `cacheWriteTokens` 整个字段省略（由序列化层的 `WhenWritingNull` 决定），前端必须把「字段缺失」显示成「未知」，不能当 0 参与计算。`/api/dashboard.traces` 仍在，是给旧脚本的兼容出口；面板走 ZBA。
+刻意**不返回会话 key、不返回消息正文** —— 轨迹页只回答「多少条 / 多少 token / 多少未知」。未知轮数与「命中 0」在响应里是两个不同的东西：响应里缓存用量未知时 `cachedPromptTokens` / `cacheWriteTokens` 整个字段省略（由序列化层的 `WhenWritingNull` 决定），前端必须把「字段缺失」显示成「未知」，不能当 0 参与计算（旧 `/api/dashboard.traces` 已随 Stage 6B 退役）。
 
 ## 7. 怎么复核
 

@@ -2,6 +2,7 @@ using System.Text;
 using BotAgent.Domain.Stickers;
 using BotAgent.Domain.Reply;
 using BotAgent.Domain.Conversation;
+using BotAgent.Domain.Messaging;
 using BotAgent.Model;
 
 namespace BotAgent.Services.Model;
@@ -578,7 +579,8 @@ public static class PromptBuilder
             }
 
             // 撤回了的也一起统计，但标明“已撤回”（这里的文本会进提示词）
-            var text = m.Recalled ? RecallMark + m.Text : m.Text;
+            var projected = MessageSegmentProjector.RenderForPrompt(m);
+            var text = m.Recalled ? RecallMark + projected : projected;
             stats[m.SenderName] = stats.TryGetValue(m.SenderName, out var s)
                 ? (s.Count + 1, text)
                 : (1, text);

@@ -94,7 +94,8 @@ public static partial class Program
             ["QQCHAT_AGENT_SERVER_URL"] = agentAi.BaseUrl,
             ["QQCHAT_AGENT_SERVER_MODEL"] = "custom-agent-model",
             ["QQCHAT_AGENT_SERVER_TOOLS"] = "bash,read,qq",
-            ["QQCHAT_AGENT_PROGRESS"] = "0"
+            ["QQCHAT_AGENT_PROGRESS"] = "0",
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
             // 故意不设 QQCHAT_AGENT_SERVER_CONTEXT：验证“默认 = 每条指令单独对待”
         });
 
@@ -179,7 +180,7 @@ public static partial class Program
                   $"含工具噪音={isolated.Contains("noise-mark-777") || isolated.Contains("工具输出（")}");
 
         // ── ② 面板打开“记住上下文” → 能接着聊，但只带结论不带工具步骤 ──
-        var (code, _) = await PanelPostJsonAsync($"{panel}/api/settings", """{"agentServerKeepContext":true}""");
+        var (code, _, _) = await ZbaSetAsync(healthPort, "agent", ("agentServerKeepContext", true));
         Check("面板能打开「服务器 agent 记住上下文」", code == 200, $"HTTP {code}");
 
         await Task.Delay(400);
@@ -197,11 +198,7 @@ public static partial class Program
             $"含工具噪音={carried.Contains("noise-mark-888") || carried.Contains("工具输出（")}");
 
         // 关回去（后面的步骤要验默认隔离）
-        using (var http = CreatePanelHttpClient(healthPort, 15))
-        {
-            await http.PostAsync($"{panel}/api/settings",
-                new StringContent("""{"agentServerKeepContext":false}""", Encoding.UTF8, "application/json"), cts.Token);
-        }
+        await ZbaSetAsync(healthPort, "agent", ("agentServerKeepContext", false));
 
         await Task.Delay(400);
 
@@ -251,9 +248,10 @@ public static partial class Program
                 : string.Join(" / ", new[] { "AAA", "BBB", "DDD", "EEE", "FFF" }
                     .Select(tag => $"{tag}={afterReset.Contains($"MARK-{tag}")}")));
 
-        var (_, sessionsJson) = await PanelGetAsync($"{panel}/api/agent/sessions?key=group:{groupId}");
-        var sessions = (JsonNode.Parse(sessionsJson) as JsonObject)?["sessions"] as JsonArray ?? new JsonArray();
-        var names = sessions.Select(s => s?["nameRaw"]?.GetValue<string>() ?? string.Empty).ToList();
+        await WaitUntilAsync(() => ReadSyntheticAgentSessions(dataDir, $"group:{groupId}").Any(s =>
+            !(s?["name"]?.GetValue<string>() ?? string.Empty).Contains("服务器资源")), TimeSpan.FromSeconds(10));
+        var sessions = ReadSyntheticAgentSessions(dataDir, $"group:{groupId}");
+        var names = sessions.Select(s => s?["name"]?.GetValue<string>() ?? string.Empty).ToList();
         Check("★★ //reset 连标题一起换掉（不再挂着旧话题）",
             names.Count > 0 && names.All(n => !n.Contains("服务器资源")),
             string.Join(" | ", names));

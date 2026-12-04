@@ -2,6 +2,7 @@ using BotAgent.Services.Plugins;
 using BotAgent.Services.Evaluation;
 using BotAgent.Engine.Runtime;
 using BotAgent.Domain.Conversation;
+using BotAgent.Domain.Messaging;
 using BotAgent.Domain.Ports;
 using BotAgent.Domain.Qq;
 using BotAgent.Domain.Ops;
@@ -27,6 +28,7 @@ using BotAgent.Services.Resilience;
 using BotAgent.Services.Stickers;
 using BotAgent.Services.Voice;
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text;
 
 namespace BotAgent.Services.Reply;
@@ -103,8 +105,13 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
     private readonly Action<string, BotAgent.Domain.Memory.UnifiedMemoryContext, string>? _recordProfileProvenance;
     private readonly Action<QqChatMessage, string>? _observeCommunityInbound;
     private readonly BotAgent.Domain.Ports.IAccessRoleResolver? _accessRoles;
+    private readonly PluginEventDispatcher? _pluginEvents;
+    private readonly Action<ConversationId, string>? _sendPluginEventReply;
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<PlatformSourceLease, BotAgent.Domain.Messaging.PlatformInboundEnvelope> _memoryInbound = new();
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<ChatMessage, BotAgent.Domain.Messaging.PlatformInboundEnvelope> _messageEnvelopes = new();
+
+    partial void ResolveTurnInboundEnvelope(PlatformSourceLease source, ref BotAgent.Domain.Messaging.PlatformInboundEnvelope? envelope)
+        => _memoryInbound.TryGetValue(source, out envelope);
 
     public ReplyPipeline(
         ISettingsBox box,
@@ -175,6 +182,8 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
         _unifiedMemory = contextBindings?.UnifiedMemory;
         _recordProfileProvenance = contextBindings?.RecordProfileProvenance;
         _observeCommunityInbound = contextBindings?.ObserveCommunityInbound;
+        _pluginEvents = contextBindings?.PluginEvents;
+        _sendPluginEventReply = contextBindings?.SendPluginEventReply;
         _accessRoles = accessRoles;
         _commandDispatcher = (commandDispatcher ?? new InboundCommandDispatcher()).WithHandlers(
             new DelegateInboundCommandHandler(
@@ -218,12 +227,14 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
             AllowsFeature, (conversation, thinking) => SetThinking(conversation, thinking), contextBindings?.MemoryParticipant,
             profilesPolicy: () => _plugins?.GetContribution<BotAgent.Services.Profiles.IProfilesPolicyContribution>("preset.feature.profiles"),
             conversationPolicy: () => _plugins?.GetContribution<IConversationContribution>("system.conversation"),
-            turnContextContributors: () => CombineContributors(_plugins?.GetContributions<ITurnContextContributor>(), extraContributors),
+            turnContextContributors: () => _plugins?.GetContributions<ITurnContextContributor>() ?? Array.Empty<ITurnContextContributor>(),
             toolNotes: _toolNotes,
-            replyTools: _replyTools);
+            replyTools: _replyTools,
+            hostTurnContributors: extraContributors);
         _delivery = new ReplyDelivery(
             hooks, registry, ui, plain, source, stickers, voice, poke, mood, approvals, participation, traces, riskBackoff, AllowsFeature,
-            settingsBox: box, platformPolicies: _platformPolicies);
+            settingsBox: box, platformPolicies: _platformPolicies,
+            turnDeliveryContributors: () => _plugins?.GetContributions<ITurnDeliveryContributor>() ?? Array.Empty<ITurnDeliveryContributor>());
         _actions = new ReplyTurnActions(
             box, hooks, _replyTools, research, music, stickers, vibes, approvals, participation, _platformPolicies,
             _delivery, riskBackoff, AllowsFeature, QueueBackground, RequestAcceptedTaskReply, _toolNotes);
@@ -252,8 +263,8 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
     /// background work (production wires one in CompositionRoot; tests that do not need
     /// background paths simply never reach here).
     ///
-    /// 队列 worker 的执行上下文与入队方不同（<see cref="PlatformSourceExecution" /> 是 AsyncLocal）：
-    /// 入队时显式捕获来源租约、在作业里恢复。少了这一步，发送会走通道路由的默认源回退，
+    /// 队列 worker 的执行上下文与入队方不同（<see cref="TurnExecutionContext" /> 为 AsyncLocal）：
+    /// 入队时显式捕获轮次上下文、在作业里恢复。少了这一步，发送会走通道路由的默认源回退，
     /// 等于绕过“来源已退休”的拒绝（协议端实例换代后仍往旧源/默认源发）。
     /// </summary>
     private bool QueueBackground(string jobId, string dedupKey, Func<CancellationToken, Task> work)
@@ -264,7 +275,8 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
             return false;
         }
 
-        var source = PlatformSourceExecution.Current;
+        var capturedTurn = TurnExecutionContext.Capture();
+        var source = capturedTurn?.SourceLease;
         if (_hooks.IsDisposed() || source is { IsCurrent: false }) return false;
         if (_source is IPlatformSourceRouter router
             && (source is null || !ReferenceEquals(source.Owner, router)))
@@ -273,14 +285,12 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
             return false;
         }
 
-        var memoryUse = BotAgent.Services.Memory.MemoryUseScope.Capture();
         if (!_background.TryEnqueue(jobId, dedupKey, async ct =>
             {
-                using var sourceScope = PlatformSourceExecution.Enter(source);
-                using var memoryScope = BotAgent.Services.Memory.MemoryUseScope.Enter(memoryUse);
+                using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, source?.Lifetime ?? default);
+                using var turnScope = TurnExecutionContext.Enter(TurnExecutionContext.ForBackground(capturedTurn, lifetime.Token));
                 if (!BotAgent.Services.Memory.MemoryUseScope.CanUse) return;
                 if (_hooks.IsDisposed() || source is { IsCurrent: false } || ct.IsCancellationRequested) return;
-                using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, source?.Lifetime ?? default);
                 await work(lifetime.Token);
             }))
         {
@@ -294,12 +304,111 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
     /// <summary>切换「AI 正在思考」并把状态推给面板（实现在 <see cref="IPanelNotifier.SetThinking" />）。</summary>
     private void SetThinking(BotConversation conversation, bool thinking) => _ui.SetThinking(conversation, thinking);
 
+    private const int MaxHistoryRequestedEntries = 512;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _historyRequested = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _inFlight = new();
     private readonly ResizableReplyGate _replyGate;
     private long _lastGenerationMs;
     /// <summary>日志节流：同一来源的“忽略”类日志最多每分钟一条（否则忙群里会刷爆）。</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _noisyLogAt = new();
+    /// <summary>平台中立事件统一入口（强类型 <see cref="PlatformEvent" />，不构造假消息）。</summary>
+    public void HandlePlatformEvent(PlatformEvent evt)
+    {
+        ArgumentNullException.ThrowIfNull(evt);
+        switch (evt)
+        {
+            case MessageReceivedEvent msgEvent:
+                HandleInbound(msgEvent.CompatibilityMessage ?? ToCompatibilityMessage(msgEvent));
+                break;
+            case FileUploadedNoticeEvent fileEvent:
+                HandleFileUploaded(fileEvent);
+                break;
+            case MessageRecalledNoticeEvent recallEvent:
+                HandleMessageRecalled(recallEvent);
+                break;
+        }
+    }
+
+    private static QqChatMessage ToCompatibilityMessage(MessageReceivedEvent evt)
+    {
+        var inbound = evt.Message;
+        var conv = inbound.Ref.Conversation;
+        var isGroup = conv.Kind == ConversationKind.GroupChat;
+        long.TryParse(inbound.Ref.NativeMessageId, CultureInfo.InvariantCulture, out var messageId);
+        long.TryParse(inbound.Sender.NativeUserId, CultureInfo.InvariantCulture, out var userId);
+        long.TryParse(conv.NativeTargetId, CultureInfo.InvariantCulture, out var targetId);
+        long? replyToId = long.TryParse(inbound.ReplyToMessageId, CultureInfo.InvariantCulture, out var rid) ? rid : null;
+        long? replySenderId = long.TryParse(inbound.ReplyToSenderId, CultureInfo.InvariantCulture, out var rsid) ? rsid : null;
+        var channel = conv.PlatformId switch
+        {
+            PlatformId.QqOfficial => Channels.Official,
+            PlatformId.Feishu => Channels.Feishu,
+            PlatformId.Local => Channels.Local,
+            _ => Channels.Private
+        };
+        var lease = PlatformSourceExecution.Current;
+        var envelope = lease is not null && lease.IsCurrent && lease.Origin.Trigger == inbound.Ref
+            ? new PlatformInboundEnvelope(lease.Origin, inbound, evt.IsReliableIdentity)
+            : null;
+        return new QqChatMessage(
+            messageId,
+            isGroup,
+            userId,
+            isGroup ? targetId : 0,
+            inbound.SenderName,
+            inbound.Text,
+            inbound.Timestamp,
+            inbound.IsMentioned,
+            inbound.ImageUrls,
+            inbound.MusicShares,
+            inbound.SenderRole,
+            inbound.SenderTitle,
+            replyToId,
+            inbound.ReplyToPreviewText,
+            replySenderId,
+            channel)
+        {
+            Envelope = envelope,
+            IsReliableIdentity = evt.IsReliableIdentity,
+            SourceLifetime = evt.SourceLifetime,
+            AllowsCommands = inbound.AllowsCommands,
+            VoiceAttachments = inbound.VoiceAttachments,
+            FileAttachments = inbound.FileAttachments,
+            Segments = inbound.Segments,
+        };
+    }
+
+    private void HandleFileUploaded(FileUploadedNoticeEvent evt)
+    {
+        if (!_inboundGates.InspectFileUpload(evt)) return;
+        var conversation = _registry.GetOrCreateByConversation(evt.Conversation, evt.UploaderName);
+        if (conversation is null) return;
+        long.TryParse(evt.Uploader.NativeUserId, CultureInfo.InvariantCulture, out var uploaderId);
+        long.TryParse(evt.NativeMessageId, CultureInfo.InvariantCulture, out var messageId);
+        var filePlugin = DispatchPluginEvent(evt, evt.Conversation);
+        var suppressFileReply = evt.SuppressAutoReply || filePlugin.SuppressDefaultReply;
+        var appended = new ChatMessage
+        {
+            Role = MessageRole.Peer,
+            SenderName = evt.Conversation.Kind == ConversationKind.GroupChat ? evt.UploaderName : null,
+            SenderId = uploaderId,
+            Text = $"[文件:{evt.File.FileName}]",
+            Timestamp = evt.Timestamp,
+            QqMessageId = messageId,
+            DirectToBot = !suppressFileReply,
+            MentionedBot = !suppressFileReply,
+            AllowsCommands = false,
+            Segments = [new FileSegment(evt.File.FileName, evt.File.DownloadUrl, evt.File.PlatformFileId, evt.File.SizeBytes)],
+        };
+        conversation.Append(appended);
+        conversation.HasPendingReply = !suppressFileReply;
+        _registry.Touch(conversation);
+        _ui.NotifyMessageAdded(conversation.SourceKey, appended);
+        _registry.Save();
+        if (!filePlugin.SuppressDefaultReply)
+            _inboundMedia.RegisterFileUploadNotice(conversation, evt, appended);
+    }
+
     public void HandleInbound(QqChatMessage msg)
     {
         RefreshPacingPolicy();
@@ -336,6 +445,8 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
         // 也不该被适合度阈值/群冷却/复读守卫那些限流卡住（它们都是为“聊天”设计的）。handoff-4 §31
         if (_commandDispatcher.TryDispatch(InboundCommandStage.PostConversation, commandContext with { Conversation = conversation }))
             return;
+        if (DispatchPluginInboundEvent(msg, conversation))
+            return;
 
         // 引用回复：把“在回哪条”标进正文。
         // 以前 reply 段被直接丢掉 → 模型只看到一句“我也是，哈哈”，不知道在回什么，
@@ -343,11 +454,20 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
         // 2026-09-19：引自己那句的判定不再只看内存表（重启就清空）—— 见 ReplyQuoteContext.Resolve 的 IsSelf。
         var quotedIsSelf = false;
         var quotedResolved = true;
+        var messageSegments = msg.Segments;
         if (msg.ReplyToMessageId is not null || msg.ReplyToPreviewText is { Length: > 0 })
         {
             var (quotedName, quotedText, hit, isSelf) = _quotes.Resolve(conversation, msg);
             quotedIsSelf = isSelf;
             quotedResolved = hit;
+            var replySeg = new ReplyRefSegment(
+                msg.ReplyToMessageId?.ToString(CultureInfo.InvariantCulture),
+                string.IsNullOrEmpty(quotedName) ? null : quotedName,
+                string.IsNullOrEmpty(quotedText) ? null : quotedText,
+                msg.ReplyToSenderId?.ToString(CultureInfo.InvariantCulture),
+                isSelf,
+                hit);
+            messageSegments = BuildReplySegments(messageSegments, replySeg, msg.Text);
             var annot = ReplyAnnotations.BuildReplyAnnotation(quotedName, quotedText);
             if (annot.Length > 0 && !msg.Text.StartsWith(annot, StringComparison.Ordinal))
             {
@@ -374,6 +494,7 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
             // 协议风控退避只认可明确 @；普通引用仍可参与正常对话，但不能绕过退避。
             MentionedBot = msg.MentionedSelf,
             AllowsCommands = msg.AllowsCommands,
+            Segments = messageSegments,
         };
         if (msg.Envelope is { } rawEnvelope) _messageEnvelopes.AddOrUpdate(appended, rawEnvelope);
         conversation.Append(appended);
@@ -460,22 +581,52 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
     /// </summary>
     public void OnMessageRecalled(QqRecallEvent recall)
     {
+        var platform = recall.Channel switch
+        {
+            Channels.Official => PlatformId.QqOfficial,
+            Channels.Feishu => PlatformId.Feishu,
+            Channels.Local => PlatformId.Local,
+            _ => PlatformId.QqPrivate
+        };
+        var scope = recall.Origin?.Driver.AccountScope ?? AccountScope.Legacy;
+        var origin = recall.Origin?.Driver is { } driver
+            ? new PlatformContext(driver.PlatformId, driver.AccountScope, driver.InstanceId)
+            : new PlatformContext(platform, scope);
+        var target = recall.IsGroup ? recall.GroupId : recall.UserId;
+        var conv = new ConversationId(platform, scope, recall.IsGroup ? ConversationKind.GroupChat : ConversationKind.PrivateChat,
+            target.ToString(CultureInfo.InvariantCulture));
+        var op = recall.OperatorId > 0 ? new ParticipantId(platform, scope, recall.OperatorId.ToString(CultureInfo.InvariantCulture)) : null;
+        var author = recall.UserId > 0 ? new ParticipantId(platform, scope, recall.UserId.ToString(CultureInfo.InvariantCulture)) : null;
+        HandleMessageRecalled(new MessageRecalledNoticeEvent(
+            origin,
+            recall.Time,
+            conv,
+            recall.MessageId.ToString(CultureInfo.InvariantCulture),
+            op,
+            author)
+        { SourceLifetime = recall.SourceLifetime });
+    }
+
+    private void HandleMessageRecalled(MessageRecalledNoticeEvent evt)
+    {
         try
         {
-            // 撤回事件不带昵称，先用它给的身份把会话找到（没有就新建，与戳一戳同一套）
-            var conversation = _registry.GetOrCreate(new QqChatMessage(
-                0, recall.IsGroup, recall.UserId, recall.GroupId, string.Empty, string.Empty, recall.Time, false));
+            var conversation = _registry.GetOrCreateByConversation(evt.Conversation);
             if (conversation is null)
             {
                 return;
             }
 
+            long.TryParse(evt.NativeMessageId, CultureInfo.InvariantCulture, out var recallMessageId);
+            long.TryParse(evt.MessageAuthor?.NativeUserId, CultureInfo.InvariantCulture, out var authorId);
+            long.TryParse(evt.Operator?.NativeUserId, CultureInfo.InvariantCulture, out var operatorId);
+
             var key = conversation.SourceKey;
-            var target = conversation.Messages.FirstOrDefault(m => m.QqMessageId == recall.MessageId);
+            var recallSuppressed = _registry.AllowsKey(key) && DispatchPluginEvent(evt, evt.Conversation).SuppressDefaultReply;
+            var target = conversation.Messages.FirstOrDefault(m => m.QqMessageId == recallMessageId);
             if (target is null)
             {
-                // 常见于：那条消息已经被滚动窗口/归档挤掉了 —— 没什么要改的，也不值得评论
-                _hooks.Log($"[Recall] {conversation.Name}：有一条消息被撤回（id={recall.MessageId}），但它不在当前上下文里");
+                _hooks.Log($"[Recall] {conversation.Name}：有一条消息被撤回（id={evt.NativeMessageId}），但它不在当前上下文里");
                 return;
             }
 
@@ -484,11 +635,13 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
                 return; // 重复事件：已经标过了，也不再评论
             }
 
-            target.Recalled = true;
+            conversation.MarkRecalled(target);
             _registry.Save();
+            if (recallSuppressed) return;
 
-            var sender = target.SenderName ?? ResolveDisplayName(conversation, recall.UserId);            var byOther = recall.OperatorId > 0 && recall.OperatorId != recall.UserId
-                ? $"（由 {ResolveDisplayName(conversation, recall.OperatorId)} 撤回）"
+            var sender = target.SenderName ?? ResolveDisplayName(conversation, authorId);
+            var byOther = operatorId > 0 && operatorId != authorId
+                ? $"（由 {ResolveDisplayName(conversation, operatorId)} 撤回）"
                 : string.Empty;
             _hooks.Log($"[Recall] {conversation.Name}：{sender} 撤回了一条消息{byOther} —— 原内容（已标进上下文）：{TextRules.Shorten(target.Text, 40)}");
 
@@ -502,8 +655,6 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
 
             _lastRecallAt[key] = now;
 
-            // 手误更正：撤回后同一个人又发了新消息（实测：把“固定bpc”改成“固定npc”）——
-            // 这种时候去点评“撤回了啥”很尴尬（群里实测被怼过）。人类的做法是当没看见。
             var corrected = conversation.Messages.Any(m =>
                 m.Role == MessageRole.Peer &&
                 m.SenderId == target.SenderId &&
@@ -656,7 +807,9 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
         }
 
         // 审批台账周期清理（V3 §9.4：台账要有界，10 分钟节流也在用例里）
-        _approvals.PruneIfDue(EngineClock.Now);
+        var now = EngineClock.Now;
+        _approvals.PruneIfDue(now);
+        PruneIdleState(now);
 
         foreach (var conversation in _registry.Snapshot())
         {
@@ -671,13 +824,74 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
 
         TryProactiveSpeak();
     }
-    private static IReadOnlyList<ITurnContextContributor> CombineContributors(
-        IReadOnlyList<ITurnContextContributor>? pluginContributors,
-        IReadOnlyList<ITurnContextContributor> hostContributors)
+
+    private void PruneIdleState(DateTimeOffset now)
     {
-        if (hostContributors.Count == 0) return pluginContributors ?? Array.Empty<ITurnContextContributor>();
-        if (pluginContributors is null or { Count: 0 }) return hostContributors;
-        return pluginContributors.Concat(hostContributors).ToArray();
+        var recallCutoff = now - TimeSpan.FromSeconds(RecallCommentCooldownSeconds * 2);
+        foreach (var pair in _lastRecallAt)
+        {
+            if (pair.Value <= recallCutoff)
+            {
+                _lastRecallAt.TryRemove(pair);
+            }
+        }
+
+        _turnContext.PruneExpiredRecalls(EngineClock.TickCount);
+        PrunePacingState(now.UtcDateTime);
+
+        if (_historyRequested.Count > MaxHistoryRequestedEntries)
+        {
+            var liveKeys = new HashSet<string>(_registry.Snapshot().Select(c => c.SourceKey), StringComparer.Ordinal);
+            foreach (var key in _historyRequested.Keys)
+            {
+                if (!liveKeys.Contains(key))
+                {
+                    _historyRequested.TryRemove(key, out _);
+                }
+            }
+        }
+    }
+    private bool DispatchPluginInboundEvent(QqChatMessage msg, BotConversation conversation)
+    {
+        if (_pluginEvents is null) return false;
+        MessageReceivedEvent ev;
+        if (msg.Envelope is { } env)
+        {
+            var driver = env.Origin.Driver;
+            ev = new MessageReceivedEvent(
+                new PlatformContext(driver.PlatformId, driver.AccountScope, driver.InstanceId),
+                env.Message.Timestamp,
+                env.Message,
+                env.IsReliableIdentity);
+        }
+        else if (ConversationIdCodec.TryParse(conversation.SourceKey, out var parsedId))
+        {
+            var inbound = new InboundMessage(
+                new MessageRef(parsedId, msg.MessageId.ToString(CultureInfo.InvariantCulture)),
+                new ParticipantId(parsedId.PlatformId, parsedId.AccountScope, msg.UserId.ToString(CultureInfo.InvariantCulture)),
+                msg.SenderName,
+                msg.Text,
+                msg.Time,
+                IsMentioned: msg.MentionedSelf);
+            ev = new MessageReceivedEvent(new PlatformContext(parsedId.PlatformId, parsedId.AccountScope), msg.Time, inbound);
+        }
+        else
+        {
+            return false;
+        }
+        return DispatchPluginEvent(ev, ev.Message.Ref.Conversation).SuppressDefaultReply;
+    }
+
+    private PluginEventDispatchResult DispatchPluginEvent(PlatformEvent evt, ConversationId conversationId)
+    {
+        if (_pluginEvents is null) return new PluginEventDispatchResult(false, false, Array.Empty<string>());
+        var result = _pluginEvents.Dispatch(evt);
+        foreach (var reply in result.Replies)
+        {
+            if (!string.IsNullOrWhiteSpace(reply))
+                _sendPluginEventReply?.Invoke(conversationId, reply);
+        }
+        return result;
     }
 
     private void AppendAttestedProfile(QqChatMessage message, string conversationName, long seq, string sourceKey)
@@ -743,7 +957,11 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
                     }
 
                     var annot = ReplyAnnotations.BuildReplyAnnotation(isSelf ? "你" : "某人", text);
-                    rewritten = conversation.RewriteText(appended, body.Length > 0 ? annot + " " + body : annot);
+                    var resolvedSegments = ResolveReplySegment(appended.Segments, isSelf ? "你" : "某人", text, isSelf);
+                    rewritten = conversation.RewriteMessage(
+                        appended,
+                        body.Length > 0 ? annot + " " + body : annot,
+                        resolvedSegments);
                 }
 
                 if (!rewritten)
@@ -779,6 +997,60 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
     }
 
     private readonly object _quoteEnrichLock = new();
+
+    private static IReadOnlyList<MessageSegment> BuildReplySegments(
+        IReadOnlyList<MessageSegment>? existing,
+        ReplyRefSegment replySegment,
+        string? rawText)
+    {
+        var list = new List<MessageSegment> { replySegment };
+        if (existing is { Count: > 0 })
+        {
+            foreach (var seg in existing)
+            {
+                if (seg is ReplyRefSegment) continue;
+                if (seg is TextSegment t && !t.IsAside && string.IsNullOrWhiteSpace(t.Text)) continue;
+                list.Add(seg);
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(rawText))
+        {
+            list.Add(new TextSegment(rawText.Trim()));
+        }
+
+        return list.AsReadOnly();
+    }
+
+    private static IReadOnlyList<MessageSegment>? ResolveReplySegment(
+        IReadOnlyList<MessageSegment>? existing,
+        string senderName,
+        string quotedText,
+        bool isSelf)
+    {
+        if (existing is not { Count: > 0 }) return existing;
+        var updated = new List<MessageSegment>(existing.Count);
+        var replaced = false;
+        foreach (var seg in existing)
+        {
+            if (!replaced && seg is ReplyRefSegment r)
+            {
+                updated.Add(r with
+                {
+                    QuotedSenderName = senderName,
+                    QuotedPreviewText = quotedText,
+                    IsSelf = isSelf,
+                    IsResolved = true
+                });
+                replaced = true;
+            }
+            else
+            {
+                updated.Add(seg);
+            }
+        }
+
+        return updated.AsReadOnly();
+    }
 }
 
 /// <summary>

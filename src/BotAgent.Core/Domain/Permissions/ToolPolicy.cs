@@ -54,7 +54,10 @@ public sealed record ToolPolicy(
         => (ApprovalRequiredTools?.Contains(descriptor.Id) ?? false)
            || (ApprovalRequiredCategories is { } declared
                ? declared.Contains(descriptor.Category)
-               : descriptor.Category == ToolCategory.SendMessage);
+               : descriptor.Category is ToolCategory.SendMessage
+                   or ToolCategory.KnowledgeWrite
+                   or ToolCategory.SchedulerWrite
+                   or ToolCategory.TodoWrite);
 
     /// <summary>审批可以放开这个类别或显式可审批非高危工具吗（高风险档永远不行）。</summary>
     public bool ApprovalCouldGrant(ToolDescriptor descriptor)

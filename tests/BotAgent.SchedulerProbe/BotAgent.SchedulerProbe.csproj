@@ -18,8 +18,6 @@
     <ProjectReference Include="..\..\src\BotAgent.Core\BotAgent.Core.csproj" />
     <ProjectReference Include="..\..\src\BotAgent.Engine\BotAgent.Engine.csproj" />
     <ProjectReference Include="..\..\src\BotAgent.Headless\BotAgent.Headless.csproj" />
-    <ProjectReference Include="..\..\contracts\scheduler\BotAgent.Scheduler.Contracts.csproj" />
-    <ProjectReference Include="..\..\contracts\personaltodo\BotAgent.PersonalTodo.Contracts.csproj" />
     <ProjectReference Include="..\..\src\BotAgent.Storage\BotAgent.Storage.csproj" Aliases="StorageModule" />
   </ItemGroup>
 

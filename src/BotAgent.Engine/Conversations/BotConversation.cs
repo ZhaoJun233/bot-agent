@@ -1,4 +1,5 @@
 using BotAgent.Domain.Conversation;
+using BotAgent.Domain.Messaging;
 using BotAgent.Engine.Runtime;
 
 namespace BotAgent.Services;
@@ -11,6 +12,10 @@ public sealed class BotConversation
 {
     private readonly object _gate = new();
     private readonly List<ChatMessage> _messages = new();
+    private string _name = string.Empty;
+    private long _dirtyVersion;
+    private long _metadataDirtyVersion;
+    private readonly Dictionary<long, long> _dirtySeqVersions = new();
 
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
 
@@ -27,7 +32,31 @@ public sealed class BotConversation
     public ConversationKind Kind { get; init; }
 
     /// <summary>会话名（群名/好友昵称）。</summary>
-    public string Name { get; set; } = string.Empty;
+    public string Name
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _name;
+            }
+        }
+
+        set
+        {
+            lock (_gate)
+            {
+                var next = value ?? string.Empty;
+                if (string.Equals(_name, next, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                _name = next;
+                _metadataDirtyVersion = ++_dirtyVersion;
+            }
+        }
+    }
 
     /// <summary>群历史是否已拉取（避免重复拉取）。</summary>
     public bool HistoryLoaded { get; set; }
@@ -67,8 +96,37 @@ public sealed class BotConversation
         {
             lock (_gate)
             {
-                _nextSeq = Math.Max(_nextSeq, value);
+                if (value > _nextSeq)
+                {
+                    _nextSeq = value;
+                    _metadataDirtyVersion = ++_dirtyVersion;
+                }
             }
+        }
+    }
+
+    internal void InitializeNextSeq(long value)
+    {
+        lock (_gate)
+        {
+            _nextSeq = Math.Max(_nextSeq, value);
+        }
+    }
+
+    internal void MarkMetadataDirty()
+    {
+        lock (_gate)
+        {
+            _metadataDirtyVersion = ++_dirtyVersion;
+        }
+    }
+
+    internal void ResetDirtyTracking()
+    {
+        lock (_gate)
+        {
+            _metadataDirtyVersion = 0;
+            _dirtySeqVersions.Clear();
         }
     }
 
@@ -97,8 +155,10 @@ public sealed class BotConversation
         lock (_gate)
         {
             _messages.Clear();
+            _dirtySeqVersions.Clear();
             Unread = 0;
             LastTime = EngineClock.Now;
+            _metadataDirtyVersion = ++_dirtyVersion;
         }
     }
 
@@ -148,6 +208,10 @@ public sealed class BotConversation
     /// 那条已经被裁出窗口就返回 false。
     /// </summary>
     public bool RewriteText(ChatMessage message, string newText)
+        => RewriteMessage(message, newText, message.Segments);
+
+    /// <summary>就地改写消息正文与结构化段并标脏（引用补齐/语音转写/文档预览同步落盘）。</summary>
+    public bool RewriteMessage(ChatMessage message, string newText, IReadOnlyList<MessageSegment>? newSegments)
     {
         lock (_gate)
         {
@@ -158,6 +222,25 @@ public sealed class BotConversation
             }
 
             message.Text = newText;
+            message.Segments = newSegments;
+            _dirtySeqVersions[message.Seq] = ++_dirtyVersion;
+            return true;
+        }
+    }
+
+    /// <summary>将某条在窗消息标记为已撤回并标脏，供增量落盘。</summary>
+    public bool MarkRecalled(ChatMessage message)
+    {
+        lock (_gate)
+        {
+            var index = _messages.FindIndex(m => ReferenceEquals(m, message));
+            if (index < 0 || message.Recalled)
+            {
+                return false;
+            }
+
+            message.Recalled = true;
+            _dirtySeqVersions[message.Seq] = ++_dirtyVersion;
             return true;
         }
     }
@@ -181,6 +264,12 @@ public sealed class BotConversation
             }
 
             evicted = TrimLocked();
+            var version = ++_dirtyVersion;
+            _metadataDirtyVersion = version;
+            if (evicted is null || !evicted.Any(m => ReferenceEquals(m, message)))
+            {
+                _dirtySeqVersions[message.Seq] = version;
+            }
         }
 
         NotifyEvicted(evicted);
@@ -209,6 +298,11 @@ public sealed class BotConversation
         var overflow = _messages.Count - MaxMessages;
         var evicted = _messages.GetRange(0, overflow);
         _messages.RemoveRange(0, overflow);
+        for (var i = 0; i < evicted.Count; i++)
+        {
+            _dirtySeqVersions.Remove(evicted[i].Seq);
+        }
+
         EvictedCount += overflow;
         return evicted;
     }
@@ -272,6 +366,18 @@ public sealed class BotConversation
             }
 
             evicted = TrimLocked();
+            var version = ++_dirtyVersion;
+            _metadataDirtyVersion = version;
+            HashSet<ChatMessage>? evictedSet = evicted is { Count: > 0 }
+                ? new HashSet<ChatMessage>(evicted, ReferenceEqualityComparer.Instance)
+                : null;
+            for (var i = 0; i < fresh.Count; i++)
+            {
+                if (evictedSet is null || !evictedSet.Contains(fresh[i]))
+                {
+                    _dirtySeqVersions[fresh[i].Seq] = version;
+                }
+            }
         }
 
         NotifyEvicted(evicted);
@@ -294,37 +400,110 @@ public sealed class BotConversation
         }
     }
 
+    internal sealed record DirtySnapshot(ConversationRecord Record, long Version);
+
+    /// <summary>捕获增量脏快照而不清空脏标记；仅在落库成功后调用 <see cref="CommitDirtySnapshot" />。</summary>
+    internal DirtySnapshot? CaptureDirtySnapshot()
+    {
+        lock (_gate)
+        {
+            if (_metadataDirtyVersion == 0 && _dirtySeqVersions.Count == 0)
+            {
+                return null;
+            }
+
+            List<MessageRecord> dirtyMessages;
+            if (_dirtySeqVersions.Count == 0)
+            {
+                dirtyMessages = new List<MessageRecord>();
+            }
+            else
+            {
+                dirtyMessages = new List<MessageRecord>(_dirtySeqVersions.Count);
+                for (var i = 0; i < _messages.Count; i++)
+                {
+                    var message = _messages[i];
+                    if (_dirtySeqVersions.ContainsKey(message.Seq))
+                    {
+                        dirtyMessages.Add(ToMessageRecord(message));
+                    }
+                }
+            }
+
+            return new DirtySnapshot(BuildRecordLocked(dirtyMessages), _dirtyVersion);
+        }
+    }
+
+    /// <summary>仅清除不晚于已落库版本的脏标记；写库期间并发写入的新变更因版本更高自动保留。</summary>
+    internal void CommitDirtySnapshot(long capturedVersion)
+    {
+        lock (_gate)
+        {
+            if (_metadataDirtyVersion > 0 && _metadataDirtyVersion <= capturedVersion)
+            {
+                _metadataDirtyVersion = 0;
+            }
+
+            if (_dirtySeqVersions.Count == 0)
+            {
+                return;
+            }
+
+            List<long>? committed = null;
+            foreach (var pair in _dirtySeqVersions)
+            {
+                if (pair.Value <= capturedVersion)
+                {
+                    (committed ??= new List<long>()).Add(pair.Key);
+                }
+            }
+
+            if (committed is not null)
+            {
+                for (var i = 0; i < committed.Count; i++)
+                {
+                    _dirtySeqVersions.Remove(committed[i]);
+                }
+            }
+        }
+    }
+
     /// <summary>导出为可持久化快照。</summary>
     public ConversationRecord ToRecord()
     {
         lock (_gate)
         {
-            return new ConversationRecord
-            {
-                Id = Id,
-                SourceKey = SourceKey,
-                Channel = Channel,
-                Kind = Kind.ToString(),
-                Name = Name,
-                AvatarText = FirstChar(Name),
-                Messages = _messages.Select(m => new MessageRecord
-                {
-                    Role = m.Role.ToString(),
-                    Text = m.Text,
-                    TimeUnix = m.Timestamp.ToUnixTimeSeconds(),
-                    SenderName = m.SenderName,
-                    SenderId = m.SenderId,
-                    ImageUrls = m.ImageUrls is { Count: > 0 } ? m.ImageUrls.ToList() : null,
-                    QqMessageId = m.QqMessageId,
-                    Recalled = m.Recalled,
-                    Seq = m.Seq
-                }).ToList(),
-                LastTimeUnix = LastTime.ToUnixTimeSeconds(),
-                UnreadCount = 0,
-                NextSeq = _nextSeq
-            };
+            return BuildRecordLocked(_messages.Select(ToMessageRecord).ToList());
         }
     }
+
+    private ConversationRecord BuildRecordLocked(List<MessageRecord> messages) => new()
+    {
+        Id = Id,
+        SourceKey = SourceKey,
+        Channel = Channel,
+        Kind = Kind.ToString(),
+        Name = _name,
+        AvatarText = FirstChar(_name),
+        Messages = messages,
+        LastTimeUnix = LastTime.ToUnixTimeSeconds(),
+        UnreadCount = 0,
+        NextSeq = _nextSeq
+    };
+
+    private static MessageRecord ToMessageRecord(ChatMessage m) => new()
+    {
+        Role = m.Role.ToString(),
+        Text = m.Text,
+        TimeUnix = m.Timestamp.ToUnixTimeSeconds(),
+        SenderName = m.SenderName,
+        SenderId = m.SenderId,
+        ImageUrls = m.ImageUrls is { Count: > 0 } ? m.ImageUrls.ToList() : null,
+        QqMessageId = m.QqMessageId,
+        Recalled = m.Recalled,
+        SegmentsJson = MessageSegmentCodec.Serialize(m.Segments),
+        Seq = m.Seq
+    };
 
     /// <summary>从磁盘快照还原。</summary>
     public static BotConversation FromRecord(
@@ -352,7 +531,11 @@ public sealed class BotConversation
         var restored = new List<ChatMessage>();
         foreach (var msg in record.Messages)
         {
-            if (string.IsNullOrEmpty(msg.Text))
+            var restoredSegments = MessageSegmentCodec.DeserializeOrFallback(msg.SegmentsJson, msg.Text, msg.ImageUrls);
+            var restoredText = string.IsNullOrEmpty(msg.Text)
+                ? (restoredSegments is { Count: > 0 } ? MessageSegmentProjector.RenderForPrompt(restoredSegments) : string.Empty)
+                : msg.Text;
+            if (string.IsNullOrEmpty(restoredText) && restoredSegments is not { Count: > 0 })
             {
                 continue;
             }
@@ -363,28 +546,35 @@ public sealed class BotConversation
                 Role = restoredRole,
                 SenderName = msg.SenderName,
                 SenderId = msg.SenderId,
-                Text = msg.Text,
+                Text = restoredText,
                 Timestamp = DateTimeOffset.FromUnixTimeSeconds(msg.TimeUnix),
-                ImageUrls = msg.ImageUrls,
+                ImageUrls = msg.ImageUrls ?? MessageSegmentCodec.ExtractImageUrls(restoredSegments),
                 QqMessageId = msg.QqMessageId,
                 Recalled = msg.Recalled,
                 Seq = msg.Seq,
-                AllowsCommands = restoredRole == MessageRole.Peer ? !IsUntrustedDerivedText(msg.Text) : true
+                Segments = restoredSegments,
+                AllowsCommands = restoredRole == MessageRole.Peer ? !IsUntrustedDerivedText(restoredText) : true
             });
         }
 
-        conversation.AppendRange(restored);
+        var repaired = conversation.AppendRange(restored);
 
         // 序号计数器必须“只进不退”：即使消息一条都没恢复（例如上次写库被截断），
         // 也要接着上次的号往下发 —— 否则新消息的序号会小于画像已折叠的边界（记忆冻结），
         // 还会与 (source_key, seq) 主键里的老消息撞号。
-        conversation.NextSeq = record.NextSeq;
+        conversation.InitializeNextSeq(record.NextSeq);
+        if (!repaired)
+        {
+            conversation.ResetDirtyTracking();
+        }
+
         return conversation;
     }
 
-    private void AppendRange(IEnumerable<ChatMessage> messages)
+    private bool AppendRange(IEnumerable<ChatMessage> messages)
     {
         List<ChatMessage>? evicted;
+        var repaired = false;
         lock (_gate)
         {
             foreach (var m in messages)
@@ -398,6 +588,10 @@ public sealed class BotConversation
                 else
                 {
                     m.Seq = ++_nextSeq; // 老数据没有序号：按列表顺序补一个
+                    var version = ++_dirtyVersion;
+                    _metadataDirtyVersion = version;
+                    _dirtySeqVersions[m.Seq] = version;
+                    repaired = true;
                 }
 
                 _messages.Add(m);
@@ -413,6 +607,7 @@ public sealed class BotConversation
         }
 
         NotifyEvicted(evicted);
+        return repaired;
     }
 
     /// <summary>解析 SourceKey → (是否群聊, QQ号/群号)（通道前缀在 <see cref="BotAgent.Domain.Qq.Channels"/> 里吃掉）。

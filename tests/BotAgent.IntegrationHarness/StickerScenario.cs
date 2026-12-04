@@ -51,21 +51,21 @@ public static partial class Program
             ["QQCHAT_STICKER_CURATE_INTERVAL"] = "0", // 巡检由测试手动触发，避免跟断言抢时序
             ["QQCHAT_STICKER_COOLDOWN"] = "120",      // 频率门：刚发过的同张不再重发
             // 测试用的图片服务器在 127.0.0.1：默认的 SSRF 防护会拦它（生产行为不变）
-            ["QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "1"
+            ["QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "1",
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
-        // 协议端和面板是**两个独立启动阶段**（Host/Program.cs）：只等 botWsPort 就在 Linux
-        // 容器里读过 /api/settings，会稳定拿到 Connection refused。这里按面板端口有界等待，
-        // 断言本身不放宽（仍要求 200 + 具体字段）。
         await WaitForPortAsync(panelPort, cts.Token, bot);
 
         // 先把生效的配置看清楚：这是全新数据目录，环境变量应当作为“种子”生效
-        var (settingsStatus, settingsBody) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/settings");
+        var (settingsStatus, settingsBody) = await ZbaReadConfigAsync(panelPort);
         Check("★ 测试用的表情包配置已生效（上限 3 / 候选 6；环境变量只在首次部署当种子）",
-            settingsStatus == 200 && settingsBody.Contains("\"stickerLibraryMax\":3") &&
-            settingsBody.Contains("\"stickerCandidates\":6") && settingsBody.Contains("\"enableStickers\":true") &&
-            settingsBody.Contains("\"stickerCooldownSeconds\":120"),
+            settingsStatus == 200
+            && ZbaReadSettingInt(settingsBody, "behavior", "stickerLibraryMax") == 3
+            && ZbaReadSettingInt(settingsBody, "behavior", "stickerCandidates") == 6
+            && ZbaReadSettingBool(settingsBody, "behavior", "enableStickers") == true
+            && ZbaReadSettingInt(settingsBody, "behavior", "stickerCooldownSeconds") == 120,
             settingsBody.Length > 260 ? settingsBody[^260..] : settingsBody);
 
         using var protocol = new MockProtocol { SelfId = 10001 };
@@ -130,7 +130,7 @@ public static partial class Program
         await WaitUntilAsync(
             () =>
             {
-                var (status, body) = PanelGetAsync($"http://127.0.0.1:{panelPort}/api/stickers").GetAwaiter().GetResult();
+                var (status, body) = ZbaOpsGetAsync(panelPort, "/stickers").GetAwaiter().GetResult();
                 return status == 200 && body.Contains("\"pendingDescribe\":0") && body.Contains("\"described\":" + CountStickers(dataDir));
             },
             TimeSpan.FromSeconds(40));
@@ -178,11 +178,8 @@ public static partial class Program
         Check("库里还有可被巡检删掉的图", victim is not null, Truncate(ReadIndex(dataDir), 300));
         openAi.EnqueueCuration($$"""{"delete": ["{{victim}}"], "reason": "说明模糊且从没用过"}""");
 
-        using (var http = CreatePanelHttpClient(panelPort, 10))
-        {
-            var res = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/stickers/curate", null, cts.Token);
-            Check("手动触发巡检接口可用", res.IsSuccessStatusCode, $"HTTP {(int)res.StatusCode}");
-        }
+        var (curateStatus, _) = await ZbaOpsPostAsync(panelPort, "/stickers/curate");
+        Check("手动触发巡检接口可用", curateStatus == 200, $"HTTP {curateStatus}");
 
         var deleted = await WaitUntilAsync(
             () => !ReadIndex(dataDir).Contains(victim!),

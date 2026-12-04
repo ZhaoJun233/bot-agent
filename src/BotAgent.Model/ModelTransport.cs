@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BotAgent.Domain.Conversation;
+using BotAgent.Domain.Messaging;
 using BotAgent.Domain.Model;
 using BotAgent.Domain.Ports;
 using BotAgent.Services;
@@ -125,7 +126,8 @@ public class ModelTransport : IModelTransport
         for (var nonSystemIndex = 0; nonSystemIndex < nonSystemCount; nonSystemIndex++)
         {
             var msg = nonSystemMessages[nonSystemIndex];
-            var shownText = msg.Recalled ? RecallMark + msg.Text : msg.Text;
+            var projected = MessageSegmentProjector.RenderForPrompt(msg);
+            var shownText = msg.Recalled ? RecallMark + projected : projected;
             var content = msg.Role == MessageRole.Peer && !string.IsNullOrWhiteSpace(msg.SenderName)
                 ? $"{{{msg.SenderName}}}{{{shownText}--{FormatTime(msg.Timestamp)}}}" +
                   (msg.QqMessageId is long qid && quotableIds.Contains(qid) ? $" (#{qid})" : string.Empty)

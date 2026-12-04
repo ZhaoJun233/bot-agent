@@ -41,7 +41,8 @@ public static partial class Program
             ["QQCHAT_WHITELIST"] = "*",
             ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
             ["QQCHAT_HEALTH_BIND"] = "127.0.0.1",
-            ["QQCHAT_PANEL_TOKEN"] = panelToken
+            ["QQCHAT_PANEL_TOKEN"] = panelToken,
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         };
 
         static JsonObject? FindConversation(string body, string key)
@@ -65,7 +66,7 @@ public static partial class Program
 
         async Task<JsonObject?> ReadConversationAsync()
         {
-            var response = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/state", panelToken);
+            var response = await ZbaOpsGetAsync(panelPort, "/conversations");
             return response.Status == 200 ? FindConversation(response.Body, conversationKey) : null;
         }
 
@@ -88,10 +89,9 @@ public static partial class Program
             Check("S49 面板列出已持久化会话",
                 conversation is not null && conversation["messageCount"]?.GetValue<int>() > 0);
 
-            var rename = await PanelPostJsonAsync(
-                $"http://127.0.0.1:{panelPort}/api/conversations/{Uri.EscapeDataString(conversationKey)}/rename",
-                "{\"name\":\"" + initialName + "\"}", panelToken);
-            Check("S49 面板改名成功", rename.Code == 200 && rename.Body.Contains("\"ok\":true"));
+            var rename = await ZbaOpsPostAsync(panelPort, "/conversations/action",
+                new JsonObject { ["key"] = conversationKey, ["action"] = "rename", ["name"] = initialName }.ToJsonString());
+            Check("S49 面板改名成功", rename.Status == 200 && rename.Body.Contains("\"ok\":true"));
 
             conversation = await ReadConversationAsync();
             Check("S49 改名立即反映且保留原始名称字段",
@@ -114,27 +114,22 @@ public static partial class Program
             Check("S49 重启后历史消息仍在",
                 restored?["messageCount"]?.GetValue<int>() > 0);
 
-            var narrowed = await PanelPostJsonAsync(
-                $"http://127.0.0.1:{panelPort}/api/settings",
-                "{\"messageWhitelist\":\"30004\"}", panelToken);
-            Check("S49 白名单经面板保存生效", narrowed.Code == 200);
+            var (narrowCode, _, _) = await ZbaSetAsync(panelPort, "platform", ("messageWhitelist", "30004"));
+            Check("S49 白名单经面板保存生效", narrowCode == 200);
 
-            var blocked = await PanelPostJsonAsync(
-                $"http://127.0.0.1:{panelPort}/api/conversations/{Uri.EscapeDataString(conversationKey)}/send",
-                "{\"text\":\"合成面板发送\"}", panelToken);
-            Check("S49 非白名单历史会话禁止代发", blocked.Code == 400);
+            var blocked = await ZbaOpsPostAsync(panelPort, "/conversations/action",
+                new JsonObject { ["key"] = conversationKey, ["action"] = "send", ["text"] = "合成面板发送" }.ToJsonString());
+            Check("S49 非白名单历史会话禁止代发", blocked.Status == 400);
 
-            var clear = await PanelPostJsonAsync(
-                $"http://127.0.0.1:{panelPort}/api/conversations/{Uri.EscapeDataString(conversationKey)}/clear",
-                "{}", panelToken);
-            Check("S49 清空历史成功", clear.Code == 200 && clear.Body.Contains("\"ok\":true"));
+            var clear = await ZbaOpsPostAsync(panelPort, "/conversations/action",
+                new JsonObject { ["key"] = conversationKey, ["action"] = "clear" }.ToJsonString());
+            Check("S49 清空历史成功", clear.Status == 200 && clear.Body.Contains("\"ok\":true"));
             var cleared = await ReadConversationAsync();
             Check("S49 清空只保留会话入口", cleared is not null && cleared["messageCount"]?.GetValue<int>() == 0);
 
-            var deleted = await PanelPostJsonAsync(
-                $"http://127.0.0.1:{panelPort}/api/conversations/{Uri.EscapeDataString(conversationKey)}/delete",
-                "{}", panelToken);
-            Check("S49 删除会话成功", deleted.Code == 200 && deleted.Body.Contains("\"ok\":true"));
+            var deleted = await ZbaOpsPostAsync(panelPort, "/conversations/action",
+                new JsonObject { ["key"] = conversationKey, ["action"] = "delete" }.ToJsonString());
+            Check("S49 删除会话成功", deleted.Status == 200 && deleted.Body.Contains("\"ok\":true"));
             Check("S49 删除后面板不再列出会话", await ReadConversationAsync() is null);
         }
         finally

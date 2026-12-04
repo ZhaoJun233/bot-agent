@@ -59,13 +59,15 @@ public sealed class DelegateInboundCommandHandler(
     public bool TryHandle(InboundCommandContext context) => _handle(context);
 }
 
-/// <summary>回复主链可选的记忆、同源溯源与轮次上下文贡献绑定。</summary>
+/// <summary>回复主链可选的记忆、同源溯源与轮次上下文/事件贡献绑定。</summary>
 public sealed record ReplyContextBindings(
     IUnifiedMemory? UnifiedMemory = null,
     Func<PlatformSourceLease, long, ParticipantId?>? MemoryParticipant = null,
     Action<string, UnifiedMemoryContext, string>? RecordProfileProvenance = null,
     Action<QqChatMessage, string>? ObserveCommunityInbound = null,
-    IReadOnlyList<ITurnContextContributor>? HostTurnContributors = null);
+    IReadOnlyList<ITurnContextContributor>? HostTurnContributors = null,
+    BotAgent.Services.Plugins.PluginEventDispatcher? PluginEvents = null,
+    Action<ConversationId, string>? SendPluginEventReply = null);
 
 /// <summary>确定性入站命令有序调度器：统一处理优先级排序、保留命令 Fail-Closed 阻断与阶段派发。</summary>
 public sealed class InboundCommandDispatcher

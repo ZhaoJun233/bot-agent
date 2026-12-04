@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BotAgent.Domain.Conversation;
+using BotAgent.Domain.Messaging;
 using BotAgent.Domain.Reply;
 using BotAgent.Services.Model;
 using BotAgent.Domain.Model;
@@ -160,7 +161,7 @@ public class OpenAiClient : IModelClient
         for (var i = lastSelfIndex + 1; i < window.Count; i++)
         {
             var msg = window[i];
-            if (msg.Role == MessageRole.Peer && !msg.Recalled && !MessageMarkers.IsAside(msg.Text))
+            if (msg.Role == MessageRole.Peer && !msg.Recalled && !MessageSegmentProjector.IsAsideOnly(msg))
             {
                 trailing.Add(msg);
             }
@@ -250,7 +251,7 @@ public class OpenAiClient : IModelClient
         // 撤回的消息不在此列：引用一条群里已经看不到的消息，群友看到的就是莫名其妙。
         var quotableIds = new HashSet<long>(
             window.Where(m => m.Role == MessageRole.Peer && !m.Recalled && m.QqMessageId is > 0 &&
-                              !MessageMarkers.IsAside(m.Text))   // 整条旁白（“（笑）”）不是一句话，不给编号
+                              !MessageSegmentProjector.IsAsideOnly(m))   // 整条旁白（“（笑）”）不是一句话，不给编号
                   .TakeLast(16)
                   .Select(m => m.QqMessageId!.Value));
 
@@ -332,13 +333,7 @@ public class OpenAiClient : IModelClient
         if (choices[0].TryGetProperty("message", out var message) &&
             message.TryGetProperty("content", out var contentNode))
         {
-            var rawReply = contentNode.ValueKind switch
-            {
-                JsonValueKind.String => contentNode.GetString(),
-                JsonValueKind.Array => string.Concat(contentNode.EnumerateArray()
-                    .Select(s => s.TryGetProperty("text", out var t) ? t.GetString() : null)),
-                _ => null
-            };
+            var rawReply = ModelChoiceContentExtractor.ExtractContentElement(contentNode);
             if (string.IsNullOrWhiteSpace(rawReply))
             {
                 Services.FileLog.Write("Agent", "model_content_empty");
@@ -743,8 +738,7 @@ public class OpenAiClient : IModelClient
                 return empty;
             }
 
-            using var doc = JsonDocument.Parse(json);
-            var raw = doc.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString();
+            var raw = ModelChoiceContentExtractor.ExtractText(json);
             return ParseCuration(raw, maxDelete);
         }
         catch (OperationCanceledException)
@@ -946,8 +940,7 @@ public class OpenAiClient : IModelClient
                 return (null, null, null);
             }
 
-            using var doc = JsonDocument.Parse(json);
-            var raw = doc.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString();
+            var raw = ModelChoiceContentExtractor.ExtractText(json);
             return ParseStickerDescription(raw);
         }
         catch (OperationCanceledException)
@@ -1064,11 +1057,7 @@ public class OpenAiClient : IModelClient
                 return null;
             }
 
-            using var doc = JsonDocument.Parse(json);
-            var contentNode = doc.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content");
-            var raw = contentNode.ValueKind == JsonValueKind.Array
-                ? string.Concat(contentNode.EnumerateArray().Select(s => s.TryGetProperty("text", out var t) ? t.GetString() : null))
-                : contentNode.GetString();
+            var raw = ModelChoiceContentExtractor.ExtractText(json);
             if (string.IsNullOrWhiteSpace(raw))
             {
                 return null;
@@ -1165,11 +1154,7 @@ public class OpenAiClient : IModelClient
             return null;
         }
 
-        using var doc = JsonDocument.Parse(json);
-        var contentNode = doc.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content");
-        var text = contentNode.ValueKind == JsonValueKind.Array
-            ? string.Concat(contentNode.EnumerateArray().Select(s => s.GetProperty("text").GetString()))
-            : contentNode.GetString();
+        var text = ModelChoiceContentExtractor.ExtractText(json);
 
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -1269,8 +1254,7 @@ public class OpenAiClient : IModelClient
                 return null;
             }
 
-            using var doc = JsonDocument.Parse(body);
-            var content = doc.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString()?.Trim();
+            var content = ModelChoiceContentExtractor.ExtractText(body)?.Trim();
             if (string.IsNullOrWhiteSpace(content))
             {
                 return null;

@@ -20,7 +20,7 @@ internal static class OfficialPresetPolicy
     internal const string ReleasePrefixEnvironmentVariable = "BOTAGENT_OFFICIAL_PLUGIN_RELEASE_PREFIX";
 
     internal sealed record OfficialFeatureProfile(
-        string ContractName,
+        string? ContractName,
         bool AllowControl,
         bool AllowConfiguration,
         bool RequireControlWhenApproved,
@@ -30,7 +30,7 @@ internal static class OfficialPresetPolicy
         IReadOnlySet<string> AllowedPermissions,
         IReadOnlySet<string> AllowedUiActions);
 
-    internal static readonly string ContractAssemblyVersion = new Version(1, 0, 0, 0).ToString();
+    internal static readonly string ContractAssemblyVersion = new Version(2, 0, 0, 0).ToString();
 
     private static readonly IReadOnlySet<string> EmptySet = FrozenSet<string>.Empty;
     private static readonly IReadOnlySet<string> BasicUiActions = new[]
@@ -42,7 +42,7 @@ internal static class OfficialPresetPolicy
         new Dictionary<string, OfficialFeatureProfile>(StringComparer.Ordinal)
         {
             ["preset.feature.digest"] = new(
-                "BotAgent.Digest.Contracts",
+                null,
                 AllowControl: false,
                 AllowConfiguration: false,
                 RequireControlWhenApproved: false,
@@ -52,7 +52,7 @@ internal static class OfficialPresetPolicy
                 AllowedPermissions: new[] { IGroundedTextModel.Permission, IToolExecution.Permission }.ToFrozenSet(StringComparer.Ordinal),
                 AllowedUiActions: EmptySet),
             ["preset.feature.documents"] = new(
-                "BotAgent.Documents.Contracts",
+                null,
                 AllowControl: false,
                 AllowConfiguration: false,
                 RequireControlWhenApproved: false,
@@ -62,7 +62,7 @@ internal static class OfficialPresetPolicy
                 AllowedPermissions: new[] { IWebPageTransport.Permission, IToolExecution.Permission }.ToFrozenSet(StringComparer.Ordinal),
                 AllowedUiActions: EmptySet),
             ["preset.feature.knowledge"] = new(
-                "BotAgent.Knowledge.Contracts",
+                null,
                 AllowControl: false,
                 AllowConfiguration: false,
                 RequireControlWhenApproved: false,
@@ -72,7 +72,7 @@ internal static class OfficialPresetPolicy
                 AllowedPermissions: new[] { IToolExecution.Permission }.ToFrozenSet(StringComparer.Ordinal),
                 AllowedUiActions: EmptySet),
             ["preset.feature.music"] = new(
-                "BotAgent.Music.Contracts",
+                null,
                 AllowControl: false,
                 AllowConfiguration: false,
                 RequireControlWhenApproved: false,
@@ -82,7 +82,7 @@ internal static class OfficialPresetPolicy
                 AllowedPermissions: EmptySet,
                 AllowedUiActions: EmptySet),
             ["preset.feature.personal-todo"] = new(
-                "BotAgent.PersonalTodo.Contracts",
+                null,
                 AllowControl: false,
                 AllowConfiguration: false,
                 RequireControlWhenApproved: false,
@@ -92,7 +92,7 @@ internal static class OfficialPresetPolicy
                 AllowedPermissions: new[] { IToolExecution.Permission }.ToFrozenSet(StringComparer.Ordinal),
                 AllowedUiActions: BasicUiActions.Concat(["todo.list", "todo.save", "todo.delete"]).ToFrozenSet(StringComparer.Ordinal)),
             ["preset.feature.poke"] = new(
-                "BotAgent.Poke.Contracts",
+                null,
                 AllowControl: false,
                 AllowConfiguration: false,
                 RequireControlWhenApproved: false,
@@ -112,7 +112,7 @@ internal static class OfficialPresetPolicy
                 AllowedPermissions: EmptySet,
                 AllowedUiActions: EmptySet),
             ["preset.feature.scheduler"] = new(
-                "BotAgent.Scheduler.Contracts",
+                null,
                 AllowControl: false,
                 AllowConfiguration: false,
                 RequireControlWhenApproved: false,
@@ -122,7 +122,7 @@ internal static class OfficialPresetPolicy
                 AllowedPermissions: new[] { IToolExecution.Permission }.ToFrozenSet(StringComparer.Ordinal),
                 AllowedUiActions: BasicUiActions.Concat(["scheduler.list", "scheduler.save", "scheduler.delete", "scheduler.runs"]).ToFrozenSet(StringComparer.Ordinal)),
             ["preset.feature.stickers"] = new(
-                "BotAgent.Stickers.Contracts",
+                "BotAgent.Media.Contracts",
                 AllowControl: false,
                 AllowConfiguration: false,
                 RequireControlWhenApproved: false,
@@ -142,7 +142,7 @@ internal static class OfficialPresetPolicy
                 AllowedPermissions: EmptySet,
                 AllowedUiActions: BasicUiActions.Concat(["quotas.list", "quotas.save", "quotas.find"]).ToFrozenSet(StringComparer.Ordinal)),
             ["preset.feature.vibes"] = new(
-                "BotAgent.Vibes.Contracts",
+                null,
                 AllowControl: false,
                 AllowConfiguration: false,
                 RequireControlWhenApproved: false,
@@ -152,7 +152,7 @@ internal static class OfficialPresetPolicy
                 AllowedPermissions: EmptySet,
                 AllowedUiActions: EmptySet),
             ["preset.feature.voice"] = new(
-                "BotAgent.Voice.Contracts",
+                "BotAgent.Media.Contracts",
                 AllowControl: false,
                 AllowConfiguration: false,
                 RequireControlWhenApproved: false,
@@ -162,7 +162,7 @@ internal static class OfficialPresetPolicy
                 AllowedPermissions: EmptySet,
                 AllowedUiActions: EmptySet),
             ["preset.feature.websearch"] = new(
-                "BotAgent.Research.Contracts",
+                null,
                 AllowControl: true,
                 AllowConfiguration: true,
                 RequireControlWhenApproved: false,
@@ -179,7 +179,12 @@ internal static class OfficialPresetPolicy
         }.ToFrozenDictionary(StringComparer.Ordinal);
 
     internal static readonly IReadOnlyDictionary<string, string> OfficialContractOwners =
-        Profiles.ToFrozenDictionary(pair => pair.Value.ContractName, pair => pair.Key, StringComparer.OrdinalIgnoreCase);
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["BotAgent.Profiles.Contracts"] = "preset.feature.profiles",
+            ["BotAgent.Media.Contracts"] = "preset.feature.stickers",
+            ["BotAgent.Quota.Contracts"] = "preset.feature.token-quota",
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     internal static bool IsOfficialPresetId(string? id)
         => id is not null && Profiles.ContainsKey(id);
@@ -236,7 +241,7 @@ internal static class OfficialPresetPolicy
             return false;
         if (!IsCapabilitySetAuthorized(manifest, profile, enforceRequiredCapabilities: true))
             return false;
-        return AreSharedContractsAuthorized(manifest);
+        return AreSharedContractsAuthorized(manifest, profile);
     }
 
     internal static void EnsureResourcesAuthorized(PluginPackageManifest manifest, bool allowLegacyHostDistribution)
@@ -306,14 +311,20 @@ internal static class OfficialPresetPolicy
         return true;
     }
 
-    private static bool AreSharedContractsAuthorized(PluginPackageManifest manifest)
+    private static bool AreSharedContractsAuthorized(PluginPackageManifest manifest, OfficialFeatureProfile profile)
     {
         foreach (var contract in manifest.SharedContracts ?? [])
         {
             if (contract is null) return false;
-            if (contract.Owner == manifest.Id && IsOfficialContractIdentity(contract)) continue;
-            if (!PluginSharedContractRegistry.IsHostContract(contract) && !IsOfficialContractIdentity(contract))
-                return false;
+            if (IsOfficialContractName(contract.Name))
+            {
+                if (!string.Equals(profile.ContractName, contract.Name, StringComparison.OrdinalIgnoreCase)
+                    || !IsOfficialContractIdentity(contract))
+                    return false;
+                continue;
+            }
+            if (PluginSharedContractRegistry.IsHostContract(contract)) continue;
+            return false;
         }
         return true;
     }

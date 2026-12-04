@@ -50,7 +50,8 @@ public sealed record PlatformInboundEnvelope
         Message = message with
         {
             ImageUrls = message.ImageUrls is null ? null : Array.AsReadOnly(message.ImageUrls.ToArray()),
-            VoiceAttachments = message.VoiceAttachments is null ? null : Array.AsReadOnly(message.VoiceAttachments.ToArray())
+            VoiceAttachments = message.VoiceAttachments is null ? null : Array.AsReadOnly(message.VoiceAttachments.ToArray()),
+            Segments = message.Segments is null ? null : Array.AsReadOnly(message.Segments.ToArray())
         };
     }
 

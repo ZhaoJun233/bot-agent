@@ -71,7 +71,8 @@ public static partial class Program
             ["QQCHAT_SPLIT_REPLIES"] = "0",   // 别分句，一条回复就是一次 send_group_msg
             ["QQCHAT_PROFILE_SUMMARY"] = "0", // 别让画像巡检占掉脚本回复
             ["QQCHAT_STICKERS"] = "0",        // 本场景只关心引用，关掉表情包避免干扰
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString()
+            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
@@ -376,9 +377,8 @@ public static partial class Program
         const long msgPing = 7401;   // 点名那条（@ 机器人）
         const long msgOther = 7402;  // 之后别人插的一句（模型更想接的那条）
         await WaitForQuoteIdleAsync();
-        var pacingSave = await PanelPostJsonAsync($"http://127.0.0.1:{panelPort}/api/settings",
-            """{"groupContinuationWaitSeconds":1}""");
-        Check("点名优先场景使用已保存的续话等待", pacingSave.Code == 200, $"HTTP {pacingSave.Code}");
+        var (pacingCode, _, _) = await ZbaSetAsync(panelPort, "behavior", ("groupContinuationWaitSeconds", 1));
+        Check("点名优先场景使用已保存的续话等待", pacingCode == 200, $"HTTP {pacingCode}");
         openAi.ClearScriptedReplies();
         openAi.AddRule($"(#{msgPing})",
             $$"""{"suitability": 80, "reply": "我在，什么事", "replyTo": {{msgOther}}}""", silence);

@@ -13,6 +13,5 @@
   <ItemGroup Condition="'$(PluginSdkPath)' != ''">
     <Reference Include="BotAgent.Core" HintPath="$(PluginSdkPath)/BotAgent.Core.dll" Private="false" />
     <Reference Include="BotAgent.Plugin.Contracts" HintPath="$(PluginSdkPath)/BotAgent.Plugin.Contracts.dll" Private="false" />
-    <Reference Include="BotAgent.HealthReporting.Contracts" HintPath="$(PluginSdkPath)/BotAgent.HealthReporting.Contracts.dll" Private="false" />
   </ItemGroup>
 </Project>

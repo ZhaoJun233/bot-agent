@@ -64,12 +64,14 @@ public sealed class ReverseWsTransport : IOneBotTransport
     {
         if (Interlocked.Exchange(ref _stopRequested, 1) != 0) return;
         _cts.Cancel();
+        WsConnection? previous;
         lock (_connectionLock)
         {
-            _connection?.Close();
+            previous = _connection;
             _connection = null;
-            OnStateChanged?.Invoke(false);
         }
+        previous?.Close();
+        OnStateChanged?.Invoke(false);
 
         foreach (var client in _clients.Keys)
         {
@@ -163,21 +165,19 @@ public sealed class ReverseWsTransport : IOneBotTransport
 
             Interlocked.Decrement(ref _pendingHandshakes);
             pending = false;
+            WsConnection? previous;
             lock (_connectionLock)
             {
                 ct.ThrowIfCancellationRequested();
-                var previous = _connection;
+                previous = _connection;
                 connection.TextReceived += text =>
                 {
-                    lock (_connectionLock)
-                    {
-                        if (ReferenceEquals(_connection, connection)) OnText?.Invoke(text);
-                    }
+                    if (ReferenceEquals(_connection, connection)) OnText?.Invoke(text);
                 };
                 _connection = connection;
-                previous?.Close();
-                OnStateChanged?.Invoke(true);
             }
+            previous?.Close();
+            if (ReferenceEquals(_connection, connection)) OnStateChanged?.Invoke(true);
 
             await connection.RunAsync(ct);
         }
@@ -191,14 +191,16 @@ public sealed class ReverseWsTransport : IOneBotTransport
             connection?.Close();
             client.Dispose();
             _clients.TryRemove(client, out _);
+            var disconnected = false;
             lock (_connectionLock)
             {
                 if (connection is not null && ReferenceEquals(_connection, connection))
                 {
                     _connection = null;
-                    OnStateChanged?.Invoke(false);
+                    disconnected = true;
                 }
             }
+            if (disconnected) OnStateChanged?.Invoke(false);
         }
     }
 

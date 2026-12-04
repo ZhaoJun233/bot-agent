@@ -1,6 +1,7 @@
 using BotAgent.Domain.Messaging;
 using BotAgent.Domain.Platforms;
 using BotAgent.Services.OneBot;
+using BotAgent.Services.Reply;
 
 namespace BotAgent.Services.Qq;
 
@@ -35,27 +36,11 @@ public sealed class PlatformSourceLease
     public override string ToString() => "PlatformSourceLease";
 }
 
-/// <summary>Per-execution routing only; queues must explicitly capture and restore the lease.</summary>
+/// <summary>Per-execution routing façade backed by <see cref="TurnExecutionContext" />.</summary>
 public static class PlatformSourceExecution
 {
-    private static readonly AsyncLocal<PlatformSourceLease?> Ambient = new();
-    public static PlatformSourceLease? Current => Ambient.Value;
+    public static PlatformSourceLease? Current => TurnExecutionContext.Current?.SourceLease;
 
     public static IDisposable Enter(PlatformSourceLease? source)
-    {
-        var previous = Ambient.Value;
-        Ambient.Value = source;
-        return new Restore(previous);
-    }
-
-    private sealed class Restore(PlatformSourceLease? previous) : IDisposable
-    {
-        private bool _disposed;
-        public void Dispose()
-        {
-            if (_disposed) return;
-            _disposed = true;
-            Ambient.Value = previous;
-        }
-    }
+        => TurnExecutionContext.EnterSourceLease(source);
 }

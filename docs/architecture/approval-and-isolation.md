@@ -8,8 +8,8 @@
 | 执行路径 | 走不走审批 | 说明 |
 | --- | --- | --- |
 | 聊天轮里的高风险工具（搜索 / 点歌 / 语音 / 表情 / 戳一戳） | **不**走审批 | 走能力闸门 `ToolGate`（策略 `ToolPolicy`），由配置开关注销；它们不算「任意代码执行」 |
-| 聊天轮里的「模型点名工具」 | 走审批，但只认服务端固定工具 | `ApprovalFlow.FixedToolId`（`demo.echo`，**无真实副作用**的假工具）——模型点名别的工具连单都开不出来 |
-| 普通 `//` 命令、旧 `POST /api/agent` 直跑的服务器 agent 工具 | **不**走任务级前置审批；尚未接入 `AgentTaskRuntime` | 仍由 `ServerToolGate` 的 `ToolPolicy`（默认关 + 显式放行集）管；`HighRiskExceptions` 是显式放行通道，不能把它描述成人工审批。迁移这些旧入口仍是独立工作 |
+| 聊天轮里的「模型点名工具」 | 走审批（覆盖 `demo.echo` 与已纳入 `realApprovableIds` 的写工具，如 `knowledge` 写工具） | 见 [ADR-0007](../decisions/0007-write-tool-approval-and-plugin-capability-policy.md)：建单前冻结参数校验、抑制伪造 `reply` 确认 |
+| 普通 `//` 命令（旧 `POST /api/agent` 已随 Stage 6B 退役） | **不**走任务级前置审批；仍由 `ServerToolGate` 的 `ToolPolicy` 管 | `HighRiskExceptions` 是显式放行通道，不能把它描述成人工审批 |
 | ZBA / 面板提交的**任务**（`POST /zba/v1/tasks`） | 审批开关开启且**有效工具作用域**含 bash / write / docker 时，走任务级前置审批 | `TaskApprovalGate` 按与执行器一致的配置白名单交集判定；省略或空 `toolScope` 是继承，不是无工具。批准之前执行器一次都不会被调用，批准后从同一张单继续 |
 
 > **#137 落地的是任务级、不是工具级**：粒度是粗的 —— 任务的**有效工具作用域只要包含**高风险工具，整条任务都要先批（哪怕最后一步都没用上 bash）。
@@ -32,12 +32,12 @@
 
 ## 3. 三条独立的 fail-closed
 
-面板这条写路径（`/api/approvals/decide`）能让「需要批准的工具」真的走完执行，所以三道闸各自独立：
+ZBA 审批写路径（`POST /zba/v1/approvals/{id}/decide`；旧 `/api/approvals/decide` 已随 Stage 6B 退役）能让「需要批准的工具」真的走完执行，所以三道闸各自独立：
 
 | 闸 | 位置 | 关掉时 |
 | --- | --- | --- |
-| 面板令牌必须已配置 | `src/BotAgent.Headless/Adapters/Panel/WebUiServer.Approvals.cs` | `panel_token_required`（未配令牌时面板对回环全开，这时放行等于交出执行权） |
-| 审批总开关必须开 | 同上 + `ZbaHostBackend.DecideApprovalAsync` | `approvals_disabled` |
+| ZBA Admin Bearer 必须已配置 | `ZbaRoutes` / `ZbaHostBackend`（`src/BotAgent.Headless/Adapters/Panel/Zba/`） | `503 zba_not_configured`（未配令牌 fail-closed） |
+| 审批总开关必须开 | `ZbaHostBackend.DecideApprovalAsync` | `approvals_disabled` |
 | 判定一条都不放宽 | `ApprovalUseCase.PanelDecide` → `ApprovalFlow.Handle` | 走的是群里同一条判定，不另写一套 |
 
 ## 4. 执行隔离（#117 补齐的两处）

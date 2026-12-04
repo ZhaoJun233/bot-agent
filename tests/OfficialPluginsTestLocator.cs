@@ -35,7 +35,7 @@ internal static class OfficialPluginsTestLocator
     }
 
     internal static (PluginPackageManifest Manifest, byte[] ArchiveBytes, string Directory) ReadOfficialRelease(
-        string marketplaceRoot, string featureFolder, string pluginId, string version = "1.1.0")
+        string marketplaceRoot, string featureFolder, string pluginId, string version = "2.0.0")
     {
         var releasesRoot = Path.Combine(marketplaceRoot, "artifacts", "official-releases");
         var releaseDir = Directory.Exists(Path.Combine(releasesRoot, pluginId))

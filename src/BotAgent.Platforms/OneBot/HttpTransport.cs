@@ -12,7 +12,7 @@ namespace BotAgent.Services.OneBot;
 public sealed class HttpTransport : IOneBotTransport
 {
     private readonly string _baseUrl;
-    private readonly string? _token;
+    private readonly HttpClient _http;
     private readonly CancellationTokenSource _cts = new();
     private Task? _loopTask;
     private int _failCount;
@@ -27,7 +27,12 @@ public sealed class HttpTransport : IOneBotTransport
     public HttpTransport(string address, string? token)
     {
         _baseUrl = address.TrimEnd('/');
-        _token = string.IsNullOrWhiteSpace(token) ? null : token;
+        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            _http.DefaultRequestHeaders.Authorization =
+                new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        }
     }
 
     public Task StartAsync()
@@ -48,7 +53,23 @@ public sealed class HttpTransport : IOneBotTransport
         SetConnected(false);
     }
 
-    public void Dispose() => Stop();
+    public void Dispose()
+    {
+        Stop();
+        var loop = _loopTask;
+        if (loop is null || loop.IsCompleted)
+        {
+            DisposeResources();
+            return;
+        }
+
+        _ = loop.ContinueWith(
+            static (_, state) => ((HttpTransport)state!).DisposeResources(),
+            this,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
 
     public async Task StopAsync(CancellationToken ct = default)
     {
@@ -58,7 +79,14 @@ public sealed class HttpTransport : IOneBotTransport
             try { await loop.ConfigureAwait(false); }
             catch (OperationCanceledException) { }
         }
-        if (Interlocked.Exchange(ref _disposed, 1) == 0) _cts.Dispose();
+        DisposeResources();
+    }
+
+    private void DisposeResources()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _cts.Dispose();
+        _http.Dispose();
     }
 
     public async Task SendActionAsync(string action, string paramsJson, string echo, CancellationToken ct = default)
@@ -138,18 +166,11 @@ public sealed class HttpTransport : IOneBotTransport
 
     private async Task<HttpResponseMessage> PostAsync(string action, string paramsJson, CancellationToken ct)
     {
-        using var http = new HttpClient();
-        http.Timeout = TimeSpan.FromSeconds(8);
-        if (_token is not null)
-        {
-            http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _token);
-        }
-
         using var request = new HttpRequestMessage(HttpMethod.Post, _baseUrl + "/" + action)
         {
             Content = new StringContent(paramsJson, Encoding.UTF8, "application/json")
         };
-        var response = await MemoryUseScope.UseForDelivery(() => http.SendAsync(request, ct));
+        var response = await MemoryUseScope.UseForDelivery(() => _http.SendAsync(request, ct));
         response.EnsureSuccessStatusCode();
         return response;
     }

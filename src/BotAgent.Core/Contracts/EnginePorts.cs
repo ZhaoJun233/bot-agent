@@ -28,5 +28,6 @@ namespace BotAgent.Services.Resilience
         bool IsActive(string sourceKey);
         bool HasAnyActive();
         ProtocolBackoffDecision EvaluateText(string sourceKey, bool directAddress, string text);
+        void ObserveFailure(string sourceKey, string action, int retcode, string? wording = null) { }
     }
 }

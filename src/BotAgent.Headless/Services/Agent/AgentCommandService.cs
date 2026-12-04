@@ -224,7 +224,10 @@ public sealed partial class AgentCommandService : IAgentCommandService
         try
         {
             await entry.AckGate.Task.WaitAsync(linked.Token).ConfigureAwait(false);
-            using var sourceScope = PlatformSourceExecution.Enter(entry.Task.SourceLease);
+            using var turnScope = BotAgent.Services.Reply.TurnExecutionContext.Enter(new BotAgent.Services.Reply.TurnExecutionContext(
+                SourceLease: entry.Task.SourceLease,
+                InboundEnvelope: entry.MemoryEnvelope,
+                CancellationToken: linked.Token));
             using var memoryTurn = BotAgent.Services.Reply.UnifiedMemoryTurn.Begin(_unifiedMemory, entry.MemoryEnvelope);
             try
             {

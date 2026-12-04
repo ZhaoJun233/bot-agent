@@ -1,6 +1,6 @@
 # Quota public contract ownership
 
-BotAgent.Quota.Contracts has its own version 1.0.0 and depends only on BotAgent.Plugin.Contracts. Its source is contracts/quota. It owns the unchanged public names and signatures of TenantQuotaSnapshot, TenantQuotaPolicy, TenantQuotaManagementSnapshot, TenantQuotaManagementException, ITenantQuotaLedger and ITenantQuotaManagement. Core forwards their previous assembly-qualified identities; there is no reverse dependency on Core.
+`BotAgent.Quota.Contracts` carries its own independent version (**`2.0.0`** under SPI 2.0) and depends only on `BotAgent.Plugin.Contracts`. Its source is `contracts/quota`. It owns `TenantQuotaSnapshot`, `TenantQuotaPolicy`, `TenantQuotaManagementSnapshot`, `TenantQuotaManagementException`, `ITenantQuotaLedger`, and `ITenantQuotaManagement`. `Core` preserves compatibility type forwards; there is no reverse dependency on `Core`.
 
 The quota implementation has an independent version. Its binary SDK build supplies Core, Plugin.Contracts and Quota.Contracts. The contract project can itself be built with only the generic Plugin.Contracts binary and cleared package feeds. Neither a private host project nor quota implementation is needed to build that contract.
 
@@ -18,4 +18,4 @@ An actual preceding quota package, compiled when all six types lived in Core, ru
 
 Synthetic checks exercise default disabled control management, the packaged duplicate, independent contract versions 1 and 2, wrong owner/hash/version rejection, undeclared direct references and the actual old package. Existing HTTP and lifecycle regression checks still apply. These are type and lifecycle guarantees, not a managed-code sandbox or whole-host downgrade proof.
 
-Quota HTTP declarations, DTO projection and UI sources have since moved to the package or its independent contract. The two implementation source links and their unused host classes are retired. Quota schema/migration ownership and D2 runtime route/UI adoption remain open; this does not complete P08/R2 acceptance.
+Quota HTTP declarations, DTO projection and sandbox UI assets live in `contracts/quota`, `contracts/ui/quotas/`, and the official marketplace package (`preset.feature.token-quota`), with D2 runtime UI session delivery (`/zba/v1/plugins/{id}/ui/...`) implemented in the host.

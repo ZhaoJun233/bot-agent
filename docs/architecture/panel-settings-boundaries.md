@@ -1,4 +1,6 @@
-# 面板设置保存与回读的职责边界（#109）
+# 面板设置保存与回读的职责边界（#109 / Stage 6B 退役说明）
+
+> **Stage 6B 退役更新（ADR-0011）**：本文记录的 `PanelLegacy*.cs`、`WebUiServer.Settings*.cs` 与旧 `/api/settings` 控制面已随 Stage 6B 彻底删除；现行控制面统一经 `ZbaHostBackend`（`POST /zba/v1/configuration/read|save|find`）调用 `ConfigurationStore`（851 行）、`ConfigurationIntentNormalizer` 与 `SettingsStore`（750 行，均已收敛至 `<= 1000` 行）。以下历史文件地图仅作职责分层背景参考。
 
 面板的"配置"这条链路有三件事容易混在一起：**把请求翻译成意图**、**把意图落成事务**、**把库里的值投影回面板**。
 拆分前它们都挤在 `src/BotAgent.Headless/Adapters/Panel/WebUiServer.Settings.cs`（1127 行）里，旁边还贴着

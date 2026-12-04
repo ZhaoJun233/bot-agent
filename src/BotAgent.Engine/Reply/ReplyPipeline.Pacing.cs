@@ -261,6 +261,22 @@ public sealed partial class ReplyPipeline
         return cancelled;
     }
 
+    private static readonly TimeSpan PacingIdleConversationTtl = TimeSpan.FromHours(6);
+    private const int PacingMaxIdleConversations = 512;
+
+    private void PrunePacingState(DateTime nowUtc)
+    {
+        lock (_pacingSync)
+        {
+            foreach (var key in _pacingBusyUntil.Where(kv => kv.Value <= nowUtc).Select(kv => kv.Key).ToArray())
+            {
+                _pacingBusyUntil.Remove(key);
+            }
+
+            _pacingCoordinator.PruneIdle(nowUtc, PacingIdleConversationTtl, PacingMaxIdleConversations);
+        }
+    }
+
     private void StopPacing()
     {
         PacedReplyWork[] cancelled;

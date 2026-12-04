@@ -54,7 +54,7 @@ internal static partial class CompositionRoot
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             DetachBusiness();
-            Server.Dispose();
+            await Server.StopAsync().ConfigureAwait(false);
             await Assembly.PluginRuntime.DisposeAsync().ConfigureAwait(false);
         }
     }
@@ -91,25 +91,44 @@ internal static partial class CompositionRoot
         }
     }
 
-    private static async Task DisposeIncompleteBusinessAsync(Assembly a)
+    private static Task DisposeIncompleteBusinessAsync(Assembly a)
+        => HostedShutdownCoordinator.StopAllAsync(BuildIncompleteShutdownComponents(a), "business_cleanup_incomplete");
+
+    private static IEnumerable<BotAgent.Domain.Ports.IHostedComponent> BuildIncompleteShutdownComponents(Assembly a)
     {
-        var failures = new List<Exception>();
-        try { a.Web?.Dispose(); } catch (Exception error) { failures.Add(error); }
-        try { if (a.Background is not null) await a.Background.StopAsync(); } catch (Exception error) { failures.Add(error); }
-        try { if (a.ScheduledJobs is not null) await a.ScheduledJobs.DisposeAsync(); } catch (Exception error) { failures.Add(error); }
-        try { if (a.Zba is not null) await a.Zba.DisposeAsync(); } catch (Exception error) { failures.Add(error); }
-        try { if (a.TaskRuntime is not null) await a.TaskRuntime.DisposeAsync(); } catch (Exception error) { failures.Add(error); }
-        try { a.HealthReports?.Dispose(); } catch (Exception error) { failures.Add(error); }
-        try { a.Backups?.Dispose(); } catch (Exception error) { failures.Add(error); }
-        try { if (a.Management is not null) await a.Management.StopAsync(); } catch (Exception error) { failures.Add(error); }
-        try { if (a.Management is not null) await a.Management.DisposeAsync(); } catch (Exception error) { failures.Add(error); }
-        try { a.Agent?.Dispose(); } catch (Exception error) { failures.Add(error); }
-        try { (a.Source as IDisposable)?.Dispose(); } catch (Exception error) { failures.Add(error); }
-        try { if (a.Mcp?.Runtime is { } mcp) await mcp.DisposeAsync(); } catch (Exception error) { failures.Add(error); }
-        foreach (var transport in a.OwnedTransports)
+        if (a.Web is not null)
+            yield return DelegateHostedComponent.Async("web-surface", BotAgent.Domain.Ports.HostedShutdownOrder.WebSurface, ct => a.Web.StopAsync(ct));
+        if (a.Management is not null)
         {
-            try { transport.Dispose(); } catch (Exception error) { failures.Add(error); }
+            yield return DelegateHostedComponent.Async("management-stop", BotAgent.Domain.Ports.HostedShutdownOrder.InboundIngress, _ => a.Management.StopAsync());
+            yield return new DelegateHostedComponent("management-dispose", BotAgent.Domain.Ports.HostedShutdownOrder.InboundIngress, _ => a.Management.DisposeAsync());
         }
-        if (failures.Count > 0) throw new AggregateException("business_cleanup_incomplete", failures);
+        if (a.Background is not null)
+            yield return DelegateHostedComponent.Async("background-evaluator", BotAgent.Domain.Ports.HostedShutdownOrder.BackgroundWorkers, _ => a.Background.StopAsync());
+        if (a.ScheduledJobs is not null)
+            yield return new DelegateHostedComponent("scheduled-jobs", BotAgent.Domain.Ports.HostedShutdownOrder.BackgroundWorkers, _ => a.ScheduledJobs.DisposeAsync());
+        if (a.Zba is not null)
+            yield return new DelegateHostedComponent("zba-runtime", BotAgent.Domain.Ports.HostedShutdownOrder.BackgroundWorkers, _ => a.Zba.DisposeAsync());
+        if (a.TaskRuntime is not null)
+            yield return new DelegateHostedComponent("agent-task-runtime", BotAgent.Domain.Ports.HostedShutdownOrder.BackgroundWorkers, _ => a.TaskRuntime.DisposeAsync());
+        if (a.HealthReports is not null)
+            yield return DelegateHostedComponent.Sync("health-reports", BotAgent.Domain.Ports.HostedShutdownOrder.BackgroundWorkers, () => a.HealthReports.Dispose());
+        if (a.Backups is not null)
+            yield return DelegateHostedComponent.Sync("database-backups", BotAgent.Domain.Ports.HostedShutdownOrder.BackgroundWorkers, () => a.Backups.Dispose());
+        if (a.Agent is not null)
+            yield return DelegateHostedComponent.Sync("bot-agent-host", BotAgent.Domain.Ports.HostedShutdownOrder.AgentAndPlugins, () => a.Agent.Dispose());
+        if (a.Source is IDisposable disposableSource)
+            yield return DelegateHostedComponent.Sync("platform-source", BotAgent.Domain.Ports.HostedShutdownOrder.AgentAndPlugins, () => disposableSource.Dispose());
+        if (a.Mcp?.Runtime is { } mcp)
+            yield return new DelegateHostedComponent("mcp-runtime", BotAgent.Domain.Ports.HostedShutdownOrder.AgentAndPlugins, _ => mcp.DisposeAsync());
+        for (var i = 0; i < a.OwnedTransports.Count; i++)
+        {
+            var transport = a.OwnedTransports[i];
+            yield return DelegateHostedComponent.Sync($"owned-transport-{i}", BotAgent.Domain.Ports.HostedShutdownOrder.AgentAndPlugins, () => transport.Dispose());
+        }
+        if (a.Registry is not null)
+            yield return DelegateHostedComponent.Async("conversation-registry-flush", BotAgent.Domain.Ports.HostedShutdownOrder.PersistenceFlush, ct => a.Registry.FlushAsync(ct));
+        if (a.Traces is not null)
+            yield return DelegateHostedComponent.Async("turn-trace-flush", BotAgent.Domain.Ports.HostedShutdownOrder.PersistenceFlush, ct => a.Traces.FlushAsync(ct));
     }
 }

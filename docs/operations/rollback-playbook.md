@@ -58,7 +58,7 @@
 - **二进制回滚不等于 schema 回滚**。普通启动只做前向迁移；schema 15 → 14 有单独的离线逆迁移命令。其他版本不能由此推断可逆；缺少已验证逆迁移时，需要组合维护窗口及共同恢复点，不能静默丢失增量。
 - **容器路线**：先核对 `prev` 镜像 ID，恢复配套的数据、配置及插件后，才创建并启动挂载该恢复根的旧容器；不要让旧镜像先连接新版本数据。保留原数据根，新根不混入原库的 WAL / SHM。
 - 当前候选 schema 为 15，下面的 10 / 11 / 12 是历史演练记录。按目标候选的版本闸与数据语义判断兼容性，不手改 `user_version` 降级，也不只凭版本号相同宣称兼容。
-- **`v1.4.0`（17 包）升至本候选（22 包 + Phase 1–5）专项回滚硬规则**：虽然 SQLite `user_version` 同为 15，但升级前**必须同时备份 `data/botagent.db` 与 `data/plugins/`**；若需回滚到 `qqchat-agent:prev`（`v1.4.0`），**必须同时恢复两份升级前快照**，绝不能只回退镜像而继续挂载已写入新包（第 18–22 包）清单或 Phase 3 记忆类别（`UnifiedMemoryFactCategory` 3..5）的新数据目录，否则旧版本会触发 `plugin_metadata_unreadable` 与记忆状态异常（`_faulted`）。
+- **在 `v1.4.0` 与解耦架构（9 内置 `system.*` + 13 市场 `preset.feature.*` / Phase 1–5）间回退的硬规则**：虽然 SQLite `user_version` 同为 15，但升级前**必须同时备份 `data/botagent.db` 与 `data/plugins/`**；若需回滚到 `qqchat-agent:prev`（`v1.4.0`），**必须同时恢复两份升级前快照**，绝不能只回退镜像而继续挂载已写入新清单结构或 Phase 3 记忆类别（`UnifiedMemoryFactCategory` 3..5）的新数据目录，否则旧版本会触发 `plugin_metadata_unreadable` 与记忆状态异常（`_faulted`）。
 - 回滚后**不要**立刻删备份：确认稳定运行至少一个完整的观察窗口再清理。
 
 ---
@@ -94,7 +94,9 @@
 所以 .NET 8 旧二进制**能直接读** .NET 10 建的库。这是**特例，不是通则** —— 任何动了 schema 的升级
 仍然只能靠快照回退（见 §6）。
 
-### 4.2 回滚后验证时的一个坑：`POST /api/settings` 要发**最小体**
+### 4.2 历史验证坑（旧 `POST /api/settings`，现行请走 ZBA `configuration/save`）
+
+> **现行说明**：Stage 6B 已退役旧 `/api/settings`；回滚后验证写入请通过 `/web/` 控制台或 `POST /zba/v1/configuration/save`（带 `expectedRevision` + `idempotencyKey`）。以下保留 2026-10 历史跨版本演练记录：
 
 跨版本演练里 S2 曾返回 503，一度被误判成升级回归。实测对照：
 

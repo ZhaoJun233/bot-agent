@@ -78,7 +78,8 @@ internal sealed partial class ReplyDelivery(
     IProtocolRiskBackoff? riskBackoff,
     Func<string, bool> allowsFeature,
     ISettingsBox? settingsBox = null,
-    IPlatformPolicyResolver? platformPolicies = null)
+    IPlatformPolicyResolver? platformPolicies = null,
+    Func<IReadOnlyList<ITurnDeliveryContributor>>? turnDeliveryContributors = null)
 {
     private readonly ReplyHooks _hooks = hooks;
     private readonly ConversationRegistry _registry = registry;
@@ -96,6 +97,7 @@ internal sealed partial class ReplyDelivery(
     private readonly Func<string, bool> _allowsFeature = allowsFeature;
     private readonly ISettingsBox? _settingsBox = settingsBox;
     private readonly IPlatformPolicyResolver? _platformPolicies = platformPolicies;
+    private readonly Func<IReadOnlyList<ITurnDeliveryContributor>>? _turnDeliveryContributors = turnDeliveryContributors;
 
     /// <summary>
     /// 语音那条路（第 4 步之一）：过技术性限制（开关 / 字数上限 / 同会话频率下限 / 能力闸门）→ 拼 /speak URL
@@ -152,6 +154,10 @@ internal sealed partial class ReplyDelivery(
             else if (!AllowVoice(conversation, out var voiceReason))
             {
                 voiceSkipWhy = voiceReason;
+            }
+            else if (!AllowsByDeliveryContributors(conversation.SourceKey, "voice", out var deliveryWhy))
+            {
+                voiceSkipWhy = $"交付插件拒绝（{deliveryWhy}）";
             }
             // 语速/情绪/音调**由模型按语境自己定**（管理员 2026-09-21）：它给了就用它的，
             // 没给就退回面板里那三个默认值；面板值仍受同样范围限制。
@@ -512,6 +518,11 @@ internal sealed partial class ReplyDelivery(
         if (!_approvals.AllowCapability(conversation, "poke.send", null, out var pokeCapWhy, pinned: caps))
         {
             _hooks.Log($"这次不戳 {pokeUserId}（能力闸门拒绝：{pokeCapWhy}）");
+            return false;
+        }
+        if (!AllowsByDeliveryContributors(conversation.SourceKey, "poke", out var pokeDeliveryWhy))
+        {
+            _hooks.Log($"[SPI2] 戳一戳交付被插件拒绝（{pokeDeliveryWhy}）");
             return false;
         }
         using var validation = ReplyCommitBoundary.EnterValidation(() =>

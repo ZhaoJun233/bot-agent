@@ -38,7 +38,9 @@ public static partial class Program
             ["QQCHAT_UIN"] = "10001",
             ["QQCHAT_WHITELIST"] = groupId.ToString(),
             ["QQCHAT_HEALTH_PORT"] = healthPort.ToString(),
-            ["QQCHAT_PANEL_TOKEN"] = "" // Exercise password-session auth without enabling legacy approval tokens.
+            ["QQCHAT_PANEL_TOKEN"] = "",
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken,
+            ["BOTAGENT_ZBA_READ_TOKEN"] = SyntheticZbaReadToken,
         });
 
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
@@ -46,104 +48,29 @@ public static partial class Program
 
         var panel = $"http://127.0.0.1:{healthPort}";
 
-        // Keep the no-token approval invariant, but authenticate ordinary panel operations with a cookie.
-        using var sessionHttp = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) };
-        using var login = await sessionHttp.PostAsync($"{panel}/api/auth/login",
-            new StringContent(new JsonObject { ["password"] = SyntheticPanelPassword }.ToJsonString(),
-                System.Text.Encoding.UTF8, "application/json"), cts.Token);
-        Check("未配令牌时仍需密码登录", login.IsSuccessStatusCode, $"HTTP {(int)login.StatusCode}");
-        var loginBody = JsonNode.Parse(await login.Content.ReadAsStringAsync(cts.Token));
-        Check("首次密码登录要求先改密", loginBody?["mustChangePassword"]?.GetValue<bool>() == true);
-        using var changed = await sessionHttp.PostAsync($"{panel}/api/auth/change-password",
-            new StringContent(new JsonObject
-            {
-                ["currentPassword"] = SyntheticPanelPassword,
-                ["newPassword"] = "synthetic-s46-changed-password"
-            }.ToJsonString(), System.Text.Encoding.UTF8, "application/json"), cts.Token);
-        Check("完成改密后获得正式面板会话", changed.IsSuccessStatusCode, $"HTTP {(int)changed.StatusCode}");
-
-        // ── 登录/改密的非法 JSON 形状必须映射成 400，不能因为索引异常留下 200 空响应 ──
-        using (var malformedClient = new HttpClient { Timeout = TimeSpan.FromSeconds(15) })
+        // Verify retired legacy panel auth & routes all return 404.
+        foreach (var (method, legacyPath) in new (string Method, string Path)[]
         {
-            foreach (var malformedBody in new[] { "[]", "1", """{"password":12}""", """{"password":[]}""", """{"password":{}}""" })
-            {
-                using var response = await malformedClient.PostAsync($"{panel}/api/auth/login",
-                    new StringContent(malformedBody, System.Text.Encoding.UTF8, "text/plain"), cts.Token);
-                Check($"非法登录请求形状返回 400（{malformedBody}）", (int)response.StatusCode == 400,
-                    $"HTTP {(int)response.StatusCode}");
-            }
+            ("POST", "/api/auth/login"),
+            ("POST", "/api/auth/change-password"),
+            ("GET", "/api/tools"),
+            ("GET", "/api/dashboard"),
+            ("GET", "/api/settings"),
+        })
+        {
+            var retired = method == "POST"
+                ? (await PostJsonAsync(panel + legacyPath, "{}")).Code
+                : (await HttpGetAsync(panel + legacyPath)).Status;
+            Check($"已退役旧路由返回 404（{method} {legacyPath}）", retired == 404, $"HTTP {retired}");
         }
 
-        foreach (var malformedBody in new[] { "[]", """{"newPassword":12}""", """{"newPassword":[]}""" })
-        {
-            using var response = await sessionHttp.PostAsync($"{panel}/api/auth/change-password",
-                new StringContent(malformedBody, System.Text.Encoding.UTF8, "text/plain"), cts.Token);
-            Check($"非法改密请求形状返回 400（{malformedBody}）", (int)response.StatusCode == 400,
-                $"HTTP {(int)response.StatusCode}");
-        }
+        var (anonymousCode, _) = await ZbaRequestAsync(healthPort, "GET", "/ops/tools", token: null);
+        Check("未认证读取 ZBA 工具目录返回 401", anonymousCode == 401, $"HTTP {anonymousCode}");
 
-        // 校验失败不能损坏原密码；成功登录仍应正常。
-        using (var validClient = new HttpClient { Timeout = TimeSpan.FromSeconds(15) })
-        using (var validLogin = await validClient.PostAsync($"{panel}/api/auth/login",
-            new StringContent("{\"password\":\"synthetic-s46-changed-password\"}", System.Text.Encoding.UTF8, "application/json"), cts.Token))
-        {
-            Check("非法形状之后原密码仍可登录", validLogin.IsSuccessStatusCode, $"HTTP {(int)validLogin.StatusCode}");
-        }
-
-        // ── Origin 必须同时校验 scheme + host + effective port ──
-        var panelOrigin = $"http://127.0.0.1:{healthPort}";
-        var otherOriginPort = FreePort(healthPort + 1);
-        async Task<(int Code, string Body)> OriginPostAsync(string origin, string json, string? host = null, string? forwarded = null)
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Post, $"{panel}/api/settings");
-            request.Headers.TryAddWithoutValidation("Origin", origin);
-            if (host is not null) request.Headers.Host = host;
-            if (forwarded is not null) request.Headers.TryAddWithoutValidation("X-Forwarded-Proto", forwarded);
-            request.Content = new StringContent(json, System.Text.Encoding.UTF8, "text/plain");
-            using var response = await sessionHttp.SendAsync(request, cts.Token);
-            return ((int)response.StatusCode, await response.Content.ReadAsStringAsync(cts.Token));
-        }
-        async Task<string> SavedCooldownAsync()
-        {
-            using var response = await sessionHttp.GetAsync($"{panel}/api/settings", cts.Token);
-            var root = JsonNode.Parse(await response.Content.ReadAsStringAsync(cts.Token)) as JsonObject;
-            return root?["runtime"]?["groupInterjectionCooldownSeconds"]?.ToString() ?? "(missing)";
-        }
-
-        var (sameOriginCode, _) = await OriginPostAsync(panelOrigin, """{"groupInterjectionCooldownSeconds":11}""");
-        Check("同源 Cookie 写请求仍成功", sameOriginCode == 200 && await SavedCooldownAsync() == "11",
-            $"HTTP {sameOriginCode} cooldown={await SavedCooldownAsync()}");
-        var (crossPortCode, _) = await OriginPostAsync($"http://127.0.0.1:{otherOriginPort}", """{"groupInterjectionCooldownSeconds":22}""");
-        Check("★ 同主机异端口 Origin 被拒且不落盘", crossPortCode == 403 && await SavedCooldownAsync() == "11",
-            $"HTTP {crossPortCode} cooldown={await SavedCooldownAsync()}");
-        var (crossSchemeCode, _) = await OriginPostAsync($"https://127.0.0.1:{healthPort}", """{"groupInterjectionCooldownSeconds":33}""");
-        Check("★ 同主机异协议 Origin 被拒且不落盘", crossSchemeCode == 403 && await SavedCooldownAsync() == "11",
-            $"HTTP {crossSchemeCode} cooldown={await SavedCooldownAsync()}");
-        var (proxyCode, _) = await OriginPostAsync("https://panel.example", """{"groupInterjectionCooldownSeconds":44}""",
-            host: "panel.example", forwarded: "https");
-        Check("★ 可信回环反向代理的完整 Origin 仍可写", proxyCode == 200 && await SavedCooldownAsync() == "44",
-            $"HTTP {proxyCode} cooldown={await SavedCooldownAsync()}");
-
-        var (anonymousCode, _) = await HttpGetAsync($"{panel}/api/tools");
-        Check("未登录读取工具目录仍返回 401", anonymousCode == 401, $"HTTP {anonymousCode}");
-
-        async Task<(int Code, string Body)> SessionGetAsync(string url)
-        {
-            using var response = await sessionHttp.GetAsync(url, cts.Token);
-            return ((int)response.StatusCode, await response.Content.ReadAsStringAsync(cts.Token));
-        }
-        async Task<(int Code, string Body)> SessionPostAsync(string url, string json)
-        {
-            using var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
-            using var response = await sessionHttp.PostAsync(url, content, cts.Token);
-            return ((int)response.StatusCode, await response.Content.ReadAsStringAsync(cts.Token));
-        }
-
-
-        var (code, body) = await SessionGetAsync($"{panel}/api/tools");
+        var (code, body) = await ZbaOpsGetAsync(healthPort, "/tools", SyntheticZbaReadToken);
         var root = JsonNode.Parse(body) as JsonObject ?? new JsonObject();
         var tools = root["tools"] as JsonArray ?? new JsonArray();
-        Check("GET /api/tools 可读（只读端点）", code == 200 && root["count"] is not null, $"HTTP {code} {body[..Math.Min(80, body.Length)]}");
+        Check("GET /zba/v1/ops/tools 可读（只读端点）", code == 200 && root["count"] is not null, $"HTTP {code} {body[..Math.Min(80, body.Length)]}");
 
         Check("★ 目录条数 = 40（聊天 24 / QQ 动作 10 / 服务器 6）",
             root["count"]?.GetValue<int>() == 40 && tools.Count == 40
@@ -167,7 +94,7 @@ public static partial class Program
         // 否则“发现到一个 MCP 服务器”看起来会像“内建能力目录多了一条”。
         var inventory = root["inventory"] as JsonObject;
         var inventoryEntries = inventory?["entries"] as JsonArray;
-        Check("★ /api/tools 带统一查询面（内建 40 + MCP 分列，无重名）",
+        Check("★ /zba/v1/ops/tools 带统一查询面（内建 40 + MCP 分列，无重名）",
             inventory is not null
             && inventory["builtin"]?.GetValue<int>() == 40
             && inventory["host"]?.GetValue<int>() == 24
@@ -214,10 +141,10 @@ public static partial class Program
             Find("voice.speak")?["allowlisted"]?.GetValue<bool>() == false,
             Find("voice.speak")?.ToJsonString() ?? "(没有 voice.speak)");
 
-        var (setCode, _) = await SessionPostAsync($"{panel}/api/settings", """{"enableVoice":true}""");
+        var (setCode, _, _) = await ZbaSetAsync(healthPort, "voice", ("enableVoice", true));
         Check("面板能打开「语音」开关", setCode == 200, $"HTTP {setCode}");
 
-        var (_, afterBody) = await SessionGetAsync($"{panel}/api/tools");
+        var (_, afterBody) = await ZbaOpsGetAsync(healthPort, "/tools", SyntheticZbaReadToken);
         var after = JsonNode.Parse(afterBody) as JsonObject ?? new JsonObject();
         var afterTools = after["tools"] as JsonArray ?? new JsonArray();
         JsonObject? FindAfter(string id) => afterTools.FirstOrDefault(n => n?["id"]?.GetValue<string>() == id) as JsonObject;
@@ -225,32 +152,27 @@ public static partial class Program
             FindAfter("voice.speak")?["allowlisted"]?.GetValue<bool>() == true,
             FindAfter("voice.speak")?.ToJsonString() ?? "(没有 voice.speak)");
 
-        var (apprCode, _) = await SessionPostAsync($"{panel}/api/settings", """{"enableApprovals":true}""");
+        var (apprCode, _, _) = await ZbaSetAsync(healthPort, "behavior", ("enableApprovals", true));
         Check("面板能打开「人工审批」开关", apprCode == 200, $"HTTP {apprCode}");
 
-        var (_, apprBody) = await SessionGetAsync($"{panel}/api/tools");
+        var (_, apprBody) = await ZbaOpsGetAsync(healthPort, "/tools", SyntheticZbaReadToken);
         var apprTools = (JsonNode.Parse(apprBody) as JsonObject)?["tools"] as JsonArray ?? new JsonArray();
-        // ── 批次 I（面板审批卡）：两条 fail-closed + 只读形状 ──
-        // ① 审批开着、但**没配面板令牌** → 一律不许批（密码会话已认证也不能放开这条高权限路径）
-        var (noTokenCode, noTokenBody) = await SessionPostAsync($"{panel}/api/approvals/decide", """{"id":"ABC234","approve":true}""");
-        Check("★★ 未配面板令牌 → 面板审批被拒（403 panel_token_required，fail-closed）",
-            noTokenCode == 403 && noTokenBody.Contains("panel_token_required"),
-            $"HTTP {noTokenCode} {noTokenBody[..Math.Min(120, noTokenBody.Length)]}");
+        // ── 批次 I（面板审批卡）：ZBA 只读令牌拒批 + 只读形状 ──
+        var (readOnlyDecideCode, _) = await ZbaDecideApprovalAsync(healthPort, "ABC234", true, SyntheticZbaReadToken);
+        Check("★★ 只读 ZBA 令牌禁止裁决审批（403）",
+            readOnlyDecideCode == 403,
+            $"HTTP {readOnlyDecideCode}");
 
-        var (listCode, listBody) = await SessionGetAsync($"{panel}/api/approvals");
-        var listRoot = JsonNode.Parse(listBody) as JsonObject ?? new JsonObject();
-        Check("★ GET /api/approvals 可读（待批单的形状：编号/工具/摘要/脱敏 key/剩余秒数）",
-            listCode == 200 && listRoot["enabled"]?.GetValue<bool>() == true
-            && listRoot["tokenConfigured"]?.GetValue<bool>() == false
-            && listRoot["canDecide"]?.GetValue<bool>() == false
-            && listRoot["pending"] is JsonArray,
+        var (listCode, listBody) = await ZbaListApprovalsAsync(healthPort, SyntheticZbaReadToken);
+        var listArr = JsonNode.Parse(listBody) as JsonArray;
+        Check("★ GET /zba/v1/approvals 可读",
+            listCode == 200 && listArr is not null,
             $"HTTP {listCode} {listBody[..Math.Min(160, listBody.Length)]}");
 
-        // ② 审批关着 → 也不许批（按钮不出现；服务端同样拒）
-        // 注意：这一段把审批**关回去了** —— 下面用到的 apprTools 是上一步（审批还开着时）抓的那份，不受影响。
-        var (offCode, _) = await SessionPostAsync($"{panel}/api/settings", """{"enableApprovals":false}""");
+        // 审批关着 → 也不许批（403 approvals_disabled）
+        var (offCode, _, _) = await ZbaSetAsync(healthPort, "behavior", ("enableApprovals", false));
         Check("面板能关掉人工审批", offCode == 200, $"HTTP {offCode}");
-        var (offDecideCode, offDecideBody) = await SessionPostAsync($"{panel}/api/approvals/decide", """{"id":"ABC234","approve":true}""");
+        var (offDecideCode, offDecideBody) = await ZbaDecideApprovalAsync(healthPort, "ABC234", true);
         Check("★★ 审批关着 → 面板审批被拒（403 approvals_disabled）",
             offDecideCode == 403 && offDecideBody.Contains("approvals_disabled"),
             $"HTTP {offDecideCode} {offDecideBody[..Math.Min(120, offDecideBody.Length)]}");
@@ -261,43 +183,38 @@ public static partial class Program
             apprTools.FirstOrDefault(n => n?["id"]?.GetValue<string>() == "demo.echo")?.ToJsonString() ?? "(没有 demo.echo)");
 
         // ── 只读性：POST 打不中这条路由（它只注册了 GET）──
-        // 批次 B：会话级权限元数据（只有计数，没有 key —— 脱敏从形状上就不需要）
         var sessionPolicy = (JsonNode.Parse(apprBody) as JsonObject)?["sessionPolicy"] as JsonObject;
-        Check("★ /api/tools 带了会话级权限元数据（计数，不含 key）",
+        Check("★ /zba/v1/ops/tools 带了会话级权限元数据（计数，不含 key）",
             sessionPolicy?["available"]?.GetValue<bool>() == true
             && sessionPolicy["sessions"] is not null
             && sessionPolicy["official"]?.GetValue<int>() + sessionPolicy["private"]?.GetValue<int>()
                == sessionPolicy["sessions"]?.GetValue<int>(),
             sessionPolicy?.ToJsonString() ?? "(没有 sessionPolicy)");
 
-        var (postCode, _) = await SessionPostAsync($"{panel}/api/tools", "{}");
-        Check("★ 这个端点只读：POST 打不中（404），面板改不了任何东西",
-            postCode == 404, $"HTTP {postCode}");
+        var (postCode, _) = await ZbaOpsPostAsync(healthPort, "/tools", "{}");
+        Check("★ 这个端点只读：POST 打不中（405），面板改不了任何东西",
+            postCode == 405, $"HTTP {postCode}");
 
-        var (healthCode, _) = await SessionGetAsync($"{panel}/healthz");
-        // S6：旧面板静态文件（/trace.js /trace.css /dash.js）已随 wwwroot 整体删除。
-        // 这里反向钉住"不再由宿主发页面/脚本"，数据面 /api/dashboard 与 /api/traces 才是要保的契约。
-        var (traceJsCode, _) = await SessionGetAsync($"{panel}/trace.js");
+        var (healthCode, _) = await HttpGetAsync($"{panel}/healthz");
+        var (traceJsCode, _) = await HttpGetAsync($"{panel}/trace.js");
         Check("★ 旧追踪页脚本已移除（S6）", traceJsCode == 404, $"HTTP {traceJsCode}");
-        var (traceCssCode, _) = await SessionGetAsync($"{panel}/trace.css");
+        var (traceCssCode, _) = await HttpGetAsync($"{panel}/trace.css");
         Check("旧追踪页样式已移除（S6）", traceCssCode == 404, $"HTTP {traceCssCode}");
-        var (dashCode, dashBody) = await SessionGetAsync($"{panel}/api/dashboard");
+        var (dashCode, dashBody) = await ZbaOpsGetAsync(healthPort, "/dashboard", SyntheticZbaReadToken);
         var dashRoot = JsonNode.Parse(dashBody) as JsonObject ?? new JsonObject();
-        Check("★ /api/dashboard 一屏给全（运行 / 延迟 / 内存 / 工具 / 权限 / 轨迹，全是只读汇总）",
+        Check("★ /zba/v1/ops/dashboard 一屏给全（运行 / 延迟 / 内存 / 工具 / 权限 / 轨迹，全是只读汇总）",
             dashCode == 200 && dashRoot["uptimeSeconds"] is not null && dashRoot["latencyMs"] is not null
             && (dashRoot["tools"] as JsonObject)?["total"]?.GetValue<int>() == 40
             && (dashRoot["memory"] as JsonObject)?["usedBytes"] is not null
             && (dashRoot["traces"] as JsonObject)?["capacity"]?.GetValue<int>() == 50,
             $"HTTP {dashCode} {dashBody[..Math.Min(160, dashBody.Length)]}");
-        var (dashJsCode, _) = await SessionGetAsync($"{panel}/dash.js");
+        var (dashJsCode, _) = await HttpGetAsync($"{panel}/dash.js");
         Check("旧仪表盘脚本已移除（S6）", dashJsCode == 404, $"HTTP {dashJsCode}");
 
-        // 批次 C：决策轨迹的只读数据面（形状检查；轨迹内容的语义由 SafetyProbe 的台账断言钉住）
-        var (tracesCode, tracesBody) = await SessionGetAsync($"{panel}/api/traces");
+        var (tracesCode, tracesBody) = await ZbaListTracesAsync(healthPort, 20, SyntheticZbaReadToken);
         var tracesRoot = JsonNode.Parse(tracesBody) as JsonObject ?? new JsonObject();
-        Check("★ /api/traces 可读（一轮一条轨迹，容量 50，可空）",
-            tracesCode == 200 && tracesRoot["available"]?.GetValue<bool>() == true
-            && tracesRoot["capacity"]?.GetValue<int>() == 50,
+        Check("★ /zba/v1/traces 可读（一轮一条轨迹，容量 50，可空）",
+            tracesCode == 200 && (tracesRoot["cache"] as JsonObject)?["capacity"]?.GetValue<int>() == 50,
             $"HTTP {tracesCode} {tracesBody[..Math.Min(120, tracesBody.Length)]}");
 
         Check("全程没把机器人搞崩（还能正常应答）", healthCode == 200, $"healthz HTTP {healthCode}");

@@ -60,7 +60,7 @@ internal static partial class CompositionRoot
         BuildModelAndMediaLayer(AppSettings settings, SettingsBox settingsBox, IQqChatSource source, ISecretsRepository secrets, ModelProviderStore providerStore,
             ModelProviderRegistry modelRegistry, ToolCircuitBreaker ttsBreaker, ToolCircuitBreaker sttBreaker, ToolCircuitBreaker searchBreaker,
             PluginManager plugins, Func<IReadOnlyDictionary<string, System.Text.Json.JsonElement>?> readVoiceSettings,
-            FeishuBotGateway? feishu = null, Action<IDisposable>? registerTransport = null)
+            IReadOnlyList<IPlatformMediaResolver>? mediaResolvers = null, Action<IDisposable>? registerTransport = null)
     {
         var allowPrivateOutbound = EnvironmentAliases.Get("BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS", "QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS") == "1";
         // 模型那条路的出网：辅助调用 60 秒、聊天按 QQCHAT_MODEL_TIMEOUT_SECONDS（默认 120）、图片下载 8 秒。
@@ -78,8 +78,14 @@ internal static partial class CompositionRoot
 
         // 图片下载器与传输层（模型那条路的两个 IO 件）：都在这里造，客户端只拿端口。
         var imageDownloader = new ImageDownloader(imageHttp);
-        if (feishu is not null)
-            imageDownloader.CustomSchemeResolver = feishu.DownloadMediaUriAsync;
+        if (mediaResolvers is { Count: > 0 })
+        {
+            imageDownloader.CustomSchemeResolver = (mediaUri, ct) =>
+            {
+                var resolver = mediaResolvers.FirstOrDefault(r => r.CanResolve(mediaUri));
+                return resolver is not null ? resolver.DownloadMediaUriAsync(mediaUri, ct) : Task.FromResult<byte[]?>(null);
+            };
+        }
         var transport = new ModelTransport(
             settingsBox, modelChatHttp, modelAuxHttp, imageDownloader, OpenAiClient.ModelTimeout(),
             TimeSpan.FromSeconds(60));
@@ -515,7 +521,7 @@ internal static partial class CompositionRoot
             BuildModelAndMediaLayer(a.Settings, a.Box, a.Source, a.Secrets, a.ProviderStore, a.ModelRegistry,
                 a.TtsBreaker, a.SttBreaker, a.SearchBreaker, a.PluginRuntime.Registry,
                 () => a.PluginRuntime.TryReadEffectiveValues("preset.feature.voice"),
-                a.Feishu,
+                a.PlatformRegistry.GetCapabilities<IPlatformMediaResolver>(),
                 a.OwnedTransports.Add);
         a.Brain = brain;
         a.Store = store;
@@ -524,6 +530,11 @@ internal static partial class CompositionRoot
         a.Voice = voice;
         a.Music = music;
         a.PluginServices = researchServices;
+        foreach (var platformPkgId in BuiltInPlatformPackageIds)
+        {
+            researchServices.RegisterForPlugin<IPlatformDriverConfigSource>(platformPkgId, a.PlatformConfigSource);
+            researchServices.RegisterForPlugin<IPlatformRuntimeFactory>(platformPkgId, a.PlatformFactory);
+        }
         a.PluginRuntime.BindServices(researchServices);
         a.Research = new ResearchUseCase(a.PluginRuntime.Registry);
         a.Links = a.Research;

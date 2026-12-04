@@ -339,10 +339,7 @@ public static class Program
               QQCHAT_NAPCAT_WEBUI_TOKEN  NapCat WebUI 令牌（napcat/config/webui.json 的 token）
                                        配了它，面板就能直接显示登录二维码（扫码登录）
 
-            Web 面板: GET /             会话列表 / 聊天气泡 / 设置（自带 Web 面板）
-                      GET /api/events    SSE 实时推送
-                      GET /api/qqlogin  当前登录二维码信息（面板扫码卡片用）
-                      GET /api/qqlogin/qrcode.svg  登录二维码（SVG）
+            Web 面板: 独立静态前端 (/web/) 通过 Bearer API 对接 /zba/v1/*
             端点:     GET /healthz      存活探针（始终 200）
                       GET /readyz       就绪探针（已连上协议端 200，否则 503）
                       GET /status       运行状态 JSON

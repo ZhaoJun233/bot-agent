@@ -528,6 +528,10 @@ public sealed partial class AgentCommandService
                 CaptureResult = false,
                 ToolScope = initialScope
             };
+            if (_prepareTask is not null)
+            {
+                await _serverAgent.EnsureMcpCatalogReadyAsync().ConfigureAwait(false);
+            }
             var prepared = _prepareTask is not null ? _prepareTask(runtimeReq) : runtimeReq;
             task.ToolScope = prepared.ToolScope;
             task.PythonToolLeases = prepared.PythonToolLeases;

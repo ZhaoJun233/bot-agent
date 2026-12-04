@@ -75,6 +75,9 @@ public sealed class MessageRecord
     /// <summary>这条消息后来被撤回了（内容保留，只是标记）。</summary>
     public bool Recalled { get; set; }
 
+    /// <summary>Serialized <c>MessageSegment[]</c> JSON when written by Stage 5B+; null for legacy rows.</summary>
+    public string? SegmentsJson { get; set; }
+
     /// <summary>
     /// 会话内单调序号（同时被人物档案/画像用作“这条是否已在上下文里”的判据）。
     /// **必须持久化**：不存的话重启后序号从头计数，会小于画像里已记录的 ThroughSeq，

@@ -46,6 +46,7 @@ public static partial class Program
             ["QQCHAT_WHITELIST"] = "99999",
             ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
             ["QQCHAT_AGENT"] = "1",
+            ["QQCHAT_AGENT_USERS"] = "20002",
             ["QQCHAT_AGENT_SERVER"] = "1",
             ["QQCHAT_AGENT_SERVER_URL"] = agentAi.BaseUrl,
             ["QQCHAT_AGENT_SERVER_MODEL"] = "mock-agent",
@@ -67,18 +68,14 @@ public static partial class Program
         // 这里钉住"不再回页面"，避免以后有人顺手把内置页面加回来。
         // 未认证时连 401 都在所难免（/ 已不在免鉴权白名单），所以带令牌再验一遍真实状态。
         var anonPage = await http.GetAsync($"http://127.0.0.1:{panelPort}/");
-        Check("★ 未认证的 / 直接 401（不再回页面，S6）", anonPage.StatusCode == HttpStatusCode.Unauthorized,
+        Check("★ 宿主不再内置旧面板页面（/ 返回 404，S6/6B）", anonPage.StatusCode == HttpStatusCode.NotFound,
             ((int)anonPage.StatusCode).ToString());
-        var page = await PanelGetAsync($"http://127.0.0.1:{panelPort}/");
-        Check("★ 宿主不再内置旧面板页面（S6）", page.Status == 404, page.Status.ToString());
         var asset = await PanelGetAsync($"http://127.0.0.1:{panelPort}/app.js");
         Check("旧面板脚本已移除（S6）", asset.Status == 404, asset.Status.ToString());
 
-        var protectedApi = await http.GetAsync($"http://127.0.0.1:{panelPort}/api/settings");
-        Check("★ 旧面板无密码但配令牌时不再免密（Issue #78）",
-            protectedApi.StatusCode == HttpStatusCode.Unauthorized, ((int)protectedApi.StatusCode).ToString());
-        var authorizedApi = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/settings");
-        Check("旧面板带令牌仍可读", authorizedApi.Status == 200, authorizedApi.Status.ToString());
+        var retiredApi = await http.GetAsync($"http://127.0.0.1:{panelPort}/api/settings");
+        Check("★ 已退役旧设置端点返回 404（含未认证请求）",
+            retiredApi.StatusCode == HttpStatusCode.NotFound, ((int)retiredApi.StatusCode).ToString());
 
         var health = await ZbaAsync(http, "GET", root + "/health", null);
         Check("★ ZBA health 无令牌可读且 configured=true",
@@ -335,12 +332,21 @@ public static partial class Program
             && (JsonNode.Parse(forwardCursor.Body) as JsonObject)?["resyncRequired"]?.GetValue<bool>() == true,
             forwardCursor.Status + " " + forwardCursor.Body);
 
-        var created = await PanelPostJsonAsync($"http://127.0.0.1:{panelPort}/api/agent/sessions",
-            """{"action":"new","key":"group:99999","backend":"server","name":"synthetic-zba"}""");
-        var sessionId = ((JsonNode.Parse(created.Body) as JsonObject)?["sessions"] as JsonArray)?
-            .FirstOrDefault()?["id"]?.GetValue<string>();
-        Check("★ ZBA 前置换好合成 agent 会话", created.Code == 200 && sessionId is { Length: > 0 },
-            created.Code + " " + created.Body);
+        using var groupProtocol = new MockProtocol { SelfId = 10001 };
+        await groupProtocol.ConnectReverseAsync($"ws://127.0.0.1:{botWsPort}", cts.Token);
+        await groupProtocol.WaitForActionAsync("get_login_info", TimeSpan.FromSeconds(10));
+        await groupProtocol.SendGroupMessageAsync(99999, 20002, "群友A", "//new synthetic-zba", 9001, mentionBot: false, ct: cts.Token);
+        string? sessionId = null;
+        await WaitUntilAsync(() =>
+        {
+            var serverEntry = ReadSyntheticAgentSessions(dataDir, "group:99999")
+                .OfType<JsonObject>()
+                .FirstOrDefault(item => item["backend"]?.GetValue<string>() == "server");
+            sessionId = serverEntry?["id"]?.GetValue<string>();
+            return sessionId is { Length: > 0 };
+        }, TimeSpan.FromSeconds(20));
+        Check("★ ZBA 前置换好合成 agent 会话（//new）", sessionId is { Length: > 0 },
+            sessionId ?? "(missing)");
 
         var storedSessions = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(dataDir, "data", "agent-sessions.json")));
         var storedList = storedSessions?["chats"]?["group:99999"]?["sessions"] as JsonArray;
@@ -502,10 +508,15 @@ public static partial class Program
 
         // ── #137：任务级前置审批（声明高风险工具的任务在派发前就停住，批准前一次都不执行） ──
         // 审批总开关默认关；只有打开后 TaskApprovalGate 才会产生待批单。
-        var approvalSwitch = await PanelPostJsonAsync(
-            $"http://127.0.0.1:{panelPort}/api/settings", """{"enableApprovals":true,"agentServerTools":"bash,read"}""");
-        Check("★ 面板能打开人工审批（任务级审批的前置开关）", approvalSwitch.Code == 200,
-            approvalSwitch.Code + " " + approvalSwitch.Body);
+        var (approvalSwitchCode, approvalSwitchBody, _) = await ZbaSaveConfigAsync(panelPort,
+            new JsonObject
+            {
+                ["behavior"] = new JsonObject { ["enableApprovals"] = ZbaFieldSet(true) },
+                ["agent"] = new JsonObject { ["agentServerTools"] = ZbaFieldSet("bash,read") }
+            },
+            token: adminToken);
+        Check("★ 面板能打开人工审批（任务级审批的前置开关）", approvalSwitchCode == 200,
+            approvalSwitchCode + " " + approvalSwitchBody);
 
         var modelBeforeApproval = agentAi.Requests.Count;
         var riskySubmit = await ZbaAsync(http, "POST", root + "/tasks", adminToken,
@@ -579,10 +590,15 @@ public static partial class Program
         await VerifyInheritedApprovalScopesAsync(http, root, adminToken, readToken, panelSessionId!, agentAi);
 
         // 复原开关：后面的审批空态/缺字段用例仍按“没有待批单”跑。
-        var approvalRestore = await PanelPostJsonAsync(
-            $"http://127.0.0.1:{panelPort}/api/settings", """{"enableApprovals":false,"agentServerTools":""}""");
-        Check("★ 关闭审批开关后不再产生待批单", approvalRestore.Code == 200,
-            approvalRestore.Code + " " + approvalRestore.Body);
+        var (approvalRestoreCode, approvalRestoreBody, _) = await ZbaSaveConfigAsync(panelPort,
+            new JsonObject
+            {
+                ["behavior"] = new JsonObject { ["enableApprovals"] = ZbaFieldSet(false) },
+                ["agent"] = new JsonObject { ["agentServerTools"] = ZbaFieldSet("") }
+            },
+            token: adminToken);
+        Check("★ 关闭审批开关后不再产生待批单", approvalRestoreCode == 200,
+            approvalRestoreCode + " " + approvalRestoreBody);
 
         // #138：轨迹只读出口。只验形状与隐私边界，不断言具体条数（进程内台账容量有限、时序也不保证）。
         var traces = await ZbaAsync(http, "GET", root + "/traces?limit=5", readToken);
@@ -793,55 +809,16 @@ public static partial class Program
                 cappedList.Status + " items=" + (cappedItems?.Count ?? -1));
         }
 
-        // ── BR-01：旧的 /api/agent/test 也必须解析并拒绝显式退役目标，且在任何模型调用之前 ──
-        var panelTestUrl = $"http://127.0.0.1:{panelPort}/api/agent/test";
-        var beforeLegacyHost = agentAi.Requests.Count;
-        var legacyHost = await PanelPostJsonAsync(panelTestUrl,
-            """{"prompt":"synthetic legacy panel test","target":"host","timeoutSec":30}""");
-        Check("★ 旧 /api/agent/test 显式 host 目标 400，且不调用模型",
-            legacyHost.Code == 400 && legacyHost.Body.Contains("host_backend_removed", StringComparison.Ordinal)
-            && agentAi.Requests.Count == beforeLegacyHost,
-            $"{legacyHost.Code} {legacyHost.Body} model={beforeLegacyHost}->{agentAi.Requests.Count}");
-
-        var beforeLegacyDevice = agentAi.Requests.Count;
-        var legacyDevice = await PanelPostJsonAsync(panelTestUrl,
-            """{"prompt":"synthetic legacy panel test","target":"synthetic-device","timeoutSec":30}""");
-        Check("★ 旧 /api/agent/test 显式设备名 400，且不调用模型",
-            legacyDevice.Code == 400 && legacyDevice.Body.Contains("host_backend_removed", StringComparison.Ordinal)
-            && agentAi.Requests.Count == beforeLegacyDevice,
-            $"{legacyDevice.Code} {legacyDevice.Body} model={beforeLegacyDevice}->{agentAi.Requests.Count}");
-
-        var beforeLegacyHostSession = agentAi.Requests.Count;
-        var legacyHostWithSession = await PanelPostJsonAsync(panelTestUrl,
-            "{\"key\":\"group:99999\",\"prompt\":\"synthetic legacy panel test\",\"target\":\"host\",\"sessionId\":\""
-            + sessionId + "\",\"timeoutSec\":30}");
-        Check("★ 旧 /api/agent/test 带有效 server 会话的 host 目标仍在模型调用前 400",
-            legacyHostWithSession.Code == 400
-            && legacyHostWithSession.Body.Contains("host_backend_removed", StringComparison.Ordinal)
-            && agentAi.Requests.Count == beforeLegacyHostSession,
-            $"{legacyHostWithSession.Code} {legacyHostWithSession.Body} model={beforeLegacyHostSession}->{agentAi.Requests.Count}");
-
-        var beforeLegacyAuto = agentAi.Requests.Count;
-        var legacyAuto = await PanelPostJsonAsync(panelTestUrl,
-            """{"prompt":"synthetic legacy panel test","target":"auto","timeoutSec":30}""");
-        Check("★ 旧 /api/agent/test 显式 auto 也不再静默改派 server",
-            legacyAuto.Code == 400 && agentAi.Requests.Count == beforeLegacyAuto,
-            $"{legacyAuto.Code} {legacyAuto.Body} model={beforeLegacyAuto}->{agentAi.Requests.Count}");
-
-        var beforePanelPositive = agentAi.Requests.Count;
-        var panelPositive = await PanelPostJsonAsync(panelTestUrl,
-            """{"prompt":"synthetic legacy panel test","target":"server","timeoutSec":30}""");
-        Check("★ 面板 test 显式 server 正向对照命中本地 mock（观察器接线有效）",
-            panelPositive.Code == 200 && panelPositive.Body.Contains("\"ok\":true", StringComparison.Ordinal)
-            && agentAi.Requests.Count == beforePanelPositive + 1,
-            $"{panelPositive.Code} {panelPositive.Body} model={beforePanelPositive}->{agentAi.Requests.Count}");
-
-        // ── cfg-0.3.3：host 目标已移除，ZBA/面板都必须在副作用前拒绝 ──
-        var hostSessionCreated = await PanelPostJsonAsync($"http://127.0.0.1:{panelPort}/api/agent/sessions",
-            """{"action":"new","key":"group:99999","backend":"host","name":"synthetic-zba-host"}""");
-        Check("★ 面板拒绝新建 host 会话（400 host_backend_removed）",
-            hostSessionCreated.Code == 400 && hostSessionCreated.Body.Contains("host_backend_removed", StringComparison.Ordinal),
-            hostSessionCreated.Code + " " + hostSessionCreated.Body);
+        // ── Stage 6B：已退役旧 /api/agent/* 路由返回 404，且不触发模型调用 ──
+        var beforeRetiredCalls = agentAi.Requests.Count;
+        var retiredAgentTest = await PostJsonAsync($"http://127.0.0.1:{panelPort}/api/agent/test",
+            """{"prompt":"synthetic retired panel test","target":"server","timeoutSec":30}""");
+        var retiredAgentSessions = await PostJsonAsync($"http://127.0.0.1:{panelPort}/api/agent/sessions",
+            """{"action":"new","key":"group:99999","backend":"server","name":"synthetic-retired"}""");
+        Check("★ 已退役旧 /api/agent/test 与 /api/agent/sessions 返回 404 且不调用模型",
+            retiredAgentTest.Code == 404 && retiredAgentSessions.Code == 404
+            && agentAi.Requests.Count == beforeRetiredCalls,
+            $"test={retiredAgentTest.Code}; sessions={retiredAgentSessions.Code}");
 
         var hostSubmit = await ZbaAsync(http, "POST", root + "/tasks", adminToken,
             "{\"sourceKey\":\"group:99999\",\"sessionId\":\"missing\",\"prompt\":\"synthetic zba host\",\"target\":\"host\",\"timeoutSeconds\":60}",

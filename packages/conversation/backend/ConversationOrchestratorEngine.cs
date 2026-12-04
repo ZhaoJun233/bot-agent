@@ -23,10 +23,17 @@ public sealed class ConversationOrchestratorEngine : IConversationContribution
         foreach (var contributor in contributors ?? Array.Empty<ITurnContextContributor>())
         {
             if (contributor is null) continue;
-            var fragment = contributor.Contribute(sourceKey, now);
-            if (fragment is not null && !string.IsNullOrWhiteSpace(fragment.Content))
+            try
             {
-                list.Add(fragment);
+                var fragment = contributor.Contribute(sourceKey, now);
+                if (fragment is not null && !string.IsNullOrWhiteSpace(fragment.Content))
+                {
+                    list.Add(fragment);
+                }
+            }
+            catch
+            {
+                // Single contributor failure must not abort remaining turn context fragments.
             }
         }
 

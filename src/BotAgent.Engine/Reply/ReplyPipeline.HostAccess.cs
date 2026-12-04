@@ -46,8 +46,16 @@ public sealed partial class ReplyPipeline
     public void ForgetSession(string sourceKey)
     {
         _historyRequested.TryRemove(sourceKey, out _);
+        _lastRecallAt.TryRemove(sourceKey, out _);
         _toolNotes.Clear(sourceKey);
+        _turnContext.ForgetSession(sourceKey);
+        _inboundMedia.ForgetSession(sourceKey);
         DropPending(sourceKey);
+        lock (_pacingSync)
+        {
+            _pacingBusyUntil.Remove(sourceKey);
+            _pacingCoordinator.ForgetConversation(sourceKey);
+        }
     }
 
     public void ClearToolNotes(string sourceKey) => _toolNotes.Clear(sourceKey);

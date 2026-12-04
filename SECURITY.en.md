@@ -23,7 +23,7 @@ This is a personally maintained project. There is **no response-time or fix-time
 2. **SHA256 proves byte integrity, not code safety.** The manifest hash proves the downloaded package is byte-identical to what the author published; it says nothing about whether those bytes are benign. Neither hashes nor signatures change rule 1.
 3. **Permission declarations are disclosure only.** The manifest `permissions` field exists for display and review prompts. The host does not restrict a plugin because it declared few permissions.
 4. **Credentials and conversation data are the highest-value targets.** Model API keys, panel tokens, ZBA tokens, and the official-channel app secret live in host process memory and in SQLite; the database file and the `secrets` table sit where the host can read them. Anyone who can execute code in-process — including a malicious plugin — can take them. That is why plugins are disabled by default.
-5. **Fail closed by default.** With no ZBA token configured, management endpoints return 503 and only `/zba/v1/health` stays readable; without a panel token the admin write surface is unavailable. If you find an entry point that still works without its token, that is a security defect — report it through the channel above.
+5. **Fail closed by default.** With no `BOTAGENT_ZBA_TOKEN` / `BOTAGENT_ZBA_READ_TOKEN` configured, ZBA management endpoints return 503 and only `/zba/v1/health` stays readable (all legacy `/api/*` admin routes are retired); `BOTAGENT_PANEL_TOKEN` now guards `/status` only. If you find an administrative entry point that works without its token, that is a security defect — report it through the channel above.
 
 ## Out of scope
 

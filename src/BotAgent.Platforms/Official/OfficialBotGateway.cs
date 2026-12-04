@@ -42,7 +42,9 @@ namespace BotAgent.Services.Official;
 /// 约定：这个类**只管收发**。白名单、限流、上下文、人设全在 BotAgentHost（与私域共用同一套逻辑），
 /// 这样两条通道的行为才一致。
 /// </summary>
-public sealed partial class OfficialBotGateway : IQqChatSource, IStagedReplyChatSource, IDisposable
+public sealed partial class OfficialBotGateway : IQqChatSource, IStagedReplyChatSource,
+    IPlatformDriverConfigurationState, IPlatformProfileSubjectResolver, IPlatformSettingsSync,
+    BotAgent.Platforms.IOfficialTargetMap, IDisposable
 {
     /// <summary>小组件：群与单聊事件都在这一个位里（GROUP_AND_C2C_EVENT = 1 &lt;&lt; 25）。</summary>
     private const int IntentsGroupAndC2C = 1 << 25;
@@ -105,6 +107,24 @@ public sealed partial class OfficialBotGateway : IQqChatSource, IStagedReplyChat
     public bool IsConnected { get; private set; }
 
     public string? LastErrorCode { get; private set; }
+
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(_settings.OfficialAppId)
+        && !string.IsNullOrWhiteSpace(_settings.OfficialAppSecret);
+
+    public bool IsLongConnectionMode => false;
+
+    public bool CredentialsConfigured => !string.IsNullOrWhiteSpace(_settings.OfficialAppSecret);
+
+    bool IPlatformSettingsSync.ApplyLiveSettings()
+    {
+        var previousIntents = CurrentIdentifyIntents;
+        NotifyPluginSettingsChanged();
+        return !IsConnected || CurrentIdentifyIntents == previousIntents;
+    }
+
+    bool IPlatformSettingsSync.IsInteractiveMarkdownEnabled => EnableInteractiveMarkdown;
+
+    bool IPlatformSettingsSync.IsMarkdownPermissionDenied => _markdownPermissionDenied;
 
     /// <summary>起连接循环（不阻塞；断了自动退避重连）。</summary>
     public void Start()
@@ -715,7 +735,14 @@ public sealed partial class OfficialBotGateway : IQqChatSource, IStagedReplyChat
             MentionedSelf: mentioned,
             ImageUrls: media.Images,
             Channel: Channels.Official, ReplyToMessageId: quote.Alias, ReplyToPreviewText: quote.Preview)
-            { IsReliableIdentity = true, OfficialRole = role, AllowsCommands = media.AllowsCommands, VoiceAttachments = media.Voices, FileAttachments = media.Files });
+            {
+                IsReliableIdentity = true,
+                OfficialRole = role,
+                AllowsCommands = media.AllowsCommands,
+                VoiceAttachments = media.Voices,
+                FileAttachments = media.Files,
+                Segments = PrependOfficialQuote(media.Segments, quote)
+            });
     }
 
     // 身份只能来自完整的字符串字段；拒绝发生在去重、别名分配和上层副作用之前。
@@ -761,7 +788,29 @@ public sealed partial class OfficialBotGateway : IQqChatSource, IStagedReplyChat
             ImageUrls: media.Images,
             MentionedSelf: true, // 单聊本来就是一对一
             Channel: Channels.Official, ReplyToMessageId: quote.Alias, ReplyToPreviewText: quote.Preview)
-            { IsReliableIdentity = true, AllowsCommands = media.AllowsCommands, VoiceAttachments = media.Voices, FileAttachments = media.Files });
+            {
+                IsReliableIdentity = true,
+                AllowsCommands = media.AllowsCommands,
+                VoiceAttachments = media.Voices,
+                FileAttachments = media.Files,
+                Segments = PrependOfficialQuote(media.Segments, quote)
+            });
+    }
+
+    private static IReadOnlyList<MessageSegment>? PrependOfficialQuote(
+        IReadOnlyList<MessageSegment>? segments,
+        (long? Alias, string? Preview) quote)
+    {
+        if (quote.Alias is null && string.IsNullOrWhiteSpace(quote.Preview))
+            return segments;
+
+        var list = new List<MessageSegment>
+        {
+            new ReplyRefSegment(quote.Alias?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                QuotedPreviewText: quote.Preview, IsResolved: !string.IsNullOrWhiteSpace(quote.Preview))
+        };
+        if (segments is { Count: > 0 }) list.AddRange(segments);
+        return list.AsReadOnly();
     }
 
     private void SetConnected(bool connected)

@@ -98,6 +98,7 @@ public sealed class McpToolSource : IMcpToolSource, IAsyncDisposable
 
         var tools = new List<McpToolInfo>();
         var claimed = new HashSet<string>(StringComparer.Ordinal);
+        var busyServers = new HashSet<string>(StringComparer.Ordinal);
         foreach (var server in _servers)
         {
             ct.ThrowIfCancellationRequested();
@@ -143,6 +144,11 @@ public sealed class McpToolSource : IMcpToolSource, IAsyncDisposable
             {
                 break;
             }
+            catch (TimeoutException ex) when (IsConnectGateTimeout(ex))
+            {
+                busyServers.Add(server.Id);
+                _log?.Invoke($"[Mcp] server={server.Id} connect_gate_busy");
+            }
             catch (Exception ex)
             {
                 MarkFaulted(server, ex);
@@ -151,11 +157,14 @@ public sealed class McpToolSource : IMcpToolSource, IAsyncDisposable
 
         if (Volatile.Read(ref _disposed) != 0)
         {
-            _routes.Clear();
+            lock (_routeGate)
+            {
+                _routes.Clear();
+            }
             return Array.Empty<McpToolInfo>();
         }
 
-        ReplaceRoutes(tools);
+        ReplaceRoutes(tools, busyServers);
         _log?.Invoke($"[Mcp] 发现完成：servers={_servers.Count} tools={tools.Count}");
         return tools;
     }
@@ -229,6 +238,10 @@ public sealed class McpToolSource : IMcpToolSource, IAsyncDisposable
             // 本地超时与调用者取消必须分开：远端可能已经执行，调用方不得自动重放。
             MarkFaulted(state.Server, null);
             return Fail("mcp_timeout", unknown: true, started);
+        }
+        catch (TimeoutException ex) when (IsConnectGateTimeout(ex))
+        {
+            return Fail("mcp_timeout", unknown: false, started);
         }
         catch (Exception ex)
         {
@@ -306,7 +319,19 @@ public sealed class McpToolSource : IMcpToolSource, IAsyncDisposable
 
         var state = _states[server.Id];
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
-        await state.ConnectGate.WaitAsync(linked.Token).ConfigureAwait(false);
+        var connectWaitTimeout = server.CallTimeout > TimeSpan.Zero ? server.CallTimeout : TimeSpan.FromSeconds(30);
+        using var connectWaitCts = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
+        connectWaitCts.CancelAfter(connectWaitTimeout);
+        try
+        {
+            await state.ConnectGate.WaitAsync(connectWaitCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && !_lifetime.IsCancellationRequested && connectWaitCts.IsCancellationRequested)
+        {
+            throw new TimeoutException("mcp_connect_gate_timeout");
+        }
+
+        McpClient? unpublishedClient = null;
         try
         {
             lock (state.Sync)
@@ -384,20 +409,22 @@ public sealed class McpToolSource : IMcpToolSource, IAsyncDisposable
                 }
             }
 
-            if (!published)
+            if (published)
             {
-                // 释放与初始化赛跑：即使 SDK 忽略了取消，也拒绝发布迟到客户端。
-                await DisposeQuietlyAsync(client, TimeSpan.FromSeconds(2)).ConfigureAwait(false);
-                throw new ObjectDisposedException(nameof(McpToolSource));
+                _log?.Invoke($"[Mcp] 已连接 server={server.Id}");
+                return client;
             }
 
-            _log?.Invoke($"[Mcp] 已连接 server={server.Id}");
-            return client;
+            unpublishedClient = client;
         }
         finally
         {
             state.ConnectGate.Release();
         }
+
+        // 释放与初始化赛跑：在释放 ConnectGate 之后再清理迟到客户端，避免慢释放卡住其他连接尝试。
+        await DisposeQuietlyAsync(unpublishedClient, TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        throw new ObjectDisposedException(nameof(McpToolSource));
     }
 
     private McpToolInfo? Project(McpServerOptions server, McpClientTool tool, HashSet<string> claimed)
@@ -568,19 +595,41 @@ public sealed class McpToolSource : IMcpToolSource, IAsyncDisposable
         }
     }
 
-    private void ReplaceRoutes(IReadOnlyList<McpToolInfo> tools)
+    private static bool IsConnectGateTimeout(Exception ex)
+        => ex is TimeoutException && string.Equals(ex.Message, "mcp_connect_gate_timeout", StringComparison.Ordinal);
+
+    private void ReplaceRoutes(IReadOnlyList<McpToolInfo> tools, IReadOnlySet<string>? preserveServerIds = null)
     {
         lock (_routeGate)
         {
-            _routes.Clear();
             if (Volatile.Read(ref _disposed) != 0)
             {
+                _routes.Clear();
                 return;
+            }
+
+            if (preserveServerIds is { Count: > 0 })
+            {
+                var staleKeys = _routes
+                    .Where(kv => !preserveServerIds.Contains(kv.Value.ServerId))
+                    .Select(kv => kv.Key)
+                    .ToArray();
+                foreach (var key in staleKeys)
+                {
+                    _routes.TryRemove(key, out _);
+                }
+            }
+            else
+            {
+                _routes.Clear();
             }
 
             foreach (var tool in tools)
             {
-                _routes[tool.QualifiedName] = new Route(tool.ServerId, tool.Name);
+                if (preserveServerIds is not { Count: > 0 } || !preserveServerIds.Contains(tool.ServerId))
+                {
+                    _routes[tool.QualifiedName] = new Route(tool.ServerId, tool.Name);
+                }
             }
         }
     }
@@ -609,6 +658,8 @@ public sealed class McpToolSource : IMcpToolSource, IAsyncDisposable
         _log?.Invoke($"[Mcp] server={server.Id} faulted={Classify(exception)}");
     }
 
+    private static readonly TimeSpan DefaultDisposeTimeout = TimeSpan.FromSeconds(5);
+
     private static async Task DisposeQuietlyAsync(McpClient? client, TimeSpan? timeout = null)
     {
         if (client is null)
@@ -616,20 +667,25 @@ public sealed class McpToolSource : IMcpToolSource, IAsyncDisposable
             return;
         }
 
+        var limit = timeout ?? DefaultDisposeTimeout;
+        Task? disposeTask = null;
         try
         {
-            if (timeout is { } limit)
-            {
-                await client.DisposeAsync().AsTask().WaitAsync(limit).ConfigureAwait(false);
-            }
-            else
-            {
-                await client.DisposeAsync().ConfigureAwait(false);
-            }
+            disposeTask = client.DisposeAsync().AsTask();
+            using var cts = new CancellationTokenSource(limit);
+            await disposeTask.WaitAsync(cts.Token).ConfigureAwait(false);
         }
         catch
         {
-            // 释放失败不改变已经判定的事实。
+            // 释放失败或超时不改变已经判定的事实；补挂延续观察延迟异常，防止 UnobservedTaskException。
+            if (disposeTask is { IsCompleted: false })
+            {
+                _ = disposeTask.ContinueWith(
+                    static t => _ = t.Exception,
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
         }
     }
 

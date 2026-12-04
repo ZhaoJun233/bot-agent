@@ -11,10 +11,12 @@ public sealed partial class OfficialBotGateway
         IReadOnlyList<string>? Images,
         IReadOnlyList<InboundVoiceAttachment>? Voices,
         IReadOnlyList<InboundFileAttachment>? Files,
-        bool AllowsCommands);
+        bool AllowsCommands,
+        IReadOnlyList<MessageSegment>? Segments);
 
     private static InboundContent ReadInboundContent(JsonObject data, string content)
     {
+        var rawText = content;
         var images = new List<string>();
         var voices = new List<InboundVoiceAttachment>();
         var files = new List<InboundFileAttachment>();
@@ -79,12 +81,24 @@ public sealed partial class OfficialBotGateway
                     body.Append('\n').Append(label).Append(": ").Append(text);
             }
         }
+        var segments = new List<MessageSegment>();
+        if (!derived)
+        {
+            if (!string.IsNullOrEmpty(rawText)) segments.Add(new TextSegment(rawText));
+            foreach (var img in images) segments.Add(new ImageSegment(Url: img));
+        }
+        else if (!string.IsNullOrEmpty(content))
+        {
+            segments.Add(new TextSegment(content));
+        }
+
         return new(
             content,
             images.Count == 0 ? null : images.AsReadOnly(),
             voices.Count == 0 ? null : voices.AsReadOnly(),
             files.Count == 0 ? null : files.AsReadOnly(),
-            !derived);
+            !derived,
+            segments.Count > 0 ? segments.AsReadOnly() : null);
 
         void AddImage(JsonNode? node)
         {

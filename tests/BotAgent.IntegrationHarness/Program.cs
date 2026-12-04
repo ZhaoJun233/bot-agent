@@ -428,8 +428,12 @@ public static partial class Program
             openAi.EmptyWithImages >= 2,
             $"EmptyWithImages={openAi.EmptyWithImages}，这一轮共发出 {openAi.Requests.Count - reqsBeforeImg} 个请求");
         // 这一轮应该正好是：①带图（被吞）②带图重试（又被吞）③去掉图片（拿到回复）
-        // 注意：后面还会有别的聊天请求（如表情包描述那条自用 2 条消息的短请求），所以只看前三个
-        var imgTurnReqs = openAi.Requests.Skip(reqsBeforeImg).Take(3).Select(r => r.ToJsonString()).ToList();
+        // 注意：只检查聊天主请求（messages 超过 2 条），排除后台表情包描述等独立 2 条消息短请求在重试间隙插队
+        var imgTurnReqs = openAi.Requests.Skip(reqsBeforeImg)
+            .Where(r => (r["messages"]?.AsArray().Count ?? 0) > 2)
+            .Take(3)
+            .Select(r => r.ToJsonString())
+            .ToList();
         Check("★ 顺序正确：先带图两次（都被上游吞）→ 再去掉图片一次（拿到回复）",
             imgTurnReqs.Count == 3 &&
             imgTurnReqs[0].Contains("\"image_url\"", StringComparison.Ordinal) &&
@@ -770,7 +774,8 @@ public static partial class Program
             ["QQCHAT_ONEBOT_URL"] = $"ws://127.0.0.1:{protocolPort}",
             ["QQCHAT_UIN"] = "10001",
             ["QQCHAT_WHITELIST"] = "*", // 通配：接收全部
-            ["QQCHAT_HEALTH_PORT"] = healthPort.ToString()
+            ["QQCHAT_HEALTH_PORT"] = healthPort.ToString(),
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         };
 
         var bot = StartBot(env);
@@ -844,11 +849,16 @@ public static partial class Program
             var status = await PanelGetAsync($"http://127.0.0.1:{healthPort}/status");
             Check("重启后 /status 显示已恢复会话", status.Body.Contains("\"conversations\":1") || status.Body.Contains("\"conversations\": 1"), Truncate(status.Body, 400));
 
-            // 面板日志：重启前的行也在（FileLog.PreloadRecent 从日志文件尾部回填）——
-            // 否则重启一次日志页就是空的，排查问题得回服务器 grep。
-            var (logStatus, logBody) = await PanelGetAsync($"http://127.0.0.1:{healthPort}/api/logs?limit=200");
-            Check("★ 重启后仍能读到重启前的日志（不是只剩本次启动）",
-                logStatus == 200 && logBody.Contains("机器人帮我看个问题") && logBody.Contains("已恢复"),
+            // ZBA 安全日志摘要（#153）：不回显群聊/私聊原文，只验证重启后历史摘要存在且私聊正文不泄露。
+            var (logStatus, logBody) = await ZbaListLogsAsync(healthPort, 200);
+            var logMessages = ((JsonNode.Parse(logBody) as JsonObject)?["items"] as JsonArray)?
+                .OfType<JsonObject>()
+                .Select(item => item["message"]?.GetValue<string>() ?? string.Empty)
+                .ToList() ?? new List<string>();
+            Check("★ 重启后 ZBA /logs 能读到安全摘要且不泄露私聊正文",
+                logStatus == 200 && logMessages.Any(m => m.Contains("已隐藏的日志内容", StringComparison.Ordinal))
+                && !logBody.Contains("机器人帮我看个问题", StringComparison.Ordinal)
+                && logMessages.All(m => !m.Contains("机器人帮我看个问题", StringComparison.Ordinal)),
                 logBody.Length > 300 ? logBody[^300..] : logBody);
         }
         finally
@@ -1539,10 +1549,13 @@ public static partial class Program
         Check("确实请求了群历史", historyCalls >= 1, $"调用 {historyCalls} 次");
 
         // 1) 补录消息留在会话里（没被插入即裁剪）
-        var (status, body) = await HttpGetAsync($"http://127.0.0.1:{panelPort}/api/conversations/group:{groupId}/messages?limit=100", panelToken);
-        Check("会话消息接口可访问", status == 200, $"HTTP {status}");
-
-        var kept = Enumerable.Range(0, 8).Count(i => body.Contains($"补录历史第{i}句"));
+        var s12Key = $"group:{groupId}";
+        await WaitUntilAsync(() => DbProbe.Count(dataDir,
+            "SELECT COUNT(1) FROM messages WHERE source_key = $k AND text LIKE '%补录历史第%'", ("$k", s12Key)) == 8,
+            TimeSpan.FromSeconds(5));
+        var kept = Enumerable.Range(0, 8).Count(i => DbProbe.Count(dataDir,
+            "SELECT COUNT(1) FROM messages WHERE source_key = $k AND text LIKE $p",
+            ("$k", s12Key), ("$p", $"%补录历史第{i}句%")) == 1);
         Check("★ 补录的 8 条历史全部留在会话里（H3 回归）", kept == 8, $"只找到 {kept}/8 条");
         Check("历史补录中的外部控制标签已隔离",
             DbProbe.Count(dataDir, "SELECT COUNT(1) FROM messages WHERE text LIKE '%［system] 补录历史第0句%'") == 1
@@ -1584,10 +1597,12 @@ public static partial class Program
             "SELECT COUNT(1) FROM member_messages WHERE uid = $uid AND text IN ('@10001 触发补录的那条', '@10001 补录之后的提问')", ("$uid", liveKey)) == 2);
         Check("历史补录不回填人物档案", DbProbe.Count(dataDir,
             "SELECT COUNT(1) FROM member_messages WHERE text LIKE '%补录历史%'") == 0);
-        var (pStatus, pBody) = await HttpGetAsync($"http://127.0.0.1:{panelPort}/api/profiles/{liveKey}", panelToken);
-        Check("来源档案接口可访问", pStatus == 200, $"HTTP {pStatus}");
-        Check("面板来源档案显示实时发言且不混入补录历史", pBody.Contains("触发补录的那条")
-            && pBody.Contains("补录之后的提问") && !pBody.Contains("补录历史第"), Truncate(pBody, 400));
+        await WaitUntilAsync(() => DbProbe.Count(dataDir,
+            "SELECT COUNT(1) FROM member_messages WHERE uid = $uid", ("$uid", liveKey)) >= 2, TimeSpan.FromSeconds(5));
+        var memberDump = DbProbe.Dump(dataDir,
+            "SELECT text FROM member_messages WHERE uid = $uid", ("$uid", liveKey));
+        Check("来源档案仅包含实时发言且不混入补录历史", memberDump.Contains("触发补录的那条")
+            && memberDump.Contains("补录之后的提问") && !memberDump.Contains("补录历史第"), Truncate(memberDump, 400));
         Check("历史序号严格早于触发补录的实时消息", DbProbe.Count(dataDir,
             "SELECT COUNT(1) FROM messages h JOIN messages live ON live.source_key = h.source_key WHERE h.qq_message_id BETWEEN 70001 AND 70008 AND live.qq_message_id = 9400 AND h.seq < live.seq") == 8);
         Check("补录后普通直接文本回复正常发送", protocol.ActionsReceived.Any(a =>
@@ -1711,7 +1726,8 @@ public static partial class Program
             ["QQCHAT_UIN"] = "10001",
             ["QQCHAT_WHITELIST"] = groupId.ToString(),
             ["QQCHAT_CONCURRENCY"] = "1",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString()
+            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
@@ -1728,12 +1744,8 @@ public static partial class Program
             TimeSpan.FromSeconds(10)));
 
         // 变更并发上限（以前会 Dispose 掉正在被持有的闸门）
-        using (var http = CreatePanelHttpClient(panelPort, 10))
-        {
-            var payload = new StringContent("{\"maxConcurrentReplies\": 3}", Encoding.UTF8, "application/json");
-            var res = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/settings", payload, cts.Token);
-            Check("并发上限变更成功", res.IsSuccessStatusCode, $"HTTP {(int)res.StatusCode}");
-        }
+        var (resizeCode, _, _) = await ZbaSetAsync(panelPort, "behavior", ("maxConcurrentReplies", 3));
+        Check("并发上限变更成功", resizeCode == 200, $"HTTP {resizeCode}");
 
         Check("在途请求在并发热变更后完成首条发送", await WaitUntilAsync(() =>
             protocol.ActionsReceived.Any(a => a["action"]?.GetValue<string>() == "send_group_msg"),
@@ -1795,7 +1807,8 @@ public static partial class Program
             ["QQCHAT_PROFILE_SUMMARY"] = "0",        // 一开始关着
             ["QQCHAT_PROFILE_SUMMARY_INTERVAL"] = "0",
             ["QQCHAT_MAX_MESSAGES"] = "200",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString()
+            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
@@ -1817,25 +1830,24 @@ public static partial class Program
         Check("关闭自动摘要也持续采集三十条来源内原文", DbProbe.Count(dataDir,
             "SELECT COUNT(1) FROM member_messages WHERE uid = $uid AND text LIKE '%改设置前第%'", ("$uid", profileKey)) == 30);
 
-        var (s0, m0) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/conversations/group:{groupId}/messages?limit=999");
-        var countBefore = s0 == 200 ? System.Text.RegularExpressions.Regex.Matches(m0, "\\\"role\\\":").Count : -1;
+        var sourceKey = $"group:{groupId}";
+        await WaitUntilAsync(() => DbProbe.Count(dataDir,
+            "SELECT COUNT(1) FROM messages WHERE source_key = $k AND archived = 0", ("$k", sourceKey)) > 20, TimeSpan.FromSeconds(5));
+        var countBefore = DbProbe.Count(dataDir, "SELECT COUNT(1) FROM messages WHERE source_key = $k AND archived = 0", ("$k", sourceKey));
         Check("改小上限前消息数远大于 20", countBefore > 20, $"当前 {countBefore} 条");
 
         // ---- 运行中打开画像摘要 + 把会话上限改到最小值 20 ----
-        using (var http = CreatePanelHttpClient(panelPort, 10))
-        {
-            // 注意：maxMessagesPerConversation 服务端下限是 20
-            var body = "{\"enableProfileSummary\": true, \"profileSummaryIntervalSeconds\": 3, \"profileSummaryThreshold\": 5, \"maxMessagesPerConversation\": 20}";
-            var res = await http.PostAsync(
-                $"http://127.0.0.1:{panelPort}/api/settings",
-                new StringContent(body, Encoding.UTF8, "application/json"),
-                cts.Token);
-            Check("运行中改设置成功", res.IsSuccessStatusCode, $"HTTP {(int)res.StatusCode}");
-        }
+        var (s15SaveCode, _, _) = await ZbaSetAsync(panelPort, "behavior",
+            ("enableProfileSummary", true),
+            ("profileSummaryIntervalSeconds", 3),
+            ("profileSummaryThreshold", 5),
+            ("maxMessagesPerConversation", 20));
+        Check("运行中改设置成功", s15SaveCode == 200, $"HTTP {s15SaveCode}");
 
         // 立即裁剪：不等下一条消息，会话条数就应降到 20
-        var (s1, m1) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/conversations/group:{groupId}/messages?limit=999");
-        var countAfterShrink = s1 == 200 ? System.Text.RegularExpressions.Regex.Matches(m1, "\\\"role\\\":").Count : -1;
+        await WaitUntilAsync(() => DbProbe.Count(dataDir,
+            "SELECT COUNT(1) FROM messages WHERE source_key = $k AND archived = 0", ("$k", sourceKey)) == 20, TimeSpan.FromSeconds(5));
+        var countAfterShrink = DbProbe.Count(dataDir, "SELECT COUNT(1) FROM messages WHERE source_key = $k AND archived = 0", ("$k", sourceKey));
         Check("★ 改小会话上限立即裁剪（不用等新消息）", countAfterShrink == 20, $"{countBefore} → {countAfterShrink}（期望 20）");
 
         // 再跨越旧摘要阈值：配置热更新不得重新启用未经逐事实授权的自动派生摘要
@@ -1980,7 +1992,9 @@ public static partial class Program
             ["QQCHAT_PANEL_TOKEN"] = panelToken,
             ["QQCHAT_AGENT_TOKEN"] = "it-bridge-token",
             ["QQCHAT_NAPCAT_WEBUI_URL"] = napcat.BaseUrl,
-            ["QQCHAT_NAPCAT_WEBUI_TOKEN"] = napcat.WebUiToken
+            ["QQCHAT_NAPCAT_WEBUI_TOKEN"] = napcat.WebUiToken,
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken,
+            ["BOTAGENT_ZBA_READ_TOKEN"] = SyntheticZbaReadToken,
         });
 
         await WaitForPortAsync(panelPort, cts.Token, bot);
@@ -1988,45 +2002,23 @@ public static partial class Program
         var panel = $"http://127.0.0.1:{panelPort}";
 
         Check("旧面板密码文件迁入受保护的密钥库后删除", !File.Exists(legacyPasswordFile));
-        using (var auth = new HttpClient())
-        {
-            var oldLogin = await auth.PostAsync($"{panel}/api/auth/login",
-                new StringContent("{\"password\":\"adminBot\"}", Encoding.UTF8, "application/json"));
-            var migratedLogin = await auth.PostAsync($"{panel}/api/auth/login",
-                new StringContent("{\"password\":\"" + legacyPassword + "\"}", Encoding.UTF8, "application/json"));
-            Check("旧密码迁移后仍可登录且默认密码未重新启用",
-                oldLogin.StatusCode == System.Net.HttpStatusCode.Unauthorized && migratedLogin.IsSuccessStatusCode);
 
-            // 登录失败按客户端隔离：一个地址被封时，另一个地址仍可登录。
-            HttpResponseMessage? lastBad = null;
-            for (var i = 0; i < 5; i++)
-            {
-                using var badRequest = new HttpRequestMessage(HttpMethod.Post, $"{panel}/api/auth/login")
-                {
-                    Content = new StringContent("{\"password\":\"wrong-password\"}", Encoding.UTF8, "application/json")
-                };
-                badRequest.Headers.TryAddWithoutValidation("X-Forwarded-For", "192.168.0.10");
-                lastBad?.Dispose();
-                lastBad = await auth.SendAsync(badRequest);
-            }
-            using (lastBad)
-            {
-                using var otherClientRequest = new HttpRequestMessage(HttpMethod.Post, $"{panel}/api/auth/login")
-                {
-                    Content = new StringContent("{\"password\":\"synthetic-pass-123\"}", Encoding.UTF8, "application/json")
-                };
-                otherClientRequest.Headers.TryAddWithoutValidation("X-Forwarded-For", "192.168.0.11");
-                var otherClientLogin = await auth.SendAsync(otherClientRequest);
-                Check("登录失败按客户端隔离且仍保留单客户端 30 秒封禁",
-                    lastBad?.StatusCode == System.Net.HttpStatusCode.TooManyRequests &&
-                    otherClientLogin.IsSuccessStatusCode);
-            }
-        }
+        var retiredLogin = await PostJsonAsync($"{panel}/api/auth/login", "{\"password\":\"adminBot\"}");
+        var retiredQrGet = await HttpGetAsync($"{panel}/api/qqlogin?token={panelToken}");
+        Check("已退役旧登录与旧扫码路由返回 404",
+            retiredLogin.Code == 404 && retiredQrGet.Status == 404,
+            $"login={retiredLogin.Code} qqlogin={retiredQrGet.Status}");
 
-        // ---- 1) 取二维码 ----
-        var (s1, b1) = await HttpGetAsync($"{panel}/api/qqlogin?token={panelToken}");
-        Check("面板能拿到登录二维码信息", s1 == 200 && b1.Contains("\"ok\":true"), Truncate(b1, 300));
-        Check("返回的就是 NapCat 当前那张二维码", b1.Contains(initialQr), Truncate(b1, 300));
+        // ---- 1) 取二维码 + ZBA Fail-Closed 权界 ----
+        var (anonQrStatus, _) = await ZbaRequestAsync(panelPort, "POST", "/ops/qqlogin", token: null, jsonBody: """{"refresh":false,"includeSvg":true}""");
+        var (readQrStatus, _) = await ZbaRequestAsync(panelPort, "POST", "/ops/qqlogin", token: SyntheticZbaReadToken, jsonBody: """{"refresh":false,"includeSvg":true}""");
+        Check("★ ZBA 扫码接口拒绝匿名（401）与只读令牌（403）",
+            anonQrStatus == 401 && readQrStatus == 403, $"anon={anonQrStatus} read={readQrStatus}");
+
+        var (s1, b1) = await ZbaOpsPostAsync(panelPort, "/qqlogin", """{"refresh":false,"includeSvg":true}""");
+        var b1Obj = JsonNode.Parse(b1) as JsonObject;
+        Check("面板能拿到登录二维码信息", s1 == 200 && b1Obj?["ok"]?.GetValue<bool>() == true, Truncate(b1, 300));
+        Check("返回的就是 NapCat 当前那张二维码", b1Obj?["url"]?.GetValue<string>() == initialQr, Truncate(b1, 300));
         Check("带二维码指纹（前端靠它做缓存键，避免重载正在扫的图）",
             System.Text.RegularExpressions.Regex.IsMatch(b1, "\"key\":\"[0-9a-f]{12}\""), Truncate(b1, 300));
 
@@ -2039,24 +2031,16 @@ public static partial class Program
         Check("取二维码时带的是登录拿到的 Bearer 凭据", napcat.BadCredentials.Count == 0,
             string.Join(",", napcat.BadCredentials));
 
-        // 缓存：二维码 2 分钟才换一张，面板 10 秒轮询一次，不能每次都去打扰 NapCat
+        // 缓存：二维码 2 分钟才换一张，保质期内不重复请求 NapCat
         var callsAfterFirst = napcat.Calls.Count;
-        await HttpGetAsync($"{panel}/api/qqlogin?token={panelToken}");
+        await ZbaOpsPostAsync(panelPort, "/qqlogin", """{"refresh":false,"includeSvg":false}""");
         Check("★ 保质期内不重复请求 NapCat（否则既打爆协议端，又会让正在扫的图闪）",
             napcat.Calls.Count == callsAfterFirst, $"{callsAfterFirst} → {napcat.Calls.Count}");
 
-        // 面板令牌保护同样作用于二维码接口（否则谁知道 URL 谁就能拿到登录二维码）
-        var (s401, _) = await HttpGetAsync($"{panel}/api/qqlogin");
-        Check("★ 二维码接口同样受面板令牌保护", s401 == 401, $"HTTP {s401}");
-        var (bridgeStatus, bridgeBody) = await HttpGetAsync($"{panel}/agent-bridge?token=wrong");
-        Check("桥入口已随 cfg-0.3.3 移除（不再有独立认证例外）",
-            bridgeStatus == 401 && bridgeBody.Contains("unauthorized"), $"HTTP {bridgeStatus} {Truncate(bridgeBody, 120)}");
-
-        // ---- 2) 二维码图片 ----
-        var (svgStatus, svg) = await HttpGetAsync($"{panel}/api/qqlogin/qrcode.svg?token={panelToken}");
-        Check("二维码以 SVG 返回（<img> 直接能用，矢量图在手机上更锐）",
-            svgStatus == 200 && svg.StartsWith("<?xml") && svg.Contains("<svg"), Truncate(svg, 160));
-        // 定位角坐标随模块数变化（30 字符级短链 → 33 模块 → viewBox 41，第二个定位角在 x=30）
+        // ---- 2) 二维码 SVG 图片 ----
+        var svg = b1Obj?["svg"]?.GetValue<string>() ?? string.Empty;
+        Check("二维码以 SVG 返回",
+            svg.StartsWith("<?xml", StringComparison.Ordinal) && svg.Contains("<svg"), Truncate(svg, 160));
         var finderCount = System.Text.RegularExpressions.Regex.Matches(svg, "M(\\d+),(\\d+)h7v7h-7z").Count;
         Check("★ 三个定位角都在（画了个空框或者反色就扫不出来）",
             finderCount == 3 && svg.Contains("M4,4h7v7h-7z"), $"找到 {finderCount} 个 7×7 定位角");
@@ -2071,17 +2055,17 @@ public static partial class Program
             fingerprint == QrSvgFingerprint, $"实际 {fingerprint}（若确实换了编码参数，同步更新常量即可）");
 
         // ---- 3) 「换一张」必须真的换 ----
-        var (s2, b2) = await HttpGetAsync($"{panel}/api/qqlogin?refresh=1&token={panelToken}");
+        var (s2, b2) = await ZbaOpsPostAsync(panelPort, "/qqlogin", """{"refresh":true,"includeSvg":true}""");
+        var b2Obj = JsonNode.Parse(b2) as JsonObject;
+        var svg2 = b2Obj?["svg"]?.GetValue<string>() ?? string.Empty;
         Check("★ 点「换一张」会真的让 NapCat 换新二维码",
             s2 == 200 && b2.Contains("ROTATED-1") && napcat.Calls.Contains("/api/QQLogin/RefreshQrcode"),
             Truncate(b2, 240));
-
-        var (_, svg2) = await HttpGetAsync($"{panel}/api/qqlogin/qrcode.svg?token={panelToken}");
         Check("二维码换了图也跟着换（不是缓存的旧图）", svg2 != svg && svg2.Contains("M4,4h7v7h-7z"));
 
         // ---- 4) 凭据失效要能自愈 ----
         napcat.UnauthorizedOnce = true;
-        var (s3, b3) = await HttpGetAsync($"{panel}/api/qqlogin?refresh=1&token={panelToken}");
+        var (s3, b3) = await ZbaOpsPostAsync(panelPort, "/qqlogin", """{"refresh":true,"includeSvg":false}""");
         Check("★ WebUI 凭据失效后会自动重新登录（不需要重启容器）",
             s3 == 200 && b3.Contains("\"ok\":true") && napcat.LoginHashes.Count >= 2,
             $"登录次数 {napcat.LoginHashes.Count}；{Truncate(b3, 200)}");
@@ -2100,27 +2084,18 @@ public static partial class Program
             ["QQCHAT_HEALTH_PORT"] = panelPort2.ToString(),
             ["QQCHAT_HEALTH_BIND"] = "127.0.0.1",
             ["QQCHAT_PANEL_TOKEN"] = panelToken,
-            ["QQCHAT_NAPCAT_WEBUI_TOKEN"] = string.Empty // 部署时最容易忘的一项
+            ["QQCHAT_NAPCAT_WEBUI_TOKEN"] = string.Empty,
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken,
         });
 
         await WaitForPortAsync(panelPort2, cts.Token, bot2);
-        var panel2 = $"http://127.0.0.1:{panelPort2}";
 
-        using (var freshAuth = new HttpClient())
-        {
-            var freshLogin = await freshAuth.PostAsync($"{panel2}/api/auth/login",
-                new StringContent("{\"password\":\"synthetic-panel-password-123\"}", Encoding.UTF8, "application/json"));
-            Check("新部署初始面板口令来自环境变量且要求改密",
-                freshLogin.IsSuccessStatusCode && (await freshLogin.Content.ReadAsStringAsync()).Contains("mustChangePassword"));
-        }
-
-        var (s4, b4) = await HttpGetAsync($"{panel2}/api/qqlogin?token={panelToken}");
-        Check("未配 NapCat 令牌时告知怎么修（而不是 500 或空白）",
-            s4 == 200 && b4.Contains("\"configured\":false") && b4.Contains("QQCHAT_NAPCAT_WEBUI_TOKEN"),
+        var (s4, b4) = await ZbaOpsPostAsync(panelPort2, "/qqlogin", """{"refresh":false,"includeSvg":true}""");
+        var b4Obj = JsonNode.Parse(b4) as JsonObject;
+        Check("未配 NapCat 令牌时告知怎么修（configured=false，无 SVG，不崩溃）",
+            s4 == 200 && b4Obj?["configured"]?.GetValue<bool>() == false && b4.Contains("QQCHAT_NAPCAT_WEBUI_TOKEN")
+            && b4Obj?["svg"] is null,
             Truncate(b4, 300));
-
-        var (s5, _) = await HttpGetAsync($"{panel2}/api/qqlogin/qrcode.svg?token={panelToken}");
-        Check("拿不到二维码时图片接口给出 503（前端据此显示原因）", s5 == 503, $"HTTP {s5}");
 
         await bot2.StopAsync();
     }

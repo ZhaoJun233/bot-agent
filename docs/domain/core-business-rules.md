@@ -15,7 +15,7 @@
 | QQ 私域（OneBot） | OneBot v11 Forward/Reverse WebSocket（NapCat） | `group:<群号>` / `private:<QQ号>`（多实例带账号前缀） | 仅可信协议事件置 `IsReliableIdentity = true`；外部 `music`/`json`/`forward` 卡片禁止直接执行命令，正文打标 `[分享卡片` / `[合并转发` 视为不可信衍生文本（`OneBotInboundParser`、`BotConversation`） |
 | QQ 官方开放平台 | QQ Open API + Webhook/WS | `official:` 前缀；openid 映射为 `8e15` 起别名号 | 凭据（`BOTAGENT_OFFICIAL_APP_SECRET`）仅读环境变量；与私域白名单、已发消息台账（`own_messages_scoped`）完全隔离 |
 | 飞书（Feishu） | `FeishuWsClient` 长连 / Webhook 回调 | 原生 ID 映射至 `FeishuBase + 1e12`–`2e12` 号段（持久化于 `data/feishu-ids-v2.json`） | `feishu_webhook_dedup` 防重放；私聊（`p2p`）缺失发送者直接拒绝（`missing_sender`）；回退标识 `unknown_user` 时强制 `IsReliableIdentity = false`；Ping 失败主动取消 `sessionCts` |
-| 本地调试通道 | 进程内直投 `POST /api/local/message` | `local:<通道ID>`（需在配置中登记） | 完整经过模型研判、配额与工具治理流水线；不经外部协议端，不赋予 `QqHost` 能力 |
+| 本地调试通道 | 进程内直投 `POST /zba/v1/ops/local/message` | `local:<通道ID>`（需在配置中登记） | 完整经过模型研判、配额与工具治理流水线；不经外部协议端，不赋予 `QqHost` 能力 |
 | 个人工作台 | 本人 Web 工作台专属会话 | 固定保留键 `workspace:owner` | 仅保存于 `meta['workspace:owner:messages:v1']`，严禁读写任何外部群聊/私聊消息；从 `DescribeAllSessions()` 与普通平台会话列表排除 |
 
 > [!IMPORTANT]

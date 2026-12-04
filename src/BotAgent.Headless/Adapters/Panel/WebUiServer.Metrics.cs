@@ -1,12 +1,12 @@
 using System.Globalization;
-using System.Net;
 using System.Text;
+using BotAgent.Domain.Ports;
 
 namespace BotAgent.Adapters.Panel;
 
 public sealed partial class WebUiServer
 {
-    private Task WriteMetricsAsync(HttpListenerContext context)
+    private Task WriteMetricsAsync(IInboundHttpContext context)
     {
         var summary = _traceArchive?.Snapshot();
         var durations = summary?.Durations ?? Array.Empty<int>();
@@ -61,7 +61,16 @@ public sealed partial class WebUiServer
             .Append("botagent_prompt_cache_write_tokens_total ").AppendLine((_traces?.CacheWriteTokensTotal ?? 0).ToString(CultureInfo.InvariantCulture))
             .AppendLine("# HELP botagent_prompt_cache_unknown_total Completed turns whose provider did not report cache usage (denominator for the cached ratio).")
             .AppendLine("# TYPE botagent_prompt_cache_unknown_total counter")
-            .Append("botagent_prompt_cache_unknown_total ").AppendLine((_traces?.CacheUnknownTurnsTotal ?? 0).ToString(CultureInfo.InvariantCulture));
+            .Append("botagent_prompt_cache_unknown_total ").AppendLine((_traces?.CacheUnknownTurnsTotal ?? 0).ToString(CultureInfo.InvariantCulture))
+            .AppendLine("# HELP botagent_onebot_inbound_channel_dropped_total Inbound OneBot events dropped when the bounded ingress channel reached capacity.")
+            .AppendLine("# TYPE botagent_onebot_inbound_channel_dropped_total counter")
+            .Append("botagent_onebot_inbound_channel_dropped_total ").AppendLine(InboundChannelDroppedCount.ToString(CultureInfo.InvariantCulture))
+            .AppendLine("# HELP botagent_trace_archive_dropped_total Archived slow or abnormal traces dropped when the bounded async archive queue reached capacity.")
+            .AppendLine("# TYPE botagent_trace_archive_dropped_total counter")
+            .Append("botagent_trace_archive_dropped_total ").AppendLine((_traces?.ArchiveDroppedTotal ?? 0).ToString(CultureInfo.InvariantCulture))
+            .AppendLine("# HELP botagent_sse_clients_evicted_total Slow SSE panel clients evicted due to backpressure overflow.")
+            .AppendLine("# TYPE botagent_sse_clients_evicted_total counter")
+            .Append("botagent_sse_clients_evicted_total ").AppendLine(Interlocked.Read(ref _sseClientsEvicted).ToString(CultureInfo.InvariantCulture));
 
         var circuits = _circuitStatusProvider?.Invoke();
         if (circuits is { Count: > 0 })

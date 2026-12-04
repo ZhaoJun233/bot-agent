@@ -78,5 +78,65 @@ internal static class HttpContributionChecks
         Reject([description with { Routes = new[] { route with { Method = "GET" } } }], "GET request body contract rejected");
         var other = description with { Owner = "synthetic.other", SchemasJson = """{}""", Routes = new[] { route with { Method = "PUT", OperationId = "synthetic.other" } } };
         Reject([description, other], "different owners cannot split one path");
+
+        await VerifyBuiltInOpsAndDiagnosticsContractsAsync(check);
+    }
+
+    private static async Task VerifyBuiltInOpsAndDiagnosticsContractsAsync(Action<bool, string> check)
+    {
+        var opsCalls = 0;
+        var diagCalls = 0;
+        var opsBinding = OpsHttpContract.Bind<ConfigurationCaller>(
+            (_, _) => { opsCalls++; return ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["ok"] = true }); },
+            (_, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["ok"] = true }),
+            (_, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["enabled"] = false }),
+            (_, _, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["ok"] = true }),
+            (_, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["enabled"] = false }),
+            (_, _, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["started"] = true }),
+            (_, _, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["started"] = true }),
+            (_, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["started"] = true }),
+            (_, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["ok"] = true }),
+            (_, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["count"] = 0 }),
+            (_, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["uptimeSeconds"] = 1 }),
+            (_, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["tracked"] = 0 }),
+            (_, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["available"] = false }),
+            (_, _, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["accepted"] = true }),
+            (_, _, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["configured"] = false }),
+            (_, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["mode"] = "server-only" }),
+            (_, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["count"] = 0 }),
+            (_, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["started"] = true }),
+            (_, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["conversations"] = new System.Text.Json.Nodes.JsonArray() }),
+            (_, _, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["ok"] = true }));
+
+        var diagBinding = DiagnosticsHttpContract.Bind<ConfigurationCaller>(
+            (_, _) => { diagCalls++; return ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["ok"] = true }); },
+            (_, _, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["ok"] = true }),
+            (_, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["ok"] = true }),
+            (_, _, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["code"] = 803 }),
+            (_, _, _) => ValueTask.FromResult(new System.Text.Json.Nodes.JsonObject { ["ok"] = true }));
+
+        var endpoint = new ZbaEndpoint(
+            new SyntheticZbaBackend { CustomHttpContributions = [opsBinding, diagBinding] },
+            new ZbaOptions { AdminToken = "synthetic-admin-token", ReadToken = "synthetic-read-token" },
+            () => Program.FixedNow, "synthetic", "synthetic-instance");
+
+        async Task<ZbaResponse> Send(string method, string path, string? token, string body = "")
+            => await endpoint.ProcessAsync(new(method, path, "",
+                token is null ? new Dictionary<string, string>() : new Dictionary<string, string> { ["Authorization"] = "Bearer " + token },
+                Encoding.UTF8.GetBytes(body), "203.0.113.20"));
+
+        check((await Send("GET", "/zba/v1/ops/tools", null)).Status == 401, "ops route denies anonymous");
+        check((await Send("POST", "/zba/v1/ops/tools", "synthetic-admin-token", "{}")).Status == 405, "ops tools GET enforces 405 on POST");
+        check((await Send("GET", "/zba/v1/ops/backup", "synthetic-read-token")).Status == 200 && opsCalls == 1, "ops Read route works with read token");
+        check((await Send("POST", "/zba/v1/ops/backup", "synthetic-read-token")).Status == 403, "ops Admin route denies read token");
+        check((await Send("GET", "/zba/v1/diagnostics/voice", "synthetic-read-token")).Status == 200 && diagCalls == 1, "diagnostics voice Read route works");
+        check((await Send("POST", "/zba/v1/diagnostics/voice/test", "synthetic-read-token", """{"text":"hi"}""")).Status == 403, "diagnostics Admin route denies read token");
+        check((await Send("POST", "/zba/v1/ops/qqlogin", "synthetic-read-token", """{"refresh":false}""")).Status == 403, "qqlogin Admin-only denies read token");
+        check((await Send("GET", "/zba/v1/ops/conversations", "synthetic-read-token")).Status == 403, "conversations Admin-only denies read token");
+
+        var api = JsonDocument.Parse((await Send("GET", "/zba/v1/openapi.json", "synthetic-read-token")).Body);
+        var paths = api.RootElement.GetProperty("paths");
+        check(paths.TryGetProperty("/zba/v1/ops/tools", out _) && paths.TryGetProperty("/zba/v1/diagnostics/voice/test", out _),
+            "OpenAPI exposes ops and diagnostics contracts");
     }
 }

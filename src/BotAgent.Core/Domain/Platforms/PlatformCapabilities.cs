@@ -18,6 +18,9 @@ public sealed record PlatformCapabilities(
 {
     /// <summary>Text-only music sharing is available; this does not declare native music cards.</summary>
     public bool SupportsMusicTextFallback { get; init; }
+    public bool SupportsMarkdown { get; init; }
+    public bool SupportsMention { get; init; }
+    public bool SupportsFile { get; init; }
 
     public static PlatformCapabilities QqOneBot { get; } = new(
         SupportsText: true,
@@ -30,7 +33,7 @@ public sealed record PlatformCapabilities(
         SupportsThread: false,
         SupportsStickers: true,
         SupportsMusic: true,
-        SupportsPoke: true);
+        SupportsPoke: true) { SupportsMention = true };
 
     public static PlatformCapabilities QqOfficial { get; } = new(
         SupportsText: true,
@@ -52,7 +55,7 @@ public sealed record PlatformCapabilities(
         SupportsRecall: false,
         SupportsDirect: true,
         SupportsGroup: true,
-        SupportsThread: false);
+        SupportsThread: false) { SupportsMention = true };
 
     public static PlatformCapabilities FeishuTextOnly { get; } = new(
         SupportsText: true,
@@ -62,7 +65,7 @@ public sealed record PlatformCapabilities(
         SupportsRecall: false,
         SupportsDirect: true,
         SupportsGroup: true,
-        SupportsThread: true);
+        SupportsThread: true) { SupportsMarkdown = true, SupportsMention = true };
 
     public static PlatformCapabilities Feishu { get; } = new(
         SupportsText: true,
@@ -73,7 +76,7 @@ public sealed record PlatformCapabilities(
         SupportsDirect: true,
         SupportsGroup: true,
         SupportsThread: true,
-        SupportsStickers: true) { SupportsMusicTextFallback = true };
+        SupportsStickers: true) { SupportsMusicTextFallback = true, SupportsMarkdown = true, SupportsMention = true };
 
     /// <summary>
     /// 按能力矩阵评估本轮发送计划，不支持的能力生成稳定原因码降级，而不直接抛异常或丢弃整条回复。

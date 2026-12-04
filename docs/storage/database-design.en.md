@@ -177,7 +177,7 @@ erDiagram
 | Table | Primary Key / Constraints | Key Columns | Indexes | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
 | `conversations` | `PK (id)`, `UNIQUE(source_key)` | `kind`, `name`, `next_seq`, `max_messages(500)`, `unread_count`, `updated_unix` | `source_key` unique | Conversation registry & monotonic `next_seq` watermark |
-| `messages` | `PK (source_key, seq)` | `role`, `text`, `time_unix`, `sender_name`, `sender_id`, `qq_message_id`, `recalled`, `images`, `archived` | `ix_messages_live(source_key, archived, seq)`<br/>`ix_messages_mid(qq_message_id)` | Conversation history stream; recalls/archives toggle flags in place; negative `seq` allowed for backfill |
+| `messages` | `PK (source_key, seq)` | `role`, `text`, `time_unix`, `sender_name`, `sender_id`, `qq_message_id`, `recalled`, `images`, `archived`, `segments_json` | `ix_messages_live(source_key, archived, seq)`<br/>`ix_messages_mid(qq_message_id)` | Conversation history stream (`segments_json` added idempotently for structured `MessageSegment` persistence); recalls/archives toggle flags in place; negative `seq` allowed for backfill |
 
 ### 3.4 Member Identities & Profiles (4 Tables)
 
@@ -217,7 +217,7 @@ erDiagram
 | Table | Primary Key / Constraints | Key Columns | Owner | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
 | `token_usage` | `PK (tenant_id)` | `used_prompt_tokens` (`0..int.MaxValue`), `used_completion_tokens`, `reset_date`, `updated_at` | `host.token-usage` (Host) | Actual UTC daily prompt/completion counters preserved across plugin uninstalls |
-| `tenant_quotas` | `PK (tenant_id)` | `daily_token_limit DEFAULT 50000`, `updated_at` | `preset.token-quota` (Plugin) | Per-tenant daily quota policy limits |
+| `tenant_quotas` | `PK (tenant_id)` | `daily_token_limit DEFAULT 50000`, `updated_at` | `preset.feature.token-quota` (Marketplace plugin; migration prefix `preset.token-quota`) | Per-tenant daily quota policy limits |
 
 ---
 

@@ -11,4 +11,11 @@ public interface IOfficialIdentityMap
     /// <summary>Resolve the complete identity only in the exact expected scope; old providers prove no index.</summary>
     OfficialIdentityKey? IdentityOf(long alias, OfficialIdentityScope expectedScope)
         => OriginalOf(alias, expectedScope) is { } native ? new(expectedScope, native) : null;
+
+    /// <summary>Read-only lookup without allocating a new alias; implementations backed by persistent maps override this.</summary>
+    bool TryGetAlias(OfficialIdentityKey identity, out long alias)
+    {
+        alias = 0;
+        return false;
+    }
 }

@@ -10,12 +10,12 @@ This document summarizes Bot Agent's repository layout, coding standards & autom
 
 ```text
 .
-├── BotAgent.slnx                   # .NET 10 solution (Core/Engine/Platforms/Model/Storage/Mcp/Panel/Headless + 19 contracts + 9 system pkgs + 40 tests)
+├── BotAgent.slnx                   # .NET 10 solution (Core/Engine/Platforms/Model/Storage/Mcp/Panel/Headless + 7 contracts + 9 system pkgs + TestKit + tests)
 ├── Directory.Build.props           # Single build baseline & host version source (Nullable/LangVersion/NuGetAudit/Version)
 ├── Dockerfile.app                  # Artifact-only runtime image for 1 GB hosts (extracts app.tar.gz)
 ├── docker-compose.yml              # Container orchestration template (qqchat + napcat)
 ├── start.sh / stop.sh / status.sh  # Native Linux control scripts
-├── contracts/                      # 19 host-plugin decoupling contract assemblies + shared UI presentation/quota assets
+├── contracts/                      # 7 SPI 2.0 contract assemblies + shared UI presentation/quota assets
 ├── packages/                       # 9 host-bundled system & platform driver packages (13 feature presets moved to official marketplace)
 ├── src/
 │   ├── BotAgent.Core/              # Domain models, pure state machines, policy/profile resolution (no I/O or network)
@@ -23,9 +23,10 @@ This document summarizes Bot Agent's repository layout, coding standards & autom
 │   ├── BotAgent.Platforms/         # OneBot v11, QQ Official, Feishu (WS/Webhook/Crypto) & Local channel (Core-only deps)
 │   ├── BotAgent.Model/             # OpenAI / Anthropic / Gemini compatible clients, prompt builders, stream parsers
 │   ├── BotAgent.Storage/           # SQLite AppDatabase, WAL migrations, BM25 knowledge store & meta JSON ledgers
-│   ├── BotAgent.Mcp/               # Streamable HTTP MCP & isolated Python worker lifecycle
-│   ├── BotAgent.Panel/             # ZBA v1 contracts, PanelRoutes, OpenAPI generator & adapters (Core-only deps)
-│   ├── BotAgent.Headless/          # Headless host, partial CompositionRoot phases & HTTP runtime
+│   ├── BotAgent.Mcp/               # Streamable HTTP MCP client & connection/invocation lifecycle
+│   ├── BotAgent.Panel/             # ZBA v1 contracts, OpenAPI generator & HTTP adapter boundary (Core-only deps)
+│   ├── BotAgent.Headless/          # Headless host, partial CompositionRoot phases, Kestrel & PanelRoutes
+│   ├── BotAgent.TestKit/           # Offline plugin test harness shipped in plugin-sdk (TestKitHarness / FakeClock)
 │   └── web/                        # Standalone Vue 3 + TypeScript + Vite console & sandbox iframe bridge (/web/)
 ├── tools/
 │   ├── BotAgent.PluginBundle/      # Bundled plugin release packager
@@ -34,18 +35,16 @@ This document summarizes Bot Agent's repository layout, coding standards & autom
 │   └── gencert.sh                  # Self-signed TLS cert generator for local reverse proxies
 ├── tests/
 │   ├── BotAgent.ArchitectureProbe/ # Sub-second dependency, ratchet, version, CI & doc-link gatekeeper
-│   ├── BotAgent.IntegrationHarness/# Process-level synthetic scenario runner (S1–S166)
-│   └── *Probe/                     # 38 focused white-box probes (Safety/Zba/Mcp/Scheduler/ReviewRemediation, etc.)
+│   ├── BotAgent.IntegrationHarness/# Process-level synthetic scenario runner (88 scenarios across S1–S166)
+│   └── *Probe/                     # 40 focused white-box probes & evals (including ArchitectureProbe & PipelineEval)
 └── docs/
     ├── index.md / index.en.md      # Unified documentation hub
     ├── glossary.md                 # Domain glossary & security invariants
-    ├── open-questions.md / .en.md  # Consolidated cross-doc open questions
     ├── domain/                     # Core business rules (with .en.md mirror)
     ├── storage/                    # Database design & persistence (with .en.md mirror)
     ├── architecture/               # Module boundaries, resolvers, web design system & plugin SDK
-    ├── decisions/                  # ADR 0001–0006 & this index (with .en.md mirror)
-    ├── operations/                 # Deployment, CI gates, migrations, recovery & runbook (with .en.md mirror)
-    └── baseline/                   # Performance baselines
+    ├── decisions/                  # ADR 0001–0011 & this index (with .en.md mirror)
+    └── operations/                 # Deployment, CI gates, migrations, recovery & runbook (with .en.md mirror)
 ```
 
 ---
@@ -65,7 +64,7 @@ Repository invariants are enforced on every build/CI run via [`Directory.Build.p
 | Gate | Rule Enforced | Reference |
 | :--- | :--- | :--- |
 | **Directed Acyclic Dependencies** | Strict one-way references (`BotAgent.Panel` and `BotAgent.Platforms` depend only on `Core`); legacy adapters must not re-duplicate SQL/file I/O | [ADR-0001](0001-composition-root-assembly-split.md) |
-| **Method-Length Ratchet** | Individual methods under `src/` cannot exceed the baseline ceiling (`<= 193` lines; `MaxFileLines <= 1591`); complex branches must be decomposed cleanly | `BotAgent.ArchitectureProbe` |
+| **Method-Length Ratchet** | Individual methods under `src/` cannot exceed the baseline ceiling (`<= 193` lines; `MaxFileLines <= 1355`); complex branches must be decomposed cleanly | `BotAgent.ArchitectureProbe` |
 | **Large-File Governance** | Files > 1000 lines prohibit cosmetic mechanical splitting; changes require architectural boundary review | [`Baseline.cs`](../../tests/BotAgent.ArchitectureProbe/Baseline.cs) |
 | **Doc & Route Parity** | ① Zero broken relative links across tracked/new `.md` files; ② 3 required CN/EN root pairs (`README`, `CONTRIBUTING`, `SECURITY`); ③ 100% of `PanelRoutes.cs` + ZBA routes covered in [API Surface Map](../api-surface.md) | [API Surface Map](../api-surface.md) |
 | **Reproducible Container Digests** | External base images in Dockerfiles/Compose must pin `@sha256:` digests | [`Dockerfile.app`](../../Dockerfile.app) |
@@ -74,7 +73,7 @@ Repository invariants are enforced on every build/CI run via [`Directory.Build.p
 
 ### 2.3 Ratchet Roadmap & External Plugin Governance
 
-1. **Ratchet Evolution & Large-File Splitting Roadmap**: `Baseline.cs` enforces strictly downward-only ratchets and has been tightened to `MaxFileLines = 1591` (`ConfigurationStore.cs`) and `LongestMethodAnywhere = 193` (`ReplyDelivery.cs:SendAsync`), with a `v2.x` milestone target of `LongestMethodAnywhere <= 180`. Oversized files (`ConfigurationStore.cs`, `SettingsStore.cs`, `OpenAiClient.cs`, etc.) follow responsibility-first decomposition with `IntegrationHarness` parity evidence and no cosmetic `partial class` splits.
+1. **Ratchet Evolution & Large-File Splitting Roadmap**: `Baseline.cs` enforces strictly downward-only ratchets and has been tightened to `MaxFileLines = 1355` (`OpenAiClient.cs`; with `ConfigurationStore.cs` reduced to 851 and `SettingsStore.cs` to 750) and `LongestMethodAnywhere = 193` (`ReplyDelivery.cs:SendAsync`), with a `v2.x` milestone target of `LongestMethodAnywhere <= 180`. Oversized files (`ConfigurationStore.cs`, `SettingsStore.cs`, `OpenAiClient.cs`, etc.) follow responsibility-first decomposition with `IntegrationHarness` parity evidence and no cosmetic `partial class` splits.
 2. **Community Package Signing & Review Governance**: Bundled packages verify host-pinned SHA-256 digests (`HostPluginBundle`); community/external imports require manifest + SHA-256 digest checks, explicit `TrustAcknowledged` opt-in, and least-privilege capability/egress review before catalog promotion (maintainers hold distribution keys offline and rotate annually). Compromised or malicious packages are revoked via `governance.json` (`status: "revoked"` by `(id, version, sha256)` or `sha256`), stickily retained and enforced Fail-Closed by `PluginGovernanceService` (`409 plugin_governance_revoked`).
 
 ---
@@ -88,7 +87,7 @@ flowchart LR
     A["Branch off dev<br/>feat/* · fix/* · docs/*"] --> B["Implement & Verify Locally<br/>Probes / Harness / Web Unit & E2E"]
     B --> C["Commit Locally<br/>Conventional Commits"]
     C --> D["Run Desensitized Publisher<br/>push-desensitized.py --branch dev"]
-    D --> E["Public dev Runs All 9 CI Jobs<br/>Verify / Web / 4x E2E / 3x IT"]
+    D --> E["Public dev Runs All 13 CI Jobs<br/>Verify / Web / E2E / IT / Win"]
     E --> F["PR: dev to main<br/>Review & Merge (no force-push main)"]
     F --> G["Tag Verified main Commit<br/>vX.Y.Z == Directory.Build.props"]
     G --> H["Tag CI Builds linux-x64 Artifact<br/>Release + Dual-Backup Deploy"]
@@ -96,7 +95,7 @@ flowchart LR
 
 - **Commit Convention**: Conventional Commits (`feat(scope): ...`, `fix(scope): ...`, `docs(scope): ...`), scoped cleanly to one concern.
 - **Refactoring PR Discipline**: Must attach before/after outputs for the same `IntegrationHarness` scenarios and **never modify assertions inside a refactor PR**.
-- **9 Required CI Checks**: `Build and synthetic probes`, `Web build and browser tests`, 4 Playwright browser matrix jobs, and 3 `Synthetic integration test` shards must all pass (see [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) and [`CONTRIBUTING.en.md`](../../CONTRIBUTING.en.md)).
+- **13 CI Execution Jobs (10 Required Summary Gates in `cd.yml`)**: `Build and synthetic probes`, `Official delivery recovery on Windows`, `Web build and browser tests`, Playwright matrix jobs (Chromium/Firefox/WebKit 3 shards + summary), and 3 `Synthetic integration test` shards must all pass (see [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) and [`CONTRIBUTING.en.md`](../../CONTRIBUTING.en.md)).
 
 ---
 
@@ -107,7 +106,7 @@ flowchart LR
 | **Backend Runtime** | .NET 10 Headless Modular Monolith (`BotAgent.Headless`) | Compile-time safety and low-RSS execution suitable for `1 GB` servers without microservice mesh overhead, keeping clean module boundaries via `contracts/` + `src/` |
 | **Persistence** | SQLite (WAL) + Schema-v15 Isolated `meta` JSON Ledgers | Zero external DB daemon; single-file `VACUUM INTO` hot backups simplify rollback; hashed `meta` buckets with CAS and size caps let Phase 3–5 evolve without risky table rewrites |
 | **Console & Control Plane** | Standalone Vue 3 SPA (`/web/`) + ZBA v1 Bearer API | Decouples frontend releases from host binary; OpenAPI generated directly from `PanelRoutes` ensures single source of truth; unset admin token fails closed with `503` |
-| **Plugin & Sandbox Model** | 19 Contracts + 9 Bundled `system.*` Pkgs + 13 Marketplace Features + Sandboxed iframes | Host bundles only `system.*` core & platform drivers; `preset.feature.*` packages install on demand from `ZhaoJun233/bot-agent-plugins` under `OfficialPresetPolicy`; `origin === "null"` iframes isolate UIs & tokens |
+| **Plugin & Sandbox Model** | 7 Contracts (SPI 2.0) + 9 Bundled `system.*` Pkgs + 13 Marketplace Features + Sandboxed iframes | Host bundles only `system.*` core & platform drivers; `preset.feature.*` packages install on demand from `ZhaoJun233/bot-agent-plugins` under `OfficialPresetPolicy`; `origin === "null"` iframes isolate UIs & tokens |
 | **Container Packaging** | Prebuilt `app.tar.gz` + [`Dockerfile.app`](../../Dockerfile.app) | Eliminates `dotnet publish` swap exhaustion on `1 GB` production hosts by keeping build workloads on dev/CI machines |
 
 ---
@@ -123,6 +122,10 @@ flowchart LR
 | **0005** | Memory Sensitivity × Tool Egress Matrix | Coexists tiered memory and tools via fail-closed `MemorySensitivityTier` (`None`/`SameScopeProfile`/`StylePreference`/`PersonalFact`/`LegacyProfile`) × `ToolEgressClass` gating (same-scope profiles allow conservative read-only tools, L2 denies external read egress, L3 denies all) | [ADR-0005](0005-memory-tool-coexistence-taint-tiers.md) |
 | **0006** | Optional Cross-Platform Identity Linking | Disabled by default; DM-only 120s HMAC mutual verification; strictly bans group KB, chat history, or RBAC privilege sharing | [ADR-0006](0006-optional-cross-platform-identity-linking.md) |
 | **0007** | Write-Tool Approval Closed Loop & Plugin Capability Policy | Adds `Knowledge` write tools to `realApprovableIds`, suppresses fake confirmation replies, validates/freezes tool args pre-ticket, allows non-reserved custom plugin `FeatureKey`, retains read-only plugin tools in `Research`, and keeps the 7-value `ToolCategory` / 19-contract ABI SHA-256 unchanged until Stage 6 | [ADR-0007](0007-write-tool-approval-and-plugin-capability-policy.md) |
+| **0008** | Incremental SQLite Persistence, IO Isolation, Turn Context & Reverse Shutdown | Inventories `AppDatabase.cs` (7 responsibility groups); adds `IConversationBatchRepository` incremental writes and WAL caps/checkpoints, OneBot `Channel(512, DropOldest)` with direct `echo` completion, bounded trace/SSE backpressure, immutable `TurnExecutionContext`, and 6-phase `IHostedComponent` reverse shutdown with zero ABI or assertion drift | [ADR-0008](0008-incremental-persistence-io-isolation-and-turn-context.md) |
+| **0009** | Platform Trunk Inversion, `PlatformEvent` Hierarchy, Outbound Decorator Pipeline & `MessageSegment` | Inverts host/engine onto `IPlatformAdapter`/`IPlatformMessenger`/`IPlatformEventBus`, adds immutable `PlatformEvent` tree eliminating fake messages, upgrades multi-instance `IPlatformDriverContribution` across 4 platform driver packages, establishes 4-stage outbound messenger pipeline + aggregated `/readyz`, and locks Stage 5B `MessageSegment` + incremental SQLite schema evolution | [ADR-0009](0009-platform-trunk-inversion-and-message-segments.md) |
+| **0010** | Unified Inbound Transport Driver & Minimal Kestrel Admission Verdict | Records Stage 4 Q3 Linux x86_64 POC verdict (`PASS_ADMIT_KESTREL`: `+8.26 MiB` RSS / `+47.5 ms` cold start) and specifies Stage 5C `IInboundHttpServer`/`IPlatformWebhookRegistry`, zero-MVC minimal `KestrelServer`, and `Dockerfile.app` `aspnet:10.0` digest transition constraints | [ADR-0010](0010-unified-inbound-transport-driver.md) |
+| **0011** | Layered Plugin SPI 2.0, Staged Legacy Control-Plane Retirement, Config Shrink & `BotAgent.TestKit` | Documents boundary review for all 9 `> 1000`-line `src/` files and locks Stage 6 batches (6A Harness migration to `/zba/v1/*`, 6B legacy `/api/*` retirement + `ConfigurationStore`/`SettingsStore <= 1000` + `MaxFileLines 1591 -> 1355`, 6C 19→7 contracts `2.0.0` + SDK-distributed `BotAgent.TestKit`), preserving Q8–Q11 and Fail-Closed isolation | [ADR-0011](0011-plugin-spi-v2-legacy-retirement-and-testkit.md) |
 
 ### Adding a New ADR
 

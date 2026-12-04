@@ -43,16 +43,18 @@ public static partial class Program
             ["QQCHAT_WHITELIST"] = $"{groupId},{friendId}",
             ["QQCHAT_SPLIT_REPLIES"] = "0",
             ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_IGNORE_BRACKETS"] = "1"
+            ["QQCHAT_IGNORE_BRACKETS"] = "1",
+            ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
         // 面板是独立启动阶段：只等协议端口会抢跑（Linux 容器里实测 Connection refused）。
         await WaitForPortAsync(panelPort, cts.Token, bot);
 
-        var (_, settings) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/settings");
+        var (readCode, settings) = await ZbaReadConfigAsync(panelPort);
         Check("★ 面板能读到这个开关（默认关，这里是按环境变量开着的）",
-            settings.Contains("\"ignoreBracketMessages\":true"), Snippet(settings, "ignoreBracketMessages"));
+            readCode == 200 && ZbaReadSettingBool(settings, "behavior", "ignoreBracketMessages") == true,
+            Snippet(settings, "ignoreBracketMessages"));
 
         using var protocol = new MockProtocol { SelfId = 10001 };
         await protocol.ConnectReverseAsync($"ws://127.0.0.1:{botWsPort}", cts.Token);
@@ -159,12 +161,8 @@ public static partial class Program
             DbProbe.Dump(dataDir, "SELECT text FROM messages WHERE text LIKE '%图%'"));
 
         // ---- 9) 关掉开关 → 旁白原样保留（不标注）----
-        using var http = CreatePanelHttpClient(panelPort, 30);
-        using (var offResp = await http.PostAsync($"http://127.0.0.1:{panelPort}/api/settings",
-                   new StringContent("""{"ignoreBracketMessages":false}""", Encoding.UTF8, "application/json"), cts.Token))
-        {
-            Check("★ 面板能关掉这个开关", offResp.IsSuccessStatusCode);
-        }
+        var (offStatus, _, _) = await ZbaSetAsync(panelPort, "behavior", ("ignoreBracketMessages", false));
+        Check("★ 面板能关掉这个开关", offStatus == 200);
 
         await Task.Delay(400);
         openAi.ClearRequests();

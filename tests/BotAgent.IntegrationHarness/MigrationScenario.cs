@@ -198,11 +198,10 @@ public static partial class Program
         // 聊天请求里对方发言一律是 {昵称}{内容--时间} 的格式，用它当判据。
         var prompt = await WaitForRequestAsync(openAi,
             r => r.Contains("迁移之后我再说一句") && r.Contains("{老王}"), TimeSpan.FromSeconds(40));
-        var (profStatus, profBody) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/api/profiles/20002");
         Check("★ 迁移的旧画像与旧档案不会因同 uid 自动取得模型用途授权",
             prompt is not null && !prompt.Contains("后端开发") && !prompt.Contains("迁移前我说过一句很有用的话"),
             prompt is null
-                ? $"(没等到聊天请求)；面板接口({profStatus})：{Truncate(profBody, 200)}"
+                ? "(没等到聊天请求)"
                 : $"参与人段：{ParticipantsSection(prompt)}；诊断：{string.Join(" | ", bot.OutputLines.Where(l => l.Contains("[Profiles]")).TakeLast(3))}");
         Check("★ 拒绝旧画像注入不删除迁移的档案和画像",
             DbProbe.Count(dataDir, "SELECT COUNT(1) FROM member_messages WHERE uid = '20002'") == 1 &&

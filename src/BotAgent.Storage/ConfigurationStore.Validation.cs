@@ -25,13 +25,13 @@ public sealed partial class ConfigurationStore
             && !Allowed(caller, ConfigurationAccess.EditAllowedSecrets))
             return ValueTask.FromResult(Result(ManagedResultCode.Forbidden));
         ct.ThrowIfCancellationRequested();
-        OwnedIntent? owned = null;
+        ConfigurationIntentNormalizer.OwnedIntent? owned = null;
         try
         {
             // Synchronous ownership precedes every callback (and any future asynchronous boundary).
-            owned = Own(new ConfigurationSaveRequest(request.ContractRevision, request.ExpectedVersion,
+            owned = ConfigurationIntentNormalizer.Own(new ConfigurationSaveRequest(request.ContractRevision, request.ExpectedVersion,
                 default, request.Changes, request.Secrets));
-            owned = CanonicalizePrimaryAliases(owned);
+            owned = ConfigurationIntentNormalizer.CanonicalizePrimaryAliases(owned);
             using var connection = AppDatabase.Open();
             using var transaction = connection.BeginTransaction(deferred: true);
             if (!Allowed(caller, ConfigurationAccess.ValidateConfiguration)
@@ -65,7 +65,7 @@ public sealed partial class ConfigurationStore
             return ValueTask.FromResult(new ManagedValidationResult(prepared.Errors.IsEmpty
                 ? ManagedResultCode.Ok : ManagedResultCode.ValidationFailed, prepared.Errors));
         }
-        catch (AliasIntentException error)
+        catch (ConfigurationIntentNormalizer.AliasIntentException error)
         {
             return ValueTask.FromResult(new ManagedValidationResult(ManagedResultCode.ValidationFailed,
                 ImmutableArray.Create(new FieldError(new FieldAddress(error.Field, null), error.Code))));

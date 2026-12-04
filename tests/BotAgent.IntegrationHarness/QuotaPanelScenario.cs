@@ -70,7 +70,6 @@ public static partial class Program
             await WaitUntilAsync(() => QuotaGroupSendCount(protocol, syntheticGroupId) > 0, TimeSpan.FromSeconds(15)));
 
         var panelUrl = $"http://127.0.0.1:{panelPort}";
-        var quotaUrl = $"{panelUrl}/api/quotas?tenant={Uri.EscapeDataString(tenant)}";
         var zbaRoot = $"{panelUrl}/zba/v1";
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
         var plugin = await ReadQuotaPluginAsync(http, zbaRoot, readToken, quotaPluginId);
@@ -78,64 +77,21 @@ public static partial class Program
             plugin?["desiredEnabled"]?.GetValue<bool>() == true
             && plugin?["runtimeState"]?.GetValue<int>() == 4);
 
-        var (anonymousCode, _) = await HttpGetAsync(quotaUrl);
-        Check("未认证读取配额返回 401", anonymousCode == 401, $"HTTP {anonymousCode}");
+        var retiredGet = await HttpGetAsync($"{panelUrl}/api/quotas?tenant={Uri.EscapeDataString(tenant)}", panelToken);
+        Check("已退役旧配额端点返回 404", retiredGet.Status == 404, $"HTTP {retiredGet.Status}");
 
-        var (unknownCode, _) = await HttpGetAsync(
-            $"{panelUrl}/api/quotas?tenant={Uri.EscapeDataString("group:99999")}", panelToken);
-        Check("未登记租户不能被面板任意创建", unknownCode == 404, $"HTTP {unknownCode}");
-
-        var (initialCode, initialBody) = await HttpGetAsync(quotaUrl, panelToken);
-        var initial = JsonNode.Parse(initialBody) as JsonObject;
-        Check("已登记租户可读取每日配额快照",
-            initialCode == 200
-            && initial?["tenant"]?.GetValue<string>() == tenant
-            && initial?["dailyTokenLimit"]?.GetValue<int>() == 50000
-            && initial?["usedPromptTokens"]?.GetValue<int>() == 0
-            && initial?["usedCompletionTokens"]?.GetValue<int>() == 0
-            && initial?["remainingTokens"]?.GetValue<int>() == 50000
-            && initial?["energySaving"]?.GetValue<bool>() == false
-            && !string.IsNullOrWhiteSpace(initial?["resetDate"]?.GetValue<string>())
-            && !string.IsNullOrWhiteSpace(initial?["nextResetAt"]?.GetValue<string>())
-            && initial?["reason"] is null,
-            $"HTTP {initialCode} {initialBody}");
-
-        var (lowCode, lowBody) = await PanelPostJsonAsync(
-            $"{panelUrl}/api/quotas",
-            new JsonObject { ["tenant"] = tenant, ["dailyTokenLimit"] = 0 }.ToJsonString(),
-            panelToken);
-        Check("低于最小值的每日配额返回 400", lowCode == 400, $"HTTP {lowCode} {lowBody}");
-
-        var (saveCode, saveBody) = await PanelPostJsonAsync(
-            $"{panelUrl}/api/quotas",
-            new JsonObject { ["tenant"] = tenant, ["dailyTokenLimit"] = 1000000000 }.ToJsonString(),
-            panelToken);
-        var saved = JsonNode.Parse(saveBody) as JsonObject;
-        Check("面板可保存 1B 每日配额",
-            saveCode == 200 && saved?["dailyTokenLimit"]?.GetValue<int>() == 1000000000,
-            $"HTTP {saveCode} {saveBody}");
-
-        var (afterCode, afterBody) = await HttpGetAsync(quotaUrl, panelToken);
-        var after = JsonNode.Parse(afterBody) as JsonObject;
-        Check("保存配额不改变已有用量字段",
-            afterCode == 200
-            && after?["dailyTokenLimit"]?.GetValue<int>() == 1000000000
-            && after?["usedPromptTokens"]?.GetValue<int>() == initial?["usedPromptTokens"]?.GetValue<int>()
-            && after?["usedCompletionTokens"]?.GetValue<int>() == initial?["usedCompletionTokens"]?.GetValue<int>(),
-            $"HTTP {afterCode} {afterBody}");
-
-        // 新协议只列出已登记 SourceKey；旧 S51 的 1B 配额保持不变。
+        // 新协议只列出已登记 SourceKey。
         var anonymousList = await ZbaAsync(http, "GET", zbaRoot + "/quotas", null);
         var wrongList = await ZbaAsync(http, "GET", zbaRoot + "/quotas", "synthetic-invalid-token");
         Check("ZBA 配额列表拒绝未认证与错误 Bearer", anonymousList.Status == 401 && wrongList.Status == 401);
         var quotaList = await ZbaAsync(http, "GET", zbaRoot + "/quotas", readToken);
         var firstQuota = QuotaItem(quotaList.Body, tenant);
-        Check("ZBA 读权限返回完整配额字段且兼容旧面板保存",
-            quotaList.Status == 200 && firstQuota?["dailyTokenLimit"]?.GetValue<int>() == 1000000000
+        Check("ZBA 读权限返回完整配额字段且初始配额为 50000",
+            quotaList.Status == 200 && firstQuota?["dailyTokenLimit"]?.GetValue<int>() == 50000
             && firstQuota?["usedPromptTokens"]?.GetValue<int>() == 0
             && firstQuota?["usedCompletionTokens"]?.GetValue<int>() == 0
             && firstQuota?["usedTokens"]?.GetValue<long>() == 0
-            && firstQuota?["remainingTokens"]?.GetValue<int>() == 1000000000
+            && firstQuota?["remainingTokens"]?.GetValue<int>() == 50000
             && firstQuota?["energySaving"]?.GetValue<bool>() == false
             && firstQuota?["revision"] is JsonValue revisionValue && revisionValue.TryGetValue<string>(out _)
             && !string.IsNullOrWhiteSpace(firstQuota?["displayName"]?.GetValue<string>())
@@ -143,6 +99,13 @@ public static partial class Program
             && !string.IsNullOrWhiteSpace(firstQuota?["nextResetAt"]?.GetValue<string>())
             && firstQuota?["minimumDailyTokenLimit"]?.GetValue<int>() == 1
             && firstQuota?["maximumDailyTokenLimit"]?.GetValue<int>() == 1000000000);
+
+        var tenantRevision = firstQuota?["revision"]?.GetValue<string>()
+            ?? throw new InvalidOperationException("S51 synthetic tenant revision missing");
+        var maxSave = await ZbaAsync(http, "POST", zbaRoot + "/quotas/save", adminToken,
+            QuotaSaveJson(tenant, tenantRevision, "s51-quota-max-save", 1000000000));
+        Check("ZBA 可保存 1B 每日配额且不改已有用量",
+            maxSave.Status == 200 && JsonNode.Parse(maxSave.Body)?["quota"]?["dailyTokenLimit"]?.GetValue<int>() == 1000000000);
 
         // 每轮由成功的模型回复 + 配额 GET 记账完成同步，不用空候选伪造用量。
         openAi.PromptTokens = 40;
@@ -206,10 +169,11 @@ public static partial class Program
         Check("未知幂等键 found=false 不伪造配额", missingFind.Status == 200
             && JsonNode.Parse(missingFind.Body)?["found"]?.GetValue<bool>() == false
             && JsonNode.Parse(missingFind.Body)?["quota"] is null);
-        var legacyBudget = await HttpGetAsync($"{panelUrl}/api/quotas?tenant={Uri.EscapeDataString(budgetTenant)}", panelToken);
-        Check("ZBA 保存后旧面板立即读到同一限额与用量", legacyBudget.Status == 200
-            && JsonNode.Parse(legacyBudget.Body)?["dailyTokenLimit"]?.GetValue<int>() == 1
-            && JsonNode.Parse(legacyBudget.Body)?["usedPromptTokens"]?.GetValue<int>() == 40);
+        var zbaBudgetRead = await ZbaAsync(http, "GET", zbaRoot + "/quotas", readToken);
+        var zbaBudgetItem = QuotaItem(zbaBudgetRead.Body, budgetTenant);
+        Check("ZBA 保存后立即读到同一限额与用量", zbaBudgetRead.Status == 200
+            && zbaBudgetItem?["dailyTokenLimit"]?.GetValue<int>() == 1
+            && zbaBudgetItem?["usedPromptTokens"]?.GetValue<int>() == 40);
 
         // 沉默观测窗口后用同一租户直接提及作阳性对照，防止“协议没连上”假通过。
         var requestsBefore = openAi.Requests.Count;
@@ -282,21 +246,20 @@ public static partial class Program
         await bot.StopAsync();
 
         var auditActor = DbProbe.Text(dataDir,
-            "SELECT actor_id FROM security_audit_log WHERE event_type = 'config_change' AND actor_id LIKE 'panel-session:%' AND action_detail LIKE '%tenant_quota%' ORDER BY id DESC LIMIT 1");
-        Check("配额保存审计记录面板会话指纹且不落原始 token",
+            "SELECT actor_id FROM security_audit_log WHERE event_type = 'configuration_decision' ORDER BY id DESC LIMIT 1");
+        Check("配额插件配置保存审计不落原始令牌",
             auditActor is not null
-            && auditActor.StartsWith("panel-session:", StringComparison.Ordinal)
-            && auditActor.Length == "panel-session:".Length + 16
+            && !auditActor.Contains(adminToken, StringComparison.Ordinal)
             && !auditActor.Contains(panelToken, StringComparison.Ordinal),
             $"actor={auditActor ?? "(null)"}");
 
         using var bot2 = StartBot(env);
         await WaitForBusinessReadyAsync(panelPort, cts.Token, bot2);
-        var (restartCode, restartBody) = await HttpGetAsync(quotaUrl, panelToken);
-        var restarted = JsonNode.Parse(restartBody) as JsonObject;
+        var restartTenantList = await ZbaAsync(http, "GET", zbaRoot + "/quotas", readToken);
+        var restartedTenant = QuotaItem(restartTenantList.Body, tenant);
         Check("重启后每日配额仍然持久化",
-            restartCode == 200 && restarted?["dailyTokenLimit"]?.GetValue<int>() == 1000000000,
-            $"HTTP {restartCode} {restartBody}");
+            restartTenantList.Status == 200 && restartedTenant?["dailyTokenLimit"]?.GetValue<int>() == 1000000000,
+            $"HTTP {restartTenantList.Status}");
 
         var disabledPlugin = await ReadQuotaPluginAsync(http, zbaRoot, readToken, quotaPluginId);
         Check("重启后 Token 配额插件保持停用且无待重启错误", disabledPlugin?["desiredEnabled"]?.GetValue<bool>() == false

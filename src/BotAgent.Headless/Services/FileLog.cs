@@ -21,6 +21,9 @@ namespace BotAgent.Services;
 public static class FileLog
 {
     private static readonly object Gate = new();
+    private static readonly object CompressionGate = new();
+    private static readonly Queue<string> PendingCompression = new();
+    private static Task? _compressionWorker;
 
     /// <summary>环形缓冲里最多的行数（面板首屏最多也就拉这么多）。</summary>
     public const int RecentCapacity = 600;
@@ -162,6 +165,7 @@ public static class FileLog
         }
 
         // 2) 文件：便于事后排查
+        string? pendingArchiveToCompress = null;
         if (WriteToFile)
         {
             try
@@ -169,7 +173,7 @@ public static class FileLog
                 lock (Gate)
                 {
                     Directory.CreateDirectory(AppPaths.LogsDir);
-                    RollIfNeeded();
+                    pendingArchiveToCompress = RollIfNeeded();
                     var payload = line + Environment.NewLine;
                     File.AppendAllText(LogPath, payload, Encoding.UTF8);
                     _activeBytes += Encoding.UTF8.GetByteCount(payload);
@@ -179,6 +183,11 @@ public static class FileLog
             {
                 // 日志失败不影响主流程
             }
+        }
+
+        if (pendingArchiveToCompress is not null)
+        {
+            EnqueueCompression(pendingArchiveToCompress);
         }
 
         // 3) 内存环形缓冲 + 面板实时推送（都放在文件写入之后：面板挂掉也拖不慢主流程）
@@ -205,7 +214,7 @@ public static class FileLog
     /// 该滚就滚、该清就清（只在写文件的 <see cref="Gate" /> 锁内调用，所以不必再锁）。
     /// 具体怎么滚、怎么清在 <see cref="LogRotation" /> 里 —— 那里是纯文件操作，探针能直接验。
     /// </summary>
-    private static void RollIfNeeded()
+    private static string? RollIfNeeded()
     {
         var today = DateOnly.FromDateTime(Clock.LocalDateTime);
         if (_activeBytes < 0)
@@ -215,16 +224,18 @@ public static class FileLog
             _activeDay = info.Exists ? DateOnly.FromDateTime(info.LastWriteTime) : today;
         }
 
+        string? plainArchive = null;
         if (_activeDay != today || _activeBytes >= MaxLogBytes)
         {
-            Roll(today);
+            plainArchive = Roll(today);
         }
 
         SweepIfNeeded(today);
+        return plainArchive;
     }
 
-    /// <summary>把当前文件挪成归档并 gzip。失败也照样继续写日志（绝不因为滚动失败丢行）。</summary>
-    private static void Roll(DateOnly today)
+    /// <summary>锁内仅做同目录原子重命名；实际 GZip 压缩在释放 Gate 后由串行后台任务完成。</summary>
+    private static string? Roll(DateOnly today)
     {
         // 先把状态推到“新的一天 / 0 字节”再动手：下面 catch 里的 Warn 会再进一次 WriteCore，
         // 若状态还没更新，它会立刻再滚一次 —— 递归。
@@ -232,11 +243,98 @@ public static class FileLog
         _activeDay = today;
         try
         {
-            LogRotation.Roll(AppPaths.LogsDir, today);
+            return LogRotation.RenameActiveForRoll(AppPaths.LogsDir, today);
         }
         catch (Exception exception)
         {
-            Warn("Log", $"日志滚动失败（继续写同一个文件）：{exception.Message}");
+            Console.Error.WriteLine($"[Log] WARN 日志滚动失败（继续写同一个文件）：{exception.Message}");
+            return null;
+        }
+    }
+
+    internal static void EnqueueCompression(string plainPath)
+    {
+        if (string.IsNullOrWhiteSpace(plainPath))
+        {
+            return;
+        }
+
+        lock (CompressionGate)
+        {
+            PendingCompression.Enqueue(plainPath);
+            if (_compressionWorker is null || _compressionWorker.IsCompleted)
+            {
+                _compressionWorker = Task.Run(DrainCompressionLoop);
+            }
+        }
+    }
+
+    private static void DrainCompressionLoop()
+    {
+        while (true)
+        {
+            string next;
+            lock (CompressionGate)
+            {
+                if (PendingCompression.Count == 0)
+                {
+                    return;
+                }
+
+                next = PendingCompression.Dequeue();
+            }
+
+            try
+            {
+                LogRotation.CompressPlainArchive(next, System.IO.Compression.CompressionLevel.Fastest);
+            }
+            catch (Exception exception)
+            {
+                Console.Error.WriteLine($"[Log] WARN 异步压缩归档失败：{exception.Message}");
+            }
+        }
+    }
+
+    /// <summary>停机收尾：等待在途后台压缩任务排空，并扫尾压缩日志目录遗留的未压明文归档。</summary>
+    public static async Task FlushAsync(CancellationToken ct = default)
+    {
+        Task? worker;
+        lock (CompressionGate)
+        {
+            worker = _compressionWorker;
+        }
+
+        if (worker is not null)
+        {
+            try
+            {
+                await worker.WaitAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            catch
+            {
+                // 后台压缩失败不影响停机收口
+            }
+        }
+
+        if (ct.IsCancellationRequested || !WriteToFile)
+        {
+            return;
+        }
+
+        try
+        {
+            await Task.Run(() => LogRotation.CompressPendingPlainArchives(AppPaths.LogsDir), ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine($"[Log] WARN 停机压缩遗留归档失败：{exception.Message}");
         }
     }
 

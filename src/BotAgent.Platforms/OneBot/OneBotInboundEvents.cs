@@ -1,8 +1,12 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
+using BotAgent.Domain.Conversation;
 using BotAgent.Domain.Messaging;
+using BotAgent.Domain.Platforms;
 using BotAgent.Domain.Ports;
 using System.Text.Json.Nodes;
 using BotAgent.Services.Music;
@@ -37,9 +41,17 @@ internal sealed class OneBotInboundEvents
     private readonly Action<QqPokeEvent> _poked;
     private readonly Action<QqRecallEvent> _messageRecalled;
     private readonly Action<string> _log;
+    private readonly Action<PlatformEvent>? _platformEvent;
+    public const int InboundChannelCapacity = 512;
     private const long SyntheticNoticeIdFloor = 4_000_000_000_000L;
     private static readonly TimeSpan FileNoticeDedupWindow = TimeSpan.FromSeconds(15);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _recentFileKeys = new(StringComparer.Ordinal);
+    private readonly object _queueGate = new();
+    private Channel<string>? _inboundChannel;
+    private Task? _consumerTask;
+    private long _inboundChannelDropped;
+
+    public long InboundChannelDropped => Interlocked.Read(ref _inboundChannelDropped);
 
     public OneBotInboundEvents(
         OneBotActionClient client,
@@ -50,6 +62,20 @@ internal sealed class OneBotInboundEvents
         Action<QqPokeEvent> poked,
         Action<QqRecallEvent> messageRecalled,
         Action<string> log)
+        : this(client, operations, selfId, selfIdHint, messageReceived, poked, messageRecalled, log, null)
+    {
+    }
+
+    public OneBotInboundEvents(
+        OneBotActionClient client,
+        PlatformOperationLifetime operations,
+        Func<long> selfId,
+        Func<long> selfIdHint,
+        Action<QqChatMessage> messageReceived,
+        Action<QqPokeEvent> poked,
+        Action<QqRecallEvent> messageRecalled,
+        Action<string> log,
+        Action<PlatformEvent>? platformEvent)
     {
         _client = client;
         _operations = operations;
@@ -59,6 +85,28 @@ internal sealed class OneBotInboundEvents
         _poked = poked;
         _messageRecalled = messageRecalled;
         _log = log;
+        _platformEvent = platformEvent;
+    }
+
+    public void Start() => EnsureInboundChannel();
+
+    public async Task StopAndDrainAsync()
+    {
+        Channel<string>? channel;
+        Task? consumer;
+        lock (_queueGate)
+        {
+            channel = _inboundChannel;
+            consumer = _consumerTask;
+            _inboundChannel = null;
+            _consumerTask = null;
+        }
+
+        channel?.Writer.TryComplete();
+        if (consumer is not null)
+        {
+            await consumer.ConfigureAwait(false);
+        }
     }
 
     public void HandleTransportText(string json)
@@ -80,36 +128,81 @@ internal sealed class OneBotInboundEvents
         }
 
         var postType = root["post_type"]?.GetValue<string>();
-        if (postType is not null)
+        if (postType is null)
         {
-            if (postType == "message")
+            // Action RPC responses bypass the inbound event queue so heartbeats/actions never stall behind bursts.
+            var echo = root["echo"]?.GetValue<string>();
+            if (echo is not null)
             {
-                // 有合并转发时要去发 get_forward_msg 取内容，这一步必须异步 ——
-                // 在接收线程上同步阻塞会死锁：动作响应要回到同一条接收泵才能读到。
-                // 但**普通消息绝不能异步**：线程池调度顺序 ≠ 到达顺序，
-                // 实测会把“第6句”排在“第11句”后面（会话序号、上下文全跟着乱）。
-                // 所以只有带转发的消息才丢到后台去，其余照旧同步处理（其中不含任何 await 动作）。
-                if (OneBotInboundParser.HasForwardSegment(root))
-                {
-                    _ = Task.Run(() => HandleMessageEventAsync(root));
-                }
-                else
-                {
-                    HandleMessageEventCoreAsync(root).GetAwaiter().GetResult();
-                }
+                _client.Complete(echo, root);
             }
-            else if (postType == "notice")
-            {
-                HandleNoticeEvent(root);
-            }
-
             return;
         }
 
-        var echo = root["echo"]?.GetValue<string>();
-        if (echo is not null)
+        if (postType is not ("message" or "notice"))
         {
-            _client.Complete(echo, root);
+            return;
+        }
+
+        EnsureInboundChannel().Writer.TryWrite(json);
+    }
+
+    private Channel<string> EnsureInboundChannel()
+    {
+        lock (_queueGate)
+        {
+            if (_inboundChannel is not null) return _inboundChannel;
+            var channel = Channel.CreateBounded<string>(
+                new BoundedChannelOptions(InboundChannelCapacity)
+                {
+                    FullMode = BoundedChannelFullMode.DropOldest,
+                    SingleReader = true,
+                    SingleWriter = false,
+                    AllowSynchronousContinuations = false
+                },
+                itemDropped: _ => Interlocked.Increment(ref _inboundChannelDropped));
+            _inboundChannel = channel;
+            _consumerTask = Task.Run(() => ConsumeLoopAsync(channel.Reader));
+            return channel;
+        }
+    }
+
+    private async Task ConsumeLoopAsync(ChannelReader<string> reader)
+    {
+        while (await reader.WaitToReadAsync().ConfigureAwait(false))
+        {
+            while (reader.TryRead(out var json))
+            {
+                JsonNode? root;
+                try
+                {
+                    root = JsonNode.Parse(json);
+                }
+                catch
+                {
+                    continue;
+                }
+
+                if (root is null) continue;
+                var postType = root["post_type"]?.GetValue<string>();
+                if (postType == "message")
+                {
+                    // Single consumer preserves strict FIFO order for normal messages without blocking WS recv;
+                    // forward messages still run detached so a slow get_forward_msg does not HOL-block other chats.
+                    if (OneBotInboundParser.HasForwardSegment(root))
+                    {
+                        _ = Task.Run(() => HandleMessageEventAsync(root));
+                    }
+                    else
+                    {
+                        await HandleMessageEventAsync(root).ConfigureAwait(false);
+                    }
+                }
+                else if (postType == "notice")
+                {
+                    HandleNoticeEvent(root);
+                }
+            }
         }
     }
 
@@ -279,6 +372,8 @@ internal sealed class OneBotInboundEvents
             OneBotInboundParser.ParseMediaAttachments(root["message"] as JsonArray, raw);
         var (replyToId, replyPreview, replySenderId) =
             OneBotInboundParser.ParseReply(root["message"] as JsonArray, raw);
+        var parsedSegments =
+            OneBotInboundSegmentParser.Parse(root["message"] as JsonArray, raw, selfId, forwards);
 
         var senderName = sender is null
             ? (isGroup ? $"成员 {userId}" : userId.ToString())
@@ -341,7 +436,8 @@ internal sealed class OneBotInboundEvents
         {
             AllowsCommands = voices.Count == 0 && files.Count == 0 && !hasExternalCardOrForward,
             VoiceAttachments = voices.Count > 0 ? voices : null,
-            FileAttachments = files.Count > 0 ? files : null
+            FileAttachments = files.Count > 0 ? files : null,
+            Segments = parsedSegments
         });
     }
 
@@ -377,25 +473,33 @@ internal sealed class OneBotInboundEvents
             return;
 
         var size = OneBotInboundParser.ReadLong(fileObj["size"]);
-        var time = root["time"]?.GetValue<long>() ?? Clock.Now.ToUnixTimeSeconds();
+        var time = OneBotInboundParser.ReadLong(root, "time");
+        if (time <= 0) time = Clock.Now.ToUnixTimeSeconds();
         var digest = SHA256.HashData(Encoding.UTF8.GetBytes($"upload:{groupId}:{userId}:{time}:{encodedId ?? url ?? fileName}"));
         var syntheticMessageId = SyntheticNoticeIdFloor + (long)(BitConverter.ToUInt64(digest, 0) & 0x0000_00FF_FFFF_FFFFUL);
         var attachment = new InboundFileAttachment(fileName, url, encodedId, size > 0 ? size : null);
+        var targetId = isGroup ? groupId : userId;
+        var origin = new PlatformContext(PlatformId.QqPrivate, AccountScope.Legacy);
+        var conversation = new ConversationId(
+            PlatformId.QqPrivate,
+            AccountScope.Legacy,
+            isGroup ? ConversationKind.GroupChat : ConversationKind.PrivateChat,
+            targetId.ToString(CultureInfo.InvariantCulture));
+        var uploader = new ParticipantId(
+            PlatformId.QqPrivate,
+            AccountScope.Legacy,
+            userId.ToString(CultureInfo.InvariantCulture));
+        var senderName = isGroup ? $"成员 {userId}" : userId.ToString(CultureInfo.InvariantCulture);
 
-        _messageReceived(new QqChatMessage(
-            syntheticMessageId,
-            isGroup,
-            userId,
-            groupId,
-            isGroup ? $"成员 {userId}" : userId.ToString(),
-            $"[文件:{fileName}]",
+        _platformEvent?.Invoke(new FileUploadedNoticeEvent(
+            origin,
             SafeUnixTime(time),
-            MentionedSelf: !isGroup)
-        {
-            AllowsCommands = false,
-            FileAttachments = [attachment],
-            IsPassiveNotice = isGroup
-        });
+            conversation,
+            uploader,
+            senderName,
+            attachment,
+            NativeMessageId: syntheticMessageId.ToString(CultureInfo.InvariantCulture),
+            SuppressAutoReply: isGroup));
     }
 
     private static string BuildFileDedupKey(bool isGroup, long groupId, long userId, string discriminator)
@@ -461,7 +565,7 @@ internal sealed class OneBotInboundEvents
 
             try
             {
-                var result = await _client.SendAsync("get_forward_msg", $"{{\"id\":\"{id}\"}}", ct);
+                var result = await _client.SendAsync("get_forward_msg", JsonSerializer.Serialize(new { id }), ct);
                 // 注意：动作通道返回的是整个响应（status/retcode/data），内容在 data 里
                 var count = (result?["data"]?["messages"] as JsonArray)?.Count ?? 0;
                 records[id] = result?["data"];
