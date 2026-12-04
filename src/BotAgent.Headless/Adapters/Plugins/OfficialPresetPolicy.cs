@@ -31,6 +31,25 @@ internal static class OfficialPresetPolicy
         IReadOnlySet<string> AllowedUiActions);
 
     internal static readonly string ContractAssemblyVersion = new Version(2, 0, 0, 0).ToString();
+    internal static readonly string LegacyContractAssemblyVersion = new Version(1, 0, 0, 0).ToString();
+
+    private static readonly IReadOnlyDictionary<string, string> LegacyFeatureContracts =
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["preset.feature.digest"] = "BotAgent.Digest.Contracts",
+            ["preset.feature.documents"] = "BotAgent.Documents.Contracts",
+            ["preset.feature.knowledge"] = "BotAgent.Knowledge.Contracts",
+            ["preset.feature.music"] = "BotAgent.Music.Contracts",
+            ["preset.feature.personal-todo"] = "BotAgent.PersonalTodo.Contracts",
+            ["preset.feature.poke"] = "BotAgent.Poke.Contracts",
+            ["preset.feature.profiles"] = "BotAgent.Profiles.Contracts",
+            ["preset.feature.scheduler"] = "BotAgent.Scheduler.Contracts",
+            ["preset.feature.stickers"] = "BotAgent.Stickers.Contracts",
+            ["preset.feature.token-quota"] = "BotAgent.Quota.Contracts",
+            ["preset.feature.vibes"] = "BotAgent.Vibes.Contracts",
+            ["preset.feature.voice"] = "BotAgent.Voice.Contracts",
+            ["preset.feature.websearch"] = "BotAgent.Research.Contracts",
+        }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private static readonly IReadOnlySet<string> EmptySet = FrozenSet<string>.Empty;
     private static readonly IReadOnlySet<string> BasicUiActions = new[]
@@ -311,11 +330,20 @@ internal static class OfficialPresetPolicy
         return true;
     }
 
+    private static bool IsLegacyV1FeatureContract(PluginPackageManifest manifest, PluginSharedContract contract)
+        => !string.IsNullOrEmpty(manifest.Version)
+            && manifest.Version.StartsWith("1.", StringComparison.Ordinal)
+            && LegacyFeatureContracts.TryGetValue(manifest.Id, out var expectedName)
+            && string.Equals(contract.Name, expectedName, StringComparison.Ordinal)
+            && string.Equals(contract.Owner, manifest.Id, StringComparison.Ordinal)
+            && string.Equals(contract.Version, LegacyContractAssemblyVersion, StringComparison.Ordinal);
+
     private static bool AreSharedContractsAuthorized(PluginPackageManifest manifest, OfficialFeatureProfile profile)
     {
         foreach (var contract in manifest.SharedContracts ?? [])
         {
             if (contract is null) return false;
+            if (IsLegacyV1FeatureContract(manifest, contract)) continue;
             if (IsOfficialContractName(contract.Name))
             {
                 if (!string.Equals(profile.ContractName, contract.Name, StringComparison.OrdinalIgnoreCase)

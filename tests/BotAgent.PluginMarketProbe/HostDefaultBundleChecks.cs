@@ -119,6 +119,7 @@ internal partial class Program
                 && !p.Name.StartsWith("BotAgent.PluginBundle/", StringComparison.Ordinal)), "host runtime dependencies exclude all packages and bundler");
             checks += await RunHostDistributionUpgradeChecks(root);
             checks += await RunOfficialMarketplaceMigrationChecks(root);
+            checks += await RunV150ToV20xInPlaceUpgradeChecks(root);
         }
         finally { flags.SetPluginEnabled(id, enabled); }
         return checks;
@@ -520,6 +521,193 @@ internal partial class Program
             flags.SetPluginEnabled("preset.feature.stickers", prevStickers);
             flags.SetPluginEnabled("preset.feature.websearch", prevWebsearch);
             flags.SetPluginEnabled("preset.feature.music", prevMusic);
+        }
+        return checks;
+    }
+
+    private static async Task<int> RunV150ToV20xInPlaceUpgradeChecks(string root)
+    {
+        var checks = 0;
+        void Check(bool condition, string label) { if (!condition) throw new InvalidOperationException("v150_upgrade: " + label); checks++; }
+        const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+        var asm = typeof(PluginPackageService).Assembly;
+        var runtimeType = asm.GetType("BotAgent.Host.PluginRuntime")!;
+        var envelopeType = asm.GetType("BotAgent.Adapters.Plugins.PluginStateEnvelope")!;
+        var writeEnvelope = envelopeType.GetMethod("Write", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var officialPolicyType = asm.GetType("BotAgent.Adapters.Plugins.OfficialPresetPolicy")!;
+        var isApprovedOfficialOrLegacy = officialPolicyType.GetMethod("IsApprovedOfficialOrLegacyManifest", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var flags = new StorageModule::BotAgent.Storage.PluginStore();
+        var trackedIds = new[]
+        {
+            "system.platform-qq-private", "system.platform-feishu", "system.platform-qq-official",
+            "preset.feature.profiles", "preset.feature.token-quota", "preset.feature.websearch"
+        };
+        var previousEnabled = trackedIds.ToDictionary(id => id, id => flags.LoadPluginStates().GetValueOrDefault(id, true), StringComparer.Ordinal);
+        byte[] EncodeEnvelope(InstalledPluginPackage state) => (byte[])writeEnvelope.Invoke(null, [state])!;
+        IAsyncDisposable NewRuntime(string path, List<string> logs) => (IAsyncDisposable)runtimeType.GetConstructors(hidden).Single()
+            .Invoke([path, (Action<string>)(line => logs.Add(line))]);
+        PluginManager Registry(object runtime) => (PluginManager)runtimeType.GetProperty("Registry", hidden)!.GetValue(runtime)!;
+        PluginPackageService Packages(object runtime) => (PluginPackageService)runtimeType.GetProperty("Packages", hidden)!.GetValue(runtime)!;
+        PluginMarketService Market(object runtime) => (PluginMarketService)runtimeType.GetProperty("Market", hidden)!.GetValue(runtime)!;
+        Task Start(object runtime) => (Task)runtimeType.GetMethod("StartAsync", hidden)!.Invoke(runtime, [CancellationToken.None])!;
+        string SyntheticSha(string tag) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("synthetic-v150:" + tag))).ToLowerInvariant();
+        void WriteLegacyEnvelope(string dir, string id, PluginPackageManifest legacyManifest)
+        {
+            var pkgDir = Path.Combine(dir, id);
+            var releasesDir = Path.Combine(pkgDir, "releases");
+            Directory.CreateDirectory(releasesDir);
+            foreach (var file in Directory.EnumerateFiles(releasesDir, "*.zip")) File.Delete(file);
+            File.WriteAllBytes(Path.Combine(releasesDir, $"{legacyManifest.Version}-{legacyManifest.Sha256.ToLowerInvariant()}.zip"), "synthetic-v150-archive"u8.ToArray());
+            File.WriteAllBytes(Path.Combine(pkgDir, "installed.json"), EncodeEnvelope(new InstalledPluginPackage(id) { Active = legacyManifest }));
+        }
+
+        try
+        {
+            var dirUpgrade = Path.Combine(root, "v150-to-v20x-upgrade");
+            var platformIds = new[] { "system.platform-qq-private", "system.platform-feishu", "system.platform-qq-official" };
+            Dictionary<string, PluginPackageManifest> currentPlatforms;
+            await using (var bootstrap = NewRuntime(dirUpgrade, []))
+            {
+                await Start(bootstrap);
+                var all = await Packages(bootstrap).GetInstalledAsync();
+                currentPlatforms = platformIds.ToDictionary(id => id, id => all.Single(p => p.Id == id).Active!, StringComparer.Ordinal);
+            }
+            var oldPlatformContract = new PluginSharedContract(
+                "BotAgent.Platforms.Contracts", new Version(1, 0, 0, 0).ToString(), SyntheticSha("platforms-contract-1.0"), "system.platform-local");
+            foreach (var id in platformIds)
+            {
+                var current = currentPlatforms[id];
+                var v150Platform = current with
+                {
+                    Sha256 = SyntheticSha(id),
+                    Dependencies = null,
+                    DownloadUrl = $"host-distribution://{id}/{current.Version}",
+                    SharedContracts = [oldPlatformContract]
+                };
+                WriteLegacyEnvelope(dirUpgrade, id, v150Platform);
+            }
+
+            // Fail-Closed: higher-than-host contract version remains unreadable and untouched.
+            var dirFutureContract = Path.Combine(root, "v150-fail-closed-future-contract");
+            await using (var bootstrapFail = NewRuntime(dirFutureContract, [])) { await Start(bootstrapFail); }
+            var futurePlatform = currentPlatforms["system.platform-qq-private"] with
+            {
+                Sha256 = SyntheticSha("future-platform"),
+                Dependencies = null,
+                DownloadUrl = "host-distribution://system.platform-qq-private/1.0.0",
+                SharedContracts = [oldPlatformContract with { Version = new Version(3, 0, 0, 0).ToString() }]
+            };
+            WriteLegacyEnvelope(dirFutureContract, "system.platform-qq-private", futurePlatform);
+            var futurePath = Path.Combine(dirFutureContract, "system.platform-qq-private", "installed.json");
+            var futureBytes = await File.ReadAllBytesAsync(futurePath);
+            await using (var failRuntime = NewRuntime(dirFutureContract, []))
+            {
+                await Start(failRuntime);
+                var pkg = (await Packages(failRuntime).GetInstalledAsync()).Single(p => p.Id == "system.platform-qq-private");
+                Check(pkg.MetadataFailure?.Code == "plugin_metadata_unreadable"
+                    && (await File.ReadAllBytesAsync(futurePath)).AsSpan().SequenceEqual(futureBytes),
+                    "higher historical host contract version remains unreadable and untouched");
+            }
+
+            // Positive: 3 platform plugins upgrade in-place, clearing readable_dependency_graph for 1.1.x -> 2.0.0 ZBA updates.
+            var (profiles20, profilesZip, _) = OfficialMarketplaceTestHelper.ReadRelease("preset.feature.profiles");
+            var (quota20, quotaZip, _) = OfficialMarketplaceTestHelper.ReadRelease("preset.feature.token-quota");
+            var (search20, searchZip, _) = OfficialMarketplaceTestHelper.ReadRelease("preset.feature.websearch");
+            var stubHttp = OfficialMarketplaceTestHelper.CreateStubHttp((profiles20, profilesZip), (quota20, quotaZip), (search20, searchZip));
+            var legacyFeatures = new[]
+            {
+                profiles20 with
+                {
+                    Version = "1.1.1", Sha256 = SyntheticSha("profiles-1.1.1"),
+                    DownloadUrl = OfficialMarketplaceTestHelper.ExpectedDownloadUrl("preset.feature.profiles", "1.1.1"),
+                    SharedContracts = [new("BotAgent.Profiles.Contracts", new Version(1, 0, 0, 0).ToString(), SyntheticSha("profiles-c1"), "preset.feature.profiles")]
+                },
+                quota20 with
+                {
+                    Version = "1.1.1", Sha256 = SyntheticSha("token-quota-1.1.1"),
+                    DownloadUrl = OfficialMarketplaceTestHelper.ExpectedDownloadUrl("preset.feature.token-quota", "1.1.1"),
+                    SharedContracts = [new("BotAgent.Quota.Contracts", new Version(1, 0, 0, 0).ToString(), SyntheticSha("quota-c1"), "preset.feature.token-quota")]
+                },
+                search20 with
+                {
+                    Version = "1.1.2", Sha256 = SyntheticSha("websearch-1.1.2"),
+                    DownloadUrl = OfficialMarketplaceTestHelper.ExpectedDownloadUrl("preset.feature.websearch", "1.1.2"),
+                    SharedContracts = [new("BotAgent.Research.Contracts", new Version(1, 0, 0, 0).ToString(), SyntheticSha("research-c1"), "preset.feature.websearch")]
+                }
+            };
+            Check((bool)isApprovedOfficialOrLegacy.Invoke(null, [profiles20 with { SharedContracts = [new("BotAgent.Profiles.Contracts", new Version(1, 0, 0, 0).ToString(), SyntheticSha("c"), "preset.feature.profiles")] }])! == false,
+                "2.0.0 official manifest cannot use v1 legacy contract");
+            Check((bool)isApprovedOfficialOrLegacy.Invoke(null, [legacyFeatures[0] with { SharedContracts = [new("BotAgent.Quota.Contracts", new Version(1, 0, 0, 0).ToString(), SyntheticSha("c"), "preset.feature.token-quota")] }])! == false,
+                "1.x official manifest cannot borrow another feature's v1 contract");
+            Check((bool)isApprovedOfficialOrLegacy.Invoke(null, [legacyFeatures[0] with { SharedContracts = [new("Synthetic.Forged.Contracts", new Version(1, 0, 0, 0).ToString(), SyntheticSha("c"), "preset.feature.profiles")] }])! == false,
+                "1.x official manifest rejects forged self-owned contract name");
+
+            var upgradeLogs = new List<string>();
+            await using (var runtime = NewRuntime(dirUpgrade, upgradeLogs))
+            {
+                await Start(runtime);
+                var installedAll = await Packages(runtime).GetInstalledAsync();
+                Check(installedAll.All(p => p.MetadataFailure is null), "all 9 system packages readable after cross-major platform upgrade");
+                foreach (var id in platformIds)
+                {
+                    var pkg = installedAll.Single(p => p.Id == id);
+                    Check(pkg.Active?.Sha256 == currentPlatforms[id].Sha256 && pkg.Pending is null
+                        && pkg.Active.SharedContracts?.Any(c => c.Name == "BotAgent.Platforms.Contracts" && c.Version == new Version(2, 0, 0, 0).ToString()) == true,
+                        $"{id} auto-upgraded to current host v2 contract");
+                    Check(upgradeLogs.Any(line => line.Contains($"pluginId={id}", StringComparison.Ordinal) && line.Contains("action=upgraded", StringComparison.Ordinal)),
+                        $"{id} emitted upgraded log");
+                }
+
+                flags.SetPluginEnabled("preset.feature.token-quota", false);
+                flags.SetPluginEnabled("preset.feature.profiles", true);
+                flags.SetPluginEnabled("preset.feature.websearch", true);
+                foreach (var legacy in legacyFeatures) WriteLegacyEnvelope(dirUpgrade, legacy.Id, legacy);
+
+                var packages = Packages(runtime);
+                typeof(PluginPackageService).GetField("_http", hidden)!.SetValue(packages, stubHttp);
+                typeof(PluginGovernanceService).GetField("_source", hidden)!.SetValue(packages.Governance, new PluginCatalogSource(stubHttp));
+                var market = Market(runtime);
+                var targets = new[] { profiles20, quota20, search20 };
+                foreach (var target in targets)
+                {
+                    var installedSnapshot = await market.ReadInstalledAsync(default);
+                    Check(installedSnapshot.MetadataFailures.Count == 0, "market sees zero metadata failures before ZBA update");
+                    var preview = await market.PreviewLifecycleAsync(
+                        new("update", target.Id, installedSnapshot.Revision, new("json", Manifest: target)), "synthetic:owner");
+                    Check(preview.CanApply
+                        && preview.Checks.Any(c => c.Code == "readable_dependency_graph" && c.Status == "passed")
+                        && preview.Checks.Any(c => c.Code == "preserved_settings" && c.Status == "passed"),
+                        $"ZBA update preview passes readable_dependency_graph and preserved_settings for {target.Id}");
+                    var op = await market.UpdateAsync(
+                        new(target, installedSnapshot.Revision, "v150-to-200-" + target.Id, true)
+                        { PreviewId = preview.PreviewId },
+                        "synthetic:owner", default);
+                    Check(op.Operation.RestartRequired, $"ZBA update stages restart-required 2.0.0 candidate for {target.Id}");
+                }
+            }
+
+            await using (var restarted = NewRuntime(dirUpgrade, []))
+            {
+                BindResearchRuntime(restarted);
+                await Start(restarted);
+                var finalPackages = await Packages(restarted).GetInstalledAsync();
+                foreach (var id in new[] { "preset.feature.profiles", "preset.feature.token-quota", "preset.feature.websearch" })
+                {
+                    var pkg = finalPackages.Single(p => p.Id == id);
+                    Check(pkg.MetadataFailure is null && pkg.Pending is null && pkg.Active?.Version == "2.0.0",
+                        $"{id} cold-starts cleanly at 2.0.0 after ZBA upgrade");
+                }
+                var reg = Registry(restarted);
+                Check(reg.IsReady("preset.feature.profiles") && reg.IsReady("preset.feature.websearch"),
+                    "upgraded profiles and websearch 2.0.0 plugins become ready");
+                Check(!reg.IsReady("preset.feature.token-quota") && reg.IsControlReady("preset.feature.token-quota"),
+                    "upgraded token-quota 2.0.0 preserves disabled state with control ready");
+            }
+        }
+        finally
+        {
+            foreach (var entry in previousEnabled)
+                flags.SetPluginEnabled(entry.Key, entry.Value);
         }
         return checks;
     }

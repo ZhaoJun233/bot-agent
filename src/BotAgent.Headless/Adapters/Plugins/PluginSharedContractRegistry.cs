@@ -26,8 +26,15 @@ internal static class PluginSharedContractRegistry
 
     internal static bool IsKnownHostContractIdentity(PluginSharedContract contract)
         => (HostContracts.Value.TryGetValue(contract.Name, out var host)
-                && host.Name == contract.Name && host.Version == contract.Version && host.Owner == contract.Owner)
+                && host.Name == contract.Name
+                && host.Owner == contract.Owner
+                && IsHistoricalOrCurrentVersion(contract.Version, host.Version))
             || OfficialPresetPolicy.IsOfficialContractIdentity(contract);
+
+    private static bool IsHistoricalOrCurrentVersion(string? candidate, string current)
+        => Version.TryParse(candidate, out var candidateVersion)
+            && Version.TryParse(current, out var currentVersion)
+            && candidateVersion <= currentVersion;
 
     internal static IReadOnlyDictionary<string, Assembly> Bind(string directory, PluginPackageManifest manifest)
     {
