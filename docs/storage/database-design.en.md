@@ -24,9 +24,9 @@ Bot Agent uses embedded **SQLite** (`Microsoft.Data.Sqlite`) as its primary stor
 | `PRAGMA foreign_keys` | `ON` | Enforces FK integrity (`configuration_operations`, `configuration_revoked_names`) |
 | Write Gate & Reentrancy | `WriteGate` + `WriteDepth` | Process-wide serialized writes; nested writes or backups throw `database_nested_write` |
 
-### 1.3 Schema Evolution History (`PRAGMA user_version = 15`)
+### 1.3 Schema Evolution History (`PRAGMA user_version = 16`)
 
-Startup throws `database_schema_newer` if `user_version > 15` and `configuration_schema_newer` if `meta['configuration_schema'] > 1`. Migrations are **forward-only** (except Schema v15's offline reverse-migration CLI tool for token usage).
+Startup throws `database_schema_newer` if `user_version > 16` and `configuration_schema_newer` if `meta['configuration_schema'] > 1`. Migrations are **forward-only** (except Schema v15's offline reverse-migration CLI tool for token usage).
 
 | Target Version | Summary of Changes | Idempotency / Compatibility Strategy |
 | :---: | :--- | :--- |
@@ -44,6 +44,7 @@ Startup throws `database_schema_newer` if `user_version > 15` and `configuration
 | v13 | Added 3-state prompt cache columns (`cached_prompt_tokens`, `cache_write_tokens`, `cache_usage_unknown`) to `trace_archive` | Preserves `NULL` for unknown legacy usage vs zero hits |
 | v14 | Expanded config field cap to `152` (Reply Pacing fields 149–152) | Rebuilt `configuration_field_modes` |
 | v15 | Split host metering from plugin quotas ([host SQL](../../src/BotAgent.Storage/Schema/host.token-usage.14-15.up.sql) + [plugin SQL](../../src/BotAgent.Storage/Schema/preset.token-quota.14-15.up.sql)): `token_usage` owned by host, usage columns dropped from `tenant_quotas` | Atomic transaction migration with offline reverse tool ([Token Usage Recovery](../operations/token-usage-recovery.md)) |
+| v16 | Persistent Agent Session kernel ([migration SQL](../../src/BotAgent.Storage/Schema/host.agent.15-16.up.sql) / [ADR-0012](../decisions/0012-persistent-agent-session-kernel-and-input-queue.md)): added `agent_sessions`, `agent_rollout_entries`, `agent_input_queue`, `agent_model_attempts` | One-time read-only `agent-sessions.json` import -> `.migrated` backup; startup reconciles dangling `active_run_id` |
 
 ---
 
@@ -148,7 +149,7 @@ erDiagram
 
 ---
 
-## 3. Complete Inventory of Physical Tables (31 Business Tables)
+## 3. Complete Inventory of Physical Tables (35 Business Tables)
 
 > [!NOTE]
 > `configuration_field_modes_upgrade` is a transient rebuild table existing strictly inside Schema v11/v14 migration transactions before replacing `configuration_field_modes` via `RENAME`.
@@ -218,6 +219,15 @@ erDiagram
 | :--- | :--- | :--- | :--- | :--- |
 | `token_usage` | `PK (tenant_id)` | `used_prompt_tokens` (`0..int.MaxValue`), `used_completion_tokens`, `reset_date`, `updated_at` | `host.token-usage` (Host) | Actual UTC daily prompt/completion counters preserved across plugin uninstalls |
 | `tenant_quotas` | `PK (tenant_id)` | `daily_token_limit DEFAULT 50000`, `updated_at` | `preset.feature.token-quota` (Marketplace plugin; migration prefix `preset.token-quota`) | Per-tenant daily quota policy limits |
+
+### 3.8 Persistent Agent Session Kernel Tables (4 Tables, Schema v16)
+
+| Table | Primary Key / Constraints | Key Columns | Indexes | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `agent_sessions` | `PK (session_id)` | `scope_kind('workspace_owner'\|'chat_agent'\|'subagent')`, `scope_key`, `status`, `is_current`, `active_run_id`, `current_head_seq`, `compaction_epoch`, `forked_from_session_id`, `rollout_bytes`, `turn_count` | `idx_agent_sessions_scope`, `ux_agent_sessions_current_chat` | Scope-isolated persistent Agent session metadata & active-run pointer |
+| `agent_rollout_entries` | `PK (session_id, seq)`, `UNIQUE(entry_id)` | `kind`, `role`, `run_id`, `content_text`, `payload_json`, `content_bytes`, `truncated`, `compaction_epoch`, `source_session_id`, `created_unix` | `idx_agent_rollout_epoch`, `idx_agent_rollout_run`, `idx_agent_rollout_created` | Append-only logical history & compaction summaries (`<= 32 KiB` tool output cap) |
+| `agent_input_queue` | `PK (input_id)` | `session_id FK`, `kind('prompt'\|'steer'\|'followup'\|'context')`, `state`, `sort_order`, `idempotency_key`, `content_digest`, `source_kind` | `ux_agent_input_idempotency`, `idx_agent_input_pending` | 5-primitive driver input queue with idempotency dedup |
+| `agent_model_attempts` | `PK (attempt_id)` | `session_id FK`, `run_id`, `step_index`, `attempt_index`, `protocol_mode`, `status`, token counters & `safe_error_summary` | `idx_agent_attempts_session`, `idx_agent_attempts_prune` | Diagnostic attempt ledger separated from Rollout (`14d / 500` Q8 retention) |
 
 ---
 

@@ -57,7 +57,7 @@ internal static class Stage5BMessageSegmentTests
             ChildArgument,
             SuccessMarker,
             check,
-            "Stage 5B adds messages.segments_json idempotently with user_version == 15 and reconstructs legacy rows");
+            "Stage 5B adds messages.segments_json idempotently with user_version == 16 and reconstructs legacy rows");
     }
 
     private static void VerifySegmentCodecAndProjection(Action<bool, string> check)
@@ -587,8 +587,8 @@ internal static class Stage5BMessageSegmentTests
             StorageDatabase.Initialize(dbPath);
             var userVer = StorageDatabase.Scalar<long>("PRAGMA user_version;");
             var cols = StorageDatabase.Query("PRAGMA table_info(messages);", r => r.GetString(1));
-            Check(userVer == 15 && cols.Contains("segments_json"),
-                "Initialize upgrades legacy v15 messages table idempotently while keeping user_version == 15");
+            Check(userVer == 16 && cols.Contains("segments_json"),
+                "Initialize upgrades legacy v15 messages table idempotently to v16");
 
             var store = new StorageConvStore();
             var loaded = store.LoadAsync();

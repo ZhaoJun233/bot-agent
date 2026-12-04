@@ -15,17 +15,8 @@ public sealed class AgentSession
     /// <summary>名字是自动综结的（agent 每跑完一轮按上下文重新综结；手动改过就不动）。</summary>
     public bool AutoNamed { get; set; } = true;
 
-    /// <summary>host = 外部设备上的 pi；server = 服务器内置工具循环。</summary>
-    public string Backend { get; set; } = "host";
-
-    /// <summary>外部后端：具体哪台设备（空 = 当前在线的第一台）。</summary>
-    public string? Device { get; set; }
-
-    /// <summary>外部后端：pi 那边的 session-id。</summary>
-    public string PiSessionId { get; set; } = string.Empty;
-
-    /// <summary>这个 pi 会话是我们建的吗（false = 从 pi 里导入的，删的时候要小心）。</summary>
-    public bool PiOwned { get; set; } = true;
+    /// <summary>server = 服务器内置工具循环；legacy JSON 中的 host 归档保留只读兼容。</summary>
+    public string Backend { get; set; } = "server";
 
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
@@ -33,7 +24,7 @@ public sealed class AgentSession
     /// <summary>服务器内置：这段上下文的轮数。</summary>
     public int Turns { get; set; }
 
-    /// <summary>服务器内置：对话历史（外部后端由 pi 自己存）。</summary>
+    /// <summary>服务器内置：对话历史。</summary>
     public List<HistoryEntry> History { get; set; } = new();
 
     /// <summary>这个会话里每次任务的流水（小会话级的“执行记录”）。</summary>
@@ -57,6 +48,4 @@ public sealed class SessionRun
     public long DurationMs { get; set; }
     public int ToolCalls { get; set; }
     public string Result { get; set; } = string.Empty;
-    public string? Device { get; set; }
-    public string? PiSession { get; set; }
 }

@@ -26,6 +26,7 @@
     <EmbeddedResource Include="Schema/host.token-usage.14-15.down.sql" LogicalName="BotAgent.Schema.host.token-usage.14-15.down.sql" />
     <EmbeddedResource Include="Schema/preset.token-quota.14-15.up.sql" LogicalName="BotAgent.Schema.preset.token-quota.14-15.up.sql" />
     <EmbeddedResource Include="Schema/preset.token-quota.14-15.down.sql" LogicalName="BotAgent.Schema.preset.token-quota.14-15.down.sql" />
+    <EmbeddedResource Include="Schema/host.agent.15-16.up.sql" LogicalName="BotAgent.Schema.host.agent.15-16.up.sql" />
   </ItemGroup>
 
 </Project>

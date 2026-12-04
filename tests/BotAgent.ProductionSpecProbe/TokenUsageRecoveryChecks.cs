@@ -80,7 +80,7 @@ internal static class TokenUsageRecoveryChecks
                         == "DATABASE_OWNED", "actual initialized process holds shared database ownership");
                     var refused = Recover(path);
                     check(refused.Exit == 3 && refused.Error.Trim() == "database_in_use", "offline recovery refuses a live database user before mutation");
-                    check(Scalar(path, "PRAGMA user_version") == 15, "live-process refusal preserves schema");
+                    check(Scalar(path, "PRAGMA user_version") == 16, "live-process refusal preserves schema");
                     var alias = Path.Combine(root, "directory-alias");
                     CreateDirectoryAlias(alias, root);
                     try
@@ -102,6 +102,17 @@ internal static class TokenUsageRecoveryChecks
             using (TextSnapshotFile.AcquireExclusiveWriter(path))
                 check(Child("--usage-recovery-hold", path).Exit == 3, "maintenance ownership prevents a new host initialization");
 
+            check(Recover(path).Exit == 4 && Scalar(path, "PRAGMA user_version") == 16, "schema 16 is refused by 15->14 token-usage inverse");
+            Exec(path, "PRAGMA user_version=17");
+            check(Recover(path).Exit == 4 && Scalar(path, "PRAGMA user_version") == 17, "unknown schema is never downgraded");
+            Exec(path, """
+                DROP TABLE IF EXISTS agent_model_attempts;
+                DROP TABLE IF EXISTS agent_input_queue;
+                DROP TABLE IF EXISTS agent_rollout_entries;
+                DROP TABLE IF EXISTS agent_sessions;
+                PRAGMA user_version=15;
+                """);
+
             Exec(path, "CREATE UNIQUE INDEX synthetic_limit_conflict ON tenant_quotas(daily_token_limit)");
             var failed = Recover(path);
             check(failed.Exit == 4 && failed.Error.Trim() == "token_usage_recovery_refused", "mid-recovery data constraint failure is reported without SQL or identifiers");
@@ -111,9 +122,7 @@ internal static class TokenUsageRecoveryChecks
                 "inverse failure rolls back added columns, copied rows, counts and version");
             Exec(path, "DROP INDEX synthetic_limit_conflict; CREATE VIEW synthetic_usage_view AS SELECT * FROM token_usage");
             check(Recover(path).Exit == 4 && Scalar(path, "PRAGMA user_version") == 15, "undeclared cross-resource dependency refuses inverse migration");
-            Exec(path, "DROP VIEW synthetic_usage_view; PRAGMA user_version=16");
-            check(Recover(path).Exit == 4 && Scalar(path, "PRAGMA user_version") == 16, "unknown schema is never downgraded");
-            Exec(path, "PRAGMA user_version=15");
+            Exec(path, "DROP VIEW synthetic_usage_view");
             var recovered = Recover(path);
             check(recovered.Exit == 0 && JsonDocument.Parse(recovered.Output).RootElement.GetProperty("toSchema").GetInt32() == 14,
                 "actual offline CLI commits the inverse migration");
@@ -133,7 +142,15 @@ internal static class TokenUsageRecoveryChecks
                 check(Capture(legacyReader, path).Exit == 0, "original schema-14 storage reads, replays and increments recovered data");
             else
                 Exec(path, "UPDATE tenant_quotas SET used_prompt_tokens=used_prompt_tokens+1,used_completion_tokens=used_completion_tokens+2 WHERE tenant_id='synthetic:usage'");
-            check(Child("--usage-recovery-reopen", path).Exit == 0, "re-upgrade retains legacy increments and original quota receipts");
+            check(Child("--usage-recovery-reopen", path).Exit == 0 && Scalar(path, "PRAGMA user_version") == 16,
+                "re-upgrade retains legacy increments and original quota receipts");
+            Exec(path, """
+                DROP TABLE IF EXISTS agent_model_attempts;
+                DROP TABLE IF EXISTS agent_input_queue;
+                DROP TABLE IF EXISTS agent_rollout_entries;
+                DROP TABLE IF EXISTS agent_sessions;
+                PRAGMA user_version=15;
+                """);
             RecoverWithoutBusinessPackage(root, path, check);
             check(!Directory.Exists(Path.Combine(root, "must-not-bootstrap")), "offline CLI never initializes default settings or storage");
         }

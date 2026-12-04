@@ -35,7 +35,7 @@
 │   └── gencert.sh                  # 本地调试用自签 TLS 证书生成脚本
 ├── tests/
 │   ├── BotAgent.ArchitectureProbe/ # 毫秒级结构/依赖/大文件/版本/CI/文档链接棘轮门禁
-│   ├── BotAgent.IntegrationHarness/# 进程级端到端合成测试套件（88 个已注册场景，S1–S166 矩阵）
+│   ├── BotAgent.IntegrationHarness/# 进程级端到端合成测试套件（91 个已注册场景，S1–S169 矩阵）
 │   └── *Probe/                     # 40 个专项白盒探针与评测工程（含 ArchitectureProbe 与 PipelineEval）
 └── docs/
     ├── index.md / index.en.md      # 统一文档中心总目录
@@ -43,7 +43,7 @@
     ├── domain/                     # 核心业务规则与领域说明（含 .en.md 镜像）
     ├── storage/                    # 数据库表结构与持久化设计（含 .en.md 镜像）
     ├── architecture/               # 模块边界、平台解析、前端设计系统与插件契约文档
-    ├── decisions/                  # ADR 0001–0011 与本文档（含 .en.md 镜像）
+    ├── decisions/                  # ADR 0001–0012 与本文档（含 .en.md 镜像）
     └── operations/                 # 部署、CI 门禁、迁移、恢复演练、回滚与运维手册（含 .en.md 镜像）
 ```
 
@@ -104,7 +104,7 @@ flowchart LR
 | 领域 | 当前技术选型 | 核心选型依据与边界取舍 |
 | :--- | :--- | :--- |
 | **后端运行时** | .NET 10 无界面模块化单体（`BotAgent.Headless`） | 编译期确定性、AOT/低 RSS 友好的服务模式，避免在 1 GB 服务器上运维微服务网格，同时用 `contracts/` + `src/` 工程引用维持清晰边界 |
-| **持久化存储** | SQLite（WAL） + Schema v15 隔离 `meta` JSON 账本 | 零外部数据库进程，单文件 `VACUUM INTO` 热备易回滚；Phase 3–5 扩展状态通过哈希分桶 JSON 写入 `meta` 并带 CAS/字节上限，避免高频物理改表阻碍低风险升级 |
+| **持久化存储** | SQLite（WAL） + Schema v16 增量表与 `meta` JSON 账本 | 零外部数据库进程，单文件 `VACUUM INTO` 热备易回滚；v16 新增 4 张持久 Agent Session 内核表，扩展配置状态继续使用 CAS `meta` JSON 账本 |
 | **控制面板与协议** | Vue 3 独立静态 SPA（`/web/`）+ ZBA v1 Bearer HTTP 契约 | 宿主不再内嵌 HTML 减少二进制耦合；`/zba/v1/openapi.json` 由统一路由表生成保证契约单一真源；无令牌默认 `503` Fail-Closed |
 | **插件体系** | 7 契约（SPI 2.0）+ 9 内置 `system.*` 包 + 13 官方市场功能插件 + 沙箱 iframe（`origin === "null"`） | 宿主只内置 `system.*` 核心与平台驱动；13 个 `preset.feature.*` 插件由 `ZhaoJun233/bot-agent-plugins` 按需分发并经 `OfficialPresetPolicy` 收口权限与兼容旧状态；扩展 UI 沙箱隔离宿主 DOM 与令牌 |
 | **容器发布形态** | 开发机发布 `app.tar.gz` + [`Dockerfile.app`](../../Dockerfile.app) | 规避 1 GB 机器运行 `dotnet publish` 挤爆 Swap 的线上事故，把构建资源消耗留在开发机/CI |
@@ -126,6 +126,7 @@ flowchart LR
 | **ADR-0009** | 平台主干反转、`PlatformEvent` 树、出站拦截链与结构化 `MessageSegment` | 主干反转至 `IPlatformAdapter`/`IPlatformMessenger`/`IPlatformEventBus`，确立不可变 `PlatformEvent` 树消灭假消息，升级多实例 `IPlatformDriverContribution` 与 4 平台包真实工厂，建立 4 层出站装饰器链与聚合 `/readyz`，并锁定 Stage 5B `MessageSegment` 与平滑增量 SQLite 演进 | [0009-platform-trunk-inversion-and-message-segments.md](0009-platform-trunk-inversion-and-message-segments.md) |
 | **ADR-0010** | 统一入站传输驱动与精简 Kestrel 准入裁决 | 固化 Stage 4 Q3 Linux x86_64 实测裁决（`PASS_ADMIT_KESTREL`：`+8.26 MiB` RSS / `+47.5 ms` 冷启动），锁定 Stage 5C `IInboundHttpServer`/`IPlatformWebhookRegistry`、零 MVC 精简 `KestrelServer` 及 `Dockerfile.app` `aspnet:10.0` digest 切换约束 | [0010-unified-inbound-transport-driver.md](0010-unified-inbound-transport-driver.md) |
 | **ADR-0011** | 分层插件 SPI 2.0、旧控制面分步退役、配置瘦身与 `BotAgent.TestKit` | 登记全仓 9 个 `> 1000` 行源文件职责边界，锁定 Stage 6 三批次演进（6A Harness 迁 `/zba/v1/*`、6B 旧 `/api/*` 退役与 `ConfigurationStore`/`SettingsStore <= 1000`、`MaxFileLines 1591 -> 1355`、6C 19→7 契约 `2.0.0` 与 `BotAgent.TestKit` 随 SDK 分发），坚守 Q8–Q11 与 Fail-Closed 边界 | [0011-plugin-spi-v2-legacy-retirement-and-testkit.md](0011-plugin-spi-v2-legacy-retirement-and-testkit.md) |
+| **ADR-0012** | 持久 Agent Session 内核、输入队列与 SQLite Schema v16 增量演化 | 清理已退役 `pi`/`Device` 死代码、拆分 `AgentCommandService`/`ServerAgentRunner`，确立 SQLite `v16` 四张持久会话表、一次性只读导入、`AgentSessionCoordinator` 5 类队列原语、Compact/Fork 与 Q8 分级留存 | [0012-persistent-agent-session-kernel-and-input-queue.md](0012-persistent-agent-session-kernel-and-input-queue.md) |
 
 ### 新增 ADR 约定
 

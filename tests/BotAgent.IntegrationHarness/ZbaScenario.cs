@@ -348,10 +348,14 @@ public static partial class Program
         Check("★ ZBA 前置换好合成 agent 会话（//new）", sessionId is { Length: > 0 },
             sessionId ?? "(missing)");
 
-        var storedSessions = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(dataDir, "data", "agent-sessions.json")));
+        var migratedPath = Path.Combine(dataDir, "data", "agent-sessions.json.migrated");
+        var storedSessions = File.Exists(migratedPath)
+            ? JsonNode.Parse(await File.ReadAllTextAsync(migratedPath))
+            : null;
         var storedList = storedSessions?["chats"]?["group:99999"]?["sessions"] as JsonArray;
         var storedHostCount = storedList?.Count(item => item?["backend"]?.GetValue<string>() == "host") ?? -1;
-        var storedServerCount = storedList?.Count(item => item?["backend"]?.GetValue<string>() == "server") ?? -1;
+        var storedServerCount = ReadSyntheticAgentSessions(dataDir, "group:99999")
+            .Count(item => item?["backend"]?.GetValue<string>() == "server");
         Check("★ 达到旧会话上限时新建 server 不裁剪只读 host 历史",
             legacyHostSessionId.Length > 0 && storedHostCount == 12 && storedServerCount == 1,
             $"host={storedHostCount} server={storedServerCount}");

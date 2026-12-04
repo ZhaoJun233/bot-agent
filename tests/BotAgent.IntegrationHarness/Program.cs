@@ -170,6 +170,9 @@ public static partial class Program
         await Scenario("s77", RunOfficialAgentRecallScenarioAsync);
         await Scenario("s78", RunOfficialPluginGateScenarioAsync);
         await Scenario("s166", RunBareHostScenarioAsync);
+        await Scenario("s167", RunPhaseASessionImportLifecycleScenarioAsync);
+        await Scenario("s168", RunPhaseARestartReconcileIsolationScenarioAsync);
+        await Scenario("s169", RunPhaseASqliteConstraintsScenarioAsync);
         }
         catch (Exception ex)
         {

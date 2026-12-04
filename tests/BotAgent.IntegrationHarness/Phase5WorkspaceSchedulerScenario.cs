@@ -300,14 +300,14 @@ public static partial class Program
             && !eventsAfter.Body.Contains("S165_WORKSPACE_ATTACHMENT_TOKEN", StringComparison.Ordinal),
             $"events={eventsAfter.Body}");
 
-        // 4. Schema v15 invariant
+        // 4. Schema v16 invariant
         var dbPath = Path.Combine(dataDir, "data", "botagent.db");
         using var conn = new SqliteConnection($"Data Source={dbPath};Mode=ReadOnly");
         await conn.OpenAsync(cts.Token);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = "PRAGMA user_version;";
         var userVer = Convert.ToInt64(await cmd.ExecuteScalarAsync(cts.Token));
-        Check("s165 持久化数据库 PRAGMA user_version 保持 15（零表迁移）",
-            userVer == 15, $"user_version={userVer}");
+        Check("s165 持久化数据库 PRAGMA user_version 为 16",
+            userVer == 16, $"user_version={userVer}");
     }
 }

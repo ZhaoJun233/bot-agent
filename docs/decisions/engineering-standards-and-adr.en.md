@@ -35,7 +35,7 @@ This document summarizes Bot Agent's repository layout, coding standards & autom
 │   └── gencert.sh                  # Self-signed TLS cert generator for local reverse proxies
 ├── tests/
 │   ├── BotAgent.ArchitectureProbe/ # Sub-second dependency, ratchet, version, CI & doc-link gatekeeper
-│   ├── BotAgent.IntegrationHarness/# Process-level synthetic scenario runner (88 scenarios across S1–S166)
+│   ├── BotAgent.IntegrationHarness/# Process-level synthetic scenario runner (91 registrations across S1–S169)
 │   └── *Probe/                     # 40 focused white-box probes & evals (including ArchitectureProbe & PipelineEval)
 └── docs/
     ├── index.md / index.en.md      # Unified documentation hub
@@ -43,7 +43,7 @@ This document summarizes Bot Agent's repository layout, coding standards & autom
     ├── domain/                     # Core business rules (with .en.md mirror)
     ├── storage/                    # Database design & persistence (with .en.md mirror)
     ├── architecture/               # Module boundaries, resolvers, web design system & plugin SDK
-    ├── decisions/                  # ADR 0001–0011 & this index (with .en.md mirror)
+    ├── decisions/                  # ADR 0001–0012 & this index (with .en.md mirror)
     └── operations/                 # Deployment, CI gates, migrations, recovery & runbook (with .en.md mirror)
 ```
 
@@ -104,7 +104,7 @@ flowchart LR
 | Area | Chosen Technology | Rationale & Trade-Offs |
 | :--- | :--- | :--- |
 | **Backend Runtime** | .NET 10 Headless Modular Monolith (`BotAgent.Headless`) | Compile-time safety and low-RSS execution suitable for `1 GB` servers without microservice mesh overhead, keeping clean module boundaries via `contracts/` + `src/` |
-| **Persistence** | SQLite (WAL) + Schema-v15 Isolated `meta` JSON Ledgers | Zero external DB daemon; single-file `VACUUM INTO` hot backups simplify rollback; hashed `meta` buckets with CAS and size caps let Phase 3–5 evolve without risky table rewrites |
+| **Persistence** | SQLite (WAL) + Schema-v16 Incremental Tables & `meta` JSON Ledgers | Zero external DB daemon; single-file `VACUUM INTO` hot backups simplify rollback; v16 adds 4 persistent Agent Session kernel tables while config extensions use CAS `meta` ledgers |
 | **Console & Control Plane** | Standalone Vue 3 SPA (`/web/`) + ZBA v1 Bearer API | Decouples frontend releases from host binary; OpenAPI generated directly from `PanelRoutes` ensures single source of truth; unset admin token fails closed with `503` |
 | **Plugin & Sandbox Model** | 7 Contracts (SPI 2.0) + 9 Bundled `system.*` Pkgs + 13 Marketplace Features + Sandboxed iframes | Host bundles only `system.*` core & platform drivers; `preset.feature.*` packages install on demand from `ZhaoJun233/bot-agent-plugins` under `OfficialPresetPolicy`; `origin === "null"` iframes isolate UIs & tokens |
 | **Container Packaging** | Prebuilt `app.tar.gz` + [`Dockerfile.app`](../../Dockerfile.app) | Eliminates `dotnet publish` swap exhaustion on `1 GB` production hosts by keeping build workloads on dev/CI machines |
@@ -126,6 +126,7 @@ flowchart LR
 | **0009** | Platform Trunk Inversion, `PlatformEvent` Hierarchy, Outbound Decorator Pipeline & `MessageSegment` | Inverts host/engine onto `IPlatformAdapter`/`IPlatformMessenger`/`IPlatformEventBus`, adds immutable `PlatformEvent` tree eliminating fake messages, upgrades multi-instance `IPlatformDriverContribution` across 4 platform driver packages, establishes 4-stage outbound messenger pipeline + aggregated `/readyz`, and locks Stage 5B `MessageSegment` + incremental SQLite schema evolution | [ADR-0009](0009-platform-trunk-inversion-and-message-segments.md) |
 | **0010** | Unified Inbound Transport Driver & Minimal Kestrel Admission Verdict | Records Stage 4 Q3 Linux x86_64 POC verdict (`PASS_ADMIT_KESTREL`: `+8.26 MiB` RSS / `+47.5 ms` cold start) and specifies Stage 5C `IInboundHttpServer`/`IPlatformWebhookRegistry`, zero-MVC minimal `KestrelServer`, and `Dockerfile.app` `aspnet:10.0` digest transition constraints | [ADR-0010](0010-unified-inbound-transport-driver.md) |
 | **0011** | Layered Plugin SPI 2.0, Staged Legacy Control-Plane Retirement, Config Shrink & `BotAgent.TestKit` | Documents boundary review for all 9 `> 1000`-line `src/` files and locks Stage 6 batches (6A Harness migration to `/zba/v1/*`, 6B legacy `/api/*` retirement + `ConfigurationStore`/`SettingsStore <= 1000` + `MaxFileLines 1591 -> 1355`, 6C 19→7 contracts `2.0.0` + SDK-distributed `BotAgent.TestKit`), preserving Q8–Q11 and Fail-Closed isolation | [ADR-0011](0011-plugin-spi-v2-legacy-retirement-and-testkit.md) |
+| **0012** | Persistent Agent Session Kernel, Input Queue & SQLite Schema v16 | Retires `pi`/`Device` dead code, splits `AgentCommandService`/`ServerAgentRunner`, establishes 4 v16 SQLite tables, one-time `agent-sessions.json` import, `AgentSessionCoordinator` 5-primitive queue, non-destructive Compact/Fork, and Q8 tiered retention | [ADR-0012](0012-persistent-agent-session-kernel-and-input-queue.md) |
 
 ### Adding a New ADR
 

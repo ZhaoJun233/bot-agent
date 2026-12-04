@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using BotAgent.Domain.Agent;
 
 namespace BotAgent.Domain.Ports;
@@ -37,13 +36,9 @@ public interface IAgentSessionStore
     /// <summary>所有聊天的会话总览（面板与 <c>//sessions all</c> 用）。</summary>
     List<(string SourceKey, List<AgentSession> Sessions)> AllChats();
 
-    /// <summary>读取某个设备上报的 pi 会话（最近一次上报的快照）。</summary>
-    List<JsonObject> LastPiSessions(string? device = null);
-
     // ── 变更 ──
     /// <summary>建一个执行会话并把它设为当前。</summary>
-    AgentSession Create(string sourceKey, string backend, string? name, string? device = null,
-        string? piSessionId = null, bool piOwned = true);
+    AgentSession Create(string sourceKey, string backend, string? name);
 
     /// <summary>切换当前会话。</summary>
     bool Use(string sourceKey, string idNameOrIndex, out AgentSession? used);
@@ -61,7 +56,7 @@ public interface IAgentSessionStore
     void AppendTurn(string sourceKey, string sessionId, IReadOnlyList<(string Role, string Text)> messages);
 
     /// <summary>记一次任务开始，返回流水 id。</summary>
-    string StartRun(string sourceKey, string sessionId, string prompt, string? device);
+    string StartRun(string sourceKey, string sessionId, string prompt);
 
     /// <summary>记一次任务结束（成败、耗时、工具调用次数、结果摘要）。</summary>
     void FinishRun(string sourceKey, string sessionId, string runId, bool ok, long durationMs,
@@ -72,7 +67,4 @@ public interface IAgentSessionStore
 
     /// <summary>给模型看的执行记录摘要（最近几次任务）。</summary>
     string SessionDigest(string sourceKey, string sessionId, int maxRuns = 3);
-
-    /// <summary>记下某个设备这次上报的 pi 会话。</summary>
-    void RememberPiSessions(string device, List<JsonObject> list);
 }

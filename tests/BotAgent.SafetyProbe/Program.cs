@@ -2116,9 +2116,7 @@ public static partial class Program
         public List<SessionRun> Runs(string sourceKey, string sessionId) => new();
         public List<(string Role, string Text)> History(string sourceKey, string sessionId) => new();
         public List<(string SourceKey, List<AgentSession> Sessions)> AllChats() => new();
-        public List<JsonObject> LastPiSessions(string? device = null) => new();
-        public AgentSession Create(string sourceKey, string backend, string? name, string? device = null,
-            string? piSessionId = null, bool piOwned = true)
+        public AgentSession Create(string sourceKey, string backend, string? name)
         {
             var session = new AgentSession { Id = "s" + (_sessions.Count + 1), Backend = backend };
             _sessions.Add(session);
@@ -2135,11 +2133,10 @@ public static partial class Program
         public AgentSession? Reset(string sourceKey, string idNameOrIndex) => _sessions.FirstOrDefault();
         public bool Rename(string sourceKey, string idNameOrIndex, string newName) => true;
         public void AppendTurn(string sourceKey, string sessionId, IReadOnlyList<(string Role, string Text)> messages) { }
-        public string StartRun(string sourceKey, string sessionId, string prompt, string? device) => "run1";
+        public string StartRun(string sourceKey, string sessionId, string prompt) => "run1";
         public void FinishRun(string sourceKey, string sessionId, string runId, bool ok, long durationMs, int toolCalls, string result) { }
         public bool SetAutoTitle(string sourceKey, string sessionId, string title) => true;
         public string SessionDigest(string sourceKey, string sessionId, int maxRuns = 3) => string.Empty;
-        public void RememberPiSessions(string device, List<JsonObject> list) { }
     }
 
     private sealed class FakeAgentImageStore : IAgentImageStore

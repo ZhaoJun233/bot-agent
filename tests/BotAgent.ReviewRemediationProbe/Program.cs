@@ -110,6 +110,7 @@ internal static class Program
         if (await PlatformLifecycleTests.TryRunChildAsync(args) is { } platformChildExit) return platformChildExit;
         if (await Stage5APlatformTrunkTests.TryRunChildAsync(args) is { } stage5aChildExit) return stage5aChildExit;
         if (await Stage5BMessageSegmentTests.TryRunChildAsync(args) is { } stage5bChildExit) return stage5bChildExit;
+        if (await PhaseAAgentStorageTests.TryRunChildAsync(args) is { } phaseAChildExit) return phaseAChildExit;
         if (await ManagedOperationContractTests.TryRunChildAsync(args) is { } managedOperationsExit) return managedOperationsExit;
         if (await ManagedHostCapabilityTests.TryRunChildAsync(args) is { } managedHostExit) return managedHostExit;
         if (await ManagedCapabilityContractTests.TryRunChildAsync(args) is { } managedChildExit) return managedChildExit;
@@ -187,6 +188,7 @@ internal static class Program
             await RunAsync("stage 5b message segment invariants", () => Stage5BMessageSegmentTests.RunAsync(Check));
             await RunAsync("stage 5c inbound transport invariants", () => Stage5CInboundTransportTests.RunAsync(Check));
             await RunAsync("stage 6b2 configuration slice invariants", () => Stage6B2ConfigurationSliceTests.RunAsync(Check));
+            await RunAsync("phase A v16 agent storage & coordinator kernel", () => PhaseAAgentStorageTests.RunAsync(Check));
             Console.WriteLine($"Passed {_passed}; failed {_failed}");
             return _failed == 0 ? 0 : 1;
         }

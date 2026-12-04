@@ -140,9 +140,16 @@ internal static partial class CompositionRoot
         a.ProfileProvenance = new Services.Profiles.AttestedProfileProvenanceRegistry(
             () => AppDatabase.GetMeta(Services.Profiles.AttestedProfileProvenanceRegistry.MetaKey),
             val => AppDatabase.SetMeta(Services.Profiles.AttestedProfileProvenanceRegistry.MetaKey, val));
-        // agent 命令（//）：会话台账 + 内置/外部两路后端
-        a.Sessions = new AgentSessionStore(
-            Path.Combine(AppPaths.DataDir, "agent-sessions.json"), msg => FileLog.Write("Agent", msg));
+        // agent 命令（//）：一次性导入 legacy agent-sessions.json -> SQLite v16 + 重启状态安全收敛
+        var legacySessionsPath = Path.Combine(AppPaths.DataDir, "agent-sessions.json");
+        StorageModule::BotAgent.Adapters.Persistence.LegacyAgentSessionImporter.ImportIfNeeded(
+            legacySessionsPath, msg => FileLog.Write("Agent", msg));
+        var sessionRepo = new StorageModule::BotAgent.Adapters.Persistence.AgentSessionRepository();
+        a.SessionRepository = sessionRepo;
+        a.SessionCoordinator = new BotAgent.Engine.Agent.AgentSessionCoordinator(
+            sessionRepo, () => BotAgent.Adapters.Time.Clock.Now, log: msg => FileLog.Write("AgentCoordinator", msg));
+        a.SessionCoordinator.ReconcileOnStartup();
+        a.Sessions = new AgentSessionStore(legacySessionsPath, msg => FileLog.Write("Agent", msg));
         var serverAgentHttp = new HttpFetcher(
             TimeSpan.FromSeconds(60),
             msg => FileLog.Write("Net", msg),
@@ -190,7 +197,21 @@ internal static partial class CompositionRoot
         a.TaskPrepare = taskPrepare;
         a.AgentCmds.BindTaskRuntime(taskRuntime, taskPrepare, a.AccessRoles, () => a.Approvals.Approvers());
         a.Approvals.BindRuntimeTaskApprovals(a.AgentCmds.HasPendingRuntimeApprovalInConversation, a.AgentCmds.TryHandleRuntimeTaskApproval);
-        a.Approvals.BindPeriodicSweep(now => taskRuntime.SweepApprovals(now));
+        long lastAgentPruneUnix = 0;
+        a.Approvals.BindPeriodicSweep(now =>
+        {
+            taskRuntime.SweepApprovals(now);
+            var nowUnix = now.ToUnixTimeSeconds();
+            var prev = Volatile.Read(ref lastAgentPruneUnix);
+            if (nowUnix - prev >= 21600 && Interlocked.CompareExchange(ref lastAgentPruneUnix, nowUnix, prev) == prev)
+            {
+                var (deletedAttempts, deletedRollout, workspaceBytes) = sessionRepo.PruneRetention(now);
+                if (deletedAttempts > 0 || deletedRollout > 0)
+                    FileLog.Write("AgentStorage", $"Q8 留存裁剪：attempts={deletedAttempts}，chat_rollout={deletedRollout}，workspace_bytes={workspaceBytes}");
+                if (BotAgent.Domain.Agent.AgentRetentionPolicy.IsWorkspaceSoftLimitExceeded(workspaceBytes))
+                    FileLog.Warn("AgentStorage", $"workspace:owner 会话存储已达 {workspaceBytes / (1024 * 1024)} MiB，接近或超过 256 MiB 软上限。");
+            }
+        });
 
         a.Background = new BackgroundEvaluatorQueue(new BackgroundEvaluatorOptions
         {

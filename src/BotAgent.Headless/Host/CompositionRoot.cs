@@ -78,6 +78,8 @@ internal sealed record AppGraph(
     internal IReadOnlyList<IDisposable> OwnedTransports { get; init; } = Array.Empty<IDisposable>();
     internal ConversationRegistry? Registry { get; init; }
     internal TurnTraceStore? Traces { get; init; }
+    internal StorageModule.BotAgent.Adapters.Persistence.AgentSessionRepository? SessionRepository { get; init; }
+    internal BotAgent.Engine.Agent.AgentSessionCoordinator? SessionCoordinator { get; init; }
     private readonly object _disposeGate = new();
     private Task? _disposeTask;
     public ValueTask DisposeAsync()
@@ -305,6 +307,8 @@ internal static partial class CompositionRoot
         public Action? NotifyWorkspaceAppended { get; set; }
         public Services.Memory.ScopedCommunityMemoryService CommunityMemory { get; set; } = null!;
         public Services.Profiles.AttestedProfileProvenanceRegistry ProfileProvenance { get; set; } = null!;
+        public StorageModule.BotAgent.Adapters.Persistence.AgentSessionRepository? SessionRepository { get; set; }
+        public BotAgent.Engine.Agent.AgentSessionCoordinator? SessionCoordinator { get; set; }
         public AgentSessionStore Sessions { get; set; } = null!;
         public ServerAgentRunner ServerAgent { get; set; } = null!;
         public AgentCommandService AgentCmds { get; set; } = null!;
@@ -404,7 +408,9 @@ internal static partial class CompositionRoot
             {
                 OwnedTransports = OwnedTransports.ToArray(),
                 Registry = Registry,
-                Traces = Traces
+                Traces = Traces,
+                SessionRepository = SessionRepository,
+                SessionCoordinator = SessionCoordinator
             };
         }
 

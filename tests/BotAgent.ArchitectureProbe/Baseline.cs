@@ -201,8 +201,11 @@ internal static class Baseline
     /// v13 轨迹归档缓存用量（#135）：141 → 145（trace_archive DDL 从 CreateSchema 抽成独立方法 + 三条 ALTER 补列）。
     /// 功能插件迁出：TokenQuota 包外迁后全 src 实测 SQL 字面量从 141 降至 140。
     /// Stage 4 Batch 4C 收紧：全 src 实测 SQL 字面量已降至 139，同步下调基线（只降不升）。
+    /// Phase A / ADR-0012（v16）：agent_sessions / agent_rollout_entries / agent_input_queue / agent_model_attempts
+    /// 增量表迁移（host.agent.15-16.up.sql = 1）与三份精确登记仓储（AgentSessionRepository=11、AgentRolloutRepository=13、
+    /// AgentInputQueueRepository=13），全 src 实测 SQL 字面量合计 177。
     /// </summary>
-    public const int SqlLiteralTotal = 139;
+    public const int SqlLiteralTotal = 177;
 
     // ── R3：直接文件 IO 只允许出现在 Adapters/** 与下列具名例外 ──
     public const string FileIoAllowedPrefix = "src/BotAgent.Headless/Adapters/";
@@ -272,6 +275,14 @@ internal static class Baseline
         ["src/BotAgent.Storage/TokenUsageStore.cs"] = "Independent UTC token metering, available without quota state",
     };
 
+    // Phase A / ADR-0012 (v16): persistent SQLite session kernel repositories in Storage.
+    public static readonly IReadOnlyDictionary<string, string> AgentSessionSqlPaths = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["src/BotAgent.Storage/AgentSessionRepository.cs"] = "v16 persistent agent_sessions repository",
+        ["src/BotAgent.Storage/AgentRolloutRepository.cs"] = "v16 persistent agent_rollout_entries, compaction, fork and search",
+        ["src/BotAgent.Storage/AgentInputQueueRepository.cs"] = "v16 persistent agent_input_queue and agent_model_attempts",
+    };
+
     // Exact SQL inputs, scanned once at their source owner even when retained by Storage.
     public static readonly IReadOnlyDictionary<string, string> SchemaSqlOwners = new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -279,6 +290,7 @@ internal static class Baseline
         ["src/BotAgent.Storage/Schema/host.token-usage.14-15.down.sql"] = "src/BotAgent.Storage/BotAgent.Storage.csproj",
         ["src/BotAgent.Storage/Schema/preset.token-quota.14-15.up.sql"] = "src/BotAgent.Storage/BotAgent.Storage.csproj",
         ["src/BotAgent.Storage/Schema/preset.token-quota.14-15.down.sql"] = "src/BotAgent.Storage/BotAgent.Storage.csproj",
+        ["src/BotAgent.Storage/Schema/host.agent.15-16.up.sql"] = "src/BotAgent.Storage/BotAgent.Storage.csproj",
     };
 
     public const string AgentProject = "packages/agent/backend/BotAgent.Package.Agent.csproj";
@@ -319,6 +331,7 @@ internal static class Baseline
     public static bool AllowsSql(string path) => path.StartsWith(SqlAllowedPrefix, StringComparison.OrdinalIgnoreCase)
         || ConfigurationSqlPaths.ContainsKey(path)
         || TokenUsageSqlPaths.ContainsKey(path)
+        || AgentSessionSqlPaths.ContainsKey(path)
         || SchemaSqlOwners.ContainsKey(path)
         || (MigratedPersistencePaths.TryGetValue(path, out var old) && old.StartsWith(SqlAllowedPrefix, StringComparison.OrdinalIgnoreCase));
 

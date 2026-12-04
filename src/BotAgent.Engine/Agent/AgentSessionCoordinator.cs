@@ -1,0 +1,453 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using BotAgent.Domain.Agent;
+using BotAgent.Domain.Ports;
+
+namespace BotAgent.Engine.Agent;
+
+/// <summary>
+/// Engine-layer session coordinator enforcing single-active-run per session, ScopeKind isolation,
+/// 5 driver input queue primitives, non-destructive compaction, detached fork, and restart safety.
+/// </summary>
+public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
+{
+    public const int HardMaxActiveRuns = 6;
+
+    private sealed class ActiveRunSlot
+    {
+        public ActiveRunSlot(string runId, CancellationTokenSource cts)
+        {
+            RunId = runId;
+            Cts = cts;
+        }
+        public string RunId { get; set; }
+        public CancellationTokenSource Cts { get; }
+        public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private readonly IAgentSessionRepository _repo;
+    private readonly Func<DateTimeOffset> _now;
+    private readonly IAgentRunDispatcher? _dispatcher;
+    private readonly Action<string>? _log;
+    private readonly int _maxActiveRuns;
+    private readonly ConcurrentDictionary<string, ActiveRunSlot> _activeRuns = new(StringComparer.Ordinal);
+
+    public AgentSessionCoordinator(
+        IAgentSessionRepository repo,
+        Func<DateTimeOffset> now,
+        IAgentRunDispatcher? dispatcher = null,
+        Action<string>? log = null,
+        int maxActiveRuns = HardMaxActiveRuns)
+    {
+        _repo = repo ?? throw new ArgumentNullException(nameof(repo));
+        _now = now ?? throw new ArgumentNullException(nameof(now));
+        _dispatcher = dispatcher;
+        _log = log;
+        _maxActiveRuns = Math.Clamp(maxActiveRuns, 1, HardMaxActiveRuns);
+    }
+
+    public int ReconcileOnStartup()
+    {
+        var count = _repo.ReconcileRestartStates(_now());
+        if (count > 0) _log?.Invoke($"启动对账已收敛 {count} 个未完成会话运行状态（不自动重做）。");
+        return count;
+    }
+
+    public async ValueTask<CoordinatorAcceptResult> PromptAsync(
+        AgentAccessContext access, string sessionId, string text, string sourceKind, string? idempotencyKey, CancellationToken ct = default)
+    {
+        var session = RequireActiveSession(access, sessionId);
+        var now = _now();
+        var (queued, replayed) = _repo.EnqueueInput(new AgentInputQueueItem
+        {
+            InputId = NewToken(),
+            SessionId = session.SessionId,
+            Kind = AgentInputKind.Prompt,
+            IdempotencyKey = NormalizeIdempotency(idempotencyKey),
+            ContentDigest = ComputeDigest(text),
+            PayloadJson = BuildTextPayload(text),
+            SourceKind = NormalizeSourceKind(sourceKind),
+        }, now);
+
+        if (replayed)
+        {
+            return new CoordinatorAcceptResult(true, true, "replayed", queued.InputId, queued.ConsumedRunId);
+        }
+
+        if (_activeRuns.Count >= _maxActiveRuns)
+        {
+            _repo.TryCancelPendingInput(access, session.SessionId, queued.InputId, now);
+            return new CoordinatorAcceptResult(false, false, "max_active_runs_reached", null, session.ActiveRunId);
+        }
+
+        var runId = NewToken();
+        if (!_repo.TrySetActiveRun(session.SessionId, expectedRunId: null, nextRunId: runId, now))
+        {
+            _repo.TryCancelPendingInput(access, session.SessionId, queued.InputId, now);
+            var latest = _repo.GetSession(access, session.SessionId);
+            return new CoordinatorAcceptResult(false, false, "session_busy", null, latest?.ActiveRunId);
+        }
+
+        _repo.TryClaimNextPendingInput(session.SessionId, runId, [AgentInputKind.Prompt], now);
+        FlushPendingContextToRollout(session.SessionId, runId, now);
+        _repo.AppendRollout(session.SessionId, new AgentRolloutEntry
+        {
+            SessionId = session.SessionId, EntryId = NewToken(),
+            Kind = AgentRolloutKind.UserInput, Role = AgentRolloutRole.User,
+            RunId = runId, ContentText = text ?? string.Empty,
+            PayloadJson = BuildTextPayload(text), SourceSessionId = session.SessionId,
+        }, now);
+
+        LaunchRunIfDispatcherPresent(session with { ActiveRunId = runId }, runId, queued.InputId, AgentInputKind.Prompt, text ?? string.Empty);
+        await Task.CompletedTask;
+        return new CoordinatorAcceptResult(true, false, "started", queued.InputId, runId);
+    }
+
+    public async ValueTask<CoordinatorAcceptResult> SteerAsync(
+        AgentAccessContext access, string sessionId, string text, string sourceKind, string? idempotencyKey, CancellationToken ct = default)
+    {
+        var session = RequireActiveSession(access, sessionId);
+        var (item, replayed) = _repo.EnqueueInput(new AgentInputQueueItem
+        {
+            InputId = NewToken(),
+            SessionId = session.SessionId,
+            Kind = AgentInputKind.Steer,
+            IdempotencyKey = NormalizeIdempotency(idempotencyKey),
+            ContentDigest = ComputeDigest(text),
+            PayloadJson = BuildTextPayload(text),
+            SourceKind = NormalizeSourceKind(sourceKind),
+        }, _now());
+        await Task.CompletedTask;
+        return new CoordinatorAcceptResult(true, replayed, replayed ? "replayed" : "queued_steer", item.InputId, session.ActiveRunId);
+    }
+
+    public async ValueTask<CoordinatorAcceptResult> FollowUpAsync(
+        AgentAccessContext access, string sessionId, string text, string sourceKind, string? idempotencyKey, CancellationToken ct = default)
+    {
+        var session = RequireActiveSession(access, sessionId);
+        var (item, replayed) = _repo.EnqueueInput(new AgentInputQueueItem
+        {
+            InputId = NewToken(),
+            SessionId = session.SessionId,
+            Kind = AgentInputKind.FollowUp,
+            IdempotencyKey = NormalizeIdempotency(idempotencyKey),
+            ContentDigest = ComputeDigest(text),
+            PayloadJson = BuildTextPayload(text),
+            SourceKind = NormalizeSourceKind(sourceKind),
+        }, _now());
+        await Task.CompletedTask;
+        return new CoordinatorAcceptResult(true, replayed, replayed ? "replayed" : "queued_followup", item.InputId, session.ActiveRunId);
+    }
+
+    public async ValueTask<CoordinatorAcceptResult> ContinueAsync(
+        AgentAccessContext access, string sessionId, CancellationToken ct = default)
+    {
+        var session = RequireActiveSession(access, sessionId);
+        if (_activeRuns.Count >= _maxActiveRuns)
+        {
+            return new CoordinatorAcceptResult(false, false, "max_active_runs_reached", null, session.ActiveRunId);
+        }
+
+        var now = _now();
+        var runId = NewToken();
+        if (!_repo.TrySetActiveRun(session.SessionId, expectedRunId: null, nextRunId: runId, now))
+        {
+            var latest = _repo.GetSession(access, session.SessionId);
+            return new CoordinatorAcceptResult(false, false, "session_busy", null, latest?.ActiveRunId);
+        }
+
+        FlushPendingContextToRollout(session.SessionId, runId, now);
+        var next = _repo.TryClaimNextPendingInput(
+            session.SessionId, runId, [AgentInputKind.Steer, AgentInputKind.FollowUp, AgentInputKind.Prompt], now);
+        var promptText = next is not null ? ExtractPayloadText(next.PayloadJson) : string.Empty;
+        if (next is not null && !string.IsNullOrEmpty(promptText))
+        {
+            _repo.AppendRollout(session.SessionId, new AgentRolloutEntry
+            {
+                SessionId = session.SessionId,
+                EntryId = NewToken(),
+                Kind = AgentRolloutKind.UserInput,
+                Role = AgentRolloutRole.User,
+                RunId = runId,
+                ContentText = promptText,
+                PayloadJson = next.PayloadJson,
+                SourceSessionId = session.SessionId,
+            }, now);
+        }
+
+        LaunchRunIfDispatcherPresent(session with { ActiveRunId = runId }, runId, next?.InputId, next?.Kind ?? AgentInputKind.Prompt, promptText);
+        await Task.CompletedTask;
+        return new CoordinatorAcceptResult(true, false, "continued", next?.InputId, runId);
+    }
+
+    public async ValueTask<CoordinatorAcceptResult> InjectContextAsync(
+        string sessionId, string contextKind, string text, string metadataJson, string idempotencyKey, CancellationToken ct = default)
+    {
+        var session = _repo.GetSessionInternal(sessionId) ?? throw new InvalidOperationException("session_not_found");
+        AgentScopeGuard.EnsureCanAccessSession(
+            new AgentAccessContext(session.ScopeKind, session.ScopeKey, session.ScopeKind == AgentScopeKind.WorkspaceOwner, sessionId),
+            session);
+        AgentSessionTransitions.EnsureCanAcceptWork(session);
+
+        var now = _now();
+        var payload = JsonSerializer.Serialize(new { text = text ?? string.Empty, contextKind = contextKind ?? "system", metadataJson = metadataJson ?? "{}" });
+        var sourceKind = AgentInputCodecs.IsValidSourceKind(contextKind ?? string.Empty) ? contextKind! : "subagent";
+        var (item, replayed) = _repo.EnqueueInput(new AgentInputQueueItem
+        {
+            InputId = NewToken(),
+            SessionId = session.SessionId,
+            Kind = AgentInputKind.Context,
+            IdempotencyKey = NormalizeIdempotency(idempotencyKey),
+            ContentDigest = ComputeDigest(text),
+            PayloadJson = payload,
+            SourceKind = sourceKind,
+        }, now);
+
+        if (!replayed && session.ActiveRunId is null)
+        {
+            var claimed = _repo.TryClaimNextPendingInput(session.SessionId, string.Empty, [AgentInputKind.Context], now);
+            if (claimed is not null)
+            {
+                AppendPassiveContextEntry(session.SessionId, string.Empty, claimed, now);
+            }
+        }
+
+        await Task.CompletedTask;
+        return new CoordinatorAcceptResult(true, replayed, replayed ? "replayed" : "context_injected", item.InputId, null);
+    }
+
+    public IReadOnlyList<AgentInputQueueItem> DrainSteerAndContextInputs(string sessionId, string runId)
+    {
+        var claimed = new List<AgentInputQueueItem>();
+        var now = _now();
+        while (_repo.TryClaimNextPendingInput(sessionId, runId, [AgentInputKind.Context, AgentInputKind.Steer], now) is { } item)
+        {
+            claimed.Add(item);
+            if (item.Kind == AgentInputKind.Context)
+            {
+                AppendPassiveContextEntry(sessionId, runId, item, now);
+            }
+            else
+            {
+                _repo.AppendRollout(sessionId, new AgentRolloutEntry
+                {
+                    SessionId = sessionId,
+                    EntryId = NewToken(),
+                    Kind = AgentRolloutKind.UserInput,
+                    Role = AgentRolloutRole.User,
+                    RunId = runId,
+                    ContentText = ExtractPayloadText(item.PayloadJson),
+                    PayloadJson = item.PayloadJson,
+                    SourceSessionId = sessionId,
+                }, now);
+            }
+        }
+        return claimed;
+    }
+
+    public async ValueTask<bool> StopRunAsync(AgentAccessContext access, string sessionId, string reasonCode, CancellationToken ct = default)
+    {
+        var session = _repo.GetSession(access, sessionId);
+        if (session is null || session.ActiveRunId is null) return false;
+
+        var activeRunId = session.ActiveRunId;
+        if (_activeRuns.TryGetValue(session.SessionId, out var running) && string.Equals(running.RunId, activeRunId, StringComparison.Ordinal))
+        {
+            try { running.Cts.Cancel(); } catch (ObjectDisposedException) { }
+        }
+
+        var stopped = _repo.TrySetActiveRun(session.SessionId, activeRunId, null, _now());
+        if (stopped)
+        {
+            _repo.AppendRollout(session.SessionId, new AgentRolloutEntry
+            {
+                SessionId = session.SessionId,
+                EntryId = NewToken(),
+                Kind = AgentRolloutKind.SystemNotice,
+                Role = AgentRolloutRole.System,
+                RunId = activeRunId,
+                ContentText = string.IsNullOrWhiteSpace(reasonCode) ? "run_stopped" : reasonCode,
+                SourceSessionId = session.SessionId,
+            }, _now());
+        }
+
+        await Task.CompletedTask;
+        return stopped;
+    }
+
+    public async ValueTask<AgentRolloutEntry> CompactAsync(AgentAccessContext access, string sessionId, CancellationToken ct = default)
+    {
+        var session = RequireActiveSession(access, sessionId);
+        if (session.ActiveRunId is not null || _activeRuns.ContainsKey(session.SessionId))
+            throw new InvalidOperationException("session_busy_cannot_compact");
+
+        var page = _repo.ReadRolloutPage(access, session.SessionId, session.CompactionEpoch, null, AgentRetentionPolicy.MaxRolloutPageLimit);
+        var summary = BuildDeterministicCompactionSummary(page.Items, session.CompactionEpoch);
+        var entry = _repo.CommitCompaction(session.SessionId, "cmp-" + NewToken()[..12], summary, session.CurrentHeadSeq, _now());
+        await Task.CompletedTask;
+        return entry;
+    }
+
+    public async ValueTask<AgentSessionRecord> ForkAsync(
+        AgentAccessContext access, string sourceSessionId, long throughSeq, string? newTitle, CancellationToken ct = default)
+    {
+        var source = _repo.GetSession(access, sourceSessionId) ?? throw new InvalidOperationException("session_not_found");
+        AgentSessionTransitions.EnsureCanAcceptWork(source);
+        var forked = _repo.ForkDetached(access, source.SessionId, NewToken()[..12], newTitle ?? string.Empty, throughSeq, _now());
+        await Task.CompletedTask;
+        return forked;
+    }
+
+    public ValueTask<bool> ResumeToolSuspensionAsync(string suspensionId, bool approved, string reasonCode, CancellationToken ct = default)
+        => ValueTask.FromResult(false);
+
+    public async Task WaitForActiveRunIdleAsync(string sessionId, CancellationToken ct = default)
+    {
+        if (_activeRuns.TryGetValue(sessionId, out var active))
+            await active.Done.Task.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    private AgentSessionRecord RequireActiveSession(AgentAccessContext access, string sessionId)
+    {
+        var session = _repo.GetSession(access, sessionId) ?? throw new InvalidOperationException("session_not_found");
+        AgentSessionTransitions.EnsureCanAcceptWork(session);
+        return session;
+    }
+
+    private void LaunchRunIfDispatcherPresent(
+        AgentSessionRecord session, string runId, string? triggerInputId, AgentInputKind triggerKind, string payloadText)
+    {
+        if (_dispatcher is null) return;
+        var cts = new CancellationTokenSource();
+        var slot = new ActiveRunSlot(runId, cts);
+        _activeRuns[session.SessionId] = slot;
+        _ = ExecuteRunLoopAsync(session, slot, triggerInputId, triggerKind, payloadText);
+    }
+
+    private async Task ExecuteRunLoopAsync(
+        AgentSessionRecord session, ActiveRunSlot slot, string? triggerInputId, AgentInputKind triggerKind, string initialText)
+    {
+        var currentInputId = triggerInputId;
+        var currentKind = triggerKind;
+        var currentText = initialText;
+        try
+        {
+            while (!slot.Cts.IsCancellationRequested)
+            {
+                var ctx = new AgentRunContext(session with { ActiveRunId = slot.RunId }, slot.RunId, currentInputId, currentKind, currentText);
+                var result = await _dispatcher!.DispatchRunAsync(ctx, () => DrainSteerAndContextInputs(session.SessionId, slot.RunId), slot.Cts.Token).ConfigureAwait(false);
+                var finishedAt = _now();
+                if (!string.IsNullOrWhiteSpace(result.Summary))
+                {
+                    _repo.AppendRollout(session.SessionId, new AgentRolloutEntry
+                    {
+                        SessionId = session.SessionId,
+                        EntryId = NewToken(),
+                        Kind = AgentRolloutKind.AssistantMessage,
+                        Role = AgentRolloutRole.Assistant,
+                        RunId = slot.RunId,
+                        ContentText = result.Summary,
+                        SourceSessionId = session.SessionId,
+                    }, finishedAt);
+                }
+
+                if (result.Cancelled || slot.Cts.IsCancellationRequested || !result.Ok) break;
+
+                var followUp = _repo.TryClaimNextPendingInput(session.SessionId, slot.RunId, [AgentInputKind.FollowUp], finishedAt);
+                if (followUp is null) break;
+
+                var nextRunId = NewToken();
+                var latest = _repo.GetSessionInternal(session.SessionId);
+                if (latest is null || latest.Status != AgentSessionStatus.Active
+                    || !_repo.TrySetActiveRun(session.SessionId, slot.RunId, nextRunId, finishedAt))
+                {
+                    break;
+                }
+
+                slot.RunId = nextRunId;
+                currentInputId = followUp.InputId;
+                currentKind = AgentInputKind.FollowUp;
+                currentText = ExtractPayloadText(followUp.PayloadJson);
+                _repo.AppendRollout(session.SessionId, new AgentRolloutEntry
+                {
+                    SessionId = session.SessionId, EntryId = NewToken(),
+                    Kind = AgentRolloutKind.UserInput, Role = AgentRolloutRole.User,
+                    RunId = slot.RunId, ContentText = currentText,
+                    PayloadJson = followUp.PayloadJson, SourceSessionId = session.SessionId,
+                }, finishedAt);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { _log?.Invoke($"[Coordinator] Run 异常结束（{ex.GetType().Name}）"); }
+        finally
+        {
+            _repo.TrySetActiveRun(session.SessionId, slot.RunId, null, _now());
+            _activeRuns.TryRemove(new KeyValuePair<string, ActiveRunSlot>(session.SessionId, slot));
+            slot.Done.TrySetResult();
+            slot.Cts.Dispose();
+        }
+    }
+
+    private void FlushPendingContextToRollout(string sessionId, string runId, DateTimeOffset now)
+    {
+        while (_repo.TryClaimNextPendingInput(sessionId, runId, [AgentInputKind.Context], now) is { } ctxItem)
+        {
+            AppendPassiveContextEntry(sessionId, runId, ctxItem, now);
+        }
+    }
+
+    private void AppendPassiveContextEntry(string sessionId, string runId, AgentInputQueueItem ctxItem, DateTimeOffset now)
+    {
+        _repo.AppendRollout(sessionId, new AgentRolloutEntry
+        {
+            SessionId = sessionId,
+            EntryId = NewToken(),
+            Kind = AgentRolloutKind.PassiveContext,
+            Role = AgentRolloutRole.User,
+            RunId = runId,
+            ContentText = ExtractPayloadText(ctxItem.PayloadJson),
+            PayloadJson = ctxItem.PayloadJson,
+            SourceSessionId = sessionId,
+        }, now);
+    }
+
+    private static string BuildDeterministicCompactionSummary(IReadOnlyList<AgentRolloutEntry> entries, int priorEpoch)
+    {
+        var sb = new StringBuilder();
+        sb.Append("[Compaction Epoch ").Append(priorEpoch).Append(" → ").Append(priorEpoch + 1).Append("] 保留 ").Append(entries.Count).Append(" 条历史记录摘要：");
+        var tail = entries.Where(e => e.Kind is AgentRolloutKind.UserInput or AgentRolloutKind.AssistantMessage)
+            .TakeLast(6);
+        foreach (var e in tail)
+        {
+            var clip = e.ContentText.Replace('\n', ' ').Trim();
+            if (clip.Length > 120) clip = clip[..120] + "…";
+            sb.Append("\n- ").Append(AgentRolloutCodecs.ToDbValue(e.Role)).Append(": ").Append(clip);
+        }
+        return sb.ToString();
+    }
+
+    private static string NewToken() => Guid.NewGuid().ToString("N");
+    private static string? NormalizeIdempotency(string? key) => string.IsNullOrWhiteSpace(key) ? null : key.Trim();
+    private static string NormalizeSourceKind(string sourceKind)
+        => AgentInputCodecs.IsValidSourceKind(sourceKind) ? sourceKind : throw new ArgumentException("invalid_input_source_kind", nameof(sourceKind));
+
+    private static string ComputeDigest(string? text)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text ?? string.Empty))).ToLowerInvariant();
+
+    private static string BuildTextPayload(string? text) => JsonSerializer.Serialize(new { text = text ?? string.Empty });
+
+    private static string ExtractPayloadText(string payloadJson)
+    {
+        if (string.IsNullOrWhiteSpace(payloadJson)) return string.Empty;
+        try
+        {
+            using var doc = JsonDocument.Parse(payloadJson);
+            return doc.RootElement.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String
+                ? t.GetString() ?? string.Empty
+                : payloadJson;
+        }
+        catch { return payloadJson; }
+    }
+}

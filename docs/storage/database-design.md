@@ -24,9 +24,9 @@ Bot Agent 以嵌入式 **SQLite**（`Microsoft.Data.Sqlite`）为主存储，辅
 | `PRAGMA foreign_keys` | `ON` | 强制开启外键约束（服务于 `configuration_operations` 与 `configuration_revoked_names`） |
 | 写门栓与防重入 | `WriteGate` + `WriteDepth` | 全进程串行化写事务；写回调内部再次触发写或备份直接抛出 `database_nested_write` |
 
-### 1.3 Schema 版本演进历史（`PRAGMA user_version = 15`）
+### 1.3 Schema 版本演进历史（`PRAGMA user_version = 16`）
 
-启动时检测 `PRAGMA user_version > 15` 会立刻抛出 `database_schema_newer` 并终止启动；`meta['configuration_schema'] > 1` 会抛出 `configuration_schema_newer`。迁移遵循**只前向**原则（除 v15 用量拆表提供独立离线逆迁移工具外，常规升级不降级）。
+启动时检测 `PRAGMA user_version > 16` 会立刻抛出 `database_schema_newer` 并终止启动；`meta['configuration_schema'] > 1` 会抛出 `configuration_schema_newer`。迁移遵循**只前向**原则（除 v15 用量拆表提供独立离线逆迁移工具外，常规升级不降级）。
 
 | 目标版本 | 变更内容摘要 | 幂等性 / 兼容策略 |
 | :---: | :--- | :--- |
@@ -44,6 +44,7 @@ Bot Agent 以嵌入式 **SQLite**（`Microsoft.Data.Sqlite`）为主存储，辅
 | v13 | `trace_archive` 新增 `cached_prompt_tokens`、`cache_write_tokens`、`cache_usage_unknown` | 保留旧行 `NULL` 表示上游未知，区分真实 `0` 命中 |
 | v14 | 配置字段 ID 上限扩至 `152`（新版回复节奏参数 149–152） | 重建 `configuration_field_modes` 放宽 CHECK |
 | v15 | 计量与配额分权（[迁移脚本](../../src/BotAgent.Storage/Schema/host.token-usage.14-15.up.sql) + [配额脚本](../../src/BotAgent.Storage/Schema/preset.token-quota.14-15.up.sql)）：宿主独占 `token_usage`，插件表 `tenant_quotas` 删除运行计数列 | 同事务迁移老计量列并重建，支持离线逆迁移（见 [Token 用量恢复](../operations/token-usage-recovery.md)） |
+| v16 | 持久 Agent Session 内核（[迁移脚本](../../src/BotAgent.Storage/Schema/host.agent.15-16.up.sql) / [ADR-0012](../decisions/0012-persistent-agent-session-kernel-and-input-queue.md)）：新增 `agent_sessions`、`agent_rollout_entries`、`agent_input_queue`、`agent_model_attempts` | `LegacyAgentSessionImporter` 一次性只读导入 `agent-sessions.json` 并归档为 `.migrated`；启动对账收敛 `active_run_id` |
 
 ---
 
@@ -148,7 +149,7 @@ erDiagram
 
 ---
 
-## 3. 物理表结构全量清单（31 张业务表）
+## 3. 物理表结构全量清单（35 张业务表）
 
 > [!NOTE]
 > `configuration_field_modes_upgrade` 仅在 v11/v14 升级事务内作为瞬态重建表存在，迁移完成后即被 `RENAME` 覆盖，不作为常驻表统计。
@@ -218,6 +219,15 @@ erDiagram
 | :--- | :--- | :--- | :--- | :--- |
 | `token_usage` | `PK (tenant_id)` | `used_prompt_tokens INTEGER DEFAULT 0 CHECK(0..2147483647)`, `used_completion_tokens INTEGER DEFAULT 0 CHECK(0..2147483647)`, `reset_date TEXT('')`, `updated_at` | `host.token-usage`（宿主） | 各平台/会话租户 UTC 日 Token 实际计量账本；与配额策略拆表防止插件卸载误伤计量 |
 | `tenant_quotas` | `PK (tenant_id)` | `daily_token_limit INTEGER DEFAULT 50000`, `updated_at` | `preset.feature.token-quota`（市场插件；迁移前缀 `preset.token-quota`） | 各租户每日 Token 限额策略配置 |
+
+### 3.8 持久 Agent Session 内核表（4 张表，Schema v16 引入）
+
+| 表名 | 主键 / 约束 | 关键字段（类型 / 默认值 / 约束） | 索引 | 业务语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `agent_sessions` | `PK (session_id)` | `scope_kind('workspace_owner'\|'chat_agent'\|'subagent')`, `scope_key`, `status`, `is_current`, `active_run_id`, `current_head_seq`, `compaction_epoch`, `forked_from_session_id`, `rollout_bytes`, `turn_count` | `idx_agent_sessions_scope`、`ux_agent_sessions_current_chat` | 按作用域硬隔离的 Agent 持久会话元数据与当前指针 |
+| `agent_rollout_entries` | `PK (session_id, seq)`<br/>`UNIQUE(entry_id)` | `kind`, `role`, `run_id`, `content_text`, `payload_json`, `content_bytes`, `truncated`, `compaction_epoch`, `source_session_id`, `created_unix` | `idx_agent_rollout_epoch`、`idx_agent_rollout_run`、`idx_agent_rollout_created` | 追加写逻辑历史轨迹（单条工具输出落盘上限 `32 KiB`） |
+| `agent_input_queue` | `PK (input_id)` | `session_id FK`, `kind('prompt'\|'steer'\|'followup'\|'context')`, `state`, `sort_order`, `idempotency_key`, `content_digest`, `source_kind` | `ux_agent_input_idempotency`、`idx_agent_input_pending` | 5 类驱动输入队列与幂等去重 |
+| `agent_model_attempts` | `PK (attempt_id)` | `session_id FK`, `run_id`, `step_index`, `attempt_index`, `protocol_mode`, `status`, token 用量与 `safe_error_summary` | `idx_agent_attempts_session`、`idx_agent_attempts_prune` | 与 Rollout 严格分表的模型调用尝试及降级标签（保留 14 天 / 500 条） |
 
 ---
 
