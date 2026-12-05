@@ -12,6 +12,22 @@
 
 ## [Unreleased]
 
+### Added
+
+- **持久 Agent Session 内核与输入队列（[ADR-0012](docs/decisions/0012-persistent-agent-session-kernel-and-input-queue.md)）**：新增 SQLite Schema v16 四张会话内核表（`agent_sessions`、`agent_rollout_entries`、`agent_input_queue`、`agent_model_attempts`）、`agent-sessions.json` 一次性只读导入、`AgentSessionCoordinator` 5 类队列原语及非破坏性 Compact/Fork 与分级留存。
+- **执行目标抽象、环境快照与工具级审批（[ADR-0013](docs/decisions/0013-execution-target-env-snapshot-native-tools-and-tool-approval.md)）**：引入 `IExecutionTarget` / `LocalContainerExecutionTarget`（`edit_file` / 有界异步 `write_stdin`）、确定性 `EnvironmentSnapshot` 与允许目录 `SKILL.md`/`AGENTS.md` 发现、`AgentModelClient` 原生 Tool Calling 与可观测 JSON 回退，以及 Schema v17 工具级挂起/恢复审批与重启对账（`lost_on_restart`）。
+- **1 层持久异步子代理与 WorkConsole Transcript UI（[ADR-0014](docs/decisions/0014-single-layer-subagents-authorized-search-and-workconsole-transcript.md)）**：新增 Schema v18 `agent_subagents` 与禁嵌套触发器、Owner-only 根授权与默认只读子代理协调、`search_sessions`/`spawn_agent`/`agent_control` 工具、`19` 条 `/zba/v1/agent/sessions*` 控制面路由，以及前端 `WorkConsoleTranscript`、`AgentInputQueuePanel` 与 `AgentSubagentDrawer`（含 Playwright E2E）。
+- **定时任务解耦与受控 Wake 端点（[ADR-0015](docs/decisions/0015-scheduler-decoupling-and-controlled-wake-endpoints.md)）**：为 `ScheduledJobRecord` 增加可选来源/执行/投递三元解耦（严格守卫 QQ 官方被动投递），新增 Schema v19 `agent_wake_endpoints` 与 `agent_wake_batches`（默认关闭、独立 Bearer/HMAC-SHA256 秘钥并拒绝 ZBA 令牌、防洪合并窗口与归档级联停用）。
+- **POC 门控的远端 `.NET 10 NativeAOT` Execution Node（[ADR-0016](docs/decisions/0016-remote-nativeaot-execution-node.md)）**：新增默认关闭的零反射单文件 `BotAgent.ExecutionNode`、出站 WS + Server Pin + 一次性配对口令、32 字节命令级临时 Bearer Token 即时吊销、`switch_target` 句柄亲和与 `/zba/v1/execution-nodes*` 控制面，使 ZBA v1 契约扩展至 **125** 条路由与 **8** 条非 ZBA 宿主端点。
+
+### Changed
+
+- **清理 Retired `pi`/`Device` 死代码并拆分热路径**：下线已退役 `pi` 字段并拆分 `AgentCommandService` 与 `ServerAgentRunner`，将 `ServerAgentRunner.cs` 移出 `FileIoAllowedFiles`（`FileIoTotal` 收紧 `56 -> 55`）；`WorkspaceService` 接入统一会话历史同步；合成测试套件扩展至 **99** 个独立场景标签（**101** 项注册，`S1–S178`）。
+
+### Fixed
+
+- **Phase A–E 对抗复审 Round 1 整改闭环**：修复 `/zba/v1/approvals` 工具级审批去重与 `DecideApprovalAsync` 直连恢复、补全 `NodeLocalExecutor` 逐段父目录/叶/循环符号链接防逃逸、`WakeEventDispatcher` 窗口/尾帧自动刷出与防洪驱逐落库、`StopRunAsync`/`TryReserveRunSlot`/取消幂等键防并发竞态、`DispatchToolBatchAsync` 防孤儿 `tool_call` 与同步进程超时强杀回收、`AgentScopeGuard` 隔离子代理同域访问与禁止分叉、`WorkConsoleTranscript.vue` 异步代次/会话/`client`/写权限后置守卫，并将无界回执缓存收敛为有界 `BoundedReceiptCache`（512 FIFO）。
+
 ## [2.0.1] - 2026-12-04
 
 ### Fixed

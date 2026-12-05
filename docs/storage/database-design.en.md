@@ -152,7 +152,7 @@ erDiagram
 
 ---
 
-## 3. Complete Inventory of Physical Tables (35 Business Tables)
+## 3. Complete Inventory of Physical Tables (40 Business Tables)
 
 > [!NOTE]
 > `configuration_field_modes_upgrade` is a transient rebuild table existing strictly inside Schema v11/v14 migration transactions before replacing `configuration_field_modes` via `RENAME`.
@@ -223,7 +223,7 @@ erDiagram
 | `token_usage` | `PK (tenant_id)` | `used_prompt_tokens` (`0..int.MaxValue`), `used_completion_tokens`, `reset_date`, `updated_at` | `host.token-usage` (Host) | Actual UTC daily prompt/completion counters preserved across plugin uninstalls |
 | `tenant_quotas` | `PK (tenant_id)` | `daily_token_limit DEFAULT 50000`, `updated_at` | `preset.feature.token-quota` (Marketplace plugin; migration prefix `preset.token-quota`) | Per-tenant daily quota policy limits |
 
-### 3.8 Persistent Agent Session Kernel, Tool-Approval/Snapshot & Subagent Tables (7 Tables, Schema v16–v18)
+### 3.8 Persistent Agent Session Kernel, Tool-Approval/Snapshot, Subagent & Wake Tables (9 Tables, Schema v16–v19)
 
 | Table | Primary Key / Constraints | Key Columns | Indexes | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
@@ -234,6 +234,8 @@ erDiagram
 | `agent_tool_suspensions` | `PK (suspension_id)`, `UNIQUE(approval_request_id)` | `session_id FK`, `run_id`, `step_index`, `tool_call_id`, `tool_id`, `args_digest`, `execution_binding_json`, `policy_version`, `granularity`, `state`, `expires_unix` | `idx_agent_suspensions_waiting`, `idx_agent_suspensions_session` | v17 tool-level suspension & frozen binding state (zero HMAC secrets persisted; restart `waiting -> lost_on_restart`) |
 | `agent_env_snapshots` | `PK (snapshot_id)` | `session_id FK`, `target_id`, `cwd`, `fingerprint_sha256`, `compaction_epoch`, `skills_count`, `agents_md_hash`, `partial`, `rollout_seq` | `idx_agent_env_latest` | v17 deterministic environment snapshot fingerprints appended only on change or compaction |
 | `agent_subagents` | `PK (child_session_id)`, `CHECK(child <> parent)` | `parent_session_id FK`, `root_scope_kind`, `root_scope_key`, `title`, `delegated_tool_scope_json`, `model_profile_id`, `inherit_context`, `state`, `last_report_seq`, `last_terminal_run_id`, `last_wakeup_input_id` | `idx_agent_subagents_parent`, `trg_agent_subagents_no_nesting` | v18 strict 1-layer async subagents (`trg_agent_subagents_no_nesting` forbids grandchildren; restart settles in-flight links) |
+| `agent_wake_endpoints` | `PK (endpoint_id)` | `target_session_id FK`, `display_name`, `secret_ref`, `secret_sha256`, `auth_mode('bearer'\|'hmac_sha256')`, `enabled`, `rate_limit_per_min`, `coalesce_window_ms`, `max_buffer_events`, `dropped_events_total` | `idx_agent_wake_endpoints_target`, `trg_agent_wake_no_subagent` | v19 default-disabled external wake endpoints (forbids subagents; plaintext managed in `secrets`) |
+| `agent_wake_batches` | `PK (batch_id)` | `endpoint_id FK`, `target_session_id`, `content_digest`, `event_count`, `flood_collapsed`, `state('buffered'\|'accepted'\|'handled'\|'rejected'\|'dropped')`, `wakeup_input_id`, `created_unix` | `idx_agent_wake_batches_ep` | v19 wake dedup, flood-coalescing & delivery ledger (`7d / 500` terminal pruning) |
 
 ---
 

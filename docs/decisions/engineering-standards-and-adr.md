@@ -36,8 +36,8 @@
 │   └── gencert.sh                  # 本地调试用自签 TLS 证书生成脚本
 ├── tests/
 │   ├── BotAgent.ArchitectureProbe/ # 毫秒级结构/依赖/大文件/版本/CI/文档链接棘轮门禁
-│   ├── BotAgent.IntegrationHarness/# 进程级端到端合成测试套件（94 个已注册场景，S1–S172 矩阵）
-│   └── *Probe/                     # 40 个专项白盒探针与评测工程（含 ArchitectureProbe 与 PipelineEval）
+│   ├── BotAgent.IntegrationHarness/# 进程级端到端合成测试套件（99 个独立场景标签 / 101 项注册，S1–S178 矩阵）
+│   └── *Probe/                     # 41 个专项白盒探针与评测工程（含 ArchitectureProbe、ExecutionNodeProbe、PipelineEval 与 Python ServerFilesProbe）
 └── docs/
     ├── index.md / index.en.md      # 统一文档中心总目录
     ├── glossary.md                 # 全仓领域术语与安全不变量词汇表

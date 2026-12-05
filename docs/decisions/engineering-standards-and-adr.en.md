@@ -36,8 +36,8 @@ This document summarizes Bot Agent's repository layout, coding standards & autom
 │   └── gencert.sh                  # Self-signed TLS cert generator for local reverse proxies
 ├── tests/
 │   ├── BotAgent.ArchitectureProbe/ # Sub-second dependency, ratchet, version, CI & doc-link gatekeeper
-│   ├── BotAgent.IntegrationHarness/# Process-level synthetic scenario runner (94 registrations across S1–S172)
-│   └── *Probe/                     # 40 focused white-box probes & evals (including ArchitectureProbe & PipelineEval)
+│   ├── BotAgent.IntegrationHarness/# Process-level synthetic scenario runner (99 unique scenario tags / 101 registrations across S1–S178)
+│   └── *Probe/                     # 41 focused white-box probes & evals (including ArchitectureProbe, ExecutionNodeProbe, PipelineEval & Python ServerFilesProbe)
 └── docs/
     ├── index.md / index.en.md      # Unified documentation hub
     ├── glossary.md                 # Domain glossary & security invariants
