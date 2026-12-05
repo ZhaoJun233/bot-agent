@@ -136,6 +136,47 @@ internal static class PhaseCSafetyTests
         var (okGlobal, _, globalReason) = await orch.SpawnAsync(ownerAccess, extraRoot3.SessionId, "OverGlobal", "x", null, null, false);
         check(!okGlobal && globalReason == "subagent_global_limit_reached",
             "Q7: global active subagent cap (=6) fail-closed enforced");
+
+        // 6. P1-4: Subagent caller isolation & non-owner subagent rejection
+        var siblingRecord = sessions.GetSessionInternal(child2!.ChildSessionId)!;
+        var chatChild = sessions.CreateSession(
+            new AgentAccessContext(AgentScopeKind.ChatAgent, "group:10001", IsOwner: true),
+            new AgentSessionRecord
+            {
+                SessionId = "sub-chat-1",
+                ScopeKind = AgentScopeKind.Subagent,
+                ScopeKey = "group:10001",
+                ParentSessionId = chatSess.SessionId,
+            },
+            now);
+        var chatChildAccess = new AgentAccessContext(AgentScopeKind.Subagent, "group:10001", IsOwner: false, CallerSessionId: chatChild.SessionId);
+        var chatSibling = new AgentSessionRecord { SessionId = "sub-chat-sib", ScopeKind = AgentScopeKind.Subagent, ScopeKey = "group:10001", ParentSessionId = chatSess.SessionId };
+
+        bool blockedSelfMissing = false;
+        bool blockedParent = false;
+        bool blockedSibling = false;
+        bool blockedList = false;
+        bool blockedChatMember = false;
+        bool blockedFork = false;
+
+        try { AgentScopeGuard.EnsureCanAccessSession(chatChildAccess, chatSess); }
+        catch (UnauthorizedAccessException) { blockedParent = true; }
+        try { AgentScopeGuard.EnsureCanAccessSession(child1Access, siblingRecord); }
+        catch (UnauthorizedAccessException) { blockedSibling = true; }
+        try { AgentScopeGuard.EnsureCanAccessSession(chatChildAccess, chatSibling); }
+        catch (UnauthorizedAccessException) { blockedSelfMissing = true; }
+        try { AgentScopeGuard.EnsureCanListScope(child1Access, AgentScopeKind.Subagent, child1.RootScopeKey); }
+        catch (UnauthorizedAccessException) { blockedList = true; }
+        try { AgentScopeGuard.EnsureCanAccessSession(nonOwnerAccess, chatSibling); }
+        catch (UnauthorizedAccessException) { blockedChatMember = true; }
+        try { await coordinator.ForkAsync(child1Access, child1.ChildSessionId, 0, "Illegal"); }
+        catch (InvalidOperationException ex) when (ex.Message == "subagent_fork_forbidden") { blockedFork = true; }
+
+        // Own session access still succeeds
+        AgentScopeGuard.EnsureCanAccessSession(child1Access, child1Record);
+
+        check(blockedParent && blockedSibling && blockedSelfMissing && blockedList && blockedChatMember && blockedFork,
+            "P1-4 Subagent cannot access same-scope ChatAgent/sibling/list or fork subagent session");
     }
 
     private sealed class MemorySubagentRepo : ISubagentRepository

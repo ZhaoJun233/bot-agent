@@ -41,6 +41,18 @@ public static class AgentScopeGuard
         ArgumentNullException.ThrowIfNull(access);
         ArgumentNullException.ThrowIfNull(target);
 
+        if (access.CallerScopeKind == AgentScopeKind.Subagent)
+        {
+            if (target.ScopeKind == AgentScopeKind.Subagent
+                && !string.IsNullOrWhiteSpace(access.CallerSessionId)
+                && string.Equals(access.CallerSessionId, target.SessionId, StringComparison.Ordinal)
+                && string.Equals(access.CallerScopeKey, target.ScopeKey, StringComparison.Ordinal))
+            {
+                return;
+            }
+            throw new UnauthorizedAccessException("cross_scope_access_denied");
+        }
+
         if (target.ScopeKind == AgentScopeKind.ChatAgent && access.CallerScopeKind == AgentScopeKind.WorkspaceOwner)
             throw new UnauthorizedAccessException("workspace_cannot_access_chat_agent");
 
@@ -51,11 +63,11 @@ public static class AgentScopeGuard
             return;
         }
 
-        if (access.CallerScopeKind == AgentScopeKind.WorkspaceOwner && access.IsOwner && target.ScopeKind == AgentScopeKind.Subagent)
+        if (target.ScopeKind == AgentScopeKind.Subagent)
         {
-            if (string.Equals(access.CallerScopeKey, target.ScopeKey, StringComparison.Ordinal))
-                return;
-            throw new UnauthorizedAccessException("cross_scope_access_denied");
+            if (!access.IsOwner || !string.Equals(access.CallerScopeKey, target.ScopeKey, StringComparison.Ordinal))
+                throw new UnauthorizedAccessException("cross_scope_access_denied");
+            return;
         }
 
         if (!string.Equals(access.CallerScopeKey, target.ScopeKey, StringComparison.Ordinal))
@@ -65,6 +77,9 @@ public static class AgentScopeGuard
     public static void EnsureCanListScope(AgentAccessContext access, AgentScopeKind kind, string scopeKey)
     {
         ArgumentNullException.ThrowIfNull(access);
+
+        if (access.CallerScopeKind == AgentScopeKind.Subagent)
+            throw new UnauthorizedAccessException("cross_scope_access_denied");
 
         if (kind == AgentScopeKind.ChatAgent && access.CallerScopeKind == AgentScopeKind.WorkspaceOwner)
             throw new UnauthorizedAccessException("workspace_cannot_access_chat_agent");

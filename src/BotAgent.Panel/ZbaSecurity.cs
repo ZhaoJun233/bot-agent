@@ -47,13 +47,28 @@ internal sealed class ZbaSecurity
     internal bool MatchesZbaToken(ZbaRequest request)
     {
         if (!Configured) return false;
-        if (!request.Headers.TryGetValue("Authorization", out var header) || string.IsNullOrWhiteSpace(header))
-            return false;
-        var parts = header.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length != 2 || !parts[0].Equals("Bearer", StringComparison.OrdinalIgnoreCase))
-            return false;
-        var tokenHash = Hash(parts[1]);
-        return tokenHash is not null && (Matches(tokenHash, _adminHash) || Matches(tokenHash, _readHash));
+
+        if (request.Headers.TryGetValue("Authorization", out var header) && !string.IsNullOrWhiteSpace(header))
+        {
+            var parts = header.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 2 && parts[0].Equals("Bearer", StringComparison.OrdinalIgnoreCase))
+            {
+                var tokenHash = Hash(parts[1]);
+                if (tokenHash is not null && (Matches(tokenHash, _adminHash) || Matches(tokenHash, _readHash)))
+                    return true;
+            }
+        }
+
+        foreach (var kv in request.Headers)
+        {
+            if (!kv.Key.Equals("X-Wake-Secret", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(kv.Value))
+                continue;
+            var altHash = Hash(kv.Value.Trim());
+            if (altHash is not null && (Matches(altHash, _adminHash) || Matches(altHash, _readHash)))
+                return true;
+        }
+
+        return false;
     }
 
     internal ZbaAuthOutcome Authorize(ZbaRequest request, ZbaScope required)

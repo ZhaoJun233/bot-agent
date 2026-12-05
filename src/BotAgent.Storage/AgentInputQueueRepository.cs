@@ -23,7 +23,7 @@ internal sealed class AgentInputQueueRepository
                     SELECT input_id, session_id, kind, state, sort_order, idempotency_key, content_digest,
                            payload_json, source_kind, consumed_run_id, created_unix, updated_unix
                       FROM agent_input_queue
-                     WHERE session_id = $sid AND idempotency_key = $key;
+                     WHERE session_id = $sid AND idempotency_key = $key AND state <> 'cancelled';
                     """;
                 dup.Parameters.AddWithValue("$sid", item.SessionId);
                 dup.Parameters.AddWithValue("$key", item.IdempotencyKey);
@@ -144,7 +144,7 @@ internal sealed class AgentInputQueueRepository
         var updated = 0;
         AppDatabase.Write(conn => updated = AppDatabase.ExecCount(conn, """
             UPDATE agent_input_queue
-               SET state = 'cancelled', updated_unix = $now
+               SET state = 'cancelled', idempotency_key = NULL, updated_unix = $now
              WHERE session_id = $sid AND input_id = $id AND state = 'pending';
             """,
             ("$now", now.ToUnixTimeSeconds()), ("$sid", session.SessionId), ("$id", inputId)));

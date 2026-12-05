@@ -30,6 +30,7 @@ public static class Program
         {
             await RunDisabledAndAuthSecurityChecksAsync();
             await RunRemoteOpsHandleAffinityAndTokenLifecycleAsync();
+            await RunNodeLocalExecutorSecurityAndCleanupTestsAsync();
             await RunMemoryAndStabilityPocBenchmarkAsync();
         }
         catch (Exception ex)
@@ -265,12 +266,189 @@ public static class Program
 
             await hub.KillAllAsync("test_cleanup");
             try { await taskEpoch2.WaitAsync(TimeSpan.FromSeconds(3)); } catch { /* killed */ }
+
+            // P2-7: Malformed inner rpc.response / process.exited JSON frames do not crash receive loop + sync Dispose waits & revokes
+            var pairingP2 = hub.CreatePairing("dev-p2", ttlSeconds: 120);
+            using var ctsP2 = new CancellationTokenSource();
+            await using var workerP2 = new ExecutionNodeWorker("dev-p2", remoteRoot, hub.ServerPinSha256);
+            var taskP2 = workerP2.ConnectAndRunAsync(new Uri(baseWs + "/ws/execution-nodes"), pairingP2.RawToken, ctsP2.Token);
+            await WaitUntilAsync(() => registry.TryGet("node:dev-p2", out _), TimeSpan.FromSeconds(5));
+            registry.TryGet("node:dev-p2", out var p2Target);
+            var listNodesBefore = hub.ListNodes().Single(n => n.NodeId == "dev-p2");
+            var hubField = typeof(ExecutionNodeHub).GetField("_nodes", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var nodesDict = hubField.GetValue(hub)!;
+            var indexer = nodesDict.GetType().GetProperty("Item")!;
+            var nodeRec = indexer.GetValue(nodesDict, ["dev-p2"])!;
+            var rt = nodeRec.GetType().GetField("Target")!.GetValue(nodeRec)!;
+            var handleMethod = rt.GetType().GetMethod("HandleIncomingFrame", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            handleMethod.Invoke(rt, [JsonSerializer.Serialize(new NodeEnvelope("m1", "rpc.response", "{not_valid_json"))]);
+            handleMethod.Invoke(rt, [JsonSerializer.Serialize(new NodeEnvelope("m2", "process.exited", "{not_valid_json"))]);
+            var stillWorks = await p2Target!.BindAsync(remoteRoot);
+            Check(listNodesBefore.Connected && stillWorks.TargetId == "node:dev-p2",
+                "P2-7 Malformed inner JSON frames in HandleIncomingFrame are ignored without tearing down connection");
+
+            hub.Dispose();
+            await taskP2.WaitAsync(TimeSpan.FromSeconds(3));
+            Check(workerP2.KilledByHost && !registry.TryGet("node:dev-p2", out _) && hub.ActiveGrantCount == 0 && hub.ActivePairingCount == 0,
+                "P2-7 Synchronous ExecutionNodeHub.Dispose() waits for kill/cleanup and unregisters targets");
         }
         finally
         {
             await server.StopAsync();
             TryDeleteDir(localRoot);
             TryDeleteDir(remoteRoot);
+        }
+    }
+
+    private static async Task RunNodeLocalExecutorSecurityAndCleanupTestsAsync()
+    {
+        var baseDir = CreateTempDir("node-exec-sec");
+        var workRoot = Path.Combine(baseDir, "work");
+        var outsideDir = Path.Combine(baseDir, "outside");
+        Directory.CreateDirectory(workRoot);
+        Directory.CreateDirectory(outsideDir);
+        var outsideFile = Path.Combine(outsideDir, "secret.txt");
+        await File.WriteAllTextAsync(outsideFile, "ORIGINAL_OUTSIDE_SECRET", Encoding.UTF8);
+
+        using var executor = new NodeLocalExecutor(workRoot, "node:sec-local", 1);
+        var binding = executor.Bind(workRoot);
+
+        try
+        {
+            // 1. Intermediate directory symlink / junction escape (works unprivileged via mklink /J on Windows too)
+            var dirLinkPath = Path.Combine(workRoot, "dir-escape");
+            var dirLinkCreated = false;
+            try
+            {
+                Directory.CreateSymbolicLink(dirLinkPath, outsideDir);
+                dirLinkCreated = true;
+            }
+            catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
+            {
+                using var mk = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{dirLinkPath}\" \"{outsideDir}\"")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                });
+                mk?.WaitForExit(3000);
+                dirLinkCreated = Directory.Exists(dirLinkPath);
+            }
+
+            if (dirLinkCreated)
+            {
+                var rChain = await executor.ReadFileAsync(new NodeFileReadRequest(binding, Path.Combine("dir-escape", "secret.txt"), 128), CancellationToken.None);
+                var wChain = await executor.WriteFileAsync(new NodeFileWriteRequest(binding, Path.Combine("dir-escape", "secret.txt"), "PWNED"), CancellationToken.None);
+                var eChain = await executor.EditFileAsync(new NodeFileEditRequest(binding, Path.Combine("dir-escape", "secret.txt"), "ORIGINAL", "PWNED", false), CancellationToken.None);
+                var wNew = await executor.WriteFileAsync(new NodeFileWriteRequest(binding, Path.Combine("dir-escape", "nested", "new.txt"), "PWNED"), CancellationToken.None);
+                Check(!rChain.Ok && rChain.ErrorCode == "path_outside_work_root"
+                    && !wChain.Ok && wChain.ErrorCode == "path_outside_work_root"
+                    && !eChain.Ok && eChain.ErrorCode == "path_outside_work_root"
+                    && !wNew.Ok && wNew.ErrorCode == "path_outside_work_root"
+                    && await File.ReadAllTextAsync(outsideFile, Encoding.UTF8) == "ORIGINAL_OUTSIDE_SECRET"
+                    && !File.Exists(Path.Combine(outsideDir, "nested", "new.txt")),
+                    "P0-2 NodeLocalExecutor blocks read/write/edit through escaping directory link without mutating outside files");
+            }
+            else
+            {
+                Check(false, "Directory symlink/junction creation failed in test harness");
+            }
+
+            // 2. Leaf symlink, dangling symlink & symlink loop checks (always available on Linux CI; run when permitted on Windows)
+            var fileSymlinkOk = false;
+            var leafLinkPath = Path.Combine(workRoot, "leaf-link.txt");
+            try
+            {
+                File.CreateSymbolicLink(leafLinkPath, outsideFile);
+                fileSymlinkOk = true;
+            }
+            catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
+            {
+                // Non-elevated Windows without Developer Mode blocks File.CreateSymbolicLink; Linux CI always executes this block.
+            }
+
+            if (fileSymlinkOk)
+            {
+                var wLeaf = await executor.WriteFileAsync(new NodeFileWriteRequest(binding, "leaf-link.txt", "PWNED_LEAF"), CancellationToken.None);
+                var eLeaf = await executor.EditFileAsync(new NodeFileEditRequest(binding, "leaf-link.txt", "ORIGINAL", "PWNED_LEAF", false), CancellationToken.None);
+                Check(!wLeaf.Ok && wLeaf.ErrorCode == "path_outside_work_root"
+                    && !eLeaf.Ok && eLeaf.ErrorCode == "path_outside_work_root"
+                    && await File.ReadAllTextAsync(outsideFile, Encoding.UTF8) == "ORIGINAL_OUTSIDE_SECRET",
+                    "P0-2 NodeLocalExecutor blocks write/edit through escaping leaf file symlink");
+
+                var danglingPath = Path.Combine(workRoot, "dangling.txt");
+                var outsideNew = Path.Combine(outsideDir, "created-via-dangling.txt");
+                File.CreateSymbolicLink(danglingPath, outsideNew);
+                var wDangling = await executor.WriteFileAsync(new NodeFileWriteRequest(binding, "dangling.txt", "PWNED_DANGLING"), CancellationToken.None);
+                Check(!wDangling.Ok && wDangling.ErrorCode == "path_outside_work_root" && !File.Exists(outsideNew),
+                    "P0-2 NodeLocalExecutor blocks write through dangling symlink escaping WorkRoot");
+
+                var loopA = Path.Combine(workRoot, "loop-a.txt");
+                var loopB = Path.Combine(workRoot, "loop-b.txt");
+                File.CreateSymbolicLink(loopA, loopB);
+                File.CreateSymbolicLink(loopB, loopA);
+                var rLoop = await executor.ReadFileAsync(new NodeFileReadRequest(binding, "loop-a.txt", 128), CancellationToken.None);
+                var wLoop = await executor.WriteFileAsync(new NodeFileWriteRequest(binding, "loop-a.txt", "LOOP"), CancellationToken.None);
+                var agentsLoop = Path.Combine(workRoot, "AGENTS.md");
+                File.CreateSymbolicLink(agentsLoop, Path.Combine(outsideDir, "AGENTS.md"));
+                var discLoop = executor.DiscoverWorkspace(new NodeDiscoverRequest(binding, [workRoot]));
+                Check(!rLoop.Ok && rLoop.ErrorCode == "path_outside_work_root"
+                    && !wLoop.Ok && wLoop.ErrorCode == "path_outside_work_root"
+                    && discLoop.Partial && discLoop.ReasonCode == "agents_md_symlink_escape",
+                    "P0-2 NodeLocalExecutor handles symlink loops and escaping AGENTS.md symlinks fail-closed without exceptions");
+            }
+
+            // 3. P2-8 tail output flush + cancellation cleanup + sync timeout slot non-leak (17 timeouts > MaxConcurrentProcesses=16)
+            var tailCmd = OperatingSystem.IsWindows()
+                ? "echo head_line & echo mid_line & echo tail_line_final"
+                : "echo head_line; echo mid_line; echo tail_line_final";
+            var tailRes = await executor.StartCommandAsync(
+                new NodeCommandDispatch("d-tail", binding, tailCmd, null, TimeSpan.FromSeconds(5), null, Background: false),
+                CancellationToken.None);
+            Check(tailRes.Ok && tailRes.Completed && tailRes.Stdout.Contains("tail_line_final", StringComparison.Ordinal),
+                "P2-8 NodeLocalExecutor waits for async stdout EOF and preserves final output lines");
+
+            using (var cancelCts = new CancellationTokenSource(120))
+            {
+                var longCmd = OperatingSystem.IsWindows() ? "ping -n 10 127.0.0.1 >nul" : "sleep 5";
+                var cancelled = false;
+                try
+                {
+                    await executor.StartCommandAsync(
+                        new NodeCommandDispatch("d-cancel", binding, longCmd, null, TimeSpan.FromSeconds(10), null, Background: false),
+                        cancelCts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    cancelled = true;
+                }
+                Check(cancelled, "P2-8 NodeLocalExecutor cancels running StartCommandAsync and throws OperationCanceledException");
+            }
+
+            var timeoutCmd = OperatingSystem.IsWindows() ? "ping -n 6 127.0.0.1 >nul" : "sleep 3";
+            var allTimedOutCleanly = true;
+            for (var i = 0; i < NodeLocalExecutor.MaxConcurrentProcesses + 1; i++)
+            {
+                var toRes = await executor.StartCommandAsync(
+                    new NodeCommandDispatch($"d-to-{i}", binding, timeoutCmd, null, TimeSpan.FromMilliseconds(80), null, Background: false),
+                    CancellationToken.None);
+                if (toRes.Ok || toRes.ErrorCode != "command_timeout" || toRes.ProcessHandleId is not null)
+                {
+                    allTimedOutCleanly = false;
+                    break;
+                }
+            }
+            var afterTimeouts = await executor.StartCommandAsync(
+                new NodeCommandDispatch("d-after-to", binding, "echo still_healthy", null, TimeSpan.FromSeconds(5), null, Background: false),
+                CancellationToken.None);
+            Check(allTimedOutCleanly && afterTimeouts.Ok && afterTimeouts.Stdout.Contains("still_healthy", StringComparison.Ordinal),
+                "P1-3/P2-8 Synchronous command timeouts kill & reclaim slots without exhausting MaxConcurrentProcesses");
+        }
+        finally
+        {
+            executor.Dispose();
+            TryDeleteDir(baseDir);
         }
     }
 

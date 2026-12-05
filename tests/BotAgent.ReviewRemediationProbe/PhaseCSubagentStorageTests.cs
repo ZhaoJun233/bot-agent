@@ -85,6 +85,17 @@ internal static class PhaseCSubagentStorageTests
             && c1After?.State == SubagentState.Failed
             && c2After?.State == SubagentState.Stopped,
             "v18 atomic restart reconciliation settles running->failed and waiting_approval->stopped");
+
+        // P1-4: ForkDetached refuses subagent sessions (prevents orphan subagent rows with parent_session_id=NULL)
+        var childAccess = new AgentAccessContext(AgentScopeKind.Subagent, "workspace:owner", IsOwner: false, CallerSessionId: child1.SessionId);
+        bool forkBlocked = false;
+        try { sessions.ForkDetached(childAccess, child1.SessionId, "orphan-fork", "ShouldFail", 0, now); }
+        catch (InvalidOperationException ex) when (ex.Message == "subagent_fork_forbidden") { forkBlocked = true; }
+        bool ownerForkBlocked = false;
+        try { sessions.ForkDetached(owner, child1.SessionId, "orphan-fork-owner", "ShouldFail", 0, now); }
+        catch (InvalidOperationException ex) when (ex.Message == "subagent_fork_forbidden") { ownerForkBlocked = true; }
+        check(forkBlocked && ownerForkBlocked && sessions.GetSessionInternal("orphan-fork") is null && sessions.GetSessionInternal("orphan-fork-owner") is null,
+            "P1-4 SQLite ForkDetached rejects subagent source and inserts zero orphan rows");
     }
 
     private static void VerifyAuthorizedSearchAndRolloutPagination(Action<bool, string> check)

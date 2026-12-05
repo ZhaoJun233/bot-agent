@@ -10,8 +10,8 @@ internal sealed partial class ZbaHostBackend
 {
     private ExecutionNodeHub? _executionNodeHub;
     private IExecutionTargetRegistry? _executionTargets;
-    private readonly ConcurrentDictionary<string, ZbaExecutionNodePairingResponse> _pairingReceipts = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, ZbaExecutionNodeKillResponse> _nodeKillReceipts = new(StringComparer.Ordinal);
+    private readonly BoundedReceiptCache<ZbaExecutionNodePairingResponse> _pairingReceipts = new();
+    private readonly BoundedReceiptCache<ZbaExecutionNodeKillResponse> _nodeKillReceipts = new();
 
     internal void AttachExecutionNodes(ExecutionNodeHub? hub, IExecutionTargetRegistry? targets)
     {

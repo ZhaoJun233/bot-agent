@@ -13,8 +13,8 @@ internal sealed partial class ZbaHostBackend
 {
     private IWakeEndpointRepository? _wakeRepo;
     private IWakeEventDispatcher? _wakeDispatcher;
-    private readonly ConcurrentDictionary<string, ZbaWakeEndpointSummary> _wakeCreateReceipts = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, ZbaWakeDeleteResponse> _wakeDeleteReceipts = new(StringComparer.Ordinal);
+    private readonly BoundedReceiptCache<ZbaWakeEndpointSummary> _wakeCreateReceipts = new();
+    private readonly BoundedReceiptCache<ZbaWakeDeleteResponse> _wakeDeleteReceipts = new();
 
     internal void AttachWakes(IWakeEndpointRepository? wakeRepo, IWakeEventDispatcher? wakeDispatcher)
     {

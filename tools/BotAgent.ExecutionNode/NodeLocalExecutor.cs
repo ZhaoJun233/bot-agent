@@ -33,6 +33,8 @@ public sealed class NodeLocalExecutor : IDisposable
         public bool Truncated;
         public bool Exited;
         public int? ExitCode;
+        public readonly TaskCompletionSource StdoutEof = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource StderrEof = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public void Append(StringBuilder target, string? line)
         {
@@ -71,6 +73,7 @@ public sealed class NodeLocalExecutor : IDisposable
     }
 
     private readonly string _workRoot;
+    private readonly string _realWorkRoot;
     private readonly string _targetId;
     private readonly long _targetEpoch;
     private readonly Action<NodeProcessExited>? _onProcessExited;
@@ -85,6 +88,7 @@ public sealed class NodeLocalExecutor : IDisposable
         var fullRoot = Path.GetFullPath(string.IsNullOrWhiteSpace(workRoot) ? Directory.GetCurrentDirectory() : workRoot);
         Directory.CreateDirectory(fullRoot);
         _workRoot = NormalizeDir(fullRoot);
+        _realWorkRoot = TryResolveRealDirectoryPath(_workRoot) ?? _workRoot;
         _targetId = targetId;
         _targetEpoch = targetEpoch;
         _onProcessExited = onProcessExited;
@@ -108,7 +112,7 @@ public sealed class NodeLocalExecutor : IDisposable
 
         var info = new FileInfo(resolved);
         if (!info.Exists) return new(false, string.Empty, 0, false, "file_not_found");
-        if (IsSymlinkEscapingRoot(info)) return new(false, string.Empty, 0, false, "path_outside_work_root");
+        if (HasEscapingSymlinkInChain(resolved)) return new(false, string.Empty, 0, false, "path_outside_work_root");
 
         var bounded = Math.Clamp(req.MaxChars, 64, 64_000);
         await using var stream = info.Open(FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
@@ -137,6 +141,7 @@ public sealed class NodeLocalExecutor : IDisposable
 
         var parent = Path.GetDirectoryName(resolved);
         if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+        if (HasEscapingSymlinkInChain(resolved)) return new(false, 0, "path_outside_work_root");
         await File.WriteAllTextAsync(resolved, req.Content, new UTF8Encoding(false), ct).ConfigureAwait(false);
         return new(true, bytes, null);
     }
@@ -148,6 +153,7 @@ public sealed class NodeLocalExecutor : IDisposable
         if (resolved is null) return new(false, 0, "path_outside_work_root");
         var info = new FileInfo(resolved);
         if (!info.Exists) return new(false, 0, "file_not_found");
+        if (HasEscapingSymlinkInChain(resolved)) return new(false, 0, "path_outside_work_root");
         if (info.Length > MaxEditFileBytes) return new(false, 0, "edit_file_too_large");
 
         var text = await File.ReadAllTextAsync(resolved, Encoding.UTF8, ct).ConfigureAwait(false);
@@ -209,8 +215,16 @@ public sealed class NodeLocalExecutor : IDisposable
         var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
         var handleId = "proc-" + Guid.NewGuid().ToString("N")[..12];
         var entry = new ProcessEntry { HandleId = handleId, DispatchId = req.DispatchId, Proc = proc };
-        proc.OutputDataReceived += (_, e) => entry.Append(entry.Stdout, e.Data);
-        proc.ErrorDataReceived += (_, e) => entry.Append(entry.Stderr, e.Data);
+        proc.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data is null) entry.StdoutEof.TrySetResult();
+            else entry.Append(entry.Stdout, e.Data);
+        };
+        proc.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is null) entry.StderrEof.TrySetResult();
+            else entry.Append(entry.Stderr, e.Data);
+        };
         proc.Exited += (_, _) =>
         {
             lock (entry.Gate)
@@ -242,6 +256,7 @@ public sealed class NodeLocalExecutor : IDisposable
             try
             {
                 await proc.WaitForExitAsync(waitCts.Token).ConfigureAwait(false);
+                await WaitStreamEofBoundedAsync(entry).ConfigureAwait(false);
                 var (o, e, trunc, _, code) = entry.Drain();
                 _processes.TryRemove(handleId, out _);
                 entry.Dispose();
@@ -249,15 +264,36 @@ public sealed class NodeLocalExecutor : IDisposable
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
-                var (o, e, trunc, exited, code) = entry.Drain();
-                if (exited)
+                if (entry.Exited)
                 {
+                    await WaitStreamEofBoundedAsync(entry).ConfigureAwait(false);
+                    var (eo, ee, etrunc, _, ecode) = entry.Drain();
                     _processes.TryRemove(handleId, out _);
                     entry.Dispose();
-                    return new(true, null, code ?? 0, o, e, Completed: true, trunc, null);
+                    return new(true, null, ecode ?? 0, eo, ee, Completed: true, etrunc, null);
                 }
+
+                if (!req.Background)
+                {
+                    // Kill timed-out synchronous commands so failed sync waits cannot exhaust process slots.
+                    _processes.TryRemove(handleId, out _);
+                    try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { /* ignore */ }
+                    await WaitStreamEofBoundedAsync(entry).ConfigureAwait(false);
+                    var (to, te, ttrunc, _, _) = entry.Drain();
+                    entry.Dispose();
+                    return new(false, null, null, to, te, Completed: false, ttrunc, "command_timeout");
+                }
+
+                var (o, e, trunc, _, _) = entry.Drain();
                 return new(true, handleId, null, o, e, Completed: false, trunc, null);
             }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            _processes.TryRemove(handleId, out _);
+            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { /* ignore */ }
+            entry.Dispose();
+            throw;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -289,6 +325,11 @@ public sealed class NodeLocalExecutor : IDisposable
             waitCts.CancelAfter(Math.Clamp(req.WaitMs, 10, 30_000));
             try { await entry.Proc.WaitForExitAsync(waitCts.Token).ConfigureAwait(false); }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        }
+
+        if (entry.Exited)
+        {
+            await WaitStreamEofBoundedAsync(entry).ConfigureAwait(false);
         }
 
         var (o, e, trunc, exited, code) = entry.Drain();
@@ -324,14 +365,24 @@ public sealed class NodeLocalExecutor : IDisposable
         var agentsPath = Path.Combine(cwd, "AGENTS.md");
         string? escaped = null;
         var hash = string.Empty;
-        if (File.Exists(agentsPath))
+        var agentsInfo = new FileInfo(agentsPath);
+        if (agentsInfo.Exists || agentsInfo.LinkTarget is not null)
         {
-            var info = new FileInfo(agentsPath);
-            if (!IsSymlinkEscapingRoot(info) && info.Length <= MaxEditFileBytes)
+            if (HasEscapingSymlinkInChain(agentsPath))
+                return new(Array.Empty<SkillMetadata>(), null, string.Empty, true, "agents_md_symlink_escape");
+
+            if (agentsInfo.Exists && agentsInfo.Length <= MaxEditFileBytes)
             {
-                var raw = File.ReadAllText(agentsPath, Encoding.UTF8);
-                hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw))).ToLowerInvariant();
-                escaped = MessageMarkers.EscapeExternalControlTags(raw);
+                try
+                {
+                    var raw = File.ReadAllText(agentsPath, Encoding.UTF8);
+                    hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw))).ToLowerInvariant();
+                    escaped = MessageMarkers.EscapeExternalControlTags(raw);
+                }
+                catch (IOException)
+                {
+                    return new(Array.Empty<SkillMetadata>(), null, string.Empty, true, "agents_md_io_error");
+                }
             }
         }
         return new(Array.Empty<SkillMetadata>(), escaped, hash, false, null);
@@ -371,9 +422,7 @@ public sealed class NodeLocalExecutor : IDisposable
             ? Path.GetFullPath(trimmed)
             : Path.GetFullPath(Path.Combine(rootBase, trimmed));
         var normalized = candidate.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        if (!string.Equals(normalized, _workRoot, cmp)
-            && !normalized.StartsWith(_workRoot + Path.DirectorySeparatorChar, cmp))
+        if (!IsWithinWorkRoot(normalized) || HasEscapingSymlinkInChain(candidate))
         {
             return null;
         }
@@ -382,15 +431,105 @@ public sealed class NodeLocalExecutor : IDisposable
         return candidate;
     }
 
-    private bool IsSymlinkEscapingRoot(FileInfo info)
+    private bool IsWithinWorkRoot(string normalizedPath)
+        => IsUnderPrefix(normalizedPath, _workRoot) || IsUnderPrefix(normalizedPath, _realWorkRoot);
+
+    private static bool IsUnderPrefix(string candidate, string root)
     {
-        if (string.IsNullOrEmpty(info.LinkTarget)) return false;
-        var resolved = info.ResolveLinkTarget(returnFinalTarget: true);
-        if (resolved is null) return true;
-        var full = resolved.FullName.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return !string.Equals(full, _workRoot, cmp)
-            && !full.StartsWith(_workRoot + Path.DirectorySeparatorChar, cmp);
+        return string.Equals(candidate, root, cmp)
+            || candidate.StartsWith(root + Path.DirectorySeparatorChar, cmp);
+    }
+
+    private bool HasEscapingSymlinkInChain(string candidateFullPath)
+    {
+        var full = NormalizeDir(candidateFullPath);
+        if (!IsWithinWorkRoot(full)) return true;
+
+        var baseRoot = IsUnderPrefix(full, _workRoot) ? _workRoot : _realWorkRoot;
+        var relative = Path.GetRelativePath(baseRoot, full);
+        if (relative == ".") return false;
+
+        var current = baseRoot;
+        foreach (var seg in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (seg == ".") continue;
+            if (seg == "..") return true;
+
+            current = Path.Combine(current, seg);
+            var fileInfo = new FileInfo(current);
+            var dirInfo = new DirectoryInfo(current);
+            var hasReparseAttr = (fileInfo.Exists && fileInfo.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                || (dirInfo.Exists && dirInfo.Attributes.HasFlag(FileAttributes.ReparsePoint));
+            var isLink = fileInfo.LinkTarget is not null || dirInfo.LinkTarget is not null || hasReparseAttr;
+
+            if (!isLink)
+            {
+                if (!fileInfo.Exists && !dirInfo.Exists) break;
+                continue;
+            }
+
+            FileSystemInfo? resolved;
+            try
+            {
+                resolved = fileInfo.LinkTarget is not null || fileInfo.Exists
+                    ? fileInfo.ResolveLinkTarget(returnFinalTarget: true)
+                    : dirInfo.ResolveLinkTarget(returnFinalTarget: true);
+            }
+            catch (Exception)
+            {
+                // Broken loops / unresolvable reparse points fail closed.
+                return true;
+            }
+
+            if (resolved is null) return true;
+            var targetFull = NormalizeDir(resolved.FullName);
+            if (!IsWithinWorkRoot(targetFull)) return true;
+            current = targetFull;
+        }
+        return false;
+    }
+
+    private static string? TryResolveRealDirectoryPath(string dirPath)
+    {
+        try
+        {
+            var full = Path.GetFullPath(dirPath);
+            var root = Path.GetPathRoot(full);
+            if (string.IsNullOrEmpty(root)) return null;
+            var current = root;
+            var relative = Path.GetRelativePath(root, full);
+            if (relative == ".") return NormalizeDir(current);
+
+            foreach (var seg in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+            {
+                current = Path.Combine(current, seg);
+                var dir = new DirectoryInfo(current);
+                if (!dir.Exists) break;
+                if (dir.LinkTarget is not null || dir.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                {
+                    var resolved = dir.ResolveLinkTarget(returnFinalTarget: true);
+                    if (resolved is null) return null;
+                    current = resolved.FullName;
+                }
+            }
+            return NormalizeDir(current);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static async Task WaitStreamEofBoundedAsync(ProcessEntry entry)
+    {
+        try
+        {
+            await Task.WhenAll(entry.StdoutEof.Task, entry.StderrEof.Task)
+                .WaitAsync(TimeSpan.FromMilliseconds(500))
+                .ConfigureAwait(false);
+        }
+        catch (TimeoutException) { /* bounded wait for trailing async stream lines */ }
     }
 
     private static string NormalizeDir(string dir)

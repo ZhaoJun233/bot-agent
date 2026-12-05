@@ -25,6 +25,7 @@ internal sealed class RemoteNodeExecutionTarget : IExecutionTarget, IExecutionTa
     private readonly ConcurrentDictionary<string, byte> _activeDispatches = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _handleToDispatch = new(StringComparer.Ordinal);
     private int _closed;
+    private int _lockDisposed;
 
     internal RemoteNodeExecutionTarget(
         string nodeId,
@@ -296,7 +297,15 @@ internal sealed class RemoteNodeExecutionTarget : IExecutionTarget, IExecutionTa
 
         if (string.Equals(envelope.Kind, "rpc.response", StringComparison.Ordinal))
         {
-            var rpcResp = JsonSerializer.Deserialize(envelope.PayloadJson, ExecutionNodeJsonContext.Default.NodeRpcResponse);
+            NodeRpcResponse? rpcResp;
+            try
+            {
+                rpcResp = JsonSerializer.Deserialize(envelope.PayloadJson, ExecutionNodeJsonContext.Default.NodeRpcResponse);
+            }
+            catch (JsonException)
+            {
+                return;
+            }
             if (rpcResp is not null && _pendingRpcs.TryRemove(rpcResp.RequestId, out var tcs))
             {
                 tcs.TrySetResult(rpcResp);
@@ -304,7 +313,15 @@ internal sealed class RemoteNodeExecutionTarget : IExecutionTarget, IExecutionTa
         }
         else if (string.Equals(envelope.Kind, "process.exited", StringComparison.Ordinal))
         {
-            var exited = JsonSerializer.Deserialize(envelope.PayloadJson, ExecutionNodeJsonContext.Default.NodeProcessExited);
+            NodeProcessExited? exited;
+            try
+            {
+                exited = JsonSerializer.Deserialize(envelope.PayloadJson, ExecutionNodeJsonContext.Default.NodeProcessExited);
+            }
+            catch (JsonException)
+            {
+                return;
+            }
             if (exited is not null)
             {
                 _activeDispatches.TryRemove(exited.DispatchId, out _);
@@ -358,10 +375,23 @@ internal sealed class RemoteNodeExecutionTarget : IExecutionTarget, IExecutionTa
         _handleToDispatch.Clear();
     }
 
+    internal void DisposeSendLock()
+    {
+        if (Interlocked.Exchange(ref _lockDisposed, 1) != 0) return;
+        try
+        {
+            if (_sendLock.Wait(250))
+            {
+                _sendLock.Dispose();
+            }
+        }
+        catch (ObjectDisposedException) { }
+    }
+
     public async ValueTask DisposeAsync()
     {
         await SendKillAndCloseAsync("host_shutdown", CancellationToken.None).ConfigureAwait(false);
-        _sendLock.Dispose();
+        DisposeSendLock();
         _socket.Dispose();
     }
 
@@ -409,17 +439,29 @@ internal sealed class RemoteNodeExecutionTarget : IExecutionTarget, IExecutionTa
 
     private async ValueTask SendEnvelopeAsync(NodeEnvelope envelope, CancellationToken ct)
     {
-        if (_socket.State != WebSocketState.Open) throw new InvalidOperationException("execution_target_unavailable");
+        if (_socket.State != WebSocketState.Open || Volatile.Read(ref _lockDisposed) != 0)
+            throw new InvalidOperationException("execution_target_unavailable");
         var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(envelope, ExecutionNodeJsonContext.Default.NodeEnvelope));
-        await _sendLock.WaitAsync(ct).ConfigureAwait(false);
+        var acquired = false;
         try
         {
-            if (_socket.State != WebSocketState.Open) throw new InvalidOperationException("execution_target_unavailable");
+            await _sendLock.WaitAsync(ct).ConfigureAwait(false);
+            acquired = true;
+            if (_socket.State != WebSocketState.Open || Volatile.Read(ref _lockDisposed) != 0)
+                throw new InvalidOperationException("execution_target_unavailable");
             await _socket.SendAsync(bytes.AsMemory(), WebSocketMessageType.Text, endOfMessage: true, ct).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            throw new InvalidOperationException("execution_target_unavailable");
         }
         finally
         {
-            _sendLock.Release();
+            if (acquired)
+            {
+                try { _sendLock.Release(); }
+                catch (ObjectDisposedException) { }
+            }
         }
     }
 

@@ -13,6 +13,8 @@ internal static class PhaseBExecutionLoopTests
         await VerifyNativeParallelVsExclusiveAndFallbackAsync();
         await VerifyEnvSnapshotDeduplicationAndEpochAsync();
         await VerifyToolLevelSuspendApproveResumeAndTaskPreGateAsync();
+        await VerifyMultiHighRiskBatchZeroOrphanToolCallAsync();
+        await VerifyResumeSlotCapAndStopCancellationAsync();
         await VerifyBindingNonDriftGuardAsync();
     }
 
@@ -152,6 +154,157 @@ internal static class PhaseBExecutionLoopTests
         var preRes = await preLoop.RunTurnAsync(preGateSession, "r-pre", "sys", tools, new AgentLoopOptions());
         Require(preRes.Ok && !preRes.Suspended && target.WriteCallCount == 2,
             "TaskPreGate compatibility toggle bypasses tool-level suspension");
+    }
+
+    private static async Task VerifyMultiHighRiskBatchZeroOrphanToolCallAsync()
+    {
+        var now = new DateTimeOffset(2026, 12, 5, 11, 0, 0, TimeSpan.Zero);
+        var repo = new PhaseAAgentSessionTests.InMemoryAgentSessionRepository();
+        var envRepo = new InMemoryEnvRepo();
+        var suspRepo = new InMemorySuspensionRepo();
+        var approvals = new ApprovalStore();
+        var owner = new AgentAccessContext(AgentScopeKind.WorkspaceOwner, "workspace:owner", IsOwner: true);
+        var session = repo.CreateSession(owner, new AgentSessionRecord
+        {
+            SessionId = "s-b-multi-hr", ScopeKind = AgentScopeKind.WorkspaceOwner, ScopeKey = "workspace:owner",
+            TargetId = "local.container", Cwd = "/tmp/ws", ApprovalGranularity = ApprovalGranularity.ToolLevel,
+        }, now);
+
+        var target = new FakeExecutionTarget();
+        var registry = new InMemoryTargetRegistry(target);
+        var envBuilder = new EnvironmentSnapshotBuilder(envRepo, repo, () => now, () => ["/tmp/ws"]);
+        var toolApprovals = new ToolApprovalCoordinator(
+            suspRepo, repo, approvals, () => now, () => 1,
+            () => new HashSet<string>(["admin"], StringComparer.Ordinal));
+        var model = new ScriptedAgentModel(
+        [
+            // Single step emits 2 high-risk tool calls: write + bash
+            new AgentModelResponse(true, ToolProtocolMode.NativeTools, "", null,
+                [
+                    new AgentToolCall("call-hr-1", "write", "{\"path\":\"m.txt\",\"content\":\"v1\"}"),
+                    new AgentToolCall("call-hr-2", "bash", "{\"command\":\"echo hi\"}"),
+                ], 10, 5, null, null, null, null),
+            new AgentModelResponse(true, ToolProtocolMode.NativeTools, "", "multi-hr-resumed", [], 10, 5, null, null, null, null),
+        ]);
+
+        var loop = new AgentExecutionLoop(repo, model, registry, envBuilder, toolApprovals, () => now, () => true);
+        var tools = BuiltinExecutionTools.CreateAll(target, new HashSet<string>(["write", "bash"], StringComparer.Ordinal));
+        var coordinator = new AgentSessionCoordinator(
+            repo, () => now,
+            toolApprovals: toolApprovals,
+            resumeDispatcher: (sess, runId, susp, ticket, ct) =>
+                loop.ResumeAfterApprovalAsync(sess, runId, susp, ticket, "sys", tools, new AgentLoopOptions(), ct: ct));
+
+        var suspRes = await loop.RunTurnAsync(session, "r-m1", "sys", tools, new AgentLoopOptions());
+        var rolloutWhileSuspended = repo.ReadRolloutPage(owner, session.SessionId, 0, null, 100).Items;
+        var callsWhileSuspended = rolloutWhileSuspended.Where(e => e.Kind == AgentRolloutKind.ToolCall).ToArray();
+        var resultsWhileSuspended = rolloutWhileSuspended.Where(e => e.Kind == AgentRolloutKind.ToolResult).ToArray();
+        Require(suspRes.Suspended
+            && callsWhileSuspended.Length == 1
+            && callsWhileSuspended[0].ToolCallId == "call-hr-1"
+            && resultsWhileSuspended.Length == 0,
+            "P1-3 Suspending first high-risk call in a multi-high-risk batch writes zero orphan trailing tool_calls");
+
+        var resumed = await coordinator.DecideAndResumeToolSuspensionAsync(
+            suspRes.SuspensionId!, approved: true, approver: "admin", approverRole: "owner", isLiveApprover: true);
+        var rolloutAfterResume = repo.ReadRolloutPage(owner, session.SessionId, 0, null, 100).Items;
+        var finalCalls = rolloutAfterResume.Where(e => e.Kind == AgentRolloutKind.ToolCall).ToArray();
+        var finalResults = rolloutAfterResume.Where(e => e.Kind == AgentRolloutKind.ToolResult).ToArray();
+        Require(resumed.Ok
+            && finalCalls.Length == 1
+            && finalResults.Length == 1
+            && finalCalls[0].ToolCallId == finalResults[0].ToolCallId,
+            "P1-3 After resume every persisted tool_call has a 1:1 matching tool_result");
+    }
+
+    private static async Task VerifyResumeSlotCapAndStopCancellationAsync()
+    {
+        var now = new DateTimeOffset(2026, 12, 5, 11, 30, 0, TimeSpan.Zero);
+        var repo = new PhaseAAgentSessionTests.InMemoryAgentSessionRepository();
+        var suspRepo = new InMemorySuspensionRepo();
+        var approvals = new ApprovalStore();
+        var owner = new AgentAccessContext(AgentScopeKind.WorkspaceOwner, "workspace:owner", IsOwner: true);
+        var busySess = repo.CreateSession(owner, new AgentSessionRecord
+        {
+            SessionId = "s-b-cap-1", ScopeKind = AgentScopeKind.WorkspaceOwner, ScopeKey = "workspace:owner",
+            TargetId = "local.container", Cwd = "/tmp/ws",
+        }, now);
+        var suspSess = repo.CreateSession(owner, new AgentSessionRecord
+        {
+            SessionId = "s-b-cap-2", ScopeKind = AgentScopeKind.WorkspaceOwner, ScopeKey = "workspace:owner",
+            TargetId = "local.container", Cwd = "/tmp/ws",
+        }, now);
+
+        var toolApprovals = new ToolApprovalCoordinator(
+            suspRepo, repo, approvals, () => now, () => 1,
+            () => new HashSet<string>(["admin"], StringComparer.Ordinal));
+        var waiting = toolApprovals.SuspendForApproval(
+            suspSess, "r-orig", 1,
+            new AgentToolCall("tc-cap", "write", "{\"path\":\"x.txt\",\"content\":\"1\"}"),
+            "{\"path\":\"x.txt\",\"content\":\"1\"}",
+            new ExecutionBinding("local.container", "/tmp/ws", "bash", 1, "/tmp/ws"));
+
+        var busyStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var busyRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resumeStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resumeCancelledTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var coordinator = new AgentSessionCoordinator(
+            repo, () => now,
+            dispatcher: new DelegateDispatcher(async (ctx, _, ct) =>
+            {
+                busyStarted.TrySetResult();
+                await busyRelease.Task.WaitAsync(ct);
+                return new AgentRunResult(true, false, "busy-finished");
+            }),
+            maxActiveRuns: 1,
+            toolApprovals: toolApprovals,
+            resumeDispatcher: async (_, _, _, _, ct) =>
+            {
+                resumeStarted.TrySetResult();
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, ct);
+                    return new AgentLoopResult(true, false, false, null, "never");
+                }
+                catch (OperationCanceledException)
+                {
+                    resumeCancelledTcs.TrySetResult();
+                    throw;
+                }
+            });
+
+        var p1 = await coordinator.PromptAsync(owner, busySess.SessionId, "occupy slot", "web", "idem-cap");
+        await busyStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Require(p1.Accepted, "first session occupies maxActiveRuns=1 slot");
+
+        // Attempting to resume while global slots are full must fail cleanly WITHOUT consuming the waiting approval!
+        var capReject = await coordinator.DecideAndResumeToolSuspensionAsync(
+            waiting.SuspensionId, approved: true, approver: "admin", approverRole: "owner", isLiveApprover: true);
+        var stillWaiting = toolApprovals.Find(waiting.SuspensionId);
+        Require(!capReject.Ok
+            && capReject.ReasonCode == "max_active_runs_reached"
+            && stillWaiting is { State: ToolSuspensionStatus.Waiting },
+            "P1-2 DecideAndResume enforces _maxActiveRuns and preserves waiting suspension on rejection");
+
+        busyRelease.TrySetResult();
+        await coordinator.WaitForActiveRunIdleAsync(busySess.SessionId).WaitAsync(TimeSpan.FromSeconds(5));
+
+        var resumeTask = coordinator.DecideAndResumeToolSuspensionAsync(
+            waiting.SuspensionId, approved: true, approver: "admin", approverRole: "owner", isLiveApprover: true).AsTask();
+        await resumeStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var stopped = await coordinator.StopRunAsync(owner, suspSess.SessionId, "operator_abort");
+        await resumeCancelledTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var resumeOutcome = await resumeTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Require(stopped && !resumeOutcome.Ok && repo.GetSession(owner, suspSess.SessionId)!.ActiveRunId is null,
+            "P1-2 StopRunAsync cancels registered resumed run and clears active_run_id");
+    }
+
+    private sealed class DelegateDispatcher(Func<AgentRunContext, Func<IReadOnlyList<AgentInputQueueItem>>, CancellationToken, ValueTask<AgentRunResult>> fn) : IAgentRunDispatcher
+    {
+        public ValueTask<AgentRunResult> DispatchRunAsync(AgentRunContext context, Func<IReadOnlyList<AgentInputQueueItem>> drainSteerInputs, CancellationToken ct)
+            => fn(context, drainSteerInputs, ct);
     }
 
     private static async Task VerifyBindingNonDriftGuardAsync()

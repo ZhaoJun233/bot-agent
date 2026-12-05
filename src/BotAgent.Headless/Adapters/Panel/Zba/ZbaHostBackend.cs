@@ -482,10 +482,21 @@ internal sealed partial class ZbaHostBackend : IZbaBackend, IZbaHttpContribution
         ct.ThrowIfCancellationRequested();
         List<ZbaApprovalSummary> items = [];
         var policyVersion = _approvals?.Capabilities.Policy.PolicyVersion ?? 0;
+        var toolWaiting = _toolApprovals?.ListWaiting() ?? [];
+        var toolRequestIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var suspension in toolWaiting)
+        {
+            toolRequestIds.Add(suspension.ApprovalRequestId);
+        }
+
         if (_approvals is not null)
         {
             foreach (var request in _approvals.PendingApprovals())
             {
+                // Tool-level suspensions allocate their RequestId in the shared ApprovalStore;
+                // emit only the tool_level projection below so callers never see duplicate entries.
+                if (toolRequestIds.Contains(request.RequestId) || _toolApprovals?.Find(request.RequestId) is not null)
+                    continue;
                 items.Add(new ZbaApprovalSummary(
                     request.RequestId,
                     request.ToolId,
@@ -510,21 +521,18 @@ internal sealed partial class ZbaHostBackend : IZbaBackend, IZbaHttpContribution
                 Granularity: "task_pre_gate"));
         }
 
-        if (_toolApprovals is not null)
+        foreach (var suspension in toolWaiting)
         {
-            foreach (var suspension in _toolApprovals.ListWaiting())
-            {
-                items.Add(new ZbaApprovalSummary(
-                    suspension.ApprovalRequestId,
-                    suspension.ToolId,
-                    $"{suspension.ToolId} (session:{suspension.SessionId})",
-                    $"session:{suspension.SessionId}",
-                    DateTimeOffset.FromUnixTimeSeconds(suspension.ExpiresUnix),
-                    suspension.PolicyVersion,
-                    Granularity: "tool_level",
-                    SessionId: suspension.SessionId,
-                    SuspensionId: suspension.SuspensionId));
-            }
+            items.Add(new ZbaApprovalSummary(
+                suspension.ApprovalRequestId,
+                suspension.ToolId,
+                $"{suspension.ToolId} (session:{suspension.SessionId})",
+                $"session:{suspension.SessionId}",
+                DateTimeOffset.FromUnixTimeSeconds(suspension.ExpiresUnix),
+                suspension.PolicyVersion,
+                Granularity: "tool_level",
+                SessionId: suspension.SessionId,
+                SuspensionId: suspension.SuspensionId));
         }
 
         return ValueTask.FromResult<IReadOnlyList<ZbaApprovalSummary>>(items);
@@ -537,38 +545,15 @@ internal sealed partial class ZbaHostBackend : IZbaBackend, IZbaHttpContribution
         if (_approvals is null) throw new ZbaBackendException(503, "approvals_unavailable", "审批组件不可用。");
         var isTaskApproval = _tasks.HasApproval(requestId);
         var toolSuspension = _toolApprovals?.Find(requestId);
-        if (!_box.Current.EnableApprovals && !isTaskApproval && toolSuspension is null)
+        if (!_box.Current.EnableApprovals && (!isTaskApproval || toolSuspension is not null))
             throw new ZbaBackendException(403, "approvals_disabled", "人工审批总开关是关的。");
-        if (!_box.Current.EnableApprovals && toolSuspension is not null)
-            throw new ZbaBackendException(403, "approvals_disabled", "人工审批总开关是关的。");
-        var (ok, reason) = _box.Current.EnableApprovals
-            ? _approvals.PanelDecide(requestId, approve)
-            : (false, "unknown_request");
-        if (!ok && reason == "unknown_request")
+
+        bool ok;
+        string reason;
+        if (toolSuspension is not null && _toolApprovals is not null)
         {
-            // #137：任务级待批单不在 ApprovalUseCase 的租约表里（任务没有 QQ 平台来源，
-            // PanelDecide 只会报 source_unavailable/unknown_request），落到任务运行时自己的入口。
-            switch (_tasks.DecideApproval(requestId, approve))
-            {
-                case AgentTaskApprovalDecision.Approved:
-                    (ok, reason) = (true, "approved");
-                    break;
-                case AgentTaskApprovalDecision.Rejected:
-                    (ok, reason) = (true, "rejected");
-                    break;
-                case AgentTaskApprovalDecision.Expired:
-                    (ok, reason) = (false, "approval_expired");
-                    break;
-                case AgentTaskApprovalDecision.NotPending:
-                    (ok, reason) = (false, "approval_not_pending");
-                    break;
-                case AgentTaskApprovalDecision.Disposed:
-                    (ok, reason) = (false, "disposed");
-                    break;
-            }
-        }
-        if (!ok && reason == "unknown_request" && toolSuspension is not null && _toolApprovals is not null)
-        {
+            // Route tool-level suspensions directly before ApprovalUseCase.PanelDecide, which requires a
+            // platform source lease and would otherwise return source_unavailable before reaching this branch.
             var toolDecision = _sessionCoordinator is not null
                 ? await _sessionCoordinator.DecideAndResumeToolSuspensionAsync(
                     toolSuspension.SuspensionId, approve, caller.SubjectId ?? "zba", "owner", isLiveApprover: true, null, ct).ConfigureAwait(false)
@@ -576,6 +561,35 @@ internal sealed partial class ZbaHostBackend : IZbaBackend, IZbaHttpContribution
                     toolSuspension.SuspensionId, approve, caller.SubjectId ?? "zba", "owner", isLiveApprover: true);
             ok = toolDecision.Ok;
             reason = toolDecision.ReasonCode;
+        }
+        else
+        {
+            (ok, reason) = _box.Current.EnableApprovals
+                ? _approvals.PanelDecide(requestId, approve)
+                : (false, "unknown_request");
+            if (!ok && reason == "unknown_request")
+            {
+                // #137：任务级待批单不在 ApprovalUseCase 的租约表里（任务没有 QQ 平台来源，
+                // PanelDecide 只会报 source_unavailable/unknown_request），落到任务运行时自己的入口。
+                switch (_tasks.DecideApproval(requestId, approve))
+                {
+                    case AgentTaskApprovalDecision.Approved:
+                        (ok, reason) = (true, "approved");
+                        break;
+                    case AgentTaskApprovalDecision.Rejected:
+                        (ok, reason) = (true, "rejected");
+                        break;
+                    case AgentTaskApprovalDecision.Expired:
+                        (ok, reason) = (false, "approval_expired");
+                        break;
+                    case AgentTaskApprovalDecision.NotPending:
+                        (ok, reason) = (false, "approval_not_pending");
+                        break;
+                    case AgentTaskApprovalDecision.Disposed:
+                        (ok, reason) = (false, "disposed");
+                        break;
+                }
+            }
         }
         // #117：事件里的 state 如实反映失败原因（以前无论 expired / 越权 / 租约失效 / 未知编号
         // 一律写成 "rejected"，事后翻事件流分不出“被人拒绝”和“根本没等到人”）。

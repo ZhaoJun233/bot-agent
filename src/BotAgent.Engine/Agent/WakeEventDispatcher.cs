@@ -12,7 +12,7 @@ namespace BotAgent.Engine.Agent;
 /// Validates external Wake triggers (independent secret auth, default-disabled fail-closed,
 /// no subagent/archived targets, sliding rate limit, bounded flood coalescing, and cross-restart idempotency).
 /// </summary>
-public sealed class WakeEventDispatcher : IWakeEventDispatcher
+public sealed class WakeEventDispatcher : IWakeEventDispatcher, IDisposable
 {
     private sealed record BufferedEvent(string Text, string Digest, string BatchId, string? IdempotencyKey);
 
@@ -22,6 +22,7 @@ public sealed class WakeEventDispatcher : IWakeEventDispatcher
         public Queue<BufferedEvent> Buffer { get; } = new();
         public int CollapsedDropped { get; set; }
         public DateTimeOffset? LastDispatchAt { get; set; }
+        public bool BufferedWhileBusy { get; set; }
     }
 
     private readonly IWakeEndpointRepository _wakes;
@@ -32,6 +33,9 @@ public sealed class WakeEventDispatcher : IWakeEventDispatcher
     private readonly Action<string>? _log;
     private readonly object _gate = new();
     private readonly Dictionary<string, EndpointRuntimeState> _states = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _flushGate = new(1, 1);
+    private Timer? _flushTimer;
+    private int _disposed;
 
     public WakeEventDispatcher(
         IWakeEndpointRepository wakes,
@@ -120,6 +124,7 @@ public sealed class WakeEventDispatcher : IWakeEventDispatcher
         var formattedText = $"[Wake:{safeName}] {safeBodySummary}";
 
         List<BufferedEvent>? batchToDispatch = null;
+        List<BufferedEvent>? evictedEvents = null;
         int droppedInFlood = 0;
         bool rateLimited = false;
         bool bufferedOnly = false;
@@ -151,12 +156,21 @@ public sealed class WakeEventDispatcher : IWakeEventDispatcher
                 {
                     if (st.Buffer.Count >= ep.Throttle.MaxBufferEvents)
                     {
-                        st.Buffer.Dequeue();
+                        evictedEvents ??= new List<BufferedEvent>(1);
+                        evictedEvents.Add(st.Buffer.Dequeue());
                         st.CollapsedDropped++;
                         droppedInFlood = 1;
                     }
                     st.Buffer.Enqueue(ev);
+                    if (target.ActiveRunId is not null)
+                    {
+                        st.BufferedWhileBusy = true;
+                    }
                     bufferedOnly = true;
+                    var delayMs = target.ActiveRunId is not null
+                        ? Math.Clamp(ep.Throttle.CoalesceWindowMs > 0 ? ep.Throttle.CoalesceWindowMs : 500, 50, 5000)
+                        : ComputeRemainingWindowMs(st, ep.Throttle.CoalesceWindowMs, now);
+                    ScheduleFlushTimerLocked(delayMs);
                 }
                 else
                 {
@@ -165,6 +179,7 @@ public sealed class WakeEventDispatcher : IWakeEventDispatcher
                     batchToDispatch.Add(ev);
                     droppedInFlood = st.CollapsedDropped;
                     st.CollapsedDropped = 0;
+                    st.BufferedWhileBusy = false;
                     st.LastDispatchAt = now;
                 }
             }
@@ -177,6 +192,16 @@ public sealed class WakeEventDispatcher : IWakeEventDispatcher
                 deterministicBatchId, ep.EndpointId, target.SessionId, digest, 1, false,
                 WakeBatchState.Dropped, null, nowUnix, nowUnix), now);
             return (429, "wake_rate_limited", null);
+        }
+
+        if (evictedEvents is not null)
+        {
+            foreach (var evicted in evictedEvents)
+            {
+                _wakes.UpsertBatch(new WakeBatchRecord(
+                    evicted.BatchId, ep.EndpointId, target.SessionId, evicted.Digest, 1, true,
+                    WakeBatchState.Dropped, null, nowUnix, nowUnix), now);
+            }
         }
 
         if (droppedInFlood > 0)
@@ -210,6 +235,7 @@ public sealed class WakeEventDispatcher : IWakeEventDispatcher
                 while (st.Buffer.Count > 0) list.Add(st.Buffer.Dequeue());
                 var collapsed = st.CollapsedDropped;
                 st.CollapsedDropped = 0;
+                st.BufferedWhileBusy = false;
                 st.LastDispatchAt = now;
                 candidates.Add((id, list, collapsed));
             }
@@ -226,6 +252,85 @@ public sealed class WakeEventDispatcher : IWakeEventDispatcher
             if (status is 200 or 202) dispatched++;
         }
         return dispatched;
+    }
+
+    public async ValueTask<int> FlushDueBuffersAsync(string? targetSessionId = null, CancellationToken ct = default)
+    {
+        if (Volatile.Read(ref _disposed) != 0) return 0;
+        await _flushGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var now = _now();
+            var dispatched = 0;
+            int? nextRequeueDelayMs = null;
+            var ready = new List<(WakeEndpointConfig Ep, AgentSessionRecord Target, List<BufferedEvent> Events, int Collapsed)>();
+
+            lock (_gate)
+            {
+                foreach (var (id, st) in _states)
+                {
+                    if (st.Buffer.Count == 0) continue;
+                    var ep = _wakes.GetById(id);
+                    var target = ep is null ? null : _sessions.GetSessionInternal(ep.TargetSessionId);
+                    if (ep is null || !ep.Enabled || target is null
+                        || target.ScopeKind == AgentScopeKind.Subagent || target.Status != AgentSessionStatus.Active)
+                    {
+                        st.Buffer.Clear();
+                        st.CollapsedDropped = 0;
+                        st.BufferedWhileBusy = false;
+                        continue;
+                    }
+
+                    if (targetSessionId is not null && !string.Equals(target.SessionId, targetSessionId, StringComparison.Ordinal))
+                    {
+                        var waitMs = ComputeRemainingWindowMs(st, ep.Throttle.CoalesceWindowMs, now);
+                        nextRequeueDelayMs = nextRequeueDelayMs is null ? waitMs : Math.Min(nextRequeueDelayMs.Value, waitMs);
+                        continue;
+                    }
+
+                    if (target.ActiveRunId is not null)
+                    {
+                        var busyWaitMs = Math.Clamp(ep.Throttle.CoalesceWindowMs > 0 ? ep.Throttle.CoalesceWindowMs : 500, 50, 5000);
+                        nextRequeueDelayMs = nextRequeueDelayMs is null ? busyWaitMs : Math.Min(nextRequeueDelayMs.Value, busyWaitMs);
+                        continue;
+                    }
+
+                    var remainingMs = ComputeRemainingWindowMsRaw(st, ep.Throttle.CoalesceWindowMs, now);
+                    var dueFromCompletedRun = targetSessionId is not null && st.BufferedWhileBusy;
+                    if (!dueFromCompletedRun && remainingMs > 0)
+                    {
+                        var clamped = Math.Clamp((int)Math.Ceiling(remainingMs), 50, 5000);
+                        nextRequeueDelayMs = nextRequeueDelayMs is null ? clamped : Math.Min(nextRequeueDelayMs.Value, clamped);
+                        continue;
+                    }
+
+                    var list = new List<BufferedEvent>(st.Buffer.Count);
+                    while (st.Buffer.Count > 0) list.Add(st.Buffer.Dequeue());
+                    var collapsed = st.CollapsedDropped;
+                    st.CollapsedDropped = 0;
+                    st.BufferedWhileBusy = false;
+                    st.LastDispatchAt = now;
+                    ready.Add((ep, target, list, collapsed));
+                }
+
+                if (nextRequeueDelayMs is { } nextMs)
+                {
+                    ScheduleFlushTimerLocked(nextMs);
+                }
+            }
+
+            foreach (var (ep, target, events, collapsed) in ready)
+            {
+                var (status, _, _) = await DispatchMergedBatchAsync(ep, target, events, collapsed > 0, now, ct).ConfigureAwait(false);
+                if (status is 200 or 202) dispatched++;
+            }
+
+            return dispatched;
+        }
+        finally
+        {
+            _flushGate.Release();
+        }
     }
 
     private async ValueTask<(int HttpStatus, string Code, string? BatchId)> DispatchMergedBatchAsync(
@@ -257,12 +362,24 @@ public sealed class WakeEventDispatcher : IWakeEventDispatcher
 
         if (inject.Replayed)
         {
-            _wakes.UpsertBatch(new WakeBatchRecord(
-                lead.BatchId, ep.EndpointId, target.SessionId, digest, events.Count, floodCollapsed,
-                WakeBatchState.Accepted, inject.InputId, nowUnix, nowUnix), now);
+            foreach (var ev in events)
+            {
+                var isLead = ReferenceEquals(ev, lead);
+                _wakes.UpsertBatch(new WakeBatchRecord(
+                    ev.BatchId, ep.EndpointId, target.SessionId, isLead ? digest : ev.Digest,
+                    isLead ? events.Count : 1, isLead && floodCollapsed,
+                    WakeBatchState.Accepted, inject.InputId, nowUnix, nowUnix), now);
+            }
             return (200, "replayed", lead.BatchId);
         }
 
+        for (var i = 0; i < events.Count - 1; i++)
+        {
+            var mergedEv = events[i];
+            _wakes.UpsertBatch(new WakeBatchRecord(
+                mergedEv.BatchId, ep.EndpointId, target.SessionId, mergedEv.Digest,
+                1, false, WakeBatchState.Accepted, inject.InputId, nowUnix, nowUnix), now);
+        }
         _wakes.UpsertBatch(new WakeBatchRecord(
             lead.BatchId, ep.EndpointId, target.SessionId, digest, events.Count, floodCollapsed,
             WakeBatchState.Accepted, inject.InputId, nowUnix, nowUnix), now);
@@ -388,5 +505,59 @@ public sealed class WakeEventDispatcher : IWakeEventDispatcher
         }
         value = string.Empty;
         return false;
+    }
+
+    private static double ComputeRemainingWindowMsRaw(EndpointRuntimeState st, int coalesceWindowMs, DateTimeOffset now)
+    {
+        if (coalesceWindowMs <= 0 || st.LastDispatchAt is not { } last) return 0;
+        return Math.Max(0, coalesceWindowMs - (now - last).TotalMilliseconds);
+    }
+
+    private static int ComputeRemainingWindowMs(EndpointRuntimeState st, int coalesceWindowMs, DateTimeOffset now)
+    {
+        var raw = ComputeRemainingWindowMsRaw(st, coalesceWindowMs, now);
+        return Math.Clamp((int)Math.Ceiling(raw > 0 ? raw : coalesceWindowMs), 50, 5000);
+    }
+
+    private void ScheduleFlushTimerLocked(int delayMs)
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+        var bounded = Math.Clamp(delayMs, 50, 5000);
+        if (_flushTimer is null)
+        {
+            _flushTimer = new Timer(_ => _ = FlushDueBuffersSafeAsync(), null, bounded, Timeout.Infinite);
+        }
+        else
+        {
+            try { _flushTimer.Change(bounded, Timeout.Infinite); }
+            catch (ObjectDisposedException) { }
+        }
+    }
+
+    private async Task FlushDueBuffersSafeAsync()
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+        try
+        {
+            await FlushDueBuffersAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log?.Invoke($"[Wake] 自动刷出缓冲队列异常: {ex.GetType().Name}");
+        }
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        Timer? timer;
+        lock (_gate)
+        {
+            timer = _flushTimer;
+            _flushTimer = null;
+            _states.Clear();
+        }
+        timer?.Dispose();
+        _flushGate.Dispose();
     }
 }

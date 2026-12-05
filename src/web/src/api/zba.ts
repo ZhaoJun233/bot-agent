@@ -346,6 +346,9 @@ export interface ZbaApprovalSummary {
   session: string
   expiresAt: string
   policyVersion: number
+  granularity?: string | null
+  sessionId?: string | null
+  suspensionId?: string | null
 }
 
 export interface ZbaApprovalDecisionResult {

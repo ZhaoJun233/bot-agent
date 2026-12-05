@@ -141,7 +141,7 @@ function handleError(err: unknown): void {
   const ui = toUiError(err)
   const resolved = errorName(ui.code)
   error.value = resolved ? { ...ui, message: resolved } : ui
-  if (ui.status === 401 || (ui.status === 403 && (canWrite.value || ui.code === 'forbidden'))) {
+  if (ui.status === 401 || (ui.status === 403 && ui.code === 'forbidden')) {
     emit('auth-expired', ui)
   }
 }

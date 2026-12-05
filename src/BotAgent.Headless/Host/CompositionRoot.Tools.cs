@@ -205,6 +205,12 @@ internal static partial class CompositionRoot
                 if (BotAgent.Domain.Agent.AgentRetentionPolicy.IsWorkspaceSoftLimitExceeded(workspaceBytes))
                     FileLog.Warn("AgentStorage", $"workspace:owner 会话存储已达 {workspaceBytes / (1024 * 1024)} MiB，接近或超过 256 MiB 软上限。");
             }
+            if (a.WakeDispatcher is { } wakeDispatcher)
+            {
+                _ = wakeDispatcher.FlushDueBuffersAsync().AsTask().ContinueWith(
+                    t => FileLog.Write("Wake", $"周期唤醒投递巡检异常: {t.Exception?.GetBaseException().GetType().Name}"),
+                    TaskContinuationOptions.OnlyOnFaulted);
+            }
         });
 
         a.Background = new BackgroundEvaluatorQueue(new BackgroundEvaluatorOptions
@@ -509,6 +515,7 @@ internal static partial class CompositionRoot
         a.SessionRepository = sessionRepo;
         a.SubagentStore = subagentRepo;
         BotAgent.Engine.Agent.ISubagentOrchestrator? subagentOrch = null;
+        BotAgent.Engine.Agent.WakeEventDispatcher? wakeDispatcher = null;
         var dispatcher = new LiveAgentRunDispatcher(a, targetRegistry, handleAffinity, sessionRepo, subagentRepo, () => subagentOrch, execLoop);
         var coordinator = new BotAgent.Engine.Agent.AgentSessionCoordinator(
             sessionRepo, () => BotAgent.Adapters.Time.Clock.Now,
@@ -524,8 +531,13 @@ internal static partial class CompositionRoot
                     SessionSystemPrompt(sess), tools, opts, ct: token);
             },
             onEvent: (evtType, sid, state, reason) => a.OnAgentSessionEvent?.Invoke(evtType, sid, state, reason),
-            onRunCompleted: (sid, rid, ok, susp, err, tok) =>
-                subagentOrch?.HandleChildRunOutcomeAsync(sid, rid, ok, susp, err, tok) ?? ValueTask.CompletedTask);
+            onRunCompleted: async (sid, rid, ok, susp, err, tok) =>
+            {
+                if (subagentOrch is not null)
+                    await subagentOrch.HandleChildRunOutcomeAsync(sid, rid, ok, susp, err, tok).ConfigureAwait(false);
+                if (!susp && wakeDispatcher is not null)
+                    await wakeDispatcher.FlushDueBuffersAsync(sid, tok).ConfigureAwait(false);
+            });
         subagentOrch = new BotAgent.Engine.Agent.SubagentOrchestrator(
             sessionRepo,
             subagentRepo,
@@ -544,13 +556,15 @@ internal static partial class CompositionRoot
         a.SessionCoordinator.ReconcileOnStartup();
         var wakeStore = new StorageModule::BotAgent.Adapters.Persistence.AgentWakeStore();
         a.WakeStore = wakeStore;
-        a.WakeDispatcher = new BotAgent.Engine.Agent.WakeEventDispatcher(
+        wakeDispatcher = new BotAgent.Engine.Agent.WakeEventDispatcher(
             wakeStore,
             sessionRepo,
             coordinator,
             () => BotAgent.Adapters.Time.Clock.UtcNow,
             (evtType, sid, state, reason) => a.OnAgentSessionEvent?.Invoke(evtType, sid, state, reason),
             msg => FileLog.Write("Wake", msg));
+        a.OwnedTransports.Add(wakeDispatcher);
+        a.WakeDispatcher = wakeDispatcher;
         return localTarget;
     }
 

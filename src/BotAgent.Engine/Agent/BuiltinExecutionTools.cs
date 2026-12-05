@@ -242,6 +242,11 @@ public static class BuiltinExecutionTools
             var workdir = GetString(p, "workdir");
             var sec = Math.Clamp(GetInt(p, "timeout_seconds", (int)defaultTimeout.TotalSeconds), 1, 300);
             var res = await target.StartCommandAsync(binding, cmd, workdir, TimeSpan.FromSeconds(sec), background: false, ct).ConfigureAwait(false);
+            if (res.Ok && !res.Completed && !string.IsNullOrWhiteSpace(res.ProcessHandleId))
+            {
+                await target.TerminateProcessAsync(binding, res.ProcessHandleId, CancellationToken.None).ConfigureAwait(false);
+                return (false, $"process_failed:command_timeout\n{res.Stdout}".TrimEnd(), res.Truncated, "command_timeout");
+            }
             return FormatProcessStart(res);
         }
     }
@@ -376,6 +381,11 @@ public static class BuiltinExecutionTools
             TryParseObject(call.ArgumentsJson, out var p);
             var res = await target.StartCommandAsync(
                 binding, "docker " + (GetString(p, "command") ?? string.Empty), null, defaultTimeout, background: false, ct).ConfigureAwait(false);
+            if (res.Ok && !res.Completed && !string.IsNullOrWhiteSpace(res.ProcessHandleId))
+            {
+                await target.TerminateProcessAsync(binding, res.ProcessHandleId, CancellationToken.None).ConfigureAwait(false);
+                return (false, $"process_failed:command_timeout\n{res.Stdout}".TrimEnd(), res.Truncated, "command_timeout");
+            }
             return FormatProcessStart(res);
         }
     }

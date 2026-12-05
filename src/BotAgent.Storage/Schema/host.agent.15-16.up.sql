@@ -82,7 +82,7 @@ CREATE TABLE IF NOT EXISTS agent_input_queue(
 
 CREATE UNIQUE INDEX IF NOT EXISTS ux_agent_input_idempotency
   ON agent_input_queue(session_id, idempotency_key)
-  WHERE idempotency_key IS NOT NULL;
+  WHERE idempotency_key IS NOT NULL AND state <> 'cancelled';
 
 CREATE INDEX IF NOT EXISTS idx_agent_input_pending
   ON agent_input_queue(session_id, state, kind, sort_order);

@@ -30,7 +30,7 @@ internal static class PhaseEExecutionNodeTests
             TargetId = "local.container",
             Cwd = "/data",
         }, now);
-        var subSession = repo.CreateSession(subCtx, new AgentSessionRecord
+        var subSession = repo.CreateSession(owner, new AgentSessionRecord
         {
             SessionId = "sub-1",
             ScopeKind = AgentScopeKind.Subagent,

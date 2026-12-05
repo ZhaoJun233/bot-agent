@@ -83,7 +83,8 @@ internal static class PhaseBStorageExecutionTests
     {
         var workDir = Path.Combine(Path.GetTempPath(), "botagent-exec-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(workDir);
-        using var target = new LocalContainerExecutionTarget(() => workDir);
+        var procMgr = new BoundedAsyncProcessManager();
+        using var target = new LocalContainerExecutionTarget(() => workDir, processes: procMgr);
         try
         {
             var binding = await target.BindAsync(workDir);
@@ -111,6 +112,21 @@ internal static class PhaseBStorageExecutionTests
             var io = await target.WriteStdinAsync(binding, start.ProcessHandleId!, "hello-stdin" + Environment.NewLine, closeStdin: true, TimeSpan.FromSeconds(10));
             check(io.Ok && io.Exited && io.ExitCode == 0 && io.Stdout.Contains("hello-stdin", StringComparison.Ordinal),
                 $"WriteStdinAsync delivers input, drains bounded stdout, and reclaims on exit (ok={io.Ok}, exited={io.Exited}, code={io.ExitCode}, outLen={io.Stdout.Length}, err={io.ErrorCode}, stderr={io.Stderr})");
+
+            // P1-3: synchronous timeouts kill & reclaim all slots (17 timeouts > MaxConcurrentProcesses=16)
+            var sleepCmd = OperatingSystem.IsWindows() ? "ping -n 6 127.0.0.1 >nul" : "sleep 3";
+            var allReclaimed = true;
+            for (var i = 0; i < BoundedAsyncProcessManager.MaxConcurrentProcesses + 1; i++)
+            {
+                var syncTo = await target.StartCommandAsync(binding, sleepCmd, workDir, TimeSpan.FromMilliseconds(80), background: false);
+                if (syncTo.Ok || syncTo.ErrorCode != "command_timeout" || syncTo.ProcessHandleId is not null)
+                {
+                    allReclaimed = false;
+                    break;
+                }
+            }
+            check(allReclaimed && procMgr.ActiveCount == 0 && procMgr.CurrentGlobalBufferBytes == 0,
+                $"P1-3 Synchronous command timeouts kill & reclaim process slots (active={procMgr.ActiveCount}, buf={procMgr.CurrentGlobalBufferBytes})");
         }
         finally
         {

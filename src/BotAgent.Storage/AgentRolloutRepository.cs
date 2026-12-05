@@ -196,6 +196,8 @@ internal sealed class AgentRolloutRepository
         AgentAccessContext access, AgentSessionRecord source, string newSessionId, string newTitle, long throughSeq, DateTimeOffset now)
     {
         AgentScopeGuard.EnsureCanAccessSession(access, source);
+        if (source.ScopeKind == AgentScopeKind.Subagent)
+            throw new InvalidOperationException("subagent_fork_forbidden");
         ArgumentException.ThrowIfNullOrWhiteSpace(newSessionId);
         var nowUnix = now.ToUnixTimeSeconds();
         var clampedThrough = Math.Clamp(throughSeq, 0, source.CurrentHeadSeq);

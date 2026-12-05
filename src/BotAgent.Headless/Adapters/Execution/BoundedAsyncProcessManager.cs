@@ -87,22 +87,38 @@ public sealed class BoundedAsyncProcessManager : IDisposable
         _processes[handleId] = entry;
         entry.StartPumps();
 
-        if (!background)
+        try
         {
-            await WaitBoundedAsync(entry, waitTimeout, ct).ConfigureAwait(false);
+            if (!background)
+            {
+                await WaitBoundedAsync(entry, waitTimeout, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await Task.Delay(Math.Min(50, (int)Math.Max(0, waitTimeout.TotalMilliseconds)), ct).ConfigureAwait(false);
+            }
         }
-        else
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            await Task.Delay(Math.Min(50, (int)Math.Max(0, waitTimeout.TotalMilliseconds)), ct).ConfigureAwait(false);
+            await CleanupEntryAsync(handleId).ConfigureAwait(false);
+            throw;
+        }
+
+        var timedOut = !background && !entry.HasExited;
+        if (timedOut)
+        {
+            await entry.TerminateAndWaitPumpsAsync().ConfigureAwait(false);
         }
 
         var (stdout, stderr, truncated) = entry.DrainIncremental();
-        var completed = entry.HasExited;
+        var completed = !timedOut && entry.HasExited;
         int? exitCode = completed ? entry.SafeExitCode : null;
-        if (completed)
+        if (completed || timedOut)
         {
             await CleanupEntryAsync(handleId).ConfigureAwait(false);
-            return new(true, null, exitCode, stdout, stderr, true, truncated, null);
+            return timedOut
+                ? new(false, null, null, stdout, stderr, false, truncated, "command_timeout")
+                : new(true, null, exitCode, stdout, stderr, true, truncated, null);
         }
 
         return new(true, handleId, null, stdout, stderr, false, truncated, null);
@@ -280,6 +296,17 @@ public sealed class BoundedAsyncProcessManager : IDisposable
                 _owner.ReleaseGlobalBytes(release);
                 return (outText, errText, truncated);
             }
+        }
+
+        public async Task TerminateAndWaitPumpsAsync()
+        {
+            try { if (!_process.HasExited) _process.Kill(entireProcessTree: true); } catch { }
+            try
+            {
+                if (_stdoutPump is not null) await _stdoutPump.WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false);
+                if (_stderrPump is not null) await _stderrPump.WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false);
+            }
+            catch { }
         }
 
         public async Task DisposeAndReclaimAsync()

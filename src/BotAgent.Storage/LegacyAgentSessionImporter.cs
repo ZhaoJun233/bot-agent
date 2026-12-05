@@ -29,6 +29,7 @@ public static class LegacyAgentSessionImporter
         var importedEntries = 0;
         var skippedHost = 0;
         var nowUnix = now.ToUnixTimeSeconds();
+        var usedSessionIds = new HashSet<string>(StringComparer.Ordinal);
 
         AppDatabase.Write(conn =>
         {
@@ -45,10 +46,14 @@ public static class LegacyAgentSessionImporter
                         continue;
                     }
 
-                    var sid = string.IsNullOrWhiteSpace(legacy.Id) ? AgentSessionSnapshotCodec.NewId() : legacy.Id;
+                    var rawId = legacy.Id;
+                    var isCurrent = !string.IsNullOrWhiteSpace(rawId)
+                        && string.Equals(rawId, currentServerId, StringComparison.Ordinal);
+                    var sid = string.IsNullOrWhiteSpace(rawId) || !usedSessionIds.Add(rawId)
+                        ? NextUniqueSessionId(usedSessionIds)
+                        : rawId;
                     var createdAt = legacy.CreatedAt == default ? now : legacy.CreatedAt;
                     var updatedAt = legacy.UpdatedAt == default ? createdAt : legacy.UpdatedAt;
-                    var isCurrent = string.Equals(sid, currentServerId, StringComparison.Ordinal);
 
                     AgentSessionRepository.CreateSessionInTx(conn, new AgentSessionRecord
                     {
@@ -128,5 +133,14 @@ public static class LegacyAgentSessionImporter
 
         TextSnapshotFile.Rename(jsonPath, jsonPath + ".migrated");
         log?.Invoke($"已迁移 legacy agent-sessions.json 到 SQLite v16（server 会话 {importedSessions} 个、历史/流水 {importedEntries} 条，跳过只读 host {skippedHost} 个）并归档原文件");
+    }
+
+    private static string NextUniqueSessionId(HashSet<string> usedSessionIds)
+    {
+        while (true)
+        {
+            var candidate = AgentSessionSnapshotCodec.NewId();
+            if (usedSessionIds.Add(candidate)) return candidate;
+        }
     }
 }

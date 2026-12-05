@@ -224,7 +224,8 @@ public sealed class AgentExecutionLoop
         AgentLoopOptions options,
         CancellationToken ct)
     {
-        var prepared = new List<(IAgentTool Tool, AgentToolCall Call, string Normalized)>();
+        var readOnlyBatch = new List<(IAgentTool Tool, AgentToolCall Call)>();
+        var serialBatch = new List<(IAgentTool Tool, AgentToolCall Call, string Normalized)>();
         foreach (var rawCall in rawCalls)
         {
             if (!toolMap.TryGetValue(rawCall.ToolName, out var tool))
@@ -242,13 +243,25 @@ public sealed class AgentExecutionLoop
             }
 
             var call = rawCall with { ArgumentsJson = normalized };
-            AppendToolCall(session.SessionId, runId, call);
-            prepared.Add((tool, call, normalized));
+            if (!tool.Schema.Exclusive && !tool.IsHighRisk)
+            {
+                readOnlyBatch.Add((tool, call));
+            }
+            else
+            {
+                // Defer AppendToolCall until right before execution/suspension so suspending on an earlier
+                // high-risk tool never leaves trailing tool_call entries without matching tool_results.
+                serialBatch.Add((tool, call, normalized));
+            }
         }
 
-        var readOnlyBatch = prepared.Where(x => !x.Tool.Schema.Exclusive && !x.Tool.IsHighRisk).ToArray();
-        if (readOnlyBatch.Length > 0)
+        if (readOnlyBatch.Count > 0)
         {
+            foreach (var (_, call) in readOnlyBatch)
+            {
+                AppendToolCall(session.SessionId, runId, call);
+            }
+
             var results = await Task.WhenAll(readOnlyBatch.Select(async item =>
             {
                 var res = await item.Tool.ExecuteAsync(item.Call, binding, ct).ConfigureAwait(false);
@@ -261,8 +274,9 @@ public sealed class AgentExecutionLoop
             }
         }
 
-        foreach (var (tool, call, normalized) in prepared.Where(x => x.Tool.Schema.Exclusive || x.Tool.IsHighRisk))
+        foreach (var (tool, call, normalized) in serialBatch)
         {
+            AppendToolCall(session.SessionId, runId, call);
             var mustSuspend = tool.IsHighRisk
                               && options.RequireApprovalForHighRisk
                               && _approvalsEnabled()

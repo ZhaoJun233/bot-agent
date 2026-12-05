@@ -152,7 +152,7 @@ erDiagram
 
 ---
 
-## 3. 物理表结构全量清单（35 张业务表）
+## 3. 物理表结构全量清单（40 张业务表）
 
 > [!NOTE]
 > `configuration_field_modes_upgrade` 仅在 v11/v14 升级事务内作为瞬态重建表存在，迁移完成后即被 `RENAME` 覆盖，不作为常驻表统计。
@@ -223,7 +223,7 @@ erDiagram
 | `token_usage` | `PK (tenant_id)` | `used_prompt_tokens INTEGER DEFAULT 0 CHECK(0..2147483647)`, `used_completion_tokens INTEGER DEFAULT 0 CHECK(0..2147483647)`, `reset_date TEXT('')`, `updated_at` | `host.token-usage`（宿主） | 各平台/会话租户 UTC 日 Token 实际计量账本；与配额策略拆表防止插件卸载误伤计量 |
 | `tenant_quotas` | `PK (tenant_id)` | `daily_token_limit INTEGER DEFAULT 50000`, `updated_at` | `preset.feature.token-quota`（市场插件；迁移前缀 `preset.token-quota`） | 各租户每日 Token 限额策略配置 |
 
-### 3.8 持久 Agent Session 内核、工具级审批/快照与子代理表（7 张表，Schema v16–v18 引入）
+### 3.8 持久 Agent Session 内核、工具级审批/快照、子代理与 Wake 唤醒表（9 张表，Schema v16–v19 引入）
 
 | 表名 | 主键 / 约束 | 关键字段（类型 / 默认值 / 约束） | 索引 | 业务语义 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -234,6 +234,8 @@ erDiagram
 | `agent_tool_suspensions` | `PK (suspension_id)`<br/>`UNIQUE(approval_request_id)` | `session_id FK`, `run_id`, `step_index`, `tool_call_id`, `tool_id`, `args_digest`, `execution_binding_json`, `policy_version`, `granularity`, `state`, `expires_unix` | `idx_agent_suspensions_waiting`、`idx_agent_suspensions_session` | v17 工具级审批挂起单与冻结绑定状态（零落盘 HMAC 密钥；重启 `waiting -> lost_on_restart`） |
 | `agent_env_snapshots` | `PK (snapshot_id)` | `session_id FK`, `target_id`, `cwd`, `fingerprint_sha256`, `compaction_epoch`, `skills_count`, `agents_md_hash`, `partial`, `rollout_seq` | `idx_agent_env_latest` | v17 确定性环境快照指纹历史（变化或 Compaction 时追加） |
 | `agent_subagents` | `PK (child_session_id)`<br/>`CHECK(child <> parent)` | `parent_session_id FK`, `root_scope_kind`, `root_scope_key`, `title`, `delegated_tool_scope_json`, `model_profile_id`, `inherit_context`, `state`, `last_report_seq`, `last_terminal_run_id`, `last_wakeup_input_id` | `idx_agent_subagents_parent`<br/>`trg_agent_subagents_no_nesting` | v18 严格 1 层异步子代理连接表（DB 触发器禁止套娃；重启 `waiting_approval->stopped`、`running->failed`） |
+| `agent_wake_endpoints` | `PK (endpoint_id)` | `target_session_id FK`, `display_name`, `secret_ref`, `secret_sha256`, `auth_mode('bearer'\|'hmac_sha256')`, `enabled`, `rate_limit_per_min`, `coalesce_window_ms`, `max_buffer_events`, `dropped_events_total` | `idx_agent_wake_endpoints_target`<br/>`trg_agent_wake_no_subagent` | v19 默认关闭的外部 Wake 唤醒端点配置（禁绑定子代理；明文存 `secrets`） |
+| `agent_wake_batches` | `PK (batch_id)` | `endpoint_id FK`, `target_session_id`, `content_digest`, `event_count`, `flood_collapsed`, `state('buffered'\|'accepted'\|'handled'\|'rejected'\|'dropped')`, `wakeup_input_id`, `created_unix` | `idx_agent_wake_batches_ep` | v19 唤醒批次去重、防洪合并与投递状态账本（终态保留 7 天 / 单端点 500 条） |
 
 ---
 

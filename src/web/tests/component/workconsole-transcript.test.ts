@@ -301,11 +301,133 @@ describe('WorkConsoleTranscript & WorkspacePage Phase C integration', () => {
     await wrapper.get('[data-testid="wc-search-submit"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="ws-error"]').text()).toContain('workspace:owner')
+    // P2-3: business 403 scope_not_allowed must NOT demote admin or emit auth-expired
+    expect(wrapper.emitted('auth-expired')).toBeUndefined()
+
+    // P2-3: 403 forbidden DOES emit auth-expired
+    const forbiddenClient = makeConsoleClient({
+      searchAgentSessions: vi.fn(async () => {
+        throw new ZbaRequestError(403, 'forbidden', '需要管理员凭据')
+      }),
+    })
+    await wrapper.setProps({ client: forbiddenClient })
+    await flushPromises()
+    await wrapper.get('[data-testid="wc-search-input"]').setValue('denied')
+    await wrapper.get('[data-testid="wc-search-submit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('auth-expired')).toHaveLength(1)
 
     // Downgrade to read mode clears console immediately
     await wrapper.setProps({ mode: 'read', writesEnabled: false })
     await flushPromises()
     expect(wrapper.find('[data-testid="wc-console"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="ws-readonly-banner"]').exists()).toBe(true)
+  })
+
+  it('P1-5 guards refreshSubagents, selectSession failure, runSearch, and queue mutations against stale out-of-order responses', async () => {
+    let resolveSubA!: (v: { parentSessionId: string; items: ZbaSubagentSummary[] }) => void
+    const subAPromise = new Promise<{ parentSessionId: string; items: ZbaSubagentSummary[] }>((r) => {
+      resolveSubA = r
+    })
+    let subCall = 0
+    let failSecondDetail = false
+    let resolveSearch!: (v: { query: string; hits: Array<Record<string, unknown>> }) => void
+    const searchPromise = new Promise<{ query: string; hits: Array<Record<string, unknown>> }>((r) => {
+      resolveSearch = r
+    })
+    let resolveDelete!: (v: { sessionId: string; items: unknown[] }) => void
+    const deletePromise = new Promise<{ sessionId: string; items: unknown[] }>((r) => {
+      resolveDelete = r
+    })
+
+    const subB: ZbaSubagentSummary = {
+      childSessionId: 'sub-b-only',
+      parentSessionId: 'ws-second',
+      title: 'B专属子代理',
+      state: 'running',
+      delegatedTools: ['read'],
+      modelProfileId: 'primary',
+      inheritContext: false,
+      lastReportSeq: 0,
+      createdAt: '2026-12-05T00:00:00Z',
+      updatedAt: '2026-12-05T00:00:00Z',
+    }
+
+    const baseClient = makeConsoleClient()
+    const origReadRollout = baseClient.readAgentRollout
+    const client = makeConsoleClient({
+      listAgentSubagents: vi.fn((sessionId: string) => {
+        subCall++
+        if (sessionId === 'ws-main' && subCall === 2) return subAPromise
+        if (sessionId === 'ws-second') return Promise.resolve({ parentSessionId: 'ws-second', items: [subB] })
+        return Promise.resolve({ parentSessionId: sessionId, items: [] })
+      }),
+      readAgentRollout: vi.fn((sessionId: string, opts?: { beforeSeq?: number; limit?: number }) => {
+        if (failSecondDetail && sessionId === 'ws-second') {
+          return Promise.reject(new ZbaRequestError(500, 'read_failed', 'boom'))
+        }
+        return origReadRollout(sessionId, opts)
+      }),
+      searchAgentSessions: vi.fn(() => searchPromise),
+      deleteAgentInput: vi.fn(() => deletePromise),
+    })
+
+    const wrapper = mount(WorkConsoleTranscript, {
+      props: { client, canWrite: true, active: true },
+    })
+    mounted.push(wrapper)
+    await flushPromises()
+
+    // 1. Subagent refresh in flight on ws-main while switching to ws-second
+    await wrapper.get('[data-testid="wc-subagents-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="wc-sub-refresh"]').trigger('click')
+    await wrapper.get('[data-testid="wc-session-select"]').setValue('ws-second')
+    await flushPromises()
+    resolveSubA({
+      parentSessionId: 'ws-main',
+      items: [{ ...subB, childSessionId: 'stale-sub-from-A', parentSessionId: 'ws-main', title: '旧会话串台子代理' }],
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="wc-sub-card-stale-sub-from-A"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="wc-sub-card-sub-b-only"]').exists()).toBe(true)
+
+    // 2. Switching to ws-second when detail load fails clears ws-main stale data immediately
+    await wrapper.get('[data-testid="wc-session-select"]').setValue('ws-main')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="wc-transcript"]').text()).toContain('请检查环境')
+
+    failSecondDetail = true
+    await wrapper.get('[data-testid="wc-session-select"]').setValue('ws-second')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="wc-transcript"]').text()).not.toContain('请检查环境')
+    expect(wrapper.emitted('error')).toHaveLength(1)
+    failSecondDetail = false
+
+    // 3. runSearch in flight when clearSensitiveState() (or read downgrade) runs does not backfill
+    await wrapper.get('[data-testid="wc-session-select"]').setValue('ws-main')
+    await flushPromises()
+    await wrapper.get('[data-testid="wc-search-input"]').setValue('race-query')
+    await wrapper.get('[data-testid="wc-search-submit"]').trigger('click')
+    await wrapper.setProps({ canWrite: false })
+    await flushPromises()
+    resolveSearch({
+      query: 'race-query',
+      hits: [{ sessionId: 'ws-main', sourceSessionId: 'ws-main', entryId: 'e-stale', seq: 1, kind: 'user_input', snippet: 'stale', startOffset: 0, totalChars: 5, createdAt: '2026-12-05T00:00:00Z' }],
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="wc-search-results"]').exists()).toBe(false)
+
+    // 4. Pending input mutation in flight when switching / downgrading does not overwrite pendingInputs
+    await wrapper.setProps({ canWrite: true })
+    await flushPromises()
+    await wrapper.get('[data-testid="wc-queue-delete-in-a"]').trigger('click')
+    await wrapper.setProps({ canWrite: false })
+    await flushPromises()
+    resolveDelete({
+      sessionId: 'ws-main',
+      items: [{ inputId: 'in-zombie', sessionId: 'ws-main', kind: 'followup', state: 'pending', sortOrder: 0, text: '僵尸队列项', sourceKind: 'web', createdAt: '2026-12-05T00:00:00Z', updatedAt: '2026-12-05T00:00:00Z' }],
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="wc-queue-item-in-zombie"]').exists()).toBe(false)
   })
 })

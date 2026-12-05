@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 
@@ -157,9 +158,42 @@ public static partial class Program
         const string adminToken = SyntheticZbaAdminToken;
         var dataDir = NewDataDir("s172");
 
+        var toolApprovedFile = Path.Combine(dataDir, "s172-tool-approved.txt");
         using var openAi = new MockOpenAi(openAiPort);
         openAi.Start();
         openAi.AddRule("synthetic s172 approval", """{"final":"S172 任务通过审批完成"}""");
+        openAi.RawMessageSelector = payload =>
+        {
+            var raw = payload?.ToJsonString() ?? string.Empty;
+            if (!raw.Contains("S172_TOOL_APPROVAL_TRIGGER", StringComparison.Ordinal))
+                return null;
+            if (!raw.Contains("\"role\":\"tool\"", StringComparison.Ordinal))
+            {
+                return new JsonObject
+                {
+                    ["role"] = "assistant",
+                    ["content"] = string.Empty,
+                    ["tool_calls"] = new JsonArray
+                    {
+                        new JsonObject
+                        {
+                            ["id"] = "call_s172_write_1",
+                            ["type"] = "function",
+                            ["function"] = new JsonObject
+                            {
+                                ["name"] = "write",
+                                ["arguments"] = JsonSerializer.Serialize(new { path = toolApprovedFile, content = "S172_TOOL_LEVEL_APPROVED" }),
+                            }
+                        }
+                    }
+                };
+            }
+            return new JsonObject
+            {
+                ["role"] = "assistant",
+                ["content"] = "S172_TOOL_APPROVAL_RESUMED",
+            };
+        };
 
         Dictionary<string, string> BuildEnv() => new()
         {
@@ -226,6 +260,54 @@ public static partial class Program
             Check("★ /zba/v1/approvals/{id}/decide 批准通过",
                 decided.Status == 200 && decided.Body.Contains("\"ok\":true", StringComparison.Ordinal),
                 decided.Body);
+
+            // P0-1 regression: live WorkConsole tool_level approval must appear once in GET /approvals and resume via POST /approvals/{id}/decide
+            var wsCreate = await ZbaAsync(http, "POST", root + "/agent/sessions", adminToken,
+                """{"title":"s172-tool-approval"}""", "idem-s172-ws-create");
+            var wsId = JsonNode.Parse(wsCreate.Body)?["sessionId"]?.GetValue<string>() ?? string.Empty;
+            var wsPrompt = await ZbaAsync(http, "POST", root + $"/agent/sessions/{wsId}/prompt", adminToken,
+                """{"text":"S172_TOOL_APPROVAL_TRIGGER"}""", "idem-s172-ws-prompt");
+            Check("★ s172 WorkConsole 会话触发高危工具挂起前已受理",
+                wsCreate.Status is 200 or 201 && !string.IsNullOrEmpty(wsId) && wsPrompt.Status is 200 or 202,
+                $"ws={wsCreate.Status}:{wsId} prompt={wsPrompt.Status}:{wsPrompt.Body}");
+
+            string? toolReqId = null;
+            int toolMatchesCount = 0;
+            var toolApprovalsBody = string.Empty;
+            for (var attempt = 0; attempt < 60 && string.IsNullOrEmpty(toolReqId); attempt++)
+            {
+                var ap = await ZbaAsync(http, "GET", root + "/approvals", adminToken);
+                toolApprovalsBody = ap.Body;
+                var arr = JsonNode.Parse(ap.Body)?.AsArray();
+                if (arr is not null)
+                {
+                    var toolEntries = arr.Where(n => n?["sessionId"]?.GetValue<string>() == wsId).ToArray();
+                    if (toolEntries.Length > 0)
+                    {
+                        toolReqId = toolEntries[0]?["id"]?.GetValue<string>();
+                        toolMatchesCount = arr.Count(n => n?["id"]?.GetValue<string>() == toolReqId);
+                        break;
+                    }
+                }
+                await Task.Delay(150, cts.Token);
+            }
+
+            Check("★ P0-1 GET /zba/v1/approvals 对工具级挂起单仅返回 1 条无重复记录且含 granularity=tool_level",
+                !string.IsNullOrEmpty(toolReqId) && toolMatchesCount == 1
+                && JsonNode.Parse(toolApprovalsBody)?.AsArray()?.Any(n => n?["id"]?.GetValue<string>() == toolReqId && n?["granularity"]?.GetValue<string>() == "tool_level") == true,
+                $"reqId={toolReqId} matches={toolMatchesCount} body={toolApprovalsBody}");
+
+            var toolDecided = await ZbaAsync(http, "POST", root + $"/approvals/{toolReqId}/decide", adminToken, """{"approve":true}""");
+            Check("★ P0-1 POST /zba/v1/approvals/{id}/decide 不被 PanelDecide 劫持并批准工具恢复",
+                toolDecided.Status == 200
+                && toolDecided.Body.Contains("\"ok\":true", StringComparison.Ordinal)
+                && toolDecided.Body.Contains("\"approved\"", StringComparison.Ordinal),
+                toolDecided.Body);
+
+            await WaitUntilAsync(() => File.Exists(toolApprovedFile), TimeSpan.FromSeconds(15));
+            Check("★ P0-1 工具级审批批准后真正恢复执行 write 并写入目标文件",
+                File.Exists(toolApprovedFile) && File.ReadAllText(toolApprovedFile) == "S172_TOOL_LEVEL_APPROVED",
+                File.Exists(toolApprovedFile) ? File.ReadAllText(toolApprovedFile) : "missing");
         }
 
         // 注入一条 waiting 工具挂起单并重启宿主，验证重启只收口不自动执行且 /approvals/{id}/decide 返回 approval_lost_on_restart

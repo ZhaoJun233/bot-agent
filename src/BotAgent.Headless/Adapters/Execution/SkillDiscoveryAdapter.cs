@@ -31,7 +31,12 @@ public sealed class SkillDiscoveryAdapter
         foreach (var item in _declaredSkills())
         {
             skills.Add(new SkillMetadata(
-                item.SkillId, item.Name, item.Description, item.Scope, item.EntryPath, 0));
+                MessageMarkers.EscapeExternalControlTags(item.SkillId),
+                MessageMarkers.EscapeExternalControlTags(item.Name),
+                MessageMarkers.EscapeExternalControlTags(item.Description),
+                item.Scope,
+                MessageMarkers.EscapeExternalControlTags(item.EntryPath),
+                0));
         }
 
         if (string.IsNullOrWhiteSpace(cwd) || allowlistedRoots.Count == 0)
@@ -39,13 +44,17 @@ public sealed class SkillDiscoveryAdapter
             return new WorkspaceDiscoveryResult(skills, null, string.Empty, true, "cwd_not_allowlisted");
         }
 
-        var canonicalCwd = NormalizeDirectoryPath(cwd);
-        var matchedRoot = allowlistedRoots
-            .Where(r => !string.IsNullOrWhiteSpace(r))
-            .Select(NormalizeDirectoryPath)
-            .FirstOrDefault(root => IsWithinRoot(canonicalCwd, root));
+        var canonicalCwd = TryResolveRealDirectoryPath(cwd);
+        var matchedRoot = canonicalCwd is null
+            ? null
+            : allowlistedRoots
+                .Where(r => !string.IsNullOrWhiteSpace(r))
+                .Select(TryResolveRealDirectoryPath)
+                .Where(r => r is not null)
+                .Cast<string>()
+                .FirstOrDefault(root => IsWithinRoot(canonicalCwd, root));
 
-        if (matchedRoot is null)
+        if (canonicalCwd is null || matchedRoot is null)
         {
             return new WorkspaceDiscoveryResult(skills, null, string.Empty, true, "cwd_not_allowlisted");
         }
@@ -66,13 +75,18 @@ public sealed class SkillDiscoveryAdapter
             reasonCode ??= agentsReason;
         }
 
+        var dotAgentsDir = new DirectoryInfo(Path.Combine(canonicalCwd, ".agents"));
         var skillsRoot = Path.Combine(canonicalCwd, ".agents", "skills");
-        if (Directory.Exists(skillsRoot))
+        var skillsDir = new DirectoryInfo(skillsRoot);
+        if (skillsDir.Exists || dotAgentsDir.LinkTarget is not null || skillsDir.LinkTarget is not null)
         {
-            var resolvedRoot = ResolveRealDirectoryPath(skillsRoot);
-            if (IsWithinRoot(resolvedRoot, matchedRoot))
+            var resolvedRoot = TryResolveRealDirectoryPath(skillsRoot);
+            if (resolvedRoot is not null && IsWithinRoot(resolvedRoot, matchedRoot))
             {
-                ScanSkillsTree(skillsRoot, matchedRoot, skills, ref totalBytes, ref partial, ref reasonCode);
+                if (Directory.Exists(resolvedRoot))
+                {
+                    ScanSkillsTree(resolvedRoot, matchedRoot, skills, ref totalBytes, ref partial, ref reasonCode);
+                }
             }
             else
             {
@@ -87,23 +101,38 @@ public sealed class SkillDiscoveryAdapter
     private static (string? Escaped, string Hash, bool Partial, string? Reason) TryReadAgentsMd(string canonicalCwd, ref long totalBytes)
     {
         var info = new FileInfo(Path.Combine(canonicalCwd, "AGENTS.md"));
+        if (!info.Exists && info.LinkTarget is null) return (null, string.Empty, false, null);
+
+        var isLink = info.LinkTarget is not null || (info.Exists && info.Attributes.HasFlag(FileAttributes.ReparsePoint));
+        if (isLink)
+        {
+            var target = TryResolveFinalTarget(info);
+            var targetDir = target is null ? null : TryResolveRealDirectoryPath(Path.GetDirectoryName(target) ?? string.Empty);
+            if (target is null || targetDir is null || !IsWithinRoot(targetDir, canonicalCwd))
+            {
+                return (null, string.Empty, true, "agents_md_symlink_escape");
+            }
+        }
+
         if (!info.Exists) return (null, string.Empty, false, null);
-        var target = TryResolveFinalTarget(info);
-        if (target is not null && !IsWithinRoot(NormalizeDirectoryPath(Path.GetDirectoryName(target) ?? string.Empty), canonicalCwd))
-        {
-            return (null, string.Empty, true, "agents_md_symlink_escape");
-        }
 
-        if (info.Length > MaxSingleFileBytes)
+        try
         {
-            return (null, string.Empty, true, "agents_md_size_limit_exceeded");
-        }
+            if (info.Length > MaxSingleFileBytes)
+            {
+                return (null, string.Empty, true, "agents_md_size_limit_exceeded");
+            }
 
-        var raw = ReadTextBounded(info, (int)MaxSingleFileBytes);
-        totalBytes += info.Length;
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw))).ToLowerInvariant();
-        var escaped = MessageMarkers.EscapeExternalControlTags(raw);
-        return (escaped, hash, false, null);
+            var raw = ReadTextBounded(info, (int)MaxSingleFileBytes);
+            totalBytes += info.Length;
+            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw))).ToLowerInvariant();
+            var escaped = MessageMarkers.EscapeExternalControlTags(raw);
+            return (escaped, hash, false, null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return (null, string.Empty, true, "agents_md_io_error");
+        }
     }
 
     private static void ScanSkillsTree(
@@ -125,8 +154,8 @@ public sealed class SkillDiscoveryAdapter
                 continue;
             }
 
-            var realDir = ResolveRealDirectoryPath(dir);
-            if (!IsWithinRoot(realDir, allowlistRoot))
+            var realDir = TryResolveRealDirectoryPath(dir);
+            if (realDir is null || !IsWithinRoot(realDir, allowlistRoot))
             {
                 partial = true;
                 reasonCode ??= "symlink_outside_allowlist";
@@ -192,11 +221,11 @@ public sealed class SkillDiscoveryAdapter
                     var prefix = ReadTextBounded(file, 4096);
                     var (name, desc) = ParseSkillMetadataHeader(file, prefix);
                     skills.Add(new SkillMetadata(
-                        SkillId: file.Directory?.Name ?? "skill",
+                        SkillId: MessageMarkers.EscapeExternalControlTags(file.Directory?.Name ?? "skill"),
                         Name: MessageMarkers.EscapeExternalControlTags(name),
                         Description: MessageMarkers.EscapeExternalControlTags(desc),
                         Scope: "workspace",
-                        EntryPath: file.FullName,
+                        EntryPath: MessageMarkers.EscapeExternalControlTags(file.FullName),
                         SizeBytes: file.Length));
                 }
             }
@@ -256,15 +285,40 @@ public sealed class SkillDiscoveryAdapter
         catch { return null; }
     }
 
-    private static string ResolveRealDirectoryPath(string path)
+    private static string? TryResolveRealDirectoryPath(string path)
     {
+        if (string.IsNullOrWhiteSpace(path)) return null;
         try
         {
-            var dir = new DirectoryInfo(path);
-            var resolved = dir.LinkTarget is not null ? dir.ResolveLinkTarget(returnFinalTarget: true)?.FullName : null;
-            return NormalizeDirectoryPath(resolved ?? dir.FullName);
+            var full = Path.GetFullPath(path.Trim());
+            var root = Path.GetPathRoot(full);
+            if (string.IsNullOrEmpty(root)) return null;
+            var current = root;
+            var relative = Path.GetRelativePath(root, full);
+            if (relative == ".") return NormalizeDirectoryPath(current);
+
+            foreach (var seg in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (seg == ".") continue;
+                if (seg == "..") return null;
+                current = Path.Combine(current, seg);
+                var dir = new DirectoryInfo(current);
+                var isLink = dir.LinkTarget is not null || (dir.Exists && dir.Attributes.HasFlag(FileAttributes.ReparsePoint));
+                if (isLink)
+                {
+                    var resolved = dir.ResolveLinkTarget(returnFinalTarget: true);
+                    if (resolved is null) return null;
+                    current = resolved.FullName;
+                    continue;
+                }
+                if (!dir.Exists) continue;
+            }
+            return NormalizeDirectoryPath(current);
         }
-        catch { return NormalizeDirectoryPath(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private static string NormalizeDirectoryPath(string path)

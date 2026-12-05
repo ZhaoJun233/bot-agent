@@ -16,6 +16,7 @@ internal static class PhaseDWakeAndSchedulerTests
     {
         await VerifyWakeAdmissionAuthAndReplayAsync();
         await VerifyWakeRateLimitFloodCollapseAndToolApprovalAsync();
+        await VerifyAutoFlushOnRunCompletedAndTimerAsync();
         await VerifyDecoupledSchedulerAndPassiveGuardsAsync();
     }
 
@@ -199,6 +200,89 @@ internal static class PhaseDWakeAndSchedulerTests
         var batches = wakes.ListBatches("wk-f1", 20);
         Require(flushed == 1 && batches.Any(b => b.State == WakeBatchState.Accepted && b.FloodCollapsed && b.EventCount == 2),
             "FlushPendingBuffersAsync coalesces bounded buffer with flood_collapsed=true");
+        Require(batches.All(b => b.State != WakeBatchState.Buffered),
+            "P1-1 coalesced DispatchMergedBatchAsync transitions all merged batches out of buffered");
+        dispatcher.Dispose();
+    }
+
+    private static async Task VerifyAutoFlushOnRunCompletedAndTimerAsync()
+    {
+        var clockNow = new DateTimeOffset(2026, 12, 5, 14, 30, 0, TimeSpan.Zero);
+        var sessions = new PhaseAAgentSessionTests.InMemoryAgentSessionRepository();
+        var wakes = new InMemoryWakeRepository();
+        var owner = new AgentAccessContext(AgentScopeKind.WorkspaceOwner, "workspace:owner", IsOwner: true);
+        var root = sessions.CreateSession(owner, new AgentSessionRecord
+        {
+            SessionId = "s-d-autoflush", ScopeKind = AgentScopeKind.WorkspaceOwner, ScopeKey = "workspace:owner",
+            TargetId = "local.container", Cwd = "/tmp/ws",
+        }, clockNow);
+
+        var run1Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var autoFlushDeliveredTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timerFlushDeliveredTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runCount = 0;
+
+        WakeEventDispatcher? dispatcher = null;
+        var coord = new AgentSessionCoordinator(
+            sessions, () => clockNow,
+            new DelegateRunDispatcher(async (ctx, _, ct) =>
+            {
+                var idx = Interlocked.Increment(ref runCount);
+                if (idx == 1)
+                {
+                    await run1Gate.Task.WaitAsync(ct);
+                    return new AgentRunResult(true, false, "run1-done");
+                }
+                var entries = sessions.ReadRolloutPage(owner, root.SessionId, -1, null, 50).Items;
+                if (entries.Any(e => e.ContentText.Contains("busy-buffered-wake", StringComparison.Ordinal)))
+                    autoFlushDeliveredTcs.TrySetResult();
+                if (entries.Any(e => e.ContentText.Contains("window-buffered-wake", StringComparison.Ordinal)))
+                    timerFlushDeliveredTcs.TrySetResult();
+                return new AgentRunResult(true, false, "run-next-done");
+            }),
+            onRunCompleted: async (sid, _, _, susp, _, tok) =>
+            {
+                if (!susp && dispatcher is not null)
+                    await dispatcher.FlushDueBuffersAsync(sid, tok);
+            });
+
+        dispatcher = new WakeEventDispatcher(wakes, sessions, coord, () => clockNow);
+        const string secret = "wk_autoflush_secret";
+        wakes.Create(new WakeEndpointConfig(
+            "wk-auto", root.SessionId, "AutoFlushHook", WakePolicy.SecretRefFor("wk-auto"),
+            WakePolicy.ComputeSha256Hex(secret), WakeAuthMode.Bearer, Enabled: true,
+            new WakeEndpointThrottle(RateLimitPerMin: 20, CoalesceWindowMs: 120, MaxBufferEvents: 8),
+            new WakeEndpointStats(null, 0, clockNow.ToUnixTimeSeconds(), clockNow.ToUnixTimeSeconds())),
+            secret, clockNow);
+        var headers = new Dictionary<string, string> { ["Authorization"] = "Bearer " + secret };
+
+        var p1 = await coord.PromptAsync(owner, root.SessionId, "initial busy run", "web", "af-p1");
+        Require(p1.Accepted, "initial prompt starts busy run");
+
+        var wBusy = await dispatcher.IngestAsync("wk-auto", """{"text":"busy-buffered-wake"}""", headers);
+        Require(wBusy.HttpStatus == 202 && wBusy.Code == "buffered",
+            "wake during busy run returns 202 buffered");
+
+        // Completing run 1 invokes onRunCompleted -> FlushDueBuffersAsync -> delivers without new external wake
+        run1Gate.TrySetResult();
+        await autoFlushDeliveredTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await coord.WaitForActiveRunIdleAsync(root.SessionId);
+        Require(wakes.ListBatches("wk-auto", 10).All(b => b.State == WakeBatchState.Accepted),
+            "P1-1 onRunCompleted automatically flushes busy-buffered wake and updates batch state");
+
+        // Next wake inside CoalesceWindowMs=120 is buffered, then timer auto-flushes after window elapses
+        clockNow = clockNow.AddMilliseconds(30);
+        var wWin = await dispatcher.IngestAsync("wk-auto", """{"text":"window-buffered-wake"}""", headers);
+        Require(wWin.HttpStatus == 202 && wWin.Code == "buffered",
+            "wake inside coalesce window buffers cleanly before timer flush");
+
+        clockNow = clockNow.AddMilliseconds(300);
+        await timerFlushDeliveredTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await coord.WaitForActiveRunIdleAsync(root.SessionId);
+        Require(wakes.ListBatches("wk-auto", 10).All(b => b.State == WakeBatchState.Accepted),
+            "P1-1 coalesce timer automatically flushes buffered wake once window expires");
+
+        dispatcher.Dispose();
     }
 
     private static async Task VerifyDecoupledSchedulerAndPassiveGuardsAsync()

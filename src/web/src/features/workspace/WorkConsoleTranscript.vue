@@ -54,6 +54,9 @@ const queuePanelRef = ref<InstanceType<typeof AgentInputQueuePanel> | null>(null
 const subagentDrawerRef = ref<InstanceType<typeof AgentSubagentDrawer> | null>(null)
 
 let loadSeq = 0
+let subagentSeq = 0
+let searchSeq = 0
+let mutationSeq = 0
 
 const selectedSession = computed(() =>
   sessions.value.find((s) => s.sessionId === selectedSessionId.value) ?? null
@@ -68,21 +71,10 @@ function hasAgentClientSupport(): boolean {
   return typeof props.client.listAgentSessions === 'function'
 }
 
-function clearSensitiveState(): void {
-  ++loadSeq
-  sessions.value = []
-  selectedSessionId.value = null
-  workspaceTotalBytes.value = 0
-  softLimitWarning.value = false
-  newSessionTitle.value = ''
+function clearSessionDetailState(): void {
   rolloutEntries.value = []
   nextBeforeSeq.value = null
   pendingInputs.value = []
-  searchQuery.value = ''
-  searchHits.value = []
-  searchedQuery.value = null
-  composerText.value = ''
-  subagentsOpen.value = false
   subagents.value = []
   for (const key of Object.keys(expandedActivityIds)) {
     delete expandedActivityIds[key]
@@ -91,13 +83,32 @@ function clearSensitiveState(): void {
   subagentDrawerRef.value?.clearDrafts()
 }
 
+function clearSensitiveState(): void {
+  ++loadSeq
+  ++subagentSeq
+  ++searchSeq
+  ++mutationSeq
+  busy.value = false
+  sessions.value = []
+  selectedSessionId.value = null
+  workspaceTotalBytes.value = 0
+  softLimitWarning.value = false
+  newSessionTitle.value = ''
+  searchQuery.value = ''
+  searchHits.value = []
+  searchedQuery.value = null
+  composerText.value = ''
+  subagentsOpen.value = false
+  clearSessionDetailState()
+}
+
 async function loadSessionDetail(sessionId: string, client: ZbaClient, seq: number): Promise<void> {
   const [rolloutPage, inputResp, subResp] = await Promise.all([
     client.readAgentRollout(sessionId, { limit: 50 }),
     client.listAgentInputs(sessionId),
     client.listAgentSubagents(sessionId, includeArchivedSubagents.value),
   ])
-  if (seq !== loadSeq || client !== props.client || !props.canWrite) return
+  if (seq !== loadSeq || client !== props.client || !props.canWrite || selectedSessionId.value !== sessionId) return
   rolloutEntries.value = rolloutPage.items
   nextBeforeSeq.value = rolloutPage.nextBeforeSeq ?? null
   pendingInputs.value = inputResp.items
@@ -107,6 +118,7 @@ async function loadSessionDetail(sessionId: string, client: ZbaClient, seq: numb
 async function refresh(throwOnError = false): Promise<void> {
   if (!props.canWrite || !hasAgentClientSupport()) return
   const seq = ++loadSeq
+  ++subagentSeq
   const client = props.client
   try {
     const page = await client.listAgentSessions({
@@ -130,13 +142,10 @@ async function refresh(throwOnError = false): Promise<void> {
     if (selectedSessionId.value) {
       await loadSessionDetail(selectedSessionId.value, client, seq)
     } else {
-      rolloutEntries.value = []
-      nextBeforeSeq.value = null
-      pendingInputs.value = []
-      subagents.value = []
+      clearSessionDetailState()
     }
   } catch (err) {
-    if (seq !== loadSeq || client !== props.client) return
+    if (seq !== loadSeq || client !== props.client || !props.canWrite) return
     if (throwOnError) throw err
     emit('error', err)
   }
@@ -145,27 +154,37 @@ async function refresh(throwOnError = false): Promise<void> {
 async function selectSession(sessionId: string): Promise<void> {
   if (!props.canWrite || !hasAgentClientSupport() || !sessionId) return
   selectedSessionId.value = sessionId
-  queuePanelRef.value?.resetEditing()
+  clearSessionDetailState()
+  const client = props.client
   const seq = ++loadSeq
+  ++subagentSeq
+  ++mutationSeq
   try {
-    await loadSessionDetail(sessionId, props.client, seq)
+    await loadSessionDetail(sessionId, client, seq)
   } catch (err) {
-    if (seq === loadSeq) emit('error', err)
+    if (seq === loadSeq && client === props.client && props.canWrite && selectedSessionId.value === sessionId) {
+      emit('error', err)
+    }
   }
 }
 
 async function createSession(): Promise<void> {
   if (!props.canWrite || busy.value || !hasAgentClientSupport()) return
+  const client = props.client
+  const baseLoad = loadSeq
+  const mSeq = ++mutationSeq
   busy.value = true
   try {
     const title = newSessionTitle.value.trim()
-    const created = await props.client.createAgentSession(title ? { title } : {})
+    const created = await client.createAgentSession(title ? { title } : {})
+    if (mSeq !== mutationSeq || baseLoad !== loadSeq || client !== props.client || !props.canWrite) return
     newSessionTitle.value = ''
     selectedSessionId.value = created.sessionId
+    clearSessionDetailState()
     await refresh()
     emit('notice', `已新建会话 ${created.title}`)
   } catch (err) {
-    emit('error', err)
+    if (mSeq === mutationSeq && client === props.client && props.canWrite) emit('error', err)
   } finally {
     busy.value = false
   }
@@ -176,17 +195,21 @@ async function submitComposer(): Promise<void> {
   const sessionId = selectedSessionId.value
   const text = composerText.value.trim()
   if (!sessionId || !text) return
+  const client = props.client
+  const baseLoad = loadSeq
+  const mSeq = ++mutationSeq
   busy.value = true
   try {
     if (composerKind.value === 'prompt') {
-      await props.client.promptAgentSession(sessionId, text)
+      await client.promptAgentSession(sessionId, text)
     } else {
-      await props.client.enqueueAgentInput(sessionId, { kind: composerKind.value, text })
+      await client.enqueueAgentInput(sessionId, { kind: composerKind.value, text })
     }
+    if (mSeq !== mutationSeq || baseLoad !== loadSeq || client !== props.client || !props.canWrite || selectedSessionId.value !== sessionId) return
     composerText.value = ''
     await refresh()
   } catch (err) {
-    emit('error', err)
+    if (mSeq === mutationSeq && client === props.client && props.canWrite && selectedSessionId.value === sessionId) emit('error', err)
   } finally {
     busy.value = false
   }
@@ -196,18 +219,19 @@ async function loadOlderRollout(): Promise<void> {
   const sessionId = selectedSessionId.value
   const cursor = nextBeforeSeq.value
   if (!props.canWrite || busy.value || !sessionId || !cursor || !hasAgentClientSupport()) return
+  const client = props.client
   busy.value = true
   const seq = ++loadSeq
   try {
-    const older = await props.client.readAgentRollout(sessionId, { beforeSeq: cursor, limit: 50 })
-    if (seq !== loadSeq || !props.canWrite) return
+    const older = await client.readAgentRollout(sessionId, { beforeSeq: cursor, limit: 50 })
+    if (seq !== loadSeq || client !== props.client || !props.canWrite || selectedSessionId.value !== sessionId) return
     const existingSeqs = new Set(rolloutEntries.value.map((e) => e.seq))
     const merged = [...older.items.filter((e) => !existingSeqs.has(e.seq)), ...rolloutEntries.value]
       .sort((a, b) => a.seq - b.seq)
     rolloutEntries.value = merged
     nextBeforeSeq.value = older.nextBeforeSeq ?? null
   } catch (err) {
-    emit('error', err)
+    if (seq === loadSeq && client === props.client && props.canWrite && selectedSessionId.value === sessionId) emit('error', err)
   } finally {
     busy.value = false
   }
@@ -216,12 +240,16 @@ async function loadOlderRollout(): Promise<void> {
 async function handleEditInput(inputId: string, text: string): Promise<void> {
   const sessionId = selectedSessionId.value
   if (!props.canWrite || busy.value || !sessionId) return
+  const client = props.client
+  const baseLoad = loadSeq
+  const mSeq = ++mutationSeq
   busy.value = true
   try {
-    const resp = await props.client.updateAgentInput(sessionId, inputId, { text })
+    const resp = await client.updateAgentInput(sessionId, inputId, { text })
+    if (mSeq !== mutationSeq || baseLoad !== loadSeq || client !== props.client || !props.canWrite || selectedSessionId.value !== sessionId) return
     pendingInputs.value = resp.items
   } catch (err) {
-    emit('error', err)
+    if (mSeq === mutationSeq && client === props.client && props.canWrite && selectedSessionId.value === sessionId) emit('error', err)
   } finally {
     busy.value = false
   }
@@ -230,12 +258,16 @@ async function handleEditInput(inputId: string, text: string): Promise<void> {
 async function handlePromoteInput(inputId: string): Promise<void> {
   const sessionId = selectedSessionId.value
   if (!props.canWrite || busy.value || !sessionId) return
+  const client = props.client
+  const baseLoad = loadSeq
+  const mSeq = ++mutationSeq
   busy.value = true
   try {
-    const resp = await props.client.updateAgentInput(sessionId, inputId, { promoteToSteer: true })
+    const resp = await client.updateAgentInput(sessionId, inputId, { promoteToSteer: true })
+    if (mSeq !== mutationSeq || baseLoad !== loadSeq || client !== props.client || !props.canWrite || selectedSessionId.value !== sessionId) return
     pendingInputs.value = resp.items
   } catch (err) {
-    emit('error', err)
+    if (mSeq === mutationSeq && client === props.client && props.canWrite && selectedSessionId.value === sessionId) emit('error', err)
   } finally {
     busy.value = false
   }
@@ -244,12 +276,16 @@ async function handlePromoteInput(inputId: string): Promise<void> {
 async function handleReorderInputs(orderedIds: string[]): Promise<void> {
   const sessionId = selectedSessionId.value
   if (!props.canWrite || busy.value || !sessionId) return
+  const client = props.client
+  const baseLoad = loadSeq
+  const mSeq = ++mutationSeq
   busy.value = true
   try {
-    const resp = await props.client.reorderAgentInputs(sessionId, orderedIds)
+    const resp = await client.reorderAgentInputs(sessionId, orderedIds)
+    if (mSeq !== mutationSeq || baseLoad !== loadSeq || client !== props.client || !props.canWrite || selectedSessionId.value !== sessionId) return
     pendingInputs.value = resp.items
   } catch (err) {
-    emit('error', err)
+    if (mSeq === mutationSeq && client === props.client && props.canWrite && selectedSessionId.value === sessionId) emit('error', err)
   } finally {
     busy.value = false
   }
@@ -258,12 +294,16 @@ async function handleReorderInputs(orderedIds: string[]): Promise<void> {
 async function handleDeleteInput(inputId: string): Promise<void> {
   const sessionId = selectedSessionId.value
   if (!props.canWrite || busy.value || !sessionId) return
+  const client = props.client
+  const baseLoad = loadSeq
+  const mSeq = ++mutationSeq
   busy.value = true
   try {
-    const resp = await props.client.deleteAgentInput(sessionId, inputId)
+    const resp = await client.deleteAgentInput(sessionId, inputId)
+    if (mSeq !== mutationSeq || baseLoad !== loadSeq || client !== props.client || !props.canWrite || selectedSessionId.value !== sessionId) return
     pendingInputs.value = resp.items
   } catch (err) {
-    emit('error', err)
+    if (mSeq === mutationSeq && client === props.client && props.canWrite && selectedSessionId.value === sessionId) emit('error', err)
   } finally {
     busy.value = false
   }
@@ -272,30 +312,41 @@ async function handleDeleteInput(inputId: string): Promise<void> {
 async function runSessionAction(action: 'continue' | 'stop' | 'compact' | 'fork' | 'archive' | 'restore'): Promise<void> {
   const sessionId = selectedSessionId.value
   if (!props.canWrite || busy.value || !sessionId) return
+  const client = props.client
+  const baseLoad = loadSeq
+  const mSeq = ++mutationSeq
   busy.value = true
   try {
     if (action === 'continue') {
-      await props.client.continueAgentSession(sessionId)
+      await client.continueAgentSession(sessionId)
     } else if (action === 'stop') {
-      await props.client.stopAgentSession(sessionId, 'stopped_by_user')
+      await client.stopAgentSession(sessionId, 'stopped_by_user')
+      if (mSeq !== mutationSeq || baseLoad !== loadSeq || client !== props.client || !props.canWrite || selectedSessionId.value !== sessionId) return
       emit('notice', '已请求停止当前运行。')
     } else if (action === 'compact') {
-      await props.client.compactAgentSession(sessionId)
+      await client.compactAgentSession(sessionId)
+      if (mSeq !== mutationSeq || baseLoad !== loadSeq || client !== props.client || !props.canWrite || selectedSessionId.value !== sessionId) return
       emit('notice', '已完成上下文压缩摘要。')
     } else if (action === 'fork') {
-      const forked = await props.client.forkAgentSession(sessionId, {})
+      const forked = await client.forkAgentSession(sessionId, {})
+      if (mSeq !== mutationSeq || baseLoad !== loadSeq || client !== props.client || !props.canWrite || selectedSessionId.value !== sessionId) return
       selectedSessionId.value = forked.sessionId
+      clearSessionDetailState()
       emit('notice', `已创建独立分叉会话 ${forked.title}`)
     } else if (action === 'archive') {
-      await props.client.archiveAgentSession(sessionId)
+      await client.archiveAgentSession(sessionId)
+      if (mSeq !== mutationSeq || baseLoad !== loadSeq || client !== props.client || !props.canWrite || selectedSessionId.value !== sessionId) return
       emit('notice', '已归档当前会话。')
     } else if (action === 'restore') {
-      await props.client.restoreAgentSession(sessionId)
+      await client.restoreAgentSession(sessionId)
+      if (mSeq !== mutationSeq || baseLoad !== loadSeq || client !== props.client || !props.canWrite || selectedSessionId.value !== sessionId) return
       emit('notice', '已恢复归档会话。')
     }
-    await refresh()
+    if (mSeq === mutationSeq && client === props.client && props.canWrite) {
+      await refresh()
+    }
   } catch (err) {
-    emit('error', err)
+    if (mSeq === mutationSeq && client === props.client && props.canWrite && selectedSessionId.value === sessionId) emit('error', err)
   } finally {
     busy.value = false
   }
@@ -304,23 +355,28 @@ async function runSessionAction(action: 'continue' | 'stop' | 'compact' | 'fork'
 async function runSearch(): Promise<void> {
   const q = searchQuery.value.trim()
   if (!props.canWrite || busy.value || !q || !hasAgentClientSupport()) return
+  const client = props.client
+  const baseLoad = loadSeq
+  const seq = ++searchSeq
   busy.value = true
   try {
-    const resp = await props.client.searchAgentSessions({
+    const resp = await client.searchAgentSessions({
       query: q,
       scopeKind: 'workspace_owner',
       limit: 50,
     })
+    if (seq !== searchSeq || baseLoad !== loadSeq || client !== props.client || !props.canWrite) return
     searchHits.value = resp.hits
     searchedQuery.value = resp.query
   } catch (err) {
-    emit('error', err)
+    if (seq === searchSeq && baseLoad === loadSeq && client === props.client && props.canWrite) emit('error', err)
   } finally {
     busy.value = false
   }
 }
 
 function clearSearch(): void {
+  ++searchSeq
   searchQuery.value = ''
   searchHits.value = []
   searchedQuery.value = null
@@ -334,23 +390,33 @@ async function jumpToSearchHit(hit: ZbaAgentSearchHitView): Promise<void> {
 async function refreshSubagents(): Promise<void> {
   const sessionId = selectedSessionId.value
   if (!props.canWrite || !sessionId || !hasAgentClientSupport()) return
+  const client = props.client
+  const baseLoad = loadSeq
+  const seq = ++subagentSeq
   try {
-    const resp = await props.client.listAgentSubagents(sessionId, includeArchivedSubagents.value)
+    const resp = await client.listAgentSubagents(sessionId, includeArchivedSubagents.value)
+    if (seq !== subagentSeq || baseLoad !== loadSeq || client !== props.client || !props.canWrite || selectedSessionId.value !== sessionId) return
     subagents.value = resp.items
   } catch (err) {
-    emit('error', err)
+    if (seq === subagentSeq && baseLoad === loadSeq && client === props.client && props.canWrite && selectedSessionId.value === sessionId) {
+      emit('error', err)
+    }
   }
 }
 
 async function handleSubagentControl(childId: string, action: ZbaSubagentAction, text?: string): Promise<void> {
   const sessionId = selectedSessionId.value
   if (!props.canWrite || busy.value || !sessionId) return
+  const client = props.client
+  const baseLoad = loadSeq
+  const mSeq = ++mutationSeq
   busy.value = true
   try {
-    await props.client.controlAgentSubagent(sessionId, childId, { action, text })
+    await client.controlAgentSubagent(sessionId, childId, { action, text })
+    if (mSeq !== mutationSeq || baseLoad !== loadSeq || client !== props.client || !props.canWrite || selectedSessionId.value !== sessionId) return
     await refresh()
   } catch (err) {
-    emit('error', err)
+    if (mSeq === mutationSeq && client === props.client && props.canWrite && selectedSessionId.value === sessionId) emit('error', err)
   } finally {
     busy.value = false
   }

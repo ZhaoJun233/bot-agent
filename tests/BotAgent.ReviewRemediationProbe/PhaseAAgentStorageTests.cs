@@ -61,6 +61,17 @@ internal static class PhaseAAgentStorageTests
                           "runs": [{ "id": "r1", "at": "2026-12-01T00:04:00Z", "prompt": "check", "ok": true, "durationMs": 500, "toolCalls": 1, "result": "{{bigResult}}" }]
                         },
                         {
+                          "id": "s-dup-id",
+                          "name": "群1重复ID会话",
+                          "autoNamed": false,
+                          "backend": "server",
+                          "turns": 0,
+                          "createdAt": "2026-12-01T00:00:00Z",
+                          "updatedAt": "2026-12-01T00:01:00Z",
+                          "history": [],
+                          "runs": []
+                        },
+                        {
                           "id": "h-old",
                           "name": "Retired Host",
                           "backend": "host",
@@ -68,6 +79,22 @@ internal static class PhaseAAgentStorageTests
                           "createdAt": "2026-11-01T00:00:00Z",
                           "updatedAt": "2026-11-01T00:00:00Z",
                           "history": [],
+                          "runs": []
+                        }
+                      ]
+                    },
+                    "group:10002": {
+                      "current": { "server": "s-dup-id" },
+                      "sessions": [
+                        {
+                          "id": "s-dup-id",
+                          "name": "群2同ID会话",
+                          "autoNamed": false,
+                          "backend": "server",
+                          "turns": 0,
+                          "createdAt": "2026-12-01T00:00:00Z",
+                          "updatedAt": "2026-12-01T00:02:00Z",
+                          "history": [{ "role": "user", "text": "跨群" }],
                           "runs": []
                         }
                       ]
@@ -85,8 +112,12 @@ internal static class PhaseAAgentStorageTests
             Check(!File.Exists(jsonPath) && File.Exists(jsonPath + ".migrated"), "agent-sessions.json moved to .migrated backup");
             var repo = new StorageRepo();
             var chatAccess = new AgentAccessContext(AgentScopeKind.ChatAgent, "group:10001", IsOwner: false);
+            var chatAccess2 = new AgentAccessContext(AgentScopeKind.ChatAgent, "group:10002", IsOwner: false);
             var sessions = repo.ListSessions(chatAccess, AgentScopeKind.ChatAgent, "group:10001");
-            Check(sessions.Count == 1 && sessions[0].SessionId == "s-srv" && sessions[0].IsCurrent, "server session imported and host skipped");
+            var sessions2 = repo.ListSessions(chatAccess2, AgentScopeKind.ChatAgent, "group:10002");
+            Check(sessions.Count == 2 && sessions.Any(s => s.SessionId == "s-srv" && s.IsCurrent)
+                && sessions2.Count == 1 && sessions2[0].IsCurrent && sessions2[0].SessionId != "s-srv",
+                "server sessions imported across multiple chats even with colliding legacy IDs, skipping host");
             var page = repo.ReadRolloutPage(chatAccess, "s-srv", -1, null, 50);
             Check(page.Items.Count == 3 && page.Items[2].Truncated && page.Items[2].ContentBytes == 40000
                 && Encoding.UTF8.GetByteCount(page.Items[2].ContentText) <= AgentRetentionPolicy.MaxToolOutputBytes,
@@ -95,7 +126,7 @@ internal static class PhaseAAgentStorageTests
             // Idempotent re-import: writing a dummy file must NOT re-import after DoneKey is recorded.
             File.WriteAllText(jsonPath, """{"chats":{"group:10001":{"sessions":[{"id":"dup","backend":"server"}]}}}""");
             StorageImporter.ImportIfNeeded(jsonPath, t0);
-            Check(repo.ListSessions(chatAccess, AgentScopeKind.ChatAgent, "group:10001").Count == 1, "meta flag prevents duplicate import");
+            Check(repo.ListSessions(chatAccess, AgentScopeKind.ChatAgent, "group:10001").Count == 2, "meta flag prevents duplicate import");
 
             Console.WriteLine($"PHASEA_STORAGE passed={passed} failed=0");
             await Task.CompletedTask;
@@ -172,6 +203,12 @@ internal static class PhaseAAgentStorageTests
         var (q2, r2) = repo.EnqueueInput(new AgentInputQueueItem { InputId = "qi-2", SessionId = ws.SessionId, Kind = AgentInputKind.FollowUp, IdempotencyKey = "k-1", ContentDigest = "d1", PayloadJson = "{\"text\":\"one\"}", SourceKind = "web" }, now);
         check(!r1 && r2 && q1.InputId == q2.InputId && repo.TryPromoteToSteer(owner, ws.SessionId, q1.InputId, now),
             "InputQueue enforces ux_agent_input_idempotency and supports steer promotion");
+
+        var (qc1, rc1) = repo.EnqueueInput(new AgentInputQueueItem { InputId = "qi-cancel-1", SessionId = ws.SessionId, Kind = AgentInputKind.Prompt, IdempotencyKey = "k-retry", ContentDigest = "d1", PayloadJson = "{\"text\":\"retry\"}", SourceKind = "web" }, now);
+        var canceledOk = repo.TryCancelPendingInput(owner, ws.SessionId, qc1.InputId, now);
+        var (qc2, rc2) = repo.EnqueueInput(new AgentInputQueueItem { InputId = "qi-cancel-2", SessionId = ws.SessionId, Kind = AgentInputKind.Prompt, IdempotencyKey = "k-retry", ContentDigest = "d1", PayloadJson = "{\"text\":\"retry\"}", SourceKind = "web" }, now);
+        check(!rc1 && canceledOk && !rc2 && qc2.InputId == "qi-cancel-2",
+            "P1-2 SQLite TryCancelPendingInput frees IdempotencyKey so subsequent retry is not poisoned");
 
         // Q8 retention prune: old attempts pruned, old chat rollout pruned keeping compaction summary, workspace untouched
         repo.AppendRollout(cg.SessionId, new AgentRolloutEntry { SessionId = cg.SessionId, EntryId = "e-cold", Kind = AgentRolloutKind.UserInput, Role = AgentRolloutRole.User, ContentText = "old chat line", SourceSessionId = cg.SessionId, CreatedUnix = now.AddDays(-45).ToUnixTimeSeconds() }, now.AddDays(-45));

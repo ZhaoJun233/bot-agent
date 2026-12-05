@@ -20,10 +20,10 @@ internal sealed partial class ZbaHostBackend
     private ISubagentRepository? _subagentRepo;
     private Func<IReadOnlyList<PersistedModelProvider>>? _modelProviders;
 
-    private readonly ConcurrentDictionary<string, ZbaAgentSessionSummary> _sessionCreateReceipts = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, ZbaAgentRolloutEntryView> _compactReceipts = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, ZbaAgentSessionSummary> _forkReceipts = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, ZbaSubagentControlResult> _subagentControlReceipts = new(StringComparer.Ordinal);
+    private readonly BoundedReceiptCache<ZbaAgentSessionSummary> _sessionCreateReceipts = new();
+    private readonly BoundedReceiptCache<ZbaAgentRolloutEntryView> _compactReceipts = new();
+    private readonly BoundedReceiptCache<ZbaAgentSessionSummary> _forkReceipts = new();
+    private readonly BoundedReceiptCache<ZbaSubagentControlResult> _subagentControlReceipts = new();
 
     internal void AttachAgentSessions(
         IAgentSessionRepository? agentSessions,

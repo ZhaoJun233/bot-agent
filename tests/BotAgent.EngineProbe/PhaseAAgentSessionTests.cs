@@ -139,6 +139,66 @@ internal static class PhaseAAgentSessionTests
         var reconciled = coord.ReconcileOnStartup();
         Require(reconciled >= 1 && repo.GetSession(owner, stuckSession.SessionId)!.ActiveRunId is null && callCount == activeBefore,
             "ReconcileOnStartup clears dangling run without re-executing");
+
+        // P1-2: Idempotency key during busy state is not poisoned; StopRunAsync waits until prior run exits
+        var sStop = repo.CreateSession(owner, new AgentSessionRecord
+        {
+            SessionId = "stop-wait-1",
+            ScopeKind = AgentScopeKind.WorkspaceOwner,
+            ScopeKey = "workspace:owner",
+            Title = "StopWait",
+        }, now);
+        var slowStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowSlowExit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var activeOverlap = 0;
+        var concurrentCalls = 0;
+        var stopCoord = new AgentSessionCoordinator(
+            repo, () => now,
+            new DelegateRunDispatcher(async (ctx, _, ct) =>
+            {
+                if (Interlocked.Increment(ref concurrentCalls) > 1)
+                    Interlocked.Exchange(ref activeOverlap, 1);
+                try
+                {
+                    if (ctx.PayloadText == "slow-cancel")
+                    {
+                        slowStarted.TrySetResult();
+                        await allowSlowExit.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                        return new AgentRunResult(false, true, "", ErrorCode: "cancelled");
+                    }
+                    return new AgentRunResult(true, false, "second-ok");
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref concurrentCalls);
+                }
+            }));
+
+        var firstStart = await stopCoord.PromptAsync(owner, sStop.SessionId, "slow-cancel", "web", "idem-slow");
+        await slowStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var busyRetry = await stopCoord.PromptAsync(owner, sStop.SessionId, "retry-after-busy", "web", "idem-retry");
+        Require(!busyRetry.Accepted && busyRetry.ReasonCode == "session_busy",
+            "PromptAsync while busy returns session_busy");
+
+        var stopTask = stopCoord.StopRunAsync(owner, sStop.SessionId, "user_stop").AsTask();
+        await Task.Delay(60);
+        Require(!stopTask.IsCompleted, "P1-2 StopRunAsync awaits active run exit instead of clearing active_run_id prematurely");
+
+        var whileStopping = await stopCoord.PromptAsync(owner, sStop.SessionId, "during-stop", "web", "idem-during-stop");
+        Require(!whileStopping.Accepted && whileStopping.ReasonCode == "session_busy",
+            "P1-2 PromptAsync is still blocked while slow run is tearing down");
+
+        allowSlowExit.TrySetResult();
+        var stopOk = await stopTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Require(stopOk && Volatile.Read(ref activeOverlap) == 0,
+            "P1-2 StopRunAsync returns true only after run exits without overlapping runs");
+
+        // Retry with the exact same Idempotency-Key that previously failed with session_busy
+        var retried = await stopCoord.PromptAsync(owner, sStop.SessionId, "retry-after-busy", "web", "idem-retry");
+        await stopCoord.WaitForActiveRunIdleAsync(sStop.SessionId).WaitAsync(TimeSpan.FromSeconds(5));
+        Require(retried.Accepted && !retried.Replayed && retried.RunId is not null,
+            "P1-2 PromptAsync retry with previously rejected Idempotency-Key succeeds instead of returning null RunId replay");
     }
 
     private sealed class DelegateRunDispatcher(Func<AgentRunContext, Func<IReadOnlyList<AgentInputQueueItem>>, CancellationToken, ValueTask<AgentRunResult>> handler) : IAgentRunDispatcher
@@ -254,7 +314,8 @@ internal static class PhaseAAgentSessionTests
                 var list = _inputs[item.SessionId];
                 if (!string.IsNullOrWhiteSpace(item.IdempotencyKey))
                 {
-                    var dup = list.FirstOrDefault(x => string.Equals(x.IdempotencyKey, item.IdempotencyKey, StringComparison.Ordinal));
+                    var dup = list.FirstOrDefault(x => x.State != AgentInputState.Cancelled
+                        && string.Equals(x.IdempotencyKey, item.IdempotencyKey, StringComparison.Ordinal));
                     if (dup is not null) return (dup, true);
                 }
                 var saved = item with { SortOrder = list.Count, CreatedUnix = now.ToUnixTimeSeconds(), UpdatedUnix = now.ToUnixTimeSeconds() };
@@ -279,7 +340,7 @@ internal static class PhaseAAgentSessionTests
                 var list = _inputs[sessionId];
                 var idx = list.FindIndex(x => x.InputId == inputId && x.State == AgentInputState.Pending);
                 if (idx < 0) return false;
-                list[idx] = list[idx] with { State = AgentInputState.Cancelled };
+                list[idx] = list[idx] with { State = AgentInputState.Cancelled, IdempotencyKey = null };
                 return true;
             }
         }

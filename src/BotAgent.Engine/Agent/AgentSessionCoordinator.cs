@@ -37,6 +37,7 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
     private readonly Func<AgentSessionRecord, string, ToolSuspensionState, ApprovalTicket, CancellationToken, ValueTask<AgentLoopResult>>? _resumeDispatcher;
     private readonly Action<string, string, string?, string?>? _onEvent;
     private readonly Func<string, string, bool, bool, string?, CancellationToken, ValueTask>? _onRunCompleted;
+    private readonly object _runSlotGate = new();
     private readonly ConcurrentDictionary<string, ActiveRunSlot> _activeRuns = new(StringComparer.Ordinal);
 
     public AgentSessionCoordinator(
@@ -89,31 +90,51 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
             return new CoordinatorAcceptResult(true, true, "replayed", queued.InputId, queued.ConsumedRunId);
         }
 
-        if (_activeRuns.Count >= _maxActiveRuns)
+        var runId = NewToken();
+        ActiveRunSlot? reservedSlot = null;
+        if (_dispatcher is not null)
+        {
+            if (!TryReserveRunSlot(session.SessionId, runId, CancellationToken.None, out reservedSlot, out var slotFail))
+            {
+                _repo.TryCancelPendingInput(access, session.SessionId, queued.InputId, now);
+                var latest = _repo.GetSession(access, session.SessionId);
+                return new CoordinatorAcceptResult(false, false, slotFail, null, latest?.ActiveRunId);
+            }
+        }
+        else if (_activeRuns.Count >= _maxActiveRuns)
         {
             _repo.TryCancelPendingInput(access, session.SessionId, queued.InputId, now);
             return new CoordinatorAcceptResult(false, false, "max_active_runs_reached", null, session.ActiveRunId);
         }
 
-        var runId = NewToken();
         if (!_repo.TrySetActiveRun(session.SessionId, expectedRunId: null, nextRunId: runId, now))
         {
+            ReleaseRunSlot(session.SessionId, reservedSlot);
             _repo.TryCancelPendingInput(access, session.SessionId, queued.InputId, now);
             var latest = _repo.GetSession(access, session.SessionId);
             return new CoordinatorAcceptResult(false, false, "session_busy", null, latest?.ActiveRunId);
         }
 
-        _repo.TryClaimNextPendingInput(session.SessionId, runId, [AgentInputKind.Prompt], now);
-        FlushPendingContextToRollout(session.SessionId, runId, now);
-        _repo.AppendRollout(session.SessionId, new AgentRolloutEntry
+        try
         {
-            SessionId = session.SessionId, EntryId = NewToken(),
-            Kind = AgentRolloutKind.UserInput, Role = AgentRolloutRole.User,
-            RunId = runId, ContentText = text ?? string.Empty,
-            PayloadJson = BuildTextPayload(text), SourceSessionId = session.SessionId,
-        }, now);
+            _repo.TryClaimNextPendingInput(session.SessionId, runId, [AgentInputKind.Prompt], now);
+            FlushPendingContextToRollout(session.SessionId, runId, now);
+            _repo.AppendRollout(session.SessionId, new AgentRolloutEntry
+            {
+                SessionId = session.SessionId, EntryId = NewToken(),
+                Kind = AgentRolloutKind.UserInput, Role = AgentRolloutRole.User,
+                RunId = runId, ContentText = text ?? string.Empty,
+                PayloadJson = BuildTextPayload(text), SourceSessionId = session.SessionId,
+            }, now);
+        }
+        catch
+        {
+            _repo.TrySetActiveRun(session.SessionId, runId, null, _now());
+            ReleaseRunSlot(session.SessionId, reservedSlot);
+            throw;
+        }
 
-        LaunchRunIfDispatcherPresent(session with { ActiveRunId = runId }, runId, queued.InputId, AgentInputKind.Prompt, text ?? string.Empty);
+        LaunchRunIfDispatcherPresent(session with { ActiveRunId = runId }, reservedSlot, queued.InputId, AgentInputKind.Prompt, text ?? string.Empty);
         EmitEvent("agent.queue.changed", session.SessionId, "prompt", null);
         await Task.CompletedTask;
         return new CoordinatorAcceptResult(true, false, "started", queued.InputId, runId);
@@ -161,39 +182,60 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
         AgentAccessContext access, string sessionId, CancellationToken ct = default)
     {
         var session = RequireActiveSession(access, sessionId);
-        if (_activeRuns.Count >= _maxActiveRuns)
+        var now = _now();
+        var runId = NewToken();
+        ActiveRunSlot? reservedSlot = null;
+        if (_dispatcher is not null)
+        {
+            if (!TryReserveRunSlot(session.SessionId, runId, CancellationToken.None, out reservedSlot, out var slotFail))
+            {
+                var latest = _repo.GetSession(access, session.SessionId);
+                return new CoordinatorAcceptResult(false, false, slotFail, null, latest?.ActiveRunId);
+            }
+        }
+        else if (_activeRuns.Count >= _maxActiveRuns)
         {
             return new CoordinatorAcceptResult(false, false, "max_active_runs_reached", null, session.ActiveRunId);
         }
 
-        var now = _now();
-        var runId = NewToken();
         if (!_repo.TrySetActiveRun(session.SessionId, expectedRunId: null, nextRunId: runId, now))
         {
+            ReleaseRunSlot(session.SessionId, reservedSlot);
             var latest = _repo.GetSession(access, session.SessionId);
             return new CoordinatorAcceptResult(false, false, "session_busy", null, latest?.ActiveRunId);
         }
 
-        FlushPendingContextToRollout(session.SessionId, runId, now);
-        var next = _repo.TryClaimNextPendingInput(
-            session.SessionId, runId, [AgentInputKind.Steer, AgentInputKind.FollowUp, AgentInputKind.Prompt], now);
-        var promptText = next is not null ? ExtractPayloadText(next.PayloadJson) : string.Empty;
-        if (next is not null && !string.IsNullOrEmpty(promptText))
+        AgentInputQueueItem? next;
+        string promptText;
+        try
         {
-            _repo.AppendRollout(session.SessionId, new AgentRolloutEntry
+            FlushPendingContextToRollout(session.SessionId, runId, now);
+            next = _repo.TryClaimNextPendingInput(
+                session.SessionId, runId, [AgentInputKind.Steer, AgentInputKind.FollowUp, AgentInputKind.Prompt], now);
+            promptText = next is not null ? ExtractPayloadText(next.PayloadJson) : string.Empty;
+            if (next is not null && !string.IsNullOrEmpty(promptText))
             {
-                SessionId = session.SessionId,
-                EntryId = NewToken(),
-                Kind = AgentRolloutKind.UserInput,
-                Role = AgentRolloutRole.User,
-                RunId = runId,
-                ContentText = promptText,
-                PayloadJson = next.PayloadJson,
-                SourceSessionId = session.SessionId,
-            }, now);
+                _repo.AppendRollout(session.SessionId, new AgentRolloutEntry
+                {
+                    SessionId = session.SessionId,
+                    EntryId = NewToken(),
+                    Kind = AgentRolloutKind.UserInput,
+                    Role = AgentRolloutRole.User,
+                    RunId = runId,
+                    ContentText = promptText,
+                    PayloadJson = next.PayloadJson,
+                    SourceSessionId = session.SessionId,
+                }, now);
+            }
+        }
+        catch
+        {
+            _repo.TrySetActiveRun(session.SessionId, runId, null, _now());
+            ReleaseRunSlot(session.SessionId, reservedSlot);
+            throw;
         }
 
-        LaunchRunIfDispatcherPresent(session with { ActiveRunId = runId }, runId, next?.InputId, next?.Kind ?? AgentInputKind.Prompt, promptText);
+        LaunchRunIfDispatcherPresent(session with { ActiveRunId = runId }, reservedSlot, next?.InputId, next?.Kind ?? AgentInputKind.Prompt, promptText);
         if (next is not null) EmitEvent("agent.queue.changed", session.SessionId, "continued", null);
         await Task.CompletedTask;
         return new CoordinatorAcceptResult(true, false, "continued", next?.InputId, runId);
@@ -267,14 +309,36 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
     public async ValueTask<bool> StopRunAsync(AgentAccessContext access, string sessionId, string reasonCode, CancellationToken ct = default)
     {
         var session = _repo.GetSession(access, sessionId);
-        if (session is null || session.ActiveRunId is null) return false;
+        if (session is null) return false;
 
-        var activeRunId = session.ActiveRunId;
-        if (_activeRuns.TryGetValue(session.SessionId, out var running) && string.Equals(running.RunId, activeRunId, StringComparison.Ordinal))
+        ActiveRunSlot? running;
+        lock (_runSlotGate)
         {
-            try { running.Cts.Cancel(); } catch (ObjectDisposedException) { }
+            _activeRuns.TryGetValue(session.SessionId, out running);
         }
 
+        if (running is not null)
+        {
+            var stoppedRunId = running.RunId;
+            try { running.Cts.Cancel(); } catch (ObjectDisposedException) { }
+            // Wait for the running task to exit and clear DB/active slot before accepting new runs on this session.
+            await running.Done.Task.WaitAsync(ct).ConfigureAwait(false);
+            _repo.AppendRollout(session.SessionId, new AgentRolloutEntry
+            {
+                SessionId = session.SessionId,
+                EntryId = NewToken(),
+                Kind = AgentRolloutKind.SystemNotice,
+                Role = AgentRolloutRole.System,
+                RunId = stoppedRunId,
+                ContentText = string.IsNullOrWhiteSpace(reasonCode) ? "run_stopped" : reasonCode,
+                SourceSessionId = session.SessionId,
+            }, _now());
+            return true;
+        }
+
+        if (session.ActiveRunId is null) return false;
+
+        var activeRunId = session.ActiveRunId;
         var stopped = _repo.TrySetActiveRun(session.SessionId, activeRunId, null, _now());
         if (stopped)
         {
@@ -291,7 +355,6 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
             EmitEvent("agent.run.finished", session.SessionId, "stopped", string.IsNullOrWhiteSpace(reasonCode) ? "run_stopped" : reasonCode);
         }
 
-        await Task.CompletedTask;
         return stopped;
     }
 
@@ -313,6 +376,8 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
         AgentAccessContext access, string sourceSessionId, long throughSeq, string? newTitle, CancellationToken ct = default)
     {
         var source = _repo.GetSession(access, sourceSessionId) ?? throw new InvalidOperationException("session_not_found");
+        if (source.ScopeKind == AgentScopeKind.Subagent)
+            throw new InvalidOperationException("subagent_fork_forbidden");
         AgentSessionTransitions.EnsureCanAcceptWork(source);
         var forked = _repo.ForkDetached(access, source.SessionId, NewToken()[..12], newTitle ?? string.Empty, throughSeq, _now());
         EmitEvent("agent.session.updated", forked.SessionId, "forked", null);
@@ -337,19 +402,53 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
         CancellationToken ct = default)
     {
         if (_toolApprovals is null) return new(false, "approvals_unavailable", null, null);
-        var decision = _toolApprovals.DecideAndConsume(
-            suspensionOrRequestId, approved, approver, approverRole, isLiveApprover);
-        if (!decision.Ok || decision.Suspension is null) return decision;
+
+        var resumeRunId = NewToken();
+        ActiveRunSlot? reservedSlot = null;
+        string? reservedSessionId = null;
+        if (approved && _resumeDispatcher is not null)
+        {
+            var preSusp = _toolApprovals.Find(suspensionOrRequestId);
+            if (preSusp is { State: ToolSuspensionStatus.Waiting })
+            {
+                // Reserve concurrency slot before consuming the single-use ticket so capacity rejection preserves the waiting approval.
+                if (!TryReserveRunSlot(preSusp.SessionId, resumeRunId, ct, out reservedSlot, out var slotFail))
+                {
+                    return new(false, slotFail, preSusp, null);
+                }
+                reservedSessionId = preSusp.SessionId;
+            }
+        }
+
+        ToolApprovalDecisionResult decision;
+        try
+        {
+            decision = _toolApprovals.DecideAndConsume(
+                suspensionOrRequestId, approved, approver, approverRole, isLiveApprover);
+            if (!decision.Ok || decision.Suspension is null)
+            {
+                ReleaseRunSlot(reservedSessionId ?? decision.Suspension?.SessionId ?? string.Empty, reservedSlot);
+                return decision;
+            }
+        }
+        catch
+        {
+            if (reservedSlot is not null)
+                ReleaseRunSlot(reservedSessionId ?? string.Empty, reservedSlot);
+            throw;
+        }
 
         var session = _repo.GetSessionInternal(decision.Suspension.SessionId);
         if (session is null || session.Status != AgentSessionStatus.Active)
         {
+            ReleaseRunSlot(reservedSessionId ?? decision.Suspension.SessionId, reservedSlot);
             return new(false, "session_not_active", decision.Suspension, null);
         }
 
         var now = _now();
         if (!approved)
         {
+            ReleaseRunSlot(session.SessionId, reservedSlot);
             var errCode = string.IsNullOrWhiteSpace(rejectReasonCode) ? "approval_rejected" : rejectReasonCode;
             _repo.AppendRollout(session.SessionId, new AgentRolloutEntry
             {
@@ -368,19 +467,33 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
             return decision;
         }
 
-        if (decision.Ticket is not { } ticket || _resumeDispatcher is null) return decision;
-        var resumeRunId = NewToken();
+        if (decision.Ticket is not { } ticket || _resumeDispatcher is null)
+        {
+            ReleaseRunSlot(session.SessionId, reservedSlot);
+            return decision;
+        }
+
+        if (reservedSlot is null && !TryReserveRunSlot(session.SessionId, resumeRunId, ct, out reservedSlot, out var fallbackFail))
+        {
+            return new(false, fallbackFail, decision.Suspension, null);
+        }
+
         if (!_repo.TrySetActiveRun(session.SessionId, expectedRunId: null, nextRunId: resumeRunId, now))
         {
+            ReleaseRunSlot(session.SessionId, reservedSlot);
             return new(false, "session_busy", decision.Suspension, null);
         }
 
         EmitEvent("agent.run.started", session.SessionId, "running", null);
         AgentLoopResult? resumed = null;
+        var cancelled = false;
+        string? resumeErr = null;
         try
         {
-            resumed = await _resumeDispatcher(session with { ActiveRunId = resumeRunId }, resumeRunId, decision.Suspension, ticket, ct)
+            resumed = await _resumeDispatcher(session with { ActiveRunId = resumeRunId }, resumeRunId, decision.Suspension, ticket, reservedSlot!.Cts.Token)
                 .ConfigureAwait(false);
+            resumeErr = resumed.ErrorCode;
+            cancelled = resumed.Cancelled;
             if (!string.IsNullOrWhiteSpace(resumed.Summary))
             {
                 _repo.AppendRollout(session.SessionId, new AgentRolloutEntry
@@ -396,17 +509,30 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
             }
             return decision;
         }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            cancelled = true;
+            resumeErr = "cancelled";
+            return new(false, "cancelled", decision.Suspension, null);
+        }
+        catch (OperationCanceledException)
+        {
+            cancelled = true;
+            resumeErr = "cancelled";
+            throw;
+        }
         finally
         {
             _repo.TrySetActiveRun(session.SessionId, resumeRunId, null, _now());
-            var finalState = resumed is { Suspended: true } ? "waiting_approval" : (resumed is { Ok: true } ? "completed" : "failed");
-            EmitEvent("agent.run.finished", session.SessionId, finalState, resumed?.ErrorCode);
+            ReleaseRunSlot(session.SessionId, reservedSlot);
+            var finalState = resumed is { Suspended: true } ? "waiting_approval" : (cancelled ? "stopped" : (resumed is { Ok: true } ? "completed" : "failed"));
+            EmitEvent("agent.run.finished", session.SessionId, finalState, resumeErr);
             await NotifyRunCompletedSafelyAsync(
                 session.SessionId,
                 resumeRunId,
-                resumed is { Ok: true, Cancelled: false, Suspended: false },
+                resumed is { Ok: true, Cancelled: false, Suspended: false } && !cancelled,
                 resumed is { Suspended: true },
-                resumed?.ErrorCode).ConfigureAwait(false);
+                resumeErr).ConfigureAwait(false);
         }
     }
 
@@ -424,13 +550,55 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
     }
 
     private void LaunchRunIfDispatcherPresent(
-        AgentSessionRecord session, string runId, string? triggerInputId, AgentInputKind triggerKind, string payloadText)
+        AgentSessionRecord session, ActiveRunSlot? slot, string? triggerInputId, AgentInputKind triggerKind, string payloadText)
     {
-        if (_dispatcher is null) return;
-        var cts = new CancellationTokenSource();
-        var slot = new ActiveRunSlot(runId, cts);
-        _activeRuns[session.SessionId] = slot;
+        if (_dispatcher is null || slot is null) return;
         _ = ExecuteRunLoopAsync(session, slot, triggerInputId, triggerKind, payloadText);
+    }
+
+    private bool TryReserveRunSlot(
+        string sessionId,
+        string runId,
+        CancellationToken linkedCt,
+        out ActiveRunSlot? slot,
+        out string failReason)
+    {
+        lock (_runSlotGate)
+        {
+            if (_activeRuns.ContainsKey(sessionId))
+            {
+                slot = null;
+                failReason = "session_busy";
+                return false;
+            }
+            if (_activeRuns.Count >= _maxActiveRuns)
+            {
+                slot = null;
+                failReason = "max_active_runs_reached";
+                return false;
+            }
+            var cts = linkedCt.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(linkedCt)
+                : new CancellationTokenSource();
+            slot = new ActiveRunSlot(runId, cts);
+            _activeRuns[sessionId] = slot;
+            failReason = string.Empty;
+            return true;
+        }
+    }
+
+    private void ReleaseRunSlot(string sessionId, ActiveRunSlot? slot)
+    {
+        if (slot is null) return;
+        if (!string.IsNullOrEmpty(sessionId))
+        {
+            lock (_runSlotGate)
+            {
+                _activeRuns.TryRemove(new KeyValuePair<string, ActiveRunSlot>(sessionId, slot));
+            }
+        }
+        slot.Done.TrySetResult();
+        slot.Cts.Dispose();
     }
 
     private async Task ExecuteRunLoopAsync(
@@ -510,9 +678,7 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
         finally
         {
             _repo.TrySetActiveRun(session.SessionId, slot.RunId, null, _now());
-            _activeRuns.TryRemove(new KeyValuePair<string, ActiveRunSlot>(session.SessionId, slot));
-            slot.Done.TrySetResult();
-            slot.Cts.Dispose();
+            ReleaseRunSlot(session.SessionId, slot);
             var finalState = lastSuspended ? "waiting_approval" : (lastCancelled ? "stopped" : (lastOk ? "completed" : "failed"));
             EmitEvent("agent.run.finished", session.SessionId, finalState, lastErrorCode);
             await NotifyRunCompletedSafelyAsync(session.SessionId, slot.RunId, lastOk && !lastCancelled, lastSuspended, lastErrorCode).ConfigureAwait(false);

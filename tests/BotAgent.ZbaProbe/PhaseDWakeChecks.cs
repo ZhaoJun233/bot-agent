@@ -68,13 +68,21 @@ internal static class PhaseDWakeChecks
             && listText.Contains("wk_****", StringComparison.Ordinal),
             "Phase D GET /wakes never leaks plaintext secret");
 
-        // 4. Trigger rejects ZBA AdminToken & ReadToken, rejects oversized payload (413), disabled (403), then accepts endpoint secret (200)
+        // 4. Trigger rejects ZBA AdminToken & ReadToken (via Authorization: Bearer AND X-Wake-Secret), rejects oversized payload (413), disabled (403), then accepts endpoint secret (200)
         var zbaTokenTrigger = await Send("POST", $"/zba/v1/wakes/{epId}/trigger", "d-admin-tok", """{"text":"hi"}""");
         var zbaReadTrigger = await Send("POST", $"/zba/v1/wakes/{epId}/trigger", "d-read-tok", """{"text":"hi"}""");
+        var zbaHeaderAdminTrigger = await Send("POST", $"/zba/v1/wakes/{epId}/trigger", null, """{"text":"hi"}""",
+            extraHeaders: new Dictionary<string, string> { ["X-Wake-Secret"] = "d-admin-tok" });
+        var zbaHeaderReadTrigger = await Send("POST", $"/zba/v1/wakes/{epId}/trigger", null, """{"text":"hi"}""",
+            extraHeaders: new Dictionary<string, string> { ["x-wake-secret"] = "d-read-tok" });
         check(zbaTokenTrigger.Status == 403
             && Encoding.UTF8.GetString(zbaTokenTrigger.Body).Contains("zba_token_forbidden_on_wake")
-            && zbaReadTrigger.Status == 403,
-            "Phase D /wakes/{id}/trigger rejects ZBA AdminToken and ReadToken (403 zba_token_forbidden_on_wake)");
+            && zbaReadTrigger.Status == 403
+            && zbaHeaderAdminTrigger.Status == 403
+            && Encoding.UTF8.GetString(zbaHeaderAdminTrigger.Body).Contains("zba_token_forbidden_on_wake")
+            && zbaHeaderReadTrigger.Status == 403
+            && Encoding.UTF8.GetString(zbaHeaderReadTrigger.Body).Contains("zba_token_forbidden_on_wake"),
+            "Phase D /wakes/{id}/trigger rejects ZBA AdminToken and ReadToken across Bearer and X-Wake-Secret (403 zba_token_forbidden_on_wake)");
 
         var tooLarge = await Send("POST", $"/zba/v1/wakes/{epId}/trigger", rawSecret,
             "{\"text\":\"" + new string('a', WakePolicy.MaxPayloadBytes + 16) + "\"}");

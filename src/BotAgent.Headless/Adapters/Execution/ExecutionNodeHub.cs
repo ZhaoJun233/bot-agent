@@ -256,6 +256,7 @@ public sealed class ExecutionNodeHub : IAsyncDisposable, IDisposable
         finally
         {
             target.MarkDisconnected();
+            target.DisposeSendLock();
             if (ReferenceEquals(Interlocked.CompareExchange(ref record.Target, null, target), target))
             {
                 record.Connected = false;
@@ -355,7 +356,11 @@ public sealed class ExecutionNodeHub : IAsyncDisposable, IDisposable
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        _ = KillAllAsync("host_shutdown", CancellationToken.None).AsTask().GetAwaiter();
+        try
+        {
+            KillAllAsync("host_shutdown", CancellationToken.None).AsTask().Wait(TimeSpan.FromSeconds(3));
+        }
+        catch { /* bounded synchronous disposal fallback */ }
         _tokens.InvalidateAllPairings();
         _tokens.RevokeAll();
     }

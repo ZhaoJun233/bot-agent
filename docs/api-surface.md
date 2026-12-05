@@ -13,7 +13,7 @@
 
 ---
 
-## 一、ZBA 契约（120 条路由条目，`/zba/v1/*`）
+## 一、ZBA 契约（125 条路由条目，`/zba/v1/*`）
 
 下表对应当前宿主的显式组合。三个配额端点与六个 schema 由 `contracts/quota/QuotaHttpContract.cs` 提供；通用 Panel 不隐式注册配额路由。路由、meta 能力、405 Allow 与 OpenAPI 使用同一冻结目录，见 [HTTP 契约注册](architecture/http-contract-registration.md)。D2 已落地运行期独立插件 UI 会话/资产交付（`/zba/v1/plugins/{id}/ui/...`）与多包组合事务（`/zba/v1/plugins/bundle/...`）；按 [ADR-0011](decisions/0011-plugin-spi-v2-legacy-retirement-and-testkit.md)（Q10），宿主永久不向第三方插件开放动态注册任意业务 HTTP 路由的能力。
 
@@ -159,7 +159,7 @@
 
 ---
 
-## 二、宿主保留的最小探针、指标与平台回调（6 条非 ZBA 端点）
+## 二、宿主保留的最小探针、指标与平台回调（8 条非 ZBA 端点）
 
 > **Stage 6B 退役声明**：旧 `/api/*` 控制面与 `PanelLegacy*.cs` 已全面退役移除（未匹配路径统一返回 `404`）。
 > 宿主 `PanelRoutes.cs` 与 `PlatformWebhookRegistry.cs` 仅保留容器健康检查、运维指标、`/favicon.ico` 及外部平台入站 Webhook：

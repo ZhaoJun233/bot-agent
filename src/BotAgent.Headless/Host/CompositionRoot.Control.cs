@@ -107,6 +107,8 @@ internal static partial class CompositionRoot
             yield return DelegateHostedComponent.Async("background-evaluator", BotAgent.Domain.Ports.HostedShutdownOrder.BackgroundWorkers, _ => a.Background.StopAsync());
         if (a.ScheduledJobs is not null)
             yield return new DelegateHostedComponent("scheduled-jobs", BotAgent.Domain.Ports.HostedShutdownOrder.BackgroundWorkers, _ => a.ScheduledJobs.DisposeAsync());
+        if (a.ExecutionNodeHub is not null)
+            yield return new DelegateHostedComponent("execution-node-hub", BotAgent.Domain.Ports.HostedShutdownOrder.BackgroundWorkers, _ => a.ExecutionNodeHub.DisposeAsync());
         if (a.Zba is not null)
             yield return new DelegateHostedComponent("zba-runtime", BotAgent.Domain.Ports.HostedShutdownOrder.BackgroundWorkers, _ => a.Zba.DisposeAsync());
         if (a.TaskRuntime is not null)
