@@ -96,6 +96,7 @@ public static class Program
         await RunAsync("Stage 6C-2: BotAgent.TestKit fake platform/clock/LLM, segment DSL & SPI 2.0 harness", Stage6C2TestKitTests.RunAsync);
         await RunAsync("Phase A: persistent agent session scope, queue, compaction, fork & restart safety", PhaseAAgentSessionTests.RunAsync);
         await RunAsync("Phase B: execution loop, native tools/fallback, env snapshots & tool approval", PhaseBExecutionLoopTests.RunAsync);
+        await RunAsync("Phase C: single-layer subagents, passive progress, idempotent wakeup & tools", PhaseCSubagentTests.RunAsync);
 
         Console.WriteLine();
         Console.WriteLine($"Passed {_passed}; failed {_failed}");

@@ -146,6 +146,10 @@ const stateNames: Record<string, string> = {
   stale: '已过期',
   faulted: '出现故障',
   disconnected: '已断开',
+  idle: '空闲',
+  completed: '已完成',
+  archived: '已归档',
+  waitingapproval: '等待审批',
   unknown: '未知'
 }
 
@@ -232,7 +236,28 @@ const errorNames: Record<string, string> = {
   workspace_unavailable: '当前宿主未启用个人工作台服务',
   workspace_text_required: '请输入工作台消息内容或选择有效附件',
   workspace_text_too_long: '工作台消息正文超过最大长度限制',
-  scope_payload_too_large: '当前会话知识库总大小已超出上限，请清理部分旧文档后再保存'
+  scope_payload_too_large: '当前会话知识库总大小已超出上限，请清理部分旧文档后再保存',
+  scope_not_allowed: '当前仅限访问本人工作台（workspace:owner）作用域，严禁跨权检索群聊',
+  session_not_found: '指定的 Agent 会话不存在',
+  session_busy: '当前会话正在运行中，请改用 Steer 或 FollowUp 入队',
+  session_archived: '当前会话已归档或停止，请先恢复后再操作',
+  session_conflict: '会话状态已变化，请刷新后重试',
+  invalid_limit: '分页或检索数量上限需在 1 到 200 之间',
+  text_required: '请输入有效文本内容',
+  query_required: '请输入搜索关键词',
+  input_not_found: '指定的队列输入不存在或已被消费',
+  empty_input_update: '请提供需要修改的内容或升级选项',
+  ordered_ids_required: '请提供有效的队列排序列表',
+  invalid_input_kind: '不支持的队列输入类型',
+  invalid_fork_seq: '分叉序号超出当前会话范围',
+  model_profile_not_allowed: '指定的模型配置不在已启用白名单中',
+  max_active_runs_reached: '活跃 Agent 运行数已达并发上限，请稍后再试',
+  agent_sessions_unavailable: '当前宿主未启用 Agent 持久会话引擎',
+  subagents_unavailable: '当前宿主未启用 1 层异步子代理编排器',
+  subagent_not_found: '指定的子代理不存在或不属于当前父会话',
+  subagent_archived: '该子代理已归档，无法继续操作',
+  invalid_subagent_action: '不支持的子代理控制动作',
+  subagent_control_rejected: '子代理控制请求未通过校验'
 }
 
 export function workspaceRoleLabel(role: number): string {

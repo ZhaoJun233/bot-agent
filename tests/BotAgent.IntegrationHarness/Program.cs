@@ -176,6 +176,9 @@ public static partial class Program
         await Scenario("s170", RunPhaseBExecutionTargetScenarioAsync);
         await Scenario("s171", RunPhaseBV17ConstraintsAndCascadeScenarioAsync);
         await Scenario("s172", RunPhaseBZbaApprovalAndRestartScenarioAsync);
+        await Scenario("s173", RunPhaseCUnifiedWorkspaceAndSearchScenarioAsync);
+        await Scenario("s174", RunPhaseCQueueArchiveAndEventsScenarioAsync);
+        await Scenario("s175", RunPhaseCSubagentSpawnControlAndRestartScenarioAsync);
         }
         catch (Exception ex)
         {

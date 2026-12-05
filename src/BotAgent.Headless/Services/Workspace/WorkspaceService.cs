@@ -1,4 +1,5 @@
 using System.Text;
+using BotAgent.Domain.Agent;
 using BotAgent.Domain.Conversation;
 using BotAgent.Domain.Identity;
 using BotAgent.Domain.Model;
@@ -6,6 +7,7 @@ using BotAgent.Domain.Reply;
 using BotAgent.Domain.Ports;
 using BotAgent.Domain.Qq;
 using BotAgent.Domain.Scheduler;
+using BotAgent.Engine.Agent;
 using BotAgent.Panel;
 using BotAgent.Services.Documents;
 using BotAgent.Services.Plugins;
@@ -35,6 +37,8 @@ public sealed class WorkspaceService : IDisposable
     private readonly Func<DateTimeOffset> _utcNow;
     private readonly Func<bool>? _isAiEnabled;
     private readonly ITokenUsageRecorder? _usage;
+    private readonly IAgentSessionRepository? _agentSessions;
+    private readonly IAgentSessionCoordinator? _sessionCoordinator;
     private readonly SemaphoreSlim _sendGate = new(1, 1);
     private int _disposed;
 
@@ -48,7 +52,9 @@ public sealed class WorkspaceService : IDisposable
         Func<DateTimeOffset>? utcNow = null,
         Action<string>? onClearDocuments = null,
         Func<bool>? isAiEnabled = null,
-        ITokenUsageRecorder? usage = null)
+        ITokenUsageRecorder? usage = null,
+        IAgentSessionRepository? agentSessions = null,
+        IAgentSessionCoordinator? sessionCoordinator = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _brain = brain;
@@ -60,6 +66,53 @@ public sealed class WorkspaceService : IDisposable
         _utcNow = utcNow ?? (() => Clock.UtcNow);
         _isAiEnabled = isAiEnabled;
         _usage = usage;
+        _agentSessions = agentSessions;
+        _sessionCoordinator = sessionCoordinator;
+    }
+
+    public string? EnsureUnifiedWorkspaceSession()
+    {
+        if (_agentSessions is null) return null;
+        var access = WorkspaceOwnerAccess();
+        var now = _utcNow();
+        var existing = _agentSessions.ListSessions(
+            access, AgentScopeKind.WorkspaceOwner, SchedulerLimits.WorkspaceOwnerScopeKey, includeArchived: false, limit: 1);
+        var session = existing.Count > 0 ? existing[0] : null;
+        if (session is null)
+        {
+            var id = "ws-" + Guid.NewGuid().ToString("N")[..10];
+            session = _agentSessions.CreateSession(access, new AgentSessionRecord
+            {
+                SessionId = id,
+                ScopeKind = AgentScopeKind.WorkspaceOwner,
+                ScopeKey = SchedulerLimits.WorkspaceOwnerScopeKey,
+                Title = "个人工作台",
+                AutoNamed = true,
+                Status = AgentSessionStatus.Active,
+                IsCurrent = true,
+                TargetId = "local.container",
+            }, now);
+        }
+
+        if (session.CurrentHeadSeq == 0)
+        {
+            var legacy = _store.ReadAfter(0, 200);
+            foreach (var msg in legacy.Messages)
+            {
+                var isAssistant = string.Equals(msg.Role, "assistant", StringComparison.OrdinalIgnoreCase);
+                _agentSessions.AppendRollout(session.SessionId, new AgentRolloutEntry
+                {
+                    SessionId = session.SessionId,
+                    EntryId = Guid.NewGuid().ToString("N"),
+                    Kind = isAssistant ? AgentRolloutKind.AssistantMessage : AgentRolloutKind.UserInput,
+                    Role = isAssistant ? AgentRolloutRole.Assistant : AgentRolloutRole.User,
+                    RunId = msg.TaskId ?? string.Empty,
+                    ContentText = msg.Text,
+                    SourceSessionId = session.SessionId,
+                }, DateTimeOffset.FromUnixTimeSeconds(Math.Max(msg.CreatedUnix, 1)));
+            }
+        }
+        return session.SessionId;
     }
 
     public void Dispose()
@@ -177,6 +230,7 @@ public sealed class WorkspaceService : IDisposable
                 _store.Append("user", userDisplay, mode, nowUnix, idempotencyKey: key, attachmentName: safeFileName, taskId: taskId, status: "accepted");
                 _store.Append("assistant", $"已提交个人工作台任务（{taskId}），请在右侧任务栏跟踪进度与审批。", "task",
                     _utcNow().ToUnixTimeSeconds(), taskId: taskId, status: "running");
+                MirrorTurnToUnifiedSession(userDisplay, $"已提交个人工作台任务（{taskId}），请在右侧任务栏跟踪进度与审批。", taskId);
                 _onAppended?.Invoke("task");
                 return new(true, false, key, null, taskId, ReadMessages());
             }
@@ -228,6 +282,7 @@ public sealed class WorkspaceService : IDisposable
             var reply = string.IsNullOrWhiteSpace(completion.Reply) ? "（已完成处理）" : completion.Reply.Trim();
             _store.Append("user", userDisplay, mode, nowUnix, idempotencyKey: key, attachmentName: safeFileName, status: "accepted");
             _store.Append("assistant", reply, "chat", _utcNow().ToUnixTimeSeconds(), status: "completed");
+            MirrorTurnToUnifiedSession(userDisplay, reply, runId: string.Empty);
             _onAppended?.Invoke("assistant");
             return new(true, false, key, null, null, ReadMessages());
         }
@@ -240,10 +295,52 @@ public sealed class WorkspaceService : IDisposable
     public ZbaWorkspaceClearResult ClearMessages()
     {
         _store.Clear(_utcNow().ToUnixTimeSeconds());
+        ArchiveUnifiedSessionOnClear();
         _onClearDocuments?.Invoke(SchedulerLimits.WorkspaceOwnerScopeKey);
         _onAppended?.Invoke("cleared");
         return new ZbaWorkspaceClearResult(true, ReadMessages());
     }
+
+    private void MirrorTurnToUnifiedSession(string userText, string assistantText, string runId)
+    {
+        if (_agentSessions is null) return;
+        var sessionId = EnsureUnifiedWorkspaceSession();
+        if (string.IsNullOrWhiteSpace(sessionId)) return;
+        var ts = _utcNow();
+        _agentSessions.AppendRollout(sessionId, new AgentRolloutEntry
+        {
+            SessionId = sessionId,
+            EntryId = Guid.NewGuid().ToString("N"),
+            Kind = AgentRolloutKind.UserInput,
+            Role = AgentRolloutRole.User,
+            RunId = runId,
+            ContentText = userText,
+            SourceSessionId = sessionId,
+        }, ts);
+        _agentSessions.AppendRollout(sessionId, new AgentRolloutEntry
+        {
+            SessionId = sessionId,
+            EntryId = Guid.NewGuid().ToString("N"),
+            Kind = AgentRolloutKind.AssistantMessage,
+            Role = AgentRolloutRole.Assistant,
+            RunId = runId,
+            ContentText = assistantText,
+            SourceSessionId = sessionId,
+        }, ts);
+    }
+
+    private void ArchiveUnifiedSessionOnClear()
+    {
+        if (_agentSessions is null) return;
+        var access = WorkspaceOwnerAccess();
+        var active = _agentSessions.ListSessions(
+            access, AgentScopeKind.WorkspaceOwner, SchedulerLimits.WorkspaceOwnerScopeKey, includeArchived: false, limit: 1);
+        if (active.Count == 0 || active[0].CurrentHeadSeq == 0 || active[0].ActiveRunId is not null) return;
+        _agentSessions.UpdateStatus(access, active[0].SessionId, AgentSessionStatus.Archived, _utcNow());
+    }
+
+    private static AgentAccessContext WorkspaceOwnerAccess()
+        => new(AgentScopeKind.WorkspaceOwner, SchedulerLimits.WorkspaceOwnerScopeKey, IsOwner: true);
 
     public ZbaWorkspaceIdentityResponse ReadIdentity()
     {

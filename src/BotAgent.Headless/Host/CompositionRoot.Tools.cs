@@ -406,6 +406,7 @@ internal static partial class CompositionRoot
         StorageModule::BotAgent.Adapters.Persistence.LegacyAgentSessionImporter.ImportIfNeeded(
             legacySessionsPath, msg => FileLog.Write("Agent", msg));
         var sessionRepo = new StorageModule::BotAgent.Adapters.Persistence.AgentSessionRepository();
+        var subagentRepo = new StorageModule::BotAgent.Adapters.Persistence.AgentSubagentStore();
         var suspensionRepo = new StorageModule::BotAgent.Adapters.Persistence.AgentToolSuspensionStore();
         var envSnapshotRepo = new StorageModule::BotAgent.Adapters.Persistence.AgentEnvSnapshotStore();
         var skillDiscovery = new BotAgent.Headless.Adapters.Execution.SkillDiscoveryAdapter(() =>
@@ -451,23 +452,113 @@ internal static partial class CompositionRoot
             () => a.Box.Current.EnableApprovals);
         a.ExecutionLoop = execLoop;
         a.SessionRepository = sessionRepo;
-        a.SessionCoordinator = new BotAgent.Engine.Agent.AgentSessionCoordinator(
+        a.SubagentStore = subagentRepo;
+        BotAgent.Engine.Agent.ISubagentOrchestrator? subagentOrch = null;
+        var dispatcher = new LiveAgentRunDispatcher(a, localTarget, sessionRepo, subagentRepo, () => subagentOrch, execLoop);
+        var coordinator = new BotAgent.Engine.Agent.AgentSessionCoordinator(
             sessionRepo, () => BotAgent.Adapters.Time.Clock.Now,
+            dispatcher: dispatcher,
             log: msg => FileLog.Write("AgentCoordinator", msg),
             toolApprovals: toolApprovals,
             resumeDispatcher: (sess, resumeRunId, susp, ticket, token) =>
             {
-                var access = ServerToolAccess.Resolve(a.Box.Current, DockerAvailability.IsAvailable);
-                var tools = BotAgent.Engine.Agent.BuiltinExecutionTools.CreateAll(localTarget, access.Tools);
-                var opts = new BotAgent.Engine.Agent.AgentLoopOptions(
-                    MaxSteps: Math.Clamp(a.Box.Current.AgentServerMaxSteps, 1, 30),
-                    MaxTokens: a.Box.Current.AgentServerMaxTokens,
-                    ReasoningEffort: a.Box.Current.AgentReasoningEffort);
+                var tools = ComposeSessionTools(a, sess, localTarget, sessionRepo, subagentRepo, subagentOrch);
+                var opts = BuildLoopOptions(a.Box.Current);
                 return execLoop.ResumeAfterApprovalAsync(
                     sess, resumeRunId, susp, ticket,
-                    "你是受控服务器执行 Agent。遵循工具策略与审批边界。", tools, opts, ct: token);
-            });
+                    SessionSystemPrompt(sess), tools, opts, ct: token);
+            },
+            onEvent: (evtType, sid, state, reason) => a.OnAgentSessionEvent?.Invoke(evtType, sid, state, reason),
+            onRunCompleted: (sid, rid, ok, susp, err, tok) =>
+                subagentOrch?.HandleChildRunOutcomeAsync(sid, rid, ok, susp, err, tok) ?? ValueTask.CompletedTask);
+        subagentOrch = new BotAgent.Engine.Agent.SubagentOrchestrator(
+            sessionRepo,
+            subagentRepo,
+            coordinator,
+            () => BotAgent.Adapters.Time.Clock.Now,
+            () => ServerToolAccess.Resolve(a.Box.Current, DockerAvailability.IsAvailable).Tools,
+            isModelProfileAllowed: profileId => a.ModelRegistry.Captured.Any(
+                p => p.IsEnabled && string.Equals(p.Id, profileId, StringComparison.Ordinal)),
+            onUpdated: link => a.OnAgentSessionEvent?.Invoke(
+                "agent.subagent.updated",
+                link.ParentSessionId,
+                BotAgent.Domain.Agent.SubagentStateCodec.ToDb(link.State),
+                link.ChildSessionId));
+        a.SubagentOrchestrator = subagentOrch;
+        a.SessionCoordinator = coordinator;
         a.SessionCoordinator.ReconcileOnStartup();
         return localTarget;
+    }
+
+    private sealed class LiveAgentRunDispatcher(
+        Assembly a,
+        BotAgent.Headless.Adapters.Execution.LocalContainerExecutionTarget localTarget,
+        BotAgent.Domain.Ports.IAgentSessionRepository sessionRepo,
+        BotAgent.Domain.Ports.ISubagentRepository subagentRepo,
+        Func<BotAgent.Engine.Agent.ISubagentOrchestrator?> getSubagents,
+        BotAgent.Engine.Agent.AgentExecutionLoop execLoop) : BotAgent.Engine.Agent.IAgentRunDispatcher
+    {
+        public async ValueTask<BotAgent.Engine.Agent.AgentRunResult> DispatchRunAsync(
+            BotAgent.Engine.Agent.AgentRunContext context,
+            Func<IReadOnlyList<BotAgent.Domain.Agent.AgentInputQueueItem>> drainSteerInputs,
+            CancellationToken ct)
+        {
+            var tools = ComposeSessionTools(a, context.Session, localTarget, sessionRepo, subagentRepo, getSubagents());
+            var opts = BuildLoopOptions(a.Box.Current);
+            var loopRes = await execLoop.RunTurnAsync(
+                context.Session, context.RunId, SessionSystemPrompt(context.Session), tools, opts, drainSteerInputs, ct)
+                .ConfigureAwait(false);
+            return new BotAgent.Engine.Agent.AgentRunResult(
+                loopRes.Ok, loopRes.Cancelled, loopRes.Summary, loopRes.Suspended, loopRes.ErrorCode);
+        }
+    }
+
+    private static BotAgent.Engine.Agent.AgentLoopOptions BuildLoopOptions(AppSettings settings)
+        => new(
+            MaxSteps: Math.Clamp(settings.AgentServerMaxSteps, 1, 30),
+            MaxTokens: settings.AgentServerMaxTokens,
+            ReasoningEffort: settings.AgentReasoningEffort);
+
+    private static string SessionSystemPrompt(BotAgent.Domain.Agent.AgentSessionRecord session) => session.ScopeKind switch
+    {
+        BotAgent.Domain.Agent.AgentScopeKind.Subagent
+            => "你是受控单层异步子代理。仅在授权工具与当前工作区内完成委派任务，禁止嵌套派生或越权访问外部会话。",
+        BotAgent.Domain.Agent.AgentScopeKind.WorkspaceOwner
+            => "你是 BotAgent 个人工作台执行 Agent（workspace:owner），严禁访问或推测任何外部群聊或私聊。",
+        _ => "你是受控服务器执行 Agent。遵循工具策略与审批边界。"
+    };
+
+    private static IReadOnlyList<BotAgent.Engine.Agent.IAgentTool> ComposeSessionTools(
+        Assembly a,
+        BotAgent.Domain.Agent.AgentSessionRecord session,
+        BotAgent.Headless.Adapters.Execution.LocalContainerExecutionTarget localTarget,
+        BotAgent.Domain.Ports.IAgentSessionRepository sessionRepo,
+        BotAgent.Domain.Ports.ISubagentRepository subagentRepo,
+        BotAgent.Engine.Agent.ISubagentOrchestrator? subagentOrch)
+    {
+        var serverAccess = ServerToolAccess.Resolve(a.Box.Current, DockerAvailability.IsAvailable);
+        IReadOnlySet<string> allowed = serverAccess.Tools;
+        if (session.ScopeKind == BotAgent.Domain.Agent.AgentScopeKind.Subagent)
+        {
+            var link = subagentRepo.GetByChildId(session.SessionId);
+            var delegated = link is not null
+                ? BotAgent.Domain.Agent.SubagentPolicy.ComputeDelegatedTools(allowed, link.Delegation.DelegatedTools)
+                : BotAgent.Domain.Agent.SubagentPolicy.ComputeDelegatedTools(allowed, null);
+            allowed = new HashSet<string>(delegated, StringComparer.Ordinal);
+        }
+
+        var list = BotAgent.Engine.Agent.BuiltinExecutionTools.CreateAll(localTarget, allowed).ToList();
+        var access = new BotAgent.Domain.Agent.AgentAccessContext(
+            session.ScopeKind,
+            session.ScopeKey,
+            IsOwner: session.ScopeKind == BotAgent.Domain.Agent.AgentScopeKind.WorkspaceOwner,
+            CallerSessionId: session.SessionId);
+        foreach (var extra in BotAgent.Engine.Agent.SubagentAndSearchTools.CreateForSession(
+            session, access, sessionRepo, session.ScopeKind == BotAgent.Domain.Agent.AgentScopeKind.Subagent ? null : subagentOrch))
+        {
+            if (session.ScopeKind != BotAgent.Domain.Agent.AgentScopeKind.Subagent || allowed.Contains(extra.Schema.Name))
+                list.Add(extra);
+        }
+        return list;
     }
 }

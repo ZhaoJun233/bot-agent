@@ -15,6 +15,7 @@ import { errorName } from '../../shared/friendly'
 import { newNonce } from '../../shared/nonce'
 import { acquireScheduler, type SyncSubscriber } from '../../shared/sync/event-scheduler'
 import { toUiError, type UiError } from '../../shared/ui/ui-error'
+import WorkConsoleTranscript from './WorkConsoleTranscript.vue'
 
 const props = defineProps<{
   client: ZbaClient
@@ -73,6 +74,8 @@ const identity = ref<ZbaWorkspaceIdentityResponse>({
 
 const approvals = ref<ZbaApprovalSummary[]>([])
 const tasks = ref<ZbaTaskSummary[]>([])
+const centerMode = ref<'chat' | 'console'>('chat')
+const workConsoleRef = ref<InstanceType<typeof WorkConsoleTranscript> | null>(null)
 
 const canWrite = computed(() => props.mode === 'admin' && props.writesEnabled)
 const defaultTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai'
@@ -130,6 +133,7 @@ const draftCount = computed(() => {
   if (newTodoTitle.value.trim() || newTodoDue.value.trim()) count++
   if (newSchedText.value.trim() || newSchedWhen.value.trim()) count++
   if (isIdentityDirty()) count++
+  if (workConsoleRef.value?.hasDraft) count++
   return count
 })
 
@@ -163,6 +167,8 @@ function clearSensitiveState(): void {
   pendingSendKey.value = null
   confirmClear.value = false
   confirmEnableIdentity.value = false
+  centerMode.value = 'chat'
+  workConsoleRef.value?.clearSensitiveState()
   identity.value = {
     ...savedIdentitySnapshot,
     links: identity.value.links,
@@ -615,12 +621,20 @@ function mountSync(): void {
   schedulerHandle = acquireScheduler(client)
   let pendingReloadWorkspace = false
   let pendingReloadOps = false
+  let pendingReloadAgent = false
   const subscriber: SyncSubscriber = {
     name: 'workspace',
     matches: (event: ZbaEvent) => {
       if (!props.active) return false
       if (event.type === 'workspace.message.appended') {
         pendingReloadWorkspace = true
+        return true
+      }
+      if (event.type.startsWith('agent.')) {
+        pendingReloadAgent = true
+        if (event.type === 'agent.tool.approval.waiting') {
+          pendingReloadOps = true
+        }
         return true
       }
       if (event.type.startsWith('task.') || event.type.startsWith('approval.')) {
@@ -633,9 +647,11 @@ function mountSync(): void {
       if (!props.active || unmounted || client !== props.client) return
       const reloadWorkspace = pendingReloadWorkspace
       const reloadOps = pendingReloadOps
+      const reloadAgent = pendingReloadAgent
       pendingReloadWorkspace = false
       pendingReloadOps = false
-      if (!reloadWorkspace && !reloadOps) {
+      pendingReloadAgent = false
+      if (!reloadWorkspace && !reloadOps && !reloadAgent) {
         await loadAll(true)
         return
       }
@@ -644,6 +660,9 @@ function mountSync(): void {
         if (unmounted || client !== props.client || !canWrite.value) return
         messages.value = ws.messages
         lastSequence.value = ws.lastSequence
+      }
+      if (reloadAgent && canWrite.value && workConsoleRef.value) {
+        await workConsoleRef.value.refresh(true)
       }
       if (reloadOps) {
         const [taskPage, approvalList] = await Promise.all([
@@ -823,10 +842,37 @@ defineExpose({ reload: loadAll, draftCount, requestLeave, discardSecretsOnLeave 
             <h3>个人工作台对话</h3>
             <span class="muted">作用域：workspace:owner（与真实群聊/私聊物理隔离）</span>
           </div>
-          <button v-if="canWrite && !confirmClear" type="button" class="tonal" :disabled="mutating" data-testid="ws-clear" @click="requestClearMessages">清空对话</button>
-          <div v-if="canWrite && confirmClear" class="ws-item-actions">
-            <button type="button" class="danger" :disabled="mutating" data-testid="ws-clear-confirm" @click="clearMessages">确认清空</button>
-            <button type="button" class="tonal" :disabled="mutating" @click="confirmClear = false">取消</button>
+          <div v-if="canWrite" class="ws-item-actions">
+            <button
+              type="button"
+              :class="['tab-btn', { active: centerMode === 'chat' }]"
+              data-testid="ws-view-quick"
+              @click="centerMode = 'chat'"
+            >
+              快速对话
+            </button>
+            <button
+              type="button"
+              :class="['tab-btn', { active: centerMode === 'console' }]"
+              data-testid="ws-view-console"
+              @click="centerMode = 'console'"
+            >
+              Agent 会话工作台
+            </button>
+            <button
+              v-if="centerMode === 'chat' && !confirmClear"
+              type="button"
+              class="tonal"
+              :disabled="mutating"
+              data-testid="ws-clear"
+              @click="requestClearMessages"
+            >
+              清空对话
+            </button>
+            <div v-if="centerMode === 'chat' && confirmClear" class="ws-item-actions">
+              <button type="button" class="danger" :disabled="mutating" data-testid="ws-clear-confirm" @click="clearMessages">确认清空</button>
+              <button type="button" class="tonal" :disabled="mutating" @click="confirmClear = false">取消</button>
+            </div>
           </div>
         </div>
 
@@ -835,35 +881,47 @@ defineExpose({ reload: loadAll, draftCount, requestLeave, discardSecretsOnLeave 
           <button type="button" class="btn primary" data-testid="ws-unlock-admin" @click="emit('enable-admin')">切换管理员</button>
         </div>
 
-        <div v-else class="ws-messages" data-testid="ws-messages">
-          <div v-for="m in messages" :key="m.sequence" class="ws-msg" :class="`ws-msg--${m.role}`">
-            <div class="ws-msg-meta">
-              <strong>{{ m.role === 'assistant' ? 'BotAgent' : '本人' }}</strong>
-              <span> · {{ m.mode }}</span>
-              <span v-if="m.attachmentName"> · 附件: {{ m.attachmentName }}</span>
-              <span v-if="m.taskId"> · 任务 {{ m.taskId }}</span>
-            </div>
-            <p class="ws-msg-body">{{ m.text }}</p>
-          </div>
-          <p v-if="messages.length === 0" class="muted">在本人专属工作台开始对话或上传文档（≤ 10 MiB）。</p>
-        </div>
+        <WorkConsoleTranscript
+          v-else-if="centerMode === 'console'"
+          ref="workConsoleRef"
+          :client="props.client"
+          :can-write="canWrite"
+          :active="props.active && centerMode === 'console'"
+          @error="handleError"
+          @notice="(msg: string) => { notice = msg }"
+        />
 
-        <form v-if="canWrite" class="ws-composer" @submit.prevent="sendMessage">
-          <div class="ws-composer-bar">
-            <select v-model="draftMode" data-testid="ws-mode">
-              <option value="chat">快速对话</option>
-              <option value="task">后台 Agent 任务</option>
-            </select>
-            <input ref="fileInputEl" class="ws-file-input" type="file" data-testid="ws-file" @change="onFileSelected" />
-            <span v-if="attachmentName" class="muted">{{ attachmentName }}</span>
+        <template v-else>
+          <div class="ws-messages" data-testid="ws-messages">
+            <div v-for="m in messages" :key="m.sequence" class="ws-msg" :class="`ws-msg--${m.role}`">
+              <div class="ws-msg-meta">
+                <strong>{{ m.role === 'assistant' ? 'BotAgent' : '本人' }}</strong>
+                <span> · {{ m.mode }}</span>
+                <span v-if="m.attachmentName"> · 附件: {{ m.attachmentName }}</span>
+                <span v-if="m.taskId"> · 任务 {{ m.taskId }}</span>
+              </div>
+              <p class="ws-msg-body">{{ m.text }}</p>
+            </div>
+            <p v-if="messages.length === 0" class="muted">在本人专属工作台开始对话或上传文档（≤ 10 MiB）。</p>
           </div>
-          <textarea v-model="draftText" rows="3" placeholder="输入问题、待办整理或对上传文档提问…" data-testid="ws-input" />
-          <div class="ws-composer-actions">
-            <button type="submit" class="btn primary" :disabled="sending || mutating" data-testid="ws-send">
-              {{ sending ? '发送中…' : '发送' }}
-            </button>
-          </div>
-        </form>
+
+          <form class="ws-composer" @submit.prevent="sendMessage">
+            <div class="ws-composer-bar">
+              <select v-model="draftMode" data-testid="ws-mode">
+                <option value="chat">快速对话</option>
+                <option value="task">后台 Agent 任务</option>
+              </select>
+              <input ref="fileInputEl" class="ws-file-input" type="file" data-testid="ws-file" @change="onFileSelected" />
+              <span v-if="attachmentName" class="muted">{{ attachmentName }}</span>
+            </div>
+            <textarea v-model="draftText" rows="3" placeholder="输入问题、待办整理或对上传文档提问…" data-testid="ws-input" />
+            <div class="ws-composer-actions">
+              <button type="submit" class="btn primary" :disabled="sending || mutating" data-testid="ws-send">
+                {{ sending ? '发送中…' : '发送' }}
+              </button>
+            </div>
+          </form>
+        </template>
       </section>
 
       <!-- 右栏：实时 Agent 任务与待审批 -->

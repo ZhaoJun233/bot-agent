@@ -46,6 +46,7 @@ public sealed class MockOpenAi : IDisposable
     public int PromptTokens { get; set; }
     public int CompletionTokens { get; set; }
     public Func<JsonObject?, string?>? ReplySelector { get; set; }
+    public Func<JsonObject?, JsonObject?>? RawMessageSelector { get; set; }
 
     /// <summary>收到的请求体（已解析）。</summary>
     public IReadOnlyList<JsonObject> Requests
@@ -540,6 +541,13 @@ public sealed class MockOpenAi : IDisposable
             return;
         }
 
+        if (RawMessageSelector?.Invoke(payload) is { } rawMsg)
+        {
+            if (responseDelayMs > 0) await Task.Delay(responseDelayMs);
+            await WriteRawMessageCompletionAsync(context, payload, rawMsg);
+            return;
+        }
+
         string content = ReplySelector?.Invoke(payload) ?? TakeRuleReply(body) ?? TakeScriptedReply();
 
         if (responseDelayMs > 0)
@@ -647,7 +655,16 @@ public sealed class MockOpenAi : IDisposable
     }
 
     private async Task WriteCompletionAsync(HttpListenerContext context, JsonObject? payload, string content)
+        => await WriteRawMessageCompletionAsync(
+            context,
+            payload,
+            new JsonObject { ["role"] = "assistant", ["content"] = content },
+            "stop");
+
+    private async Task WriteRawMessageCompletionAsync(
+        HttpListenerContext context, JsonObject? payload, JsonObject message, string? finishReason = null)
     {
+        var resolvedFinish = finishReason ?? (message["tool_calls"] is JsonArray ? "tool_calls" : "stop");
         var response = new JsonObject
         {
             ["id"] = "chatcmpl-mock",
@@ -658,8 +675,8 @@ public sealed class MockOpenAi : IDisposable
                 new JsonObject
                 {
                     ["index"] = 0,
-                    ["message"] = new JsonObject { ["role"] = "assistant", ["content"] = content },
-                    ["finish_reason"] = "stop"
+                    ["message"] = message,
+                    ["finish_reason"] = resolvedFinish
                 }
             }
         };

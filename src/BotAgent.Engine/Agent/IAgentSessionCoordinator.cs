@@ -16,7 +16,12 @@ public sealed record AgentRunContext(
     AgentInputKind TriggerKind,
     string PayloadText);
 
-public sealed record AgentRunResult(bool Ok, bool Cancelled, string Summary);
+public sealed record AgentRunResult(
+    bool Ok,
+    bool Cancelled,
+    string Summary,
+    bool Suspended = false,
+    string? ErrorCode = null);
 
 /// <summary>Execution bridge invoked by AgentSessionCoordinator when a run becomes active.</summary>
 public interface IAgentRunDispatcher

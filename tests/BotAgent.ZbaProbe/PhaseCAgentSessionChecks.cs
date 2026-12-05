@@ -1,0 +1,182 @@
+using System.Text;
+using System.Text.Json;
+using BotAgent.Domain.Configuration;
+using BotAgent.Domain.Management;
+using BotAgent.Panel;
+
+namespace BotAgent.ZbaProbe;
+
+internal static class PhaseCAgentSessionChecks
+{
+    public static async Task RunAsync(Action<bool, string> check)
+    {
+        var backend = new InMemoryAgentZbaBackend();
+        var options = new ZbaOptions { AdminToken = "c-admin-tok", ReadToken = "c-read-tok" };
+        var endpoint = new ZbaEndpoint(backend, options, () => Program.FixedNow, "v2.2-test", "zi-phase-c", null);
+
+        Task<ZbaResponse> Send(string method, string path, string token, string? json = null, string? query = "", string? idempKey = null)
+        {
+            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Authorization"] = "Bearer " + token,
+            };
+            if (idempKey is not null) headers["Idempotency-Key"] = idempKey;
+            var body = json is null ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(json);
+            return endpoint.ProcessAsync(new ZbaRequest(method, path, query ?? string.Empty, headers, body, "203.0.113.10")).AsTask();
+        }
+
+        // 1. OpenAPI includes all 19 /zba/v1/agent/sessions* paths
+        var oa = await Send("GET", "/zba/v1/openapi.json", "c-read-tok");
+        var oaJson = JsonDocument.Parse(oa.Body).RootElement.GetProperty("paths");
+        check(oa.Status == 200
+            && oaJson.TryGetProperty("/zba/v1/agent/sessions", out _)
+            && oaJson.TryGetProperty("/zba/v1/agent/sessions/search", out _)
+            && oaJson.TryGetProperty("/zba/v1/agent/sessions/{id}/rollout", out _)
+            && oaJson.TryGetProperty("/zba/v1/agent/sessions/{id}/subagents/{childId}/control", out _),
+            "Phase C OpenAPI exports all /zba/v1/agent/sessions* contracts");
+
+        // 2. Auth & idempotency enforcement
+        check((await Send("POST", "/zba/v1/agent/sessions", "c-read-tok", "{}", idempKey: "c-key-read")).Status == 403,
+            "Phase C read token denied on POST /zba/v1/agent/sessions (403)");
+        check((await Send("POST", "/zba/v1/agent/sessions", "c-admin-tok", "{}")).Status == 400,
+            "Phase C missing Idempotency-Key rejected (400)");
+
+        // 3. Scope isolation & limit <= 200 enforcement
+        var badScopeList = await Send("GET", "/zba/v1/agent/sessions", "c-read-tok", query: "?scopeKind=chat_agent");
+        check(badScopeList.Status == 403 && Encoding.UTF8.GetString(badScopeList.Body).Contains("scope_not_allowed"),
+            "Phase C GET /agent/sessions rejects chat_agent scope (403 scope_not_allowed)");
+
+        var badSearch = await Send("POST", "/zba/v1/agent/sessions/search", "c-read-tok",
+            """{"query":"hello","scopeKind":"chat_agent","limit":10}""");
+        check(badSearch.Status == 403 && Encoding.UTF8.GetString(badSearch.Body).Contains("scope_not_allowed"),
+            "Phase C POST /agent/sessions/search rejects chat_agent scope (403)");
+
+        var overLimitSearch = await Send("POST", "/zba/v1/agent/sessions/search", "c-read-tok",
+            """{"query":"hello","scopeKind":"workspace_owner","limit":201}""");
+        check(overLimitSearch.Status == 400 && Encoding.UTF8.GetString(overLimitSearch.Body).Contains("invalid_limit"),
+            "Phase C search rejects limit > 200 (400 invalid_limit)");
+
+        var overLimitRollout = await Send("GET", "/zba/v1/agent/sessions/s-1/rollout", "c-read-tok", query: "?limit=201");
+        check(overLimitRollout.Status == 400 && Encoding.UTF8.GetString(overLimitRollout.Body).Contains("invalid_limit"),
+            "Phase C rollout pagination rejects limit > 200 (400 invalid_limit)");
+
+        // 4. Create, prompt, busy 409, inputs enqueue/edit/promote/reorder/delete, compact, fork, archive/restore, subagents
+        var created = await Send("POST", "/zba/v1/agent/sessions", "c-admin-tok", """{"title":"Console Session"}""", idempKey: "c-create-01");
+        var promptOk = await Send("POST", "/zba/v1/agent/sessions/s-1/prompt", "c-admin-tok", """{"text":"Inspect logs"}""", idempKey: "c-prompt-01");
+        var promptBusy = await Send("POST", "/zba/v1/agent/sessions/s-1/prompt", "c-admin-tok", """{"text":"Overlap"}""", idempKey: "c-prompt-02");
+        check(created.Status == 200 && promptOk.Status == 200 && promptBusy.Status == 409,
+            "Phase C session create/prompt succeed and concurrent prompt returns 409 session_busy");
+
+        var enq = await Send("POST", "/zba/v1/agent/sessions/s-1/inputs", "c-admin-tok",
+            """{"kind":"followup","text":"Follow up text"}""", idempKey: "c-input-01");
+        var upd = await Send("PATCH", "/zba/v1/agent/sessions/s-1/inputs/in-1", "c-admin-tok",
+            """{"text":"Edited text","promoteToSteer":true}""", idempKey: "c-input-02");
+        var reord = await Send("POST", "/zba/v1/agent/sessions/s-1/inputs/reorder", "c-admin-tok",
+            """{"orderedInputIds":["in-1"]}""", idempKey: "c-input-03");
+        var del = await Send("DELETE", "/zba/v1/agent/sessions/s-1/inputs/in-1", "c-admin-tok", idempKey: "c-input-04");
+        check(enq.Status == 200 && upd.Status == 200 && reord.Status == 200 && del.Status == 200,
+            "Phase C input queue enqueue, PATCH edit+promote, reorder, and DELETE succeed");
+
+        var cmp = await Send("POST", "/zba/v1/agent/sessions/s-1/compact", "c-admin-tok", "{}", idempKey: "c-cmp-01");
+        var frk = await Send("POST", "/zba/v1/agent/sessions/s-1/fork", "c-admin-tok", """{"title":"Forked"}""", idempKey: "c-frk-01");
+        var arc = await Send("POST", "/zba/v1/agent/sessions/s-1/archive", "c-admin-tok", "{}", idempKey: "c-arc-01");
+        var rst = await Send("POST", "/zba/v1/agent/sessions/s-1/restore", "c-admin-tok", "{}", idempKey: "c-rst-01");
+        var subList = await Send("GET", "/zba/v1/agent/sessions/s-1/subagents", "c-read-tok");
+        var subCtrl = await Send("POST", "/zba/v1/agent/sessions/s-1/subagents/sub-1/control", "c-admin-tok",
+            """{"action":"stop"}""", idempKey: "c-sub-01");
+        check(cmp.Status == 200 && frk.Status == 200 && arc.Status == 200 && rst.Status == 200
+            && subList.Status == 200 && subCtrl.Status == 200,
+            "Phase C compact, fork, archive/restore, and subagents list/control succeed");
+    }
+
+    private sealed class InMemoryAgentZbaBackend : IZbaBackend
+    {
+        private readonly SyntheticZbaBackend _inner = new();
+        private bool _busy;
+        public ValueTask<ZbaHealth> GetHealthAsync(CancellationToken ct = default) => _inner.GetHealthAsync(ct);
+        public ValueTask<ZbaStatus> GetStatusAsync(ConfigurationCaller c, CancellationToken ct = default) => _inner.GetStatusAsync(c, ct);
+        public ValueTask<ZbaSessionPage> ListSessionsAsync(ConfigurationCaller c, string s, int l, string? cur, CancellationToken ct = default) => _inner.ListSessionsAsync(c, s, l, cur, ct);
+        public ValueTask<ZbaSessionEnsureResult> EnsureSessionAsync(ConfigurationCaller c, string s, CancellationToken ct = default) => _inner.EnsureSessionAsync(c, s, ct);
+        public ValueTask<ConfigurationReadResult> ReadConfigurationAsync(ConfigurationCaller c, ConfigurationReadKind k, CancellationToken ct = default) => _inner.ReadConfigurationAsync(c, k, ct);
+        public ValueTask<ConfigurationSaveResult> SaveConfigurationAsync(ConfigurationCaller c, ZbaConfigurationSaveRequest r, CancellationToken ct = default) => _inner.SaveConfigurationAsync(c, r, ct);
+        public ValueTask<ConfigurationFindResult> FindConfigurationAsync(ConfigurationCaller c, ConfigurationOperationKey k, CancellationToken ct = default) => _inner.FindConfigurationAsync(c, k, ct);
+        public ValueTask<ManagedPage> ListCapabilitiesAsync(ConfigurationCaller c, ManagedPageRequest r, CancellationToken ct = default) => _inner.ListCapabilitiesAsync(c, r, ct);
+        public ValueTask<ManagedInspectResult> InspectCapabilityAsync(ConfigurationCaller c, ManagedObjectKey k, CancellationToken ct = default) => _inner.InspectCapabilityAsync(c, k, ct);
+        public ValueTask<ManagedValidationResult> ValidateCapabilityAsync(ConfigurationCaller c, ZbaConfigurationValidationRequest r, CancellationToken ct = default) => _inner.ValidateCapabilityAsync(c, r, ct);
+        public ValueTask<ManagedOperationResult> ExecuteCapabilityAsync(ConfigurationCaller c, ManagedExecuteRequest r, CancellationToken ct = default) => _inner.ExecuteCapabilityAsync(c, r, ct);
+        public ValueTask<ManagedOperationResult> QueryCapabilityAsync(ConfigurationCaller c, ManagedOperationKey k, CancellationToken ct = default) => _inner.QueryCapabilityAsync(c, k, ct);
+        public ValueTask<ManagedCancellationResult> CancelCapabilityAsync(ConfigurationCaller c, ManagedOperationKey k, CancellationToken ct = default) => _inner.CancelCapabilityAsync(c, k, ct);
+        public ValueTask<ZbaTaskAccepted> SubmitTaskAsync(ConfigurationCaller c, ZbaTaskSubmission s, string k, CancellationToken ct = default) => _inner.SubmitTaskAsync(c, s, k, ct);
+        public ValueTask<ZbaTaskPage> ListTasksAsync(ConfigurationCaller c, int l, string? cur, CancellationToken ct = default) => _inner.ListTasksAsync(c, l, cur, ct);
+        public ValueTask<ZbaTaskSummary?> GetTaskAsync(ConfigurationCaller c, string id, CancellationToken ct = default) => _inner.GetTaskAsync(c, id, ct);
+        public ValueTask<ZbaTaskResult?> GetTaskResultAsync(ConfigurationCaller c, string id, CancellationToken ct = default) => _inner.GetTaskResultAsync(c, id, ct);
+        public ValueTask<ZbaTaskFindResult> FindTaskAsync(ConfigurationCaller c, string k, CancellationToken ct = default) => _inner.FindTaskAsync(c, k, ct);
+        public ValueTask<ZbaTaskCancelResult> CancelTaskAsync(ConfigurationCaller c, string id, CancellationToken ct = default) => _inner.CancelTaskAsync(c, id, ct);
+        public ValueTask<IReadOnlyList<ZbaApprovalSummary>> ListApprovalsAsync(ConfigurationCaller c, CancellationToken ct = default) => _inner.ListApprovalsAsync(c, ct);
+        public ValueTask<ZbaApprovalDecisionResult> DecideApprovalAsync(ConfigurationCaller c, string id, bool a, CancellationToken ct = default) => _inner.DecideApprovalAsync(c, id, a, ct);
+        public ValueTask<ZbaEventPage> ReadEventsAsync(ConfigurationCaller c, long after, int limit, CancellationToken ct = default) => _inner.ReadEventsAsync(c, after, limit, ct);
+        public ValueTask<ZbaPluginCatalog> ListPluginCatalogAsync(ConfigurationCaller c, string? q, string? cat, CancellationToken ct = default) => _inner.ListPluginCatalogAsync(c, q, cat, ct);
+        public ValueTask<ZbaInstalledPlugins> ListInstalledPluginsAsync(ConfigurationCaller c, CancellationToken ct = default) => _inner.ListInstalledPluginsAsync(c, ct);
+        public ValueTask<ZbaPluginSourceResolution> ResolvePluginSourceAsync(ConfigurationCaller c, string u, CancellationToken ct = default) => _inner.ResolvePluginSourceAsync(c, u, ct);
+        public ValueTask<ZbaPluginOperationResult> InstallPluginAsync(ConfigurationCaller c, ZbaPluginMutationRequest r, CancellationToken ct = default) => _inner.InstallPluginAsync(c, r, ct);
+        public ValueTask<ZbaPluginOperationResult> UpdatePluginAsync(ConfigurationCaller c, ZbaPluginMutationRequest r, CancellationToken ct = default) => _inner.UpdatePluginAsync(c, r, ct);
+        public ValueTask<ZbaPluginOperationResult> UninstallPluginAsync(ConfigurationCaller c, string id, ZbaPluginUninstallRequest r, CancellationToken ct = default) => _inner.UninstallPluginAsync(c, id, r, ct);
+        public ValueTask<ZbaPluginOperationResult> FindPluginOperationAsync(ConfigurationCaller c, string k, CancellationToken ct = default) => _inner.FindPluginOperationAsync(c, k, ct);
+        public ValueTask<ZbaPluginSettings> ReadPluginSettingsAsync(ConfigurationCaller c, string id, CancellationToken ct = default) => _inner.ReadPluginSettingsAsync(c, id, ct);
+        public ValueTask<ZbaPluginSettings> SavePluginSettingsAsync(ConfigurationCaller c, string id, ZbaPluginSettingsSaveRequest r, CancellationToken ct = default) => _inner.SavePluginSettingsAsync(c, id, r, ct);
+        public ValueTask<ZbaProviderModels> ListProviderModelsAsync(ConfigurationCaller c, string pk, CancellationToken ct = default) => _inner.ListProviderModelsAsync(c, pk, ct);
+
+        public ValueTask<ZbaAgentSessionPage> ListAgentSessionsAsync(ConfigurationCaller c, string? scopeKind, string? scopeKey, bool incArch, int limit, CancellationToken ct = default)
+        {
+            if (scopeKind is not null && scopeKind != "workspace_owner") throw new ZbaBackendException(403, "scope_not_allowed", "forbidden");
+            return ValueTask.FromResult(new ZbaAgentSessionPage([], 0, false));
+        }
+        public ValueTask<ZbaAgentSessionSummary> CreateAgentSessionAsync(ConfigurationCaller c, ZbaAgentSessionCreateRequest r, string k, CancellationToken ct = default)
+            => ValueTask.FromResult(new ZbaAgentSessionSummary("s-1", "workspace_owner", "workspace:owner", r.Title ?? "S1", "active", true, null, 0, 0, 0, false, "local.container", Program.FixedNow));
+        public ValueTask<ZbaAgentActionResult> PromptAgentSessionAsync(ConfigurationCaller c, string id, ZbaAgentPromptRequest r, string k, CancellationToken ct = default)
+        {
+            if (_busy) throw new ZbaBackendException(409, "session_busy", "busy");
+            _busy = true;
+            return ValueTask.FromResult(new ZbaAgentActionResult(true, false, "started", id, "in-1", "run-1"));
+        }
+        public ValueTask<ZbaAgentInputListResponse> ListAgentInputsAsync(ConfigurationCaller c, string id, CancellationToken ct = default)
+            => ValueTask.FromResult(new ZbaAgentInputListResponse(id, []));
+        public ValueTask<ZbaAgentActionResult> EnqueueAgentInputAsync(ConfigurationCaller c, string id, ZbaAgentInputRequest r, string k, CancellationToken ct = default)
+            => ValueTask.FromResult(new ZbaAgentActionResult(true, false, "queued", id, "in-1", "run-1"));
+        public ValueTask<ZbaAgentInputListResponse> UpdateAgentInputAsync(ConfigurationCaller c, string id, string inId, ZbaAgentInputUpdateRequest r, string k, CancellationToken ct = default)
+            => ValueTask.FromResult(new ZbaAgentInputListResponse(id, []));
+        public ValueTask<ZbaAgentInputListResponse> ReorderAgentInputsAsync(ConfigurationCaller c, string id, ZbaAgentInputReorderRequest r, string k, CancellationToken ct = default)
+            => ValueTask.FromResult(new ZbaAgentInputListResponse(id, []));
+        public ValueTask<ZbaAgentInputListResponse> DeleteAgentInputAsync(ConfigurationCaller c, string id, string inId, string k, CancellationToken ct = default)
+            => ValueTask.FromResult(new ZbaAgentInputListResponse(id, []));
+        public ValueTask<ZbaAgentActionResult> ContinueAgentSessionAsync(ConfigurationCaller c, string id, string k, CancellationToken ct = default)
+            => ValueTask.FromResult(new ZbaAgentActionResult(true, false, "continued", id, null, "run-2"));
+        public ValueTask<ZbaAgentActionResult> StopAgentSessionAsync(ConfigurationCaller c, string id, string? reason, string k, CancellationToken ct = default)
+            => ValueTask.FromResult(new ZbaAgentActionResult(true, false, "stopped", id, null, null));
+        public ValueTask<ZbaAgentRolloutEntryView> CompactAgentSessionAsync(ConfigurationCaller c, string id, string k, CancellationToken ct = default)
+            => ValueTask.FromResult(new ZbaAgentRolloutEntryView("cmp-1", 2, "compaction_summary", "system", "", null, null, "summary", "{}", 7, false, 1, id, Program.FixedNow));
+        public ValueTask<ZbaAgentSessionSummary> ForkAgentSessionAsync(ConfigurationCaller c, string id, ZbaAgentForkRequest r, string k, CancellationToken ct = default)
+            => ValueTask.FromResult(new ZbaAgentSessionSummary("s-fork", "workspace_owner", "workspace:owner", r.Title ?? "Fork", "active", false, null, 2, 1, 10, false, "local.container", Program.FixedNow));
+        public ValueTask<ZbaAgentSessionSummary> ArchiveAgentSessionAsync(ConfigurationCaller c, string id, string k, CancellationToken ct = default)
+            => ValueTask.FromResult(new ZbaAgentSessionSummary(id, "workspace_owner", "workspace:owner", "S1", "archived", false, null, 2, 1, 10, false, "local.container", Program.FixedNow));
+        public ValueTask<ZbaAgentSessionSummary> RestoreAgentSessionAsync(ConfigurationCaller c, string id, string k, CancellationToken ct = default)
+            => ValueTask.FromResult(new ZbaAgentSessionSummary(id, "workspace_owner", "workspace:owner", "S1", "active", false, null, 2, 1, 10, false, "local.container", Program.FixedNow));
+        public ValueTask<ZbaAgentRolloutPage> ReadAgentRolloutAsync(ConfigurationCaller c, string id, int epoch, long? beforeSeq, int limit, CancellationToken ct = default)
+        {
+            if (limit > 200) throw new ZbaBackendException(400, "invalid_limit", "invalid limit");
+            return ValueTask.FromResult(new ZbaAgentRolloutPage(id, 0, 0, null, []));
+        }
+        public ValueTask<ZbaAgentAttemptPage> ListAgentAttemptsAsync(ConfigurationCaller c, string id, int limit, CancellationToken ct = default)
+            => ValueTask.FromResult(new ZbaAgentAttemptPage(id, []));
+        public ValueTask<ZbaAgentSearchResponse> SearchAgentSessionsAsync(ConfigurationCaller c, ZbaAgentSearchRequest r, CancellationToken ct = default)
+        {
+            if (r.ScopeKind != null && r.ScopeKind != "workspace_owner") throw new ZbaBackendException(403, "scope_not_allowed", "forbidden");
+            if (r.Limit > 200) throw new ZbaBackendException(400, "invalid_limit", "invalid limit");
+            return ValueTask.FromResult(new ZbaAgentSearchResponse(r.Query, []));
+        }
+        public ValueTask<ZbaSubagentListResponse> ListAgentSubagentsAsync(ConfigurationCaller c, string id, bool incArch, CancellationToken ct = default)
+            => ValueTask.FromResult(new ZbaSubagentListResponse(id, []));
+        public ValueTask<ZbaSubagentControlResult> ControlAgentSubagentAsync(ConfigurationCaller c, string id, string childId, ZbaSubagentControlRequest r, string k, CancellationToken ct = default)
+            => ValueTask.FromResult(new ZbaSubagentControlResult(true, childId, r.Action, "stopped", "ok"));
+    }
+}

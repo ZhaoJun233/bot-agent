@@ -61,6 +61,7 @@ internal static class Program
         await RunAsync("M. turn traces", () => TraceChecksAsync(backend, endpoint));        await RunAsync("L. quota management contract", () => QuotaChecksAsync());
         await RunAsync("Phase 4 MCP & RBAC contracts", () => Phase4ZbaChecks.RunAsync((value, label) => Check(label, value)));
         await RunAsync("Phase 5 Scheduler, Todo & Workspace contracts", () => Phase5ZbaChecks.RunAsync((value, label) => Check(label, value)));
+        await RunAsync("Phase C Agent Sessions, Queue, Search & Subagents contracts", () => PhaseCAgentSessionChecks.RunAsync((value, label) => Check(label, value)));
 
         Console.WriteLine();
         Console.WriteLine($"passed={_passed} failed={_failed} skipped={_skipped}");
@@ -342,6 +343,25 @@ internal static class Program
         "plugins.bundle.apply" => Req("POST", route.Template,
             "{\"manifests\":[" + SampleManifestJson() + "],\"expectedRevision\":\"p0000000000000000\",\"idempotencyKey\":\"plugin:bundle:route-smoke\",\"trustAcknowledged\":true}", AdminToken),
         "providers.models" => Req("GET", route.Template.Replace("{key}", "synthetic-provider"), token: AdminToken),
+        "agent.sessions.list" or "agent.sessions.inputs.list" or "agent.sessions.rollout" or "agent.sessions.attempts" or "agent.sessions.subagents.list"
+            => Req("GET", route.Template.Replace("{id}", "ws-smoke"), token: AdminToken),
+        "agent.sessions.create" or "agent.sessions.fork" or "agent.sessions.continue" or "agent.sessions.stop" or "agent.sessions.compact"
+            or "agent.sessions.archive" or "agent.sessions.restore"
+            => Req("POST", route.Template.Replace("{id}", "ws-smoke"), "{}", AdminToken, idempotencyKey: "agent-route-smoke-1"),
+        "agent.sessions.search"
+            => Req("POST", route.Template, "{\"query\":\"smoke\",\"scopeKind\":\"workspace_owner\",\"limit\":10}", AdminToken),
+        "agent.sessions.prompt"
+            => Req("POST", route.Template.Replace("{id}", "ws-smoke"), "{\"text\":\"hi\"}", AdminToken, idempotencyKey: "agent-route-smoke-2"),
+        "agent.sessions.inputs.enqueue"
+            => Req("POST", route.Template.Replace("{id}", "ws-smoke"), "{\"kind\":\"followup\",\"text\":\"hi\"}", AdminToken, idempotencyKey: "agent-route-smoke-3"),
+        "agent.sessions.inputs.reorder"
+            => Req("POST", route.Template.Replace("{id}", "ws-smoke"), "{\"orderedInputIds\":[\"in-1\"]}", AdminToken, idempotencyKey: "agent-route-smoke-4"),
+        "agent.sessions.inputs.update"
+            => Req("PATCH", route.Template.Replace("{id}", "ws-smoke").Replace("{inputId}", "in-1"), "{\"text\":\"edit\"}", AdminToken, idempotencyKey: "agent-route-smoke-5"),
+        "agent.sessions.inputs.delete"
+            => Req("DELETE", route.Template.Replace("{id}", "ws-smoke").Replace("{inputId}", "in-1"), null, AdminToken, idempotencyKey: "agent-route-smoke-6"),
+        "agent.sessions.subagents.control"
+            => Req("POST", route.Template.Replace("{id}", "ws-smoke").Replace("{childId}", "sub-1"), "{\"action\":\"stop\"}", AdminToken, idempotencyKey: "agent-route-smoke-7"),
         _ => throw new InvalidOperationException("unmapped synthetic route " + route.OperationId)
     };
 

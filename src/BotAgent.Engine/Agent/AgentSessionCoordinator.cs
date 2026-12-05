@@ -35,6 +35,8 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
     private readonly int _maxActiveRuns;
     private readonly ToolApprovalCoordinator? _toolApprovals;
     private readonly Func<AgentSessionRecord, string, ToolSuspensionState, ApprovalTicket, CancellationToken, ValueTask<AgentLoopResult>>? _resumeDispatcher;
+    private readonly Action<string, string, string?, string?>? _onEvent;
+    private readonly Func<string, string, bool, bool, string?, CancellationToken, ValueTask>? _onRunCompleted;
     private readonly ConcurrentDictionary<string, ActiveRunSlot> _activeRuns = new(StringComparer.Ordinal);
 
     public AgentSessionCoordinator(
@@ -44,7 +46,9 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
         Action<string>? log = null,
         int maxActiveRuns = HardMaxActiveRuns,
         ToolApprovalCoordinator? toolApprovals = null,
-        Func<AgentSessionRecord, string, ToolSuspensionState, ApprovalTicket, CancellationToken, ValueTask<AgentLoopResult>>? resumeDispatcher = null)
+        Func<AgentSessionRecord, string, ToolSuspensionState, ApprovalTicket, CancellationToken, ValueTask<AgentLoopResult>>? resumeDispatcher = null,
+        Action<string, string, string?, string?>? onEvent = null,
+        Func<string, string, bool, bool, string?, CancellationToken, ValueTask>? onRunCompleted = null)
     {
         _repo = repo ?? throw new ArgumentNullException(nameof(repo));
         _now = now ?? throw new ArgumentNullException(nameof(now));
@@ -53,6 +57,8 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
         _maxActiveRuns = Math.Clamp(maxActiveRuns, 1, HardMaxActiveRuns);
         _toolApprovals = toolApprovals;
         _resumeDispatcher = resumeDispatcher;
+        _onEvent = onEvent;
+        _onRunCompleted = onRunCompleted;
     }
 
     public int ReconcileOnStartup()
@@ -108,6 +114,7 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
         }, now);
 
         LaunchRunIfDispatcherPresent(session with { ActiveRunId = runId }, runId, queued.InputId, AgentInputKind.Prompt, text ?? string.Empty);
+        EmitEvent("agent.queue.changed", session.SessionId, "prompt", null);
         await Task.CompletedTask;
         return new CoordinatorAcceptResult(true, false, "started", queued.InputId, runId);
     }
@@ -126,6 +133,7 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
             PayloadJson = BuildTextPayload(text),
             SourceKind = NormalizeSourceKind(sourceKind),
         }, _now());
+        if (!replayed) EmitEvent("agent.queue.changed", session.SessionId, "steer", null);
         await Task.CompletedTask;
         return new CoordinatorAcceptResult(true, replayed, replayed ? "replayed" : "queued_steer", item.InputId, session.ActiveRunId);
     }
@@ -144,6 +152,7 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
             PayloadJson = BuildTextPayload(text),
             SourceKind = NormalizeSourceKind(sourceKind),
         }, _now());
+        if (!replayed) EmitEvent("agent.queue.changed", session.SessionId, "followup", null);
         await Task.CompletedTask;
         return new CoordinatorAcceptResult(true, replayed, replayed ? "replayed" : "queued_followup", item.InputId, session.ActiveRunId);
     }
@@ -185,6 +194,7 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
         }
 
         LaunchRunIfDispatcherPresent(session with { ActiveRunId = runId }, runId, next?.InputId, next?.Kind ?? AgentInputKind.Prompt, promptText);
+        if (next is not null) EmitEvent("agent.queue.changed", session.SessionId, "continued", null);
         await Task.CompletedTask;
         return new CoordinatorAcceptResult(true, false, "continued", next?.InputId, runId);
     }
@@ -278,6 +288,7 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
                 ContentText = string.IsNullOrWhiteSpace(reasonCode) ? "run_stopped" : reasonCode,
                 SourceSessionId = session.SessionId,
             }, _now());
+            EmitEvent("agent.run.finished", session.SessionId, "stopped", string.IsNullOrWhiteSpace(reasonCode) ? "run_stopped" : reasonCode);
         }
 
         await Task.CompletedTask;
@@ -293,6 +304,7 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
         var page = _repo.ReadRolloutPage(access, session.SessionId, session.CompactionEpoch, null, AgentRetentionPolicy.MaxRolloutPageLimit);
         var summary = BuildDeterministicCompactionSummary(page.Items, session.CompactionEpoch);
         var entry = _repo.CommitCompaction(session.SessionId, "cmp-" + NewToken()[..12], summary, session.CurrentHeadSeq, _now());
+        EmitEvent("agent.session.updated", session.SessionId, "compacted", null);
         await Task.CompletedTask;
         return entry;
     }
@@ -303,6 +315,7 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
         var source = _repo.GetSession(access, sourceSessionId) ?? throw new InvalidOperationException("session_not_found");
         AgentSessionTransitions.EnsureCanAcceptWork(source);
         var forked = _repo.ForkDetached(access, source.SessionId, NewToken()[..12], newTitle ?? string.Empty, throughSeq, _now());
+        EmitEvent("agent.session.updated", forked.SessionId, "forked", null);
         await Task.CompletedTask;
         return forked;
     }
@@ -337,6 +350,7 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
         var now = _now();
         if (!approved)
         {
+            var errCode = string.IsNullOrWhiteSpace(rejectReasonCode) ? "approval_rejected" : rejectReasonCode;
             _repo.AppendRollout(session.SessionId, new AgentRolloutEntry
             {
                 SessionId = session.SessionId,
@@ -346,9 +360,11 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
                 RunId = decision.Suspension.RunId,
                 ToolCallId = decision.Suspension.ToolCallId,
                 ToolName = decision.Suspension.ToolId,
-                ContentText = string.IsNullOrWhiteSpace(rejectReasonCode) ? "approval_rejected" : rejectReasonCode,
+                ContentText = errCode,
                 SourceSessionId = session.SessionId,
             }, now);
+            EmitEvent("agent.run.finished", session.SessionId, "rejected", errCode);
+            await NotifyRunCompletedSafelyAsync(session.SessionId, decision.Suspension.RunId, ok: false, suspended: false, errCode).ConfigureAwait(false);
             return decision;
         }
 
@@ -359,9 +375,11 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
             return new(false, "session_busy", decision.Suspension, null);
         }
 
+        EmitEvent("agent.run.started", session.SessionId, "running", null);
+        AgentLoopResult? resumed = null;
         try
         {
-            var resumed = await _resumeDispatcher(session with { ActiveRunId = resumeRunId }, resumeRunId, decision.Suspension, ticket, ct)
+            resumed = await _resumeDispatcher(session with { ActiveRunId = resumeRunId }, resumeRunId, decision.Suspension, ticket, ct)
                 .ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(resumed.Summary))
             {
@@ -381,6 +399,14 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
         finally
         {
             _repo.TrySetActiveRun(session.SessionId, resumeRunId, null, _now());
+            var finalState = resumed is { Suspended: true } ? "waiting_approval" : (resumed is { Ok: true } ? "completed" : "failed");
+            EmitEvent("agent.run.finished", session.SessionId, finalState, resumed?.ErrorCode);
+            await NotifyRunCompletedSafelyAsync(
+                session.SessionId,
+                resumeRunId,
+                resumed is { Ok: true, Cancelled: false, Suspended: false },
+                resumed is { Suspended: true },
+                resumed?.ErrorCode).ConfigureAwait(false);
         }
     }
 
@@ -413,12 +439,21 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
         var currentInputId = triggerInputId;
         var currentKind = triggerKind;
         var currentText = initialText;
+        var lastOk = false;
+        var lastSuspended = false;
+        var lastCancelled = false;
+        string? lastErrorCode = null;
+        EmitEvent("agent.run.started", session.SessionId, "running", null);
         try
         {
             while (!slot.Cts.IsCancellationRequested)
             {
                 var ctx = new AgentRunContext(session with { ActiveRunId = slot.RunId }, slot.RunId, currentInputId, currentKind, currentText);
                 var result = await _dispatcher!.DispatchRunAsync(ctx, () => DrainSteerAndContextInputs(session.SessionId, slot.RunId), slot.Cts.Token).ConfigureAwait(false);
+                lastOk = result.Ok;
+                lastSuspended = result.Suspended;
+                lastCancelled = result.Cancelled;
+                lastErrorCode = result.ErrorCode;
                 var finishedAt = _now();
                 if (!string.IsNullOrWhiteSpace(result.Summary))
                 {
@@ -434,7 +469,7 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
                     }, finishedAt);
                 }
 
-                if (result.Cancelled || slot.Cts.IsCancellationRequested || !result.Ok) break;
+                if (result.Suspended || result.Cancelled || slot.Cts.IsCancellationRequested || !result.Ok) break;
 
                 var followUp = _repo.TryClaimNextPendingInput(session.SessionId, slot.RunId, [AgentInputKind.FollowUp], finishedAt);
                 if (followUp is null) break;
@@ -460,15 +495,41 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
                 }, finishedAt);
             }
         }
-        catch (OperationCanceledException) { }
-        catch (Exception ex) { _log?.Invoke($"[Coordinator] Run 异常结束（{ex.GetType().Name}）"); }
+        catch (OperationCanceledException)
+        {
+            lastCancelled = true;
+            lastOk = false;
+            lastErrorCode ??= "cancelled";
+        }
+        catch (Exception ex)
+        {
+            lastOk = false;
+            lastErrorCode ??= ex.GetType().Name;
+            _log?.Invoke($"[Coordinator] Run 异常结束（{ex.GetType().Name}）");
+        }
         finally
         {
             _repo.TrySetActiveRun(session.SessionId, slot.RunId, null, _now());
             _activeRuns.TryRemove(new KeyValuePair<string, ActiveRunSlot>(session.SessionId, slot));
             slot.Done.TrySetResult();
             slot.Cts.Dispose();
+            var finalState = lastSuspended ? "waiting_approval" : (lastCancelled ? "stopped" : (lastOk ? "completed" : "failed"));
+            EmitEvent("agent.run.finished", session.SessionId, finalState, lastErrorCode);
+            await NotifyRunCompletedSafelyAsync(session.SessionId, slot.RunId, lastOk && !lastCancelled, lastSuspended, lastErrorCode).ConfigureAwait(false);
         }
+    }
+
+    private void EmitEvent(string eventType, string sessionId, string? state, string? reasonCode)
+    {
+        try { _onEvent?.Invoke(eventType, sessionId, state, reasonCode); }
+        catch (Exception ex) { _log?.Invoke($"[Coordinator] 事件发布异常（{ex.GetType().Name}）"); }
+    }
+
+    private async ValueTask NotifyRunCompletedSafelyAsync(string sessionId, string runId, bool ok, bool suspended, string? errorCode)
+    {
+        if (_onRunCompleted is null) return;
+        try { await _onRunCompleted(sessionId, runId, ok, suspended, errorCode, CancellationToken.None).ConfigureAwait(false); }
+        catch (Exception ex) { _log?.Invoke($"[Coordinator] 收尾回调异常（{ex.GetType().Name}）"); }
     }
 
     private void FlushPendingContextToRollout(string sessionId, string runId, DateTimeOffset now)

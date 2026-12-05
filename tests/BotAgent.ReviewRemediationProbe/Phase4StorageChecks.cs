@@ -29,7 +29,7 @@ internal static class Phase4StorageChecks
     {
         StorageConfiguration.ConfigurationStorageBridge.Activate(ClockBindings.Source, new MinimalParticipant());
         var userVersion = AppDatabase.Scalar<int>("PRAGMA user_version");
-        check(userVersion == 17, $"P4 stores preserve SQLite PRAGMA user_version == 17 (actual={userVersion})");
+        check(userVersion == 18, $"P4 stores preserve SQLite PRAGMA user_version == 18 (actual={userVersion})");
 
         await RunMcpServerStoreChecks(check);
         RunAccessRoleStoreChecks(check);

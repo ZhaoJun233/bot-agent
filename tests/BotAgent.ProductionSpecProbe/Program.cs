@@ -1017,7 +1017,7 @@ public static class Program
     /// </summary>
     private static void AgentTaskLedgerTests()
     {
-        Check(AppDatabase.Scalar<long>("PRAGMA user_version") == 17, "库版本应为 v17（ExecutionTarget / 工具级审批）");
+        Check(AppDatabase.Scalar<long>("PRAGMA user_version") == 18, "库版本应为 v18（1 层异步子代理）");
         Check(AppDatabase.Scalar<long>(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='agent_tasks'") == 1,
             "v12 必须建出 agent_tasks 表");

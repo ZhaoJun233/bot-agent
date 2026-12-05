@@ -39,7 +39,7 @@ public sealed record ExecutionTargetDescriptor(
 /// <summary>向 Agent 暴露附加执行目标元信息（由 system.agent 或扩展执行包实现）。</summary>
 public interface IExecutionTargetDescriptor : IPluginContribution
 {
-    IReadOnlyList<ExecutionTargetDescriptor> DescribeTargets();
+    ExecutionTargetDescriptor[] DescribeTargets();
 }
 
 public sealed record SkillContributionItem(
@@ -52,7 +52,7 @@ public sealed record SkillContributionItem(
 /// <summary>由受信任插件声明只读内置技能目录条目（遵循 Q6 分级信任边界）。</summary>
 public interface ISkillProviderContribution : IPluginContribution
 {
-    IReadOnlyList<SkillContributionItem> GetDeclaredSkills();
+    SkillContributionItem[] GetDeclaredSkills();
 }
 
 /// <summary>可选覆盖默认留存/并发配额上限（仅允许收窄，不允许突破宿主全局硬顶）。</summary>

@@ -13,7 +13,7 @@
 
 ---
 
-## 一、ZBA 契约（95 条路由条目，`/zba/v1/*`）
+## 一、ZBA 契约（114 条路由条目，`/zba/v1/*`）
 
 下表对应当前宿主的显式组合。三个配额端点与六个 schema 由 `contracts/quota/QuotaHttpContract.cs` 提供；通用 Panel 不隐式注册配额路由。路由、meta 能力、405 Allow 与 OpenAPI 使用同一冻结目录，见 [HTTP 契约注册](architecture/http-contract-registration.md)。D2 已落地运行期独立插件 UI 会话/资产交付（`/zba/v1/plugins/{id}/ui/...`）与多包组合事务（`/zba/v1/plugins/bundle/...`）；按 [ADR-0011](decisions/0011-plugin-spi-v2-legacy-retirement-and-testkit.md)（Q10），宿主永久不向第三方插件开放动态注册任意业务 HTTP 路由的能力。
 
@@ -117,6 +117,25 @@
 | `POST` | `/zba/v1/diagnostics/music/qr/check` | Admin · 需令牌 | `diagnostics.music.qr_check` | 轮询网易云扫码状态并在 803 时安全持久化密钥库 cookie |
 | `POST` | `/zba/v1/diagnostics/music/test` | Admin · 需令牌 | `diagnostics.music.test` | 执行音乐搜索、歌词与音源链路诊断自测 |
 | `POST` | `/zba/v1/diagnostics/search` | Admin · 需令牌 | `research.test` | 执行联网搜索或网页正文抽取自测（受 SSRF 门禁约束） |
+| `GET` | `/zba/v1/agent/sessions` | Read · 需令牌 | `agent.sessions.list` | 列出 `workspace:owner` 持久 Agent 会话与软上限告警状态 |
+| `POST` | `/zba/v1/agent/sessions` | Admin · 需令牌 | `agent.sessions.create` | 新建 `workspace:owner` 持久 Agent 会话（需幂等键） |
+| `POST` | `/zba/v1/agent/sessions/search` | Read · 需令牌 | `agent.sessions.search` | 仅限 `workspace:owner` 的受权字面子串检索（`limit <= 200`；查 `chat_agent` 返回 `403`） |
+| `POST` | `/zba/v1/agent/sessions/{id}/prompt` | Admin · 需令牌 | `agent.sessions.prompt` | 启动空闲 WorkConsole 会话执行轮次（运行中返回 `409 session_busy`） |
+| `GET` | `/zba/v1/agent/sessions/{id}/inputs` | Read · 需令牌 | `agent.sessions.inputs.list` | 读取会话待消费驱动输入队列 |
+| `POST` | `/zba/v1/agent/sessions/{id}/inputs` | Admin · 需令牌 | `agent.sessions.inputs.enqueue` | 向队列追加 `steer`、`followup` 或 `prompt` 输入 |
+| `POST` | `/zba/v1/agent/sessions/{id}/inputs/reorder` | Admin · 需令牌 | `agent.sessions.inputs.reorder` | 重排待消费输入队列顺序 |
+| `PATCH` | `/zba/v1/agent/sessions/{id}/inputs/{inputId}` | Admin · 需令牌 | `agent.sessions.inputs.update` | 编辑待消费输入正文或升级为 `steer` 引导 |
+| `DELETE` | `/zba/v1/agent/sessions/{id}/inputs/{inputId}` | Admin · 需令牌 | `agent.sessions.inputs.delete` | 取消并移除待消费输入项 |
+| `POST` | `/zba/v1/agent/sessions/{id}/continue` | Admin · 需令牌 | `agent.sessions.continue` | 在空闲会话上继续消费排队输入 |
+| `POST` | `/zba/v1/agent/sessions/{id}/stop` | Admin · 需令牌 | `agent.sessions.stop` | 取消当前活跃 Agent Run |
+| `POST` | `/zba/v1/agent/sessions/{id}/compact` | Admin · 需令牌 | `agent.sessions.compact` | 对空闲会话执行无损 Compaction 摘要检查点 |
+| `POST` | `/zba/v1/agent/sessions/{id}/fork` | Admin · 需令牌 | `agent.sessions.fork` | 基于指定序号分叉出独立无 IM 绑定的会话副本 |
+| `POST` | `/zba/v1/agent/sessions/{id}/archive` | Admin · 需令牌 | `agent.sessions.archive` | 归档指定 WorkConsole 会话 |
+| `POST` | `/zba/v1/agent/sessions/{id}/restore` | Admin · 需令牌 | `agent.sessions.restore` | 恢复已归档的 WorkConsole 会话 |
+| `GET` | `/zba/v1/agent/sessions/{id}/rollout` | Read · 需令牌 | `agent.sessions.rollout` | 按 Compaction 纪元与游标分页读取 Rollout 轨迹（`limit <= 200`） |
+| `GET` | `/zba/v1/agent/sessions/{id}/attempts` | Read · 需令牌 | `agent.sessions.attempts` | 读取模型调用尝试与协议回退诊断列表（`limit <= 200`） |
+| `GET` | `/zba/v1/agent/sessions/{id}/subagents` | Read · 需令牌 | `agent.sessions.subagents.list` | 列出当前根会话直属 1 层异步子代理列表 |
+| `POST` | `/zba/v1/agent/sessions/{id}/subagents/{childId}/control` | Admin · 需令牌 | `agent.sessions.subagents.control` | 控制指定子代理（`send`/`followup`/`steer`/`stop`/`archive`） |
 
 **安全导入迁移（#152 M2）**：新增只读发现与预览仍要求 Admin 身份。`previewId` 绑定完整技术清单、来源快照、调用者与安装状态代际，有效期 10 分钟；来源、候选、依赖或代际变化须重新预览。首次确认在回执预留和 ZIP 下载前校验预览；已完成的同幂等键请求优先回放原回执。新安装在发布 Pending 状态前通过既有配置协调器清除残留启用意图，之后须另行启用。停用不是进程隔离：加载程序集、模块初始化、构造器或属性访问仍可能执行第三方代码，权限声明不构成沙箱。旧 `plugins/sources/resolve` 仅保留只读单候选兼容，不能绕过预览。M2 当时未迁移更新协议；当前 M3 候选补充如下。
 

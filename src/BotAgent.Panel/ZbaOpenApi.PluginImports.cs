@@ -28,6 +28,7 @@ internal static partial class ZbaOpenApi
             ("canInstall", Boolean()), ("checks", Array(Ref("ZbaPluginPreviewCheck"))), ("trustNotice", String()));
         ((JsonObject)schemas["ZbaPluginMutationRequest"]!["properties"]!)["previewId"] = NullableString();
         AddLifecycleSchemas(schemas);
+        AddAgentSessionSchemas(schemas);
         return schemas;
     }
 

@@ -309,12 +309,15 @@ internal static partial class CompositionRoot
         public Services.Memory.ScopedCommunityMemoryService CommunityMemory { get; set; } = null!;
         public Services.Profiles.AttestedProfileProvenanceRegistry ProfileProvenance { get; set; } = null!;
         public StorageModule.BotAgent.Adapters.Persistence.AgentSessionRepository? SessionRepository { get; set; }
+        public StorageModule.BotAgent.Adapters.Persistence.AgentSubagentStore? SubagentStore { get; set; }
         public BotAgent.Headless.Adapters.Execution.LocalContainerExecutionTarget? ExecutionTarget { get; set; }
         public BotAgent.Headless.Adapters.Execution.ExecutionTargetRegistry? ExecutionTargets { get; set; }
         public BotAgent.Engine.Agent.ToolApprovalCoordinator? ToolApprovals { get; set; }
         public BotAgent.Engine.Agent.AgentExecutionLoop? ExecutionLoop { get; set; }
         public Action<BotAgent.Domain.Agent.ToolSuspensionState>? OnToolApprovalWaiting { get; set; }
+        public Action<string, string, string?, string?>? OnAgentSessionEvent { get; set; }
         public BotAgent.Engine.Agent.AgentSessionCoordinator? SessionCoordinator { get; set; }
+        public BotAgent.Engine.Agent.ISubagentOrchestrator? SubagentOrchestrator { get; set; }
         public AgentSessionStore Sessions { get; set; } = null!;
         public ServerAgentRunner ServerAgent { get; set; } = null!;
         public AgentCommandService AgentCmds { get; set; } = null!;

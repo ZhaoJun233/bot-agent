@@ -194,6 +194,8 @@ public sealed partial class ZbaEndpoint
                 "plugins.bundle.preview" => await HandlePluginBundlePreviewAsync(CreateCaller(principal!), request, requestId, ct).ConfigureAwait(false),
                 "plugins.bundle.apply" => await HandlePluginBundleApplyAsync(CreateCaller(principal!), request, requestId, ct).ConfigureAwait(false),
                 "providers.models" => await HandleProviderModelsAsync(CreateCaller(principal!), match.Values["key"], requestId, ct).ConfigureAwait(false),
+                var op when op.StartsWith("agent.sessions.", StringComparison.Ordinal)
+                    => await HandleAgentSessionRouteAsync(match, CreateCaller(principal!), request, query, requestId, ct).ConfigureAwait(false),
                 _ => Error(404, "not_found", "路径不存在。", requestId: requestId)
             };
 

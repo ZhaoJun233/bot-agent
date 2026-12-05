@@ -275,6 +275,7 @@ public sealed class AgentSessionRepository : IAgentSessionRepository
                 """,
                 ("$now", nowUnix));
             updated += AgentToolSuspensionStore.ReconcileOnConnection(conn, nowUnix);
+            updated += AgentSubagentStore.ReconcileOnConnection(conn, nowUnix);
         });
         return updated;
     }
