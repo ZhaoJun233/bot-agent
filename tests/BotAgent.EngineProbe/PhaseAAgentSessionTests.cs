@@ -211,6 +211,12 @@ internal static class PhaseAAgentSessionTests
             }
         }
         public bool UpdateTitle(AgentAccessContext access, string sessionId, string title, bool autoNamed, DateTimeOffset now) => false;
+        public bool UpdateTarget(AgentAccessContext access, string sessionId, string targetId, string cwd, DateTimeOffset now)
+        {
+            var s = GetSession(access, sessionId);
+            if (s is null) return false;
+            lock (_gate) { _sessions[sessionId] = s with { TargetId = targetId, Cwd = cwd, UpdatedUnix = now.ToUnixTimeSeconds() }; return true; }
+        }
         public bool SetCurrentChatSession(AgentAccessContext access, string scopeKey, string sessionId, DateTimeOffset now) => false;
 
         public AgentRolloutEntry AppendRollout(string sessionId, AgentRolloutEntry entry, DateTimeOffset now)

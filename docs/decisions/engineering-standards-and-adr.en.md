@@ -31,6 +31,7 @@ This document summarizes Bot Agent's repository layout, coding standards & autom
 ├── tools/
 │   ├── BotAgent.PluginBundle/      # Bundled plugin release packager
 │   ├── BotAgent.OfficialIdentityMigration/  # QQ Official legacy identity compatibility tool
+│   ├── BotAgent.ExecutionNode/     # Phase E remote .NET 10 NativeAOT Execution Node worker
 │   ├── mask-cjk.py                 # CJK log-masking helper for privacy-safe triage
 │   └── gencert.sh                  # Self-signed TLS cert generator for local reverse proxies
 ├── tests/
@@ -43,7 +44,7 @@ This document summarizes Bot Agent's repository layout, coding standards & autom
     ├── domain/                     # Core business rules (with .en.md mirror)
     ├── storage/                    # Database design & persistence (with .en.md mirror)
     ├── architecture/               # Module boundaries, resolvers, web design system & plugin SDK
-    ├── decisions/                  # ADR 0001–0013 & this index (with .en.md mirror)
+    ├── decisions/                  # ADR 0001–0016 & this index (with .en.md mirror)
     └── operations/                 # Deployment, CI gates, migrations, recovery & runbook (with .en.md mirror)
 ```
 
@@ -130,6 +131,7 @@ flowchart LR
 | **0013** | `IExecutionTarget`, Deterministic Env Snapshot, Native Tools & Tool Approval (v17) | Introduces `LocalContainerExecutionTarget` (`edit_file` / bounded async `write_stdin`) retiring `ServerAgentRunner.cs` from `FileIoAllowedFiles`, Q6 allowlisted `SKILL.md`/`AGENTS.md` + deterministic `EnvironmentSnapshot`, Q4 `AgentExecutionLoop`/`AgentModelClient` with observable JSON fallback, and Q5 v17 tool-level suspend/resume approval | [ADR-0013](0013-execution-target-env-snapshot-native-tools-and-tool-approval.md) |
 | **0014** | Single-Layer Persistent Async Subagents, Authorized Search & Unified WorkConsole (v18) | Adds `agent_subagents` with `trg_agent_subagents_no_nesting`, Q7 owner-only root admission, read-only default + permanent IM `send_message` exclusion, allowlisted model check, and idempotent terminal wakeup; exposes 19 `workspace:owner`-isolated `/zba/v1/agent/sessions*` routes and unifies `WorkspaceService` history | [ADR-0014](0014-single-layer-subagents-authorized-search-and-workconsole-transcript.md) |
 | **0015** | Scheduler Origin/Execution/Delivery Decoupling & Controlled Wake Endpoints (v19) | Extends `ScheduledJobRecord` with optional `OriginScopeKey`/`ExecutionSessionId`/`DeliveryTargetKey` preserving passive QQ Official guards; adds SQLite v19 `agent_wake_endpoints`/`agent_wake_batches` + `trg_agent_wake_no_subagent`, default-disabled high-entropy Bearer/HMAC triggers rejecting ZBA tokens, rate limiting/flood coalescing, and archive cascade | [ADR-0015](0015-scheduler-decoupling-and-controlled-wake-endpoints.md) |
+| **0016** | POC-Gated Remote `.NET 10 NativeAOT` Execution Node (v2.4) | Disabled by default (`BOTAGENT_EXECUTION_NODES_ENABLED`); adds reflection-free single-file NativeAOT worker (outbound WS + Server Pin + one-time pairing secret + `WorkRoot` containment), 32-byte per-command memory-only Bearer tokens with immediate revocation on exit/disconnect/kill, `switch_target` with handle affinity, and POC RSS budgets (`<= 5 MiB` disabled, `<= 15 MiB` 1 online node) | [ADR-0016](0016-remote-nativeaot-execution-node.md) |
 
 ### Adding a New ADR
 

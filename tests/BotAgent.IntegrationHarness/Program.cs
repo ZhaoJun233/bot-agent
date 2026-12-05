@@ -181,6 +181,7 @@ public static partial class Program
         await Scenario("s175", RunPhaseCSubagentSpawnControlAndRestartScenarioAsync);
         await Scenario("s176", RunPhaseDWakeLifecycleAndRestartReplayScenarioAsync);
         await Scenario("s177", RunPhaseDSchedulerDecouplingAndHmacWakeScenarioAsync);
+        await Scenario("s178", RunPhaseEExecutionNodeScenarioAsync);
         }
         catch (Exception ex)
         {

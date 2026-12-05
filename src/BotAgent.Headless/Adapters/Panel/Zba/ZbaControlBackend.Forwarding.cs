@@ -191,4 +191,19 @@ internal sealed partial class ZbaControlBackend
 
     public ValueTask<(int HttpStatus, string Code, string? BatchId)> TriggerWakeAsync(string endpointId, string rawBody, IReadOnlyDictionary<string, string> headers, CancellationToken ct = default)
         => RequireBusiness(ct).TriggerWakeAsync(endpointId, rawBody, headers, ct);
+
+    public ValueTask<ZbaExecutionNodeListResponse> ListExecutionNodesAsync(ConfigurationCaller caller, CancellationToken ct = default)
+        => RequireBusiness(ct).ListExecutionNodesAsync(caller, ct);
+
+    public ValueTask<ZbaExecutionNodePairingResponse> CreateExecutionNodePairingAsync(ConfigurationCaller caller, ZbaExecutionNodePairingRequest request, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).CreateExecutionNodePairingAsync(caller, request, idempotencyKey, ct);
+
+    public ValueTask<ZbaExecutionNodeSummary> UpdateExecutionNodeAsync(ConfigurationCaller caller, string nodeId, ZbaExecutionNodePatchRequest request, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).UpdateExecutionNodeAsync(caller, nodeId, request, idempotencyKey, ct);
+
+    public ValueTask<ZbaExecutionNodeKillResponse> KillExecutionNodeAsync(ConfigurationCaller caller, string nodeId, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).KillExecutionNodeAsync(caller, nodeId, idempotencyKey, ct);
+
+    public ValueTask<ZbaExecutionNodeKillResponse> KillAllExecutionNodesAsync(ConfigurationCaller caller, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).KillAllExecutionNodesAsync(caller, idempotencyKey, ct);
 }

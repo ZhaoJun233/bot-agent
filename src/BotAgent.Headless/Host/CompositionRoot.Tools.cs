@@ -473,6 +473,9 @@ internal static partial class CompositionRoot
         var targetRegistry = new BotAgent.Headless.Adapters.Execution.ExecutionTargetRegistry();
         targetRegistry.Register(localTarget, "local.container", "Local Container");
         a.ExecutionTargets = targetRegistry;
+        var handleAffinity = new BotAgent.Engine.Agent.ProcessHandleAffinityMap();
+        a.ProcessHandleAffinity = handleAffinity;
+        a.ExecutionNodeHub = BuildExecutionNodeHubIfEnabled(a, targetRegistry, handleAffinity);
         var envBuilder = new BotAgent.Engine.Agent.EnvironmentSnapshotBuilder(
             envSnapshotRepo,
             sessionRepo,
@@ -506,7 +509,7 @@ internal static partial class CompositionRoot
         a.SessionRepository = sessionRepo;
         a.SubagentStore = subagentRepo;
         BotAgent.Engine.Agent.ISubagentOrchestrator? subagentOrch = null;
-        var dispatcher = new LiveAgentRunDispatcher(a, localTarget, sessionRepo, subagentRepo, () => subagentOrch, execLoop);
+        var dispatcher = new LiveAgentRunDispatcher(a, targetRegistry, handleAffinity, sessionRepo, subagentRepo, () => subagentOrch, execLoop);
         var coordinator = new BotAgent.Engine.Agent.AgentSessionCoordinator(
             sessionRepo, () => BotAgent.Adapters.Time.Clock.Now,
             dispatcher: dispatcher,
@@ -514,7 +517,7 @@ internal static partial class CompositionRoot
             toolApprovals: toolApprovals,
             resumeDispatcher: (sess, resumeRunId, susp, ticket, token) =>
             {
-                var tools = ComposeSessionTools(a, sess, localTarget, sessionRepo, subagentRepo, subagentOrch);
+                var tools = ComposeSessionTools(a, sess, targetRegistry, handleAffinity, sessionRepo, subagentRepo, subagentOrch);
                 var opts = BuildLoopOptions(a.Box.Current);
                 return execLoop.ResumeAfterApprovalAsync(
                     sess, resumeRunId, susp, ticket,
@@ -551,9 +554,54 @@ internal static partial class CompositionRoot
         return localTarget;
     }
 
+    private static BotAgent.Headless.Adapters.Execution.ExecutionNodeHub? BuildExecutionNodeHubIfEnabled(
+        Assembly a,
+        BotAgent.Headless.Adapters.Execution.ExecutionTargetRegistry targetRegistry,
+        BotAgent.Engine.Agent.ProcessHandleAffinityMap handleAffinity)
+    {
+        var rawEnabled = EnvironmentAliases.Get("BOTAGENT_EXECUTION_NODES_ENABLED", "QQCHAT_EXECUTION_NODES_ENABLED")?.Trim();
+        var enabled = string.Equals(rawEnabled, "1", StringComparison.Ordinal)
+            || string.Equals(rawEnabled, "true", StringComparison.OrdinalIgnoreCase);
+        if (!enabled) return null;
+
+        var configuredPin = EnvironmentAliases.Get("BOTAGENT_EXECUTION_NODE_SERVER_PIN", "QQCHAT_EXECUTION_NODE_SERVER_PIN");
+        return new BotAgent.Headless.Adapters.Execution.ExecutionNodeHub(
+            targetRegistry,
+            handleAffinity,
+            () => BotAgent.Adapters.Time.Clock.UtcNow,
+            isEnabled: true,
+            configuredServerPin: configuredPin,
+            matchesZbaToken: MatchesZbaTokenFromEnv,
+            onEvent: (evtType, nodeId, state, reason) => a.OnAgentSessionEvent?.Invoke(evtType, nodeId, state, reason));
+    }
+
+    private static bool MatchesZbaTokenFromEnv(string candidate)
+    {
+        if (string.IsNullOrWhiteSpace(candidate)) return false;
+        var candBytes = System.Text.Encoding.UTF8.GetBytes(candidate.Trim());
+        var admin = EnvironmentAliases.Get("BOTAGENT_ZBA_TOKEN", "QQCHAT_ZBA_TOKEN")?.Trim();
+        if (!string.IsNullOrEmpty(admin))
+        {
+            var adminBytes = System.Text.Encoding.UTF8.GetBytes(admin);
+            if (candBytes.Length == adminBytes.Length
+                && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(candBytes, adminBytes))
+                return true;
+        }
+        var read = EnvironmentAliases.Get("BOTAGENT_ZBA_READ_TOKEN", "QQCHAT_ZBA_READ_TOKEN")?.Trim();
+        if (!string.IsNullOrEmpty(read))
+        {
+            var readBytes = System.Text.Encoding.UTF8.GetBytes(read);
+            if (candBytes.Length == readBytes.Length
+                && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(candBytes, readBytes))
+                return true;
+        }
+        return false;
+    }
+
     private sealed class LiveAgentRunDispatcher(
         Assembly a,
-        BotAgent.Headless.Adapters.Execution.LocalContainerExecutionTarget localTarget,
+        IExecutionTargetRegistry targetRegistry,
+        BotAgent.Engine.Agent.ProcessHandleAffinityMap handleAffinity,
         BotAgent.Domain.Ports.IAgentSessionRepository sessionRepo,
         BotAgent.Domain.Ports.ISubagentRepository subagentRepo,
         Func<BotAgent.Engine.Agent.ISubagentOrchestrator?> getSubagents,
@@ -564,7 +612,7 @@ internal static partial class CompositionRoot
             Func<IReadOnlyList<BotAgent.Domain.Agent.AgentInputQueueItem>> drainSteerInputs,
             CancellationToken ct)
         {
-            var tools = ComposeSessionTools(a, context.Session, localTarget, sessionRepo, subagentRepo, getSubagents());
+            var tools = ComposeSessionTools(a, context.Session, targetRegistry, handleAffinity, sessionRepo, subagentRepo, getSubagents());
             var opts = BuildLoopOptions(a.Box.Current);
             var loopRes = await execLoop.RunTurnAsync(
                 context.Session, context.RunId, SessionSystemPrompt(context.Session), tools, opts, drainSteerInputs, ct)
@@ -592,7 +640,8 @@ internal static partial class CompositionRoot
     private static IReadOnlyList<BotAgent.Engine.Agent.IAgentTool> ComposeSessionTools(
         Assembly a,
         BotAgent.Domain.Agent.AgentSessionRecord session,
-        BotAgent.Headless.Adapters.Execution.LocalContainerExecutionTarget localTarget,
+        IExecutionTargetRegistry targetRegistry,
+        BotAgent.Engine.Agent.ProcessHandleAffinityMap handleAffinity,
         BotAgent.Domain.Ports.IAgentSessionRepository sessionRepo,
         BotAgent.Domain.Ports.ISubagentRepository subagentRepo,
         BotAgent.Engine.Agent.ISubagentOrchestrator? subagentOrch)
@@ -608,7 +657,8 @@ internal static partial class CompositionRoot
             allowed = new HashSet<string>(delegated, StringComparer.Ordinal);
         }
 
-        var list = BotAgent.Engine.Agent.BuiltinExecutionTools.CreateAll(localTarget, allowed).ToList();
+        var list = BotAgent.Engine.Agent.BuiltinExecutionTools.CreateAll(
+            targetRegistry, allowed, handleAffinity: handleAffinity).ToList();
         var access = new BotAgent.Domain.Agent.AgentAccessContext(
             session.ScopeKind,
             session.ScopeKey,
@@ -619,6 +669,11 @@ internal static partial class CompositionRoot
         {
             if (session.ScopeKind != BotAgent.Domain.Agent.AgentScopeKind.Subagent || allowed.Contains(extra.Schema.Name))
                 list.Add(extra);
+        }
+        if (session.ScopeKind == BotAgent.Domain.Agent.AgentScopeKind.WorkspaceOwner && access.IsOwner)
+        {
+            list.Add(new BotAgent.Engine.Agent.SwitchTargetTool(
+                session, access, targetRegistry, sessionRepo, () => BotAgent.Adapters.Time.Clock.Now));
         }
         return list;
     }

@@ -28,6 +28,7 @@ public interface IAgentSessionRepository
     bool TrySetActiveRun(string sessionId, string? expectedRunId, string? nextRunId, DateTimeOffset now);
     bool UpdateStatus(AgentAccessContext access, string sessionId, AgentSessionStatus nextStatus, DateTimeOffset now);
     bool UpdateTitle(AgentAccessContext access, string sessionId, string title, bool autoNamed, DateTimeOffset now);
+    bool UpdateTarget(AgentAccessContext access, string sessionId, string targetId, string cwd, DateTimeOffset now) => false;
     bool SetCurrentChatSession(AgentAccessContext access, string scopeKey, string sessionId, DateTimeOffset now);
 
     AgentRolloutEntry AppendRollout(string sessionId, AgentRolloutEntry entry, DateTimeOffset now);

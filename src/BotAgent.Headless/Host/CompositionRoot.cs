@@ -80,6 +80,7 @@ internal sealed record AppGraph(
     internal TurnTraceStore? Traces { get; init; }
     internal StorageModule.BotAgent.Adapters.Persistence.AgentSessionRepository? SessionRepository { get; init; }
     internal BotAgent.Engine.Agent.AgentSessionCoordinator? SessionCoordinator { get; init; }
+    internal BotAgent.Headless.Adapters.Execution.ExecutionNodeHub? ExecutionNodeHub { get; init; }
     private readonly object _disposeGate = new();
     private Task? _disposeTask;
     public ValueTask DisposeAsync()
@@ -98,6 +99,8 @@ internal sealed record AppGraph(
         yield return DelegateHostedComponent.Async("background-evaluator", HostedShutdownOrder.BackgroundWorkers, _ => Background.StopAsync());
         if (ScheduledJobs is not null)
             yield return new DelegateHostedComponent("scheduled-jobs", HostedShutdownOrder.BackgroundWorkers, _ => ScheduledJobs.DisposeAsync());
+        if (ExecutionNodeHub is not null)
+            yield return new DelegateHostedComponent("execution-node-hub", HostedShutdownOrder.BackgroundWorkers, _ => ExecutionNodeHub.DisposeAsync());
         if (Zba is not null)
             yield return new DelegateHostedComponent("zba-runtime", HostedShutdownOrder.BackgroundWorkers, _ => Zba.DisposeAsync());
         if (TaskRuntime is not null)
@@ -314,6 +317,8 @@ internal static partial class CompositionRoot
         public BotAgent.Engine.Agent.WakeEventDispatcher? WakeDispatcher { get; set; }
         public BotAgent.Headless.Adapters.Execution.LocalContainerExecutionTarget? ExecutionTarget { get; set; }
         public BotAgent.Headless.Adapters.Execution.ExecutionTargetRegistry? ExecutionTargets { get; set; }
+        public BotAgent.Engine.Agent.ProcessHandleAffinityMap? ProcessHandleAffinity { get; set; }
+        public BotAgent.Headless.Adapters.Execution.ExecutionNodeHub? ExecutionNodeHub { get; set; }
         public BotAgent.Engine.Agent.ToolApprovalCoordinator? ToolApprovals { get; set; }
         public BotAgent.Engine.Agent.AgentExecutionLoop? ExecutionLoop { get; set; }
         public Action<BotAgent.Domain.Agent.ToolSuspensionState>? OnToolApprovalWaiting { get; set; }
@@ -421,7 +426,8 @@ internal static partial class CompositionRoot
                 Registry = Registry,
                 Traces = Traces,
                 SessionRepository = SessionRepository,
-                SessionCoordinator = SessionCoordinator
+                SessionCoordinator = SessionCoordinator,
+                ExecutionNodeHub = ExecutionNodeHub
             };
         }
 

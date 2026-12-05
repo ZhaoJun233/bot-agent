@@ -50,6 +50,11 @@ internal sealed class ZbaRuntime : IAsyncDisposable
     internal void AttachWakes(IWakeEndpointRepository? wakeRepo, IWakeEventDispatcher? wakeDispatcher)
         => _backend.AttachWakes(wakeRepo, wakeDispatcher);
 
+    internal void AttachExecutionNodes(
+        BotAgent.Headless.Adapters.Execution.ExecutionNodeHub? hub,
+        IExecutionTargetRegistry? targets)
+        => _backend.AttachExecutionNodes(hub, targets);
+
     internal void EmitAgentSessionEvent(string eventType, string sessionId, string? state, string? reasonCode)
         => _backend.EmitAgentSessionEvent(eventType, sessionId, state, reasonCode);
 

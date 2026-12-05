@@ -186,6 +186,29 @@ public sealed class AgentExecutionLoop
             {
                 return stepOutcome;
             }
+
+            var refreshed = _sessions.GetSessionInternal(session.SessionId);
+            if (refreshed is not null
+                && (!string.Equals(refreshed.TargetId, binding.TargetId, StringComparison.Ordinal)
+                    || !string.Equals(refreshed.Cwd, binding.Cwd, StringComparison.Ordinal)))
+            {
+                if (!_targets.TryGet(refreshed.TargetId, out var nextTarget) || nextTarget is null)
+                    return new(false, false, false, null, "execution_target_not_found", "execution_target_not_found");
+                try
+                {
+                    binding = await nextTarget.BindAsync(refreshed.Cwd, ct).ConfigureAwait(false);
+                    target = nextTarget;
+                    session = refreshed;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception)
+                {
+                    return new(false, false, false, null, "execution_target_unavailable", "execution_target_unavailable");
+                }
+            }
         }
 
         return new(false, false, false, null, "max_steps_exceeded", "max_steps_exceeded");

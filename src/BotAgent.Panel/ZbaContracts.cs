@@ -630,6 +630,26 @@ public interface IZbaBackend
         string endpointId, string rawBody, IReadOnlyDictionary<string, string> headers, CancellationToken ct = default)
         => ValueTask.FromResult((503, "wakes_unavailable", (string?)null));
 
+    ValueTask<ZbaExecutionNodeListResponse> ListExecutionNodesAsync(
+        ConfigurationCaller caller, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "execution_nodes_unavailable", "Remote execution nodes are unavailable.");
+
+    ValueTask<ZbaExecutionNodePairingResponse> CreateExecutionNodePairingAsync(
+        ConfigurationCaller caller, ZbaExecutionNodePairingRequest request, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "execution_nodes_unavailable", "Remote execution nodes are unavailable.");
+
+    ValueTask<ZbaExecutionNodeSummary> UpdateExecutionNodeAsync(
+        ConfigurationCaller caller, string nodeId, ZbaExecutionNodePatchRequest request, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "execution_nodes_unavailable", "Remote execution nodes are unavailable.");
+
+    ValueTask<ZbaExecutionNodeKillResponse> KillExecutionNodeAsync(
+        ConfigurationCaller caller, string nodeId, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "execution_nodes_unavailable", "Remote execution nodes are unavailable.");
+
+    ValueTask<ZbaExecutionNodeKillResponse> KillAllExecutionNodesAsync(
+        ConfigurationCaller caller, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "execution_nodes_unavailable", "Remote execution nodes are unavailable.");
+
 }
 
 internal static class ZbaCallers

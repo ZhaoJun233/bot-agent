@@ -142,6 +142,11 @@
 | `DELETE` | `/zba/v1/wakes/{id}` | Admin · 需令牌 | `wakes.delete` | 删除 Wake 端点并吊销关联凭据 |
 | `POST` | `/zba/v1/wakes/{id}/rotate-secret` | Admin · 需令牌 | `wakes.rotateSecret` | 轮换 Wake 端点密钥并一次性返回新明文 Secret |
 | `POST` | `/zba/v1/wakes/{id}/trigger` | **独立 Endpoint Secret** | `wakes.trigger` | 外部事件唤醒触发（Bearer / HMAC-SHA256，严禁混用 ZBA 令牌；默认停用 `403`、归档 `409`、超频 `429`） |
+| `GET` | `/zba/v1/execution-nodes` | Read · 需令牌 | `executionNodes.list` | 查看 Phase E 远端 `.NET 10 NativeAOT` 执行节点状态、Server Pin 与活跃临时授权数（默认关闭时返回 `enabled=false`） |
+| `POST` | `/zba/v1/execution-nodes/pairings` | Admin · 需令牌 | `executionNodes.pairing.create` | 为指定 `nodeId` 签发一次性过期配对口令与 Server Pin（未启用返回 `403 execution_nodes_disabled`） |
+| `PATCH` | `/zba/v1/execution-nodes/{nodeId}` | Admin · 需令牌 | `executionNodes.update` | 开关单节点的每命令临时 Bearer 回调授权（关闭时立即吊销该节点在途授权） |
+| `POST` | `/zba/v1/execution-nodes/{nodeId}/kill` | Admin · 需令牌 | `executionNodes.kill` | 一键断开指定远端节点并立即吊销全部在途命令授权与活跃进程句柄 |
+| `POST` | `/zba/v1/execution-nodes/kill-all` | Admin · 需令牌 | `executionNodes.killAll` | 全局 Fail-Closed 熔断开关：作废全部配对口令、吊销全部临时授权并断开所有远端执行节点 |
 
 **安全导入迁移（#152 M2）**：新增只读发现与预览仍要求 Admin 身份。`previewId` 绑定完整技术清单、来源快照、调用者与安装状态代际，有效期 10 分钟；来源、候选、依赖或代际变化须重新预览。首次确认在回执预留和 ZIP 下载前校验预览；已完成的同幂等键请求优先回放原回执。新安装在发布 Pending 状态前通过既有配置协调器清除残留启用意图，之后须另行启用。停用不是进程隔离：加载程序集、模块初始化、构造器或属性访问仍可能执行第三方代码，权限声明不构成沙箱。旧 `plugins/sources/resolve` 仅保留只读单候选兼容，不能绕过预览。M2 当时未迁移更新协议；当前 M3 候选补充如下。
 
@@ -167,6 +172,8 @@
 | `GET` | `/status` | `PanelRoutes.cs` (Exact) | 宿主运行状态摘要（配口令/面板令牌时需凭证） |
 | `GET` | `/metrics` | `PanelRoutes.cs` (Exact) | Prometheus 格式进程内计数器与耗时分位指标 |
 | `POST` | `/api/webhooks/feishu` | `PlatformWebhookRegistry.cs` | 飞书声明式外部事件回调入口（验签 + 去重，不属面板控制面） |
+| `WS` | `/ws/execution-nodes` | `PlatformWebhookRegistry.cs` | Phase E 远端执行节点反向认证 WebSocket 隧道（`BOTAGENT_EXECUTION_NODES_ENABLED=1` 时启用，一次性配对口令 + Server Pin 双向校验） |
+| `POST` | `/execution-nodes/v1/callback` | `PlatformWebhookRegistry.cs` | Phase E 远端命令级 32 字节临时 Bearer Token 回调校验入口（严禁混用 ZBA 令牌） |
 
 **断言**：`tests/BotAgent.ArchitectureProbe` 校验 `PanelRoutes.cs` 每条声明路径都在上表、不存在任何 `PanelLegacy*.cs`、且不再绑定任何旧 `/api/*` 控制面路由。
 

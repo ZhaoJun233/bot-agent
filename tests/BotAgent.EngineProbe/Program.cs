@@ -98,6 +98,7 @@ public static class Program
         await RunAsync("Phase B: execution loop, native tools/fallback, env snapshots & tool approval", PhaseBExecutionLoopTests.RunAsync);
         await RunAsync("Phase C: single-layer subagents, passive progress, idempotent wakeup & tools", PhaseCSubagentTests.RunAsync);
         await RunAsync("Phase D: controlled wake dispatcher & decoupled scheduler", PhaseDWakeAndSchedulerTests.RunAsync);
+        await RunAsync("Phase E: multi-target switch_target, remote OS snapshot & handle affinity", PhaseEExecutionNodeTests.RunAsync);
 
         Console.WriteLine();
         Console.WriteLine($"Passed {_passed}; failed {_failed}");

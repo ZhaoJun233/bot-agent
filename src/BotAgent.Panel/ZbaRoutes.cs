@@ -77,7 +77,12 @@ internal static class ZbaRoutes
         new("PATCH", "/zba/v1/wakes/{id}", ZbaScope.Admin, false, "wakes.update", "Update wake endpoint configuration or enable toggle", "ZbaWakeUpdateRequest", "ZbaWakeEndpointSummary"),
         new("DELETE", "/zba/v1/wakes/{id}", ZbaScope.Admin, false, "wakes.delete", "Delete a wake endpoint and revoke its secret", null, "ZbaWakeDeleteResponse"),
         new("POST", "/zba/v1/wakes/{id}/rotate-secret", ZbaScope.Admin, false, "wakes.rotateSecret", "Rotate endpoint secret and return the new secret once", "ZbaAgentOptionalActionRequest", "ZbaWakeRotateSecretResponse"),
-        new("POST", "/zba/v1/wakes/{id}/trigger", ZbaScope.Read, true, "wakes.trigger", "Trigger a controlled wake endpoint using its independent endpoint secret", null, "ZbaWakeTriggerResponse")
+        new("POST", "/zba/v1/wakes/{id}/trigger", ZbaScope.Read, true, "wakes.trigger", "Trigger a controlled wake endpoint using its independent endpoint secret", null, "ZbaWakeTriggerResponse"),
+        new("GET", "/zba/v1/execution-nodes", ZbaScope.Read, false, "executionNodes.list", "List registered and connected remote execution nodes", null, "ZbaExecutionNodeListResponse"),
+        new("POST", "/zba/v1/execution-nodes/pairings", ZbaScope.Admin, false, "executionNodes.pairing.create", "Issue a single-use expiring pairing secret and Server Pin for a remote execution node", "ZbaExecutionNodePairingRequest", "ZbaExecutionNodePairingResponse"),
+        new("PATCH", "/zba/v1/execution-nodes/{nodeId}", ZbaScope.Admin, false, "executionNodes.update", "Toggle per-node API token issuance on a remote execution node", "ZbaExecutionNodePatchRequest", "ZbaExecutionNodeSummary"),
+        new("POST", "/zba/v1/execution-nodes/{nodeId}/kill", ZbaScope.Admin, false, "executionNodes.kill", "Disconnect a remote execution node and revoke all its grants immediately", "ZbaAgentOptionalActionRequest", "ZbaExecutionNodeKillResponse"),
+        new("POST", "/zba/v1/execution-nodes/kill-all", ZbaScope.Admin, false, "executionNodes.killAll", "Fail-Closed kill switch disconnecting all remote execution nodes and invalidating all grants and pairings", "ZbaAgentOptionalActionRequest", "ZbaExecutionNodeKillResponse")
     };
 
     internal static IReadOnlyList<ZbaRouteInfo> All => RouteTable;

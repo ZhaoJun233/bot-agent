@@ -79,6 +79,17 @@ internal sealed partial class ZbaHostBackend
         var title = string.IsNullOrWhiteSpace(request.Title) ? "工作台会话" : request.Title.Trim();
         if (title.Length > 80) title = title[..80];
 
+        var targetId = string.IsNullOrWhiteSpace(request.TargetId) ? "local.container" : request.TargetId.Trim();
+        if (_executionTargets is not null)
+        {
+            if (!_executionTargets.TryGet(targetId, out _))
+                throw new ZbaBackendException(400, "execution_target_not_found", "指定的执行目标不存在或未连接。");
+        }
+        else if (!string.Equals(targetId, "local.container", StringComparison.Ordinal))
+        {
+            throw new ZbaBackendException(400, "execution_target_not_found", "指定的执行目标不存在或未连接。");
+        }
+
         var created = repo.CreateSession(WorkspaceOwnerAccess(), new AgentSessionRecord
         {
             SessionId = "ws-" + Guid.NewGuid().ToString("N")[..10],
@@ -87,7 +98,7 @@ internal sealed partial class ZbaHostBackend
             Title = title,
             AutoNamed = string.IsNullOrWhiteSpace(request.Title),
             Status = AgentSessionStatus.Active,
-            TargetId = string.IsNullOrWhiteSpace(request.TargetId) ? "local.container" : request.TargetId.Trim(),
+            TargetId = targetId,
             Cwd = (request.Cwd ?? string.Empty).Trim(),
             ModelProfileId = profileId,
         }, _now());

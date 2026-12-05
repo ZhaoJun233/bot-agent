@@ -31,6 +31,7 @@
 ├── tools/
 │   ├── BotAgent.PluginBundle/      # 插件产物打包工具
 │   ├── BotAgent.OfficialIdentityMigration/  # QQ 官方身份兼容迁移工具
+│   ├── BotAgent.ExecutionNode/     # Phase E 远端 .NET 10 NativeAOT Execution Node Worker
 │   ├── mask-cjk.py                 # 排障日志中文遮蔽脱敏脚本
 │   └── gencert.sh                  # 本地调试用自签 TLS 证书生成脚本
 ├── tests/
@@ -43,7 +44,7 @@
     ├── domain/                     # 核心业务规则与领域说明（含 .en.md 镜像）
     ├── storage/                    # 数据库表结构与持久化设计（含 .en.md 镜像）
     ├── architecture/               # 模块边界、平台解析、前端设计系统与插件契约文档
-    ├── decisions/                  # ADR 0001–0013 与本文档（含 .en.md 镜像）
+    ├── decisions/                  # ADR 0001–0016 与本文档（含 .en.md 镜像）
     └── operations/                 # 部署、CI 门禁、迁移、恢复演练、回滚与运维手册（含 .en.md 镜像）
 ```
 
@@ -130,6 +131,7 @@ flowchart LR
 | **ADR-0013** | `IExecutionTarget` 抽象、环境快照、原生 Tool Calling 与工具级审批（v17） | 抽象 `LocalContainerExecutionTarget`（`edit_file` / 有界异步 `write_stdin`）并将 `ServerAgentRunner` 移出 `FileIoAllowedFiles`；确立确定性 `EnvironmentSnapshot` 与 Q6 `SKILL.md`/`AGENTS.md` 边界、`AgentExecutionLoop` + `AgentModelClient`（原生工具调用与可观测 JSON 回退）及 Schema `v17` 工具级挂起/恢复审批 | [0013-execution-target-env-snapshot-native-tools-and-tool-approval.md](0013-execution-target-env-snapshot-native-tools-and-tool-approval.md) |
 | **ADR-0014** | 1 层持久异步子代理、受权历史检索与 WorkConsole 统一会话（v18） | 新增 `agent_subagents` 与禁套娃触发器 `trg_agent_subagents_no_nesting`，锁定 Q7 仅限根 Owner 派生、只读默认+禁 IM `send_message`、允许模型白名单校验与终态幂等唤醒；开放仅限 `workspace:owner` 的 `/zba/v1/agent/sessions*` 19 条控制面路由，并统一 `WorkspaceService` 历史 | [0014-single-layer-subagents-authorized-search-and-workconsole-transcript.md](0014-single-layer-subagents-authorized-search-and-workconsole-transcript.md) |
 | **ADR-0015** | 定时任务来源/执行/投递解耦与受控 Wake 端点（v19） | 扩展 `ScheduledJobRecord` 来源/执行/投递三元解耦与 QQ 官方投递边界守卫；新增 `agent_wake_endpoints`/`agent_wake_batches`、`trg_agent_wake_no_subagent`、默认关闭与独立高熵 Secret 鉴权（严禁混用 ZBA 令牌）、防洪限流、跨重启幂等与归档级联停用 | [0015-scheduler-decoupling-and-controlled-wake-endpoints.md](0015-scheduler-decoupling-and-controlled-wake-endpoints.md) |
+| **ADR-0016** | POC 门控的远端 `.NET 10 NativeAOT` Execution Node（v2.4） | 默认关闭 `BOTAGENT_EXECUTION_NODES_ENABLED`，新增零反射单文件 NativeAOT Worker（出站 WS + Server Pin + 一次性配对口令 + WorkRoot  containment）、32 字节命令级内存 Bearer Token（完成/断连/关停/kill 即时作废）、`switch_target` 句柄亲和及 POC 内存门禁（禁用 `<= 5 MiB`、在线 `<= 15 MiB`） | [0016-remote-nativeaot-execution-node.md](0016-remote-nativeaot-execution-node.md) |
 
 ### 新增 ADR 约定
 

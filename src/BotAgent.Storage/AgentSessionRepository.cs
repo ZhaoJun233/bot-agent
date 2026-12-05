@@ -140,16 +140,38 @@ public sealed class AgentSessionRepository : IAgentSessionRepository
     }
 
     public bool UpdateTitle(AgentAccessContext access, string sessionId, string title, bool autoNamed, DateTimeOffset now)
+        => UpdateSessionMetadata(access, sessionId, title, autoNamed, targetId: null, cwd: null, now);
+
+    public bool UpdateTarget(AgentAccessContext access, string sessionId, string targetId, string cwd, DateTimeOffset now)
+        => UpdateSessionMetadata(access, sessionId, title: null, autoNamed: null, targetId, cwd, now);
+
+    private bool UpdateSessionMetadata(
+        AgentAccessContext access,
+        string sessionId,
+        string? title,
+        bool? autoNamed,
+        string? targetId,
+        string? cwd,
+        DateTimeOffset now)
     {
         var existing = GetSession(access, sessionId);
         if (existing is null) return false;
         var updated = 0;
         AppDatabase.Write(conn => updated = AppDatabase.ExecCount(conn, """
             UPDATE agent_sessions
-               SET title = $title, auto_named = $auto, updated_unix = $now
+               SET title = COALESCE($title, title),
+                   auto_named = COALESCE($auto, auto_named),
+                   target_id = COALESCE($target, target_id),
+                   cwd = COALESCE($cwd, cwd),
+                   updated_unix = $now
              WHERE session_id = $sid;
             """,
-            ("$title", title), ("$auto", autoNamed ? 1 : 0), ("$now", now.ToUnixTimeSeconds()), ("$sid", sessionId)));
+            ("$title", title),
+            ("$auto", autoNamed.HasValue ? (autoNamed.Value ? 1 : 0) : null),
+            ("$target", targetId),
+            ("$cwd", cwd),
+            ("$now", now.ToUnixTimeSeconds()),
+            ("$sid", sessionId)));
         return updated == 1;
     }
 

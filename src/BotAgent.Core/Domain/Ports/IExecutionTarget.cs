@@ -27,6 +27,11 @@ public interface IExecutionTarget
     ValueTask<WorkspaceDiscoveryResult> DiscoverWorkspaceAsync(ExecutionBinding binding, IReadOnlyList<string> allowlistedRoots, CancellationToken ct = default);
 }
 
+public interface IExecutionTargetMetadata
+{
+    string OsDescription { get; }
+}
+
 public interface IExecutionTargetRegistry
 {
     bool TryGet(string targetId, out IExecutionTarget? target);

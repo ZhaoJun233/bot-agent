@@ -30,6 +30,7 @@ internal static partial class ZbaOpenApi
         AddLifecycleSchemas(schemas);
         AddAgentSessionSchemas(schemas);
         AddWakeSchemas(schemas);
+        AddExecutionNodeSchemas(schemas);
         return schemas;
     }
 

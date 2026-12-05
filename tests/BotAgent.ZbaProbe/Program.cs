@@ -63,6 +63,7 @@ internal static class Program
         await RunAsync("Phase 5 Scheduler, Todo & Workspace contracts", () => Phase5ZbaChecks.RunAsync((value, label) => Check(label, value)));
         await RunAsync("Phase C Agent Sessions, Queue, Search & Subagents contracts", () => PhaseCAgentSessionChecks.RunAsync((value, label) => Check(label, value)));
         await RunAsync("Phase D Controlled Wake endpoints & token isolation", () => PhaseDWakeChecks.RunAsync((value, label) => Check(label, value)));
+        await RunAsync("Phase E Remote Execution Nodes & Pairing/Kill RBAC", () => PhaseEExecutionNodeChecks.RunAsync((value, label) => Check(label, value)));
 
         Console.WriteLine();
         Console.WriteLine($"passed={_passed} failed={_failed} skipped={_skipped}");
@@ -369,6 +370,11 @@ internal static class Program
         "wakes.delete" => Req("DELETE", route.Template.Replace("{id}", "wk-1"), null, AdminToken, idempotencyKey: "wake-route-smoke-3"),
         "wakes.rotateSecret" => Req("POST", route.Template.Replace("{id}", "wk-1"), "{}", AdminToken, idempotencyKey: "wake-route-smoke-4"),
         "wakes.trigger" => Req("POST", route.Template.Replace("{id}", "wk-1"), "{\"text\":\"smoke\"}", token: null),
+        "executionNodes.list" => Req("GET", route.Template, token: ReadToken),
+        "executionNodes.pairing.create" => Req("POST", route.Template, "{\"nodeId\":\"smoke-1\"}", AdminToken, idempotencyKey: "exec-node-smoke-1"),
+        "executionNodes.update" => Req("PATCH", route.Template.Replace("{nodeId}", "smoke-1"), "{\"apiEnabled\":false}", AdminToken, idempotencyKey: "exec-node-smoke-2"),
+        "executionNodes.kill" => Req("POST", route.Template.Replace("{nodeId}", "smoke-1"), "{}", AdminToken, idempotencyKey: "exec-node-smoke-3"),
+        "executionNodes.killAll" => Req("POST", route.Template, "{}", AdminToken, idempotencyKey: "exec-node-smoke-4"),
         _ => throw new InvalidOperationException("unmapped synthetic route " + route.OperationId)
     };
 

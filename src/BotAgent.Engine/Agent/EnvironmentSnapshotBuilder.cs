@@ -41,7 +41,9 @@ public sealed class EnvironmentSnapshotBuilder
 
         var roots = _allowlistedRoots();
         var discovery = await target.DiscoverWorkspaceAsync(binding, roots, ct).ConfigureAwait(false);
-        var osDesc = RuntimeInformation.OSDescription.Trim();
+        var osDesc = (target is IExecutionTargetMetadata meta && !string.IsNullOrWhiteSpace(meta.OsDescription)
+            ? meta.OsDescription
+            : RuntimeInformation.OSDescription).Trim();
         var fingerprint = EnvironmentSnapshot.ComputeFingerprintSha256(
             binding.TargetId,
             binding.Cwd,
