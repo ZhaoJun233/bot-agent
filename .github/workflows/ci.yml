@@ -264,7 +264,7 @@ jobs:
           fi
           OUT="$RUNNER_TEMP/node-aot"
           rm -rf "$OUT"
-          dotnet publish tools/BotAgent.ExecutionNode/BotAgent.ExecutionNode.csproj -c Release -r linux-x64 -p:PublishAot=true -o "$OUT"
+          dotnet publish tools/BotAgent.ExecutionNode/BotAgent.ExecutionNode.csproj -c Release -r linux-x64 -p:BotAgentEnableNativeAot=true -o "$OUT"
           BIN="$OUT/BotAgent.ExecutionNode"
           test -x "$BIN"
           file "$BIN"
