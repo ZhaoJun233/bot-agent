@@ -15,6 +15,7 @@ public sealed class ScheduledJobRunner : IDisposable, IAsyncDisposable
     private readonly IScheduledDeliveryPort _delivery;
     private readonly Func<DateTimeOffset> _utcNow;
     private readonly Action<string> _log;
+    private readonly Func<string, bool>? _isExecutionSessionArchived;
     private readonly object _gate = new();
     private readonly SemaphoreSlim _tickGate = new(1, 1);
 
@@ -29,12 +30,14 @@ public sealed class ScheduledJobRunner : IDisposable, IAsyncDisposable
         IScheduledJobStore store,
         IScheduledDeliveryPort delivery,
         Func<DateTimeOffset>? utcNow = null,
-        Action<string>? log = null)
+        Action<string>? log = null,
+        Func<string, bool>? isExecutionSessionArchived = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _delivery = delivery ?? throw new ArgumentNullException(nameof(delivery));
         _utcNow = utcNow ?? (Func<DateTimeOffset>)(() => BotAgent.Engine.Runtime.EngineClock.UtcNow);
         _log = log ?? (_ => { });
+        _isExecutionSessionArchived = isExecutionSessionArchived;
     }
 
     public bool IsRunning { get { lock (_gate) return _started && !_disposed; } }
@@ -75,11 +78,20 @@ public sealed class ScheduledJobRunner : IDisposable, IAsyncDisposable
                 var scheduledUnix = job.NextFireUnix;
                 var runKey = $"{job.JobId}:{scheduledUnix}";
 
-                if (ScheduledJobValidator.IsQqOfficialScope(job.ScopeKey))
+                if (ScheduledJobValidator.IsQqOfficialScope(job.EffectiveDeliveryTargetKey))
                 {
                     var nextOfficial = ComputeNextUnix(job, now);
                     _store.RecordSkippedRun(runKey, job.JobId, scheduledUnix, nowUnix, "passive_trigger_required",
                         nextOfficial, disableJob: job.Kind == ScheduledJobKind.OnceReminder || !nextOfficial.HasValue);
+                    continue;
+                }
+
+                if (!string.IsNullOrWhiteSpace(job.ExecutionSessionId)
+                    && _isExecutionSessionArchived?.Invoke(job.ExecutionSessionId) == true)
+                {
+                    var nextAfterArch = ComputeNextUnix(job, now);
+                    _store.RecordSkippedRun(runKey, job.JobId, scheduledUnix, nowUnix, "execution_session_archived",
+                        nextAfterArch, disableJob: true);
                     continue;
                 }
 

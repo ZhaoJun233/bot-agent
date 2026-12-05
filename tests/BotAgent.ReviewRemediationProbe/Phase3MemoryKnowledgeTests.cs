@@ -66,7 +66,7 @@ internal static class Phase3MemoryKnowledgeTests
     private static async Task RunKnowledgeStoreAndPackageTestsAsync(Action<bool, string> check)
     {
         var userVersion = AppDatabase.Scalar<int>("PRAGMA user_version");
-        check(userVersion == 18, $"P3 knowledge store keeps SQLite PRAGMA user_version == 18 (actual={userVersion})");
+        check(userVersion == 19, $"P3 knowledge store keeps SQLite PRAGMA user_version == 19 (actual={userVersion})");
 
         var store = new KnowledgeStorageImpl();
         var options = new KnowledgeOptions(MaxDocsPerScope: 4, MaxChunksPerScope: 64, MaxChunkChars: 180, DefaultTopK: 4);

@@ -199,7 +199,17 @@ internal static class PhaseAAgentSessionTests
             }
         }
 
-        public bool UpdateStatus(AgentAccessContext access, string sessionId, AgentSessionStatus nextStatus, DateTimeOffset now) => false;
+        public bool UpdateStatus(AgentAccessContext access, string sessionId, AgentSessionStatus nextStatus, DateTimeOffset now)
+        {
+            var existing = GetSession(access, sessionId);
+            if (existing is null) return false;
+            AgentSessionTransitions.RequireTransition(existing.Status, nextStatus);
+            lock (_gate)
+            {
+                _sessions[sessionId] = existing with { Status = nextStatus, UpdatedUnix = now.ToUnixTimeSeconds() };
+                return true;
+            }
+        }
         public bool UpdateTitle(AgentAccessContext access, string sessionId, string title, bool autoNamed, DateTimeOffset now) => false;
         public bool SetCurrentChatSession(AgentAccessContext access, string scopeKey, string sessionId, DateTimeOffset now) => false;
 

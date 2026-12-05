@@ -104,7 +104,7 @@ flowchart LR
 | 领域 | 当前技术选型 | 核心选型依据与边界取舍 |
 | :--- | :--- | :--- |
 | **后端运行时** | .NET 10 无界面模块化单体（`BotAgent.Headless`） | 编译期确定性、AOT/低 RSS 友好的服务模式，避免在 1 GB 服务器上运维微服务网格，同时用 `contracts/` + `src/` 工程引用维持清晰边界 |
-| **持久化存储** | SQLite（WAL） + Schema v18 增量表与 `meta` JSON 账本 | 零外部数据库进程，单文件 `VACUUM INTO` 热备易回滚；v16–v18 新增持久 Agent Session 内核、环境快照、工具级审批挂起与 1 层异步子代理表，扩展配置状态继续使用 CAS `meta` JSON 账本 |
+| **持久化存储** | SQLite（WAL） + Schema v19 增量表与 `meta` JSON 账本 | 零外部数据库进程，单文件 `VACUUM INTO` 热备易回滚；v16–v19 新增持久 Agent Session 内核、环境快照、工具级审批挂起、1 层异步子代理与受控 Wake 端点表，扩展配置状态继续使用 CAS `meta` JSON 账本 |
 | **控制面板与协议** | Vue 3 独立静态 SPA（`/web/`）+ ZBA v1 Bearer HTTP 契约 | 宿主不再内嵌 HTML 减少二进制耦合；`/zba/v1/openapi.json` 由统一路由表生成保证契约单一真源；无令牌默认 `503` Fail-Closed |
 | **插件体系** | 7 契约（SPI 2.0）+ 9 内置 `system.*` 包 + 13 官方市场功能插件 + 沙箱 iframe（`origin === "null"`） | 宿主只内置 `system.*` 核心与平台驱动；13 个 `preset.feature.*` 插件由 `ZhaoJun233/bot-agent-plugins` 按需分发并经 `OfficialPresetPolicy` 收口权限与兼容旧状态；扩展 UI 沙箱隔离宿主 DOM 与令牌 |
 | **容器发布形态** | 开发机发布 `app.tar.gz` + [`Dockerfile.app`](../../Dockerfile.app) | 规避 1 GB 机器运行 `dotnet publish` 挤爆 Swap 的线上事故，把构建资源消耗留在开发机/CI |
@@ -129,6 +129,7 @@ flowchart LR
 | **ADR-0012** | 持久 Agent Session 内核、输入队列与 SQLite Schema v16 增量演化 | 清理已退役 `pi`/`Device` 死代码、拆分 `AgentCommandService`/`ServerAgentRunner`，确立 SQLite `v16` 四张持久会话表、一次性只读导入、`AgentSessionCoordinator` 5 类队列原语、Compact/Fork 与 Q8 分级留存 | [0012-persistent-agent-session-kernel-and-input-queue.md](0012-persistent-agent-session-kernel-and-input-queue.md) |
 | **ADR-0013** | `IExecutionTarget` 抽象、环境快照、原生 Tool Calling 与工具级审批（v17） | 抽象 `LocalContainerExecutionTarget`（`edit_file` / 有界异步 `write_stdin`）并将 `ServerAgentRunner` 移出 `FileIoAllowedFiles`；确立确定性 `EnvironmentSnapshot` 与 Q6 `SKILL.md`/`AGENTS.md` 边界、`AgentExecutionLoop` + `AgentModelClient`（原生工具调用与可观测 JSON 回退）及 Schema `v17` 工具级挂起/恢复审批 | [0013-execution-target-env-snapshot-native-tools-and-tool-approval.md](0013-execution-target-env-snapshot-native-tools-and-tool-approval.md) |
 | **ADR-0014** | 1 层持久异步子代理、受权历史检索与 WorkConsole 统一会话（v18） | 新增 `agent_subagents` 与禁套娃触发器 `trg_agent_subagents_no_nesting`，锁定 Q7 仅限根 Owner 派生、只读默认+禁 IM `send_message`、允许模型白名单校验与终态幂等唤醒；开放仅限 `workspace:owner` 的 `/zba/v1/agent/sessions*` 19 条控制面路由，并统一 `WorkspaceService` 历史 | [0014-single-layer-subagents-authorized-search-and-workconsole-transcript.md](0014-single-layer-subagents-authorized-search-and-workconsole-transcript.md) |
+| **ADR-0015** | 定时任务来源/执行/投递解耦与受控 Wake 端点（v19） | 扩展 `ScheduledJobRecord` 来源/执行/投递三元解耦与 QQ 官方投递边界守卫；新增 `agent_wake_endpoints`/`agent_wake_batches`、`trg_agent_wake_no_subagent`、默认关闭与独立高熵 Secret 鉴权（严禁混用 ZBA 令牌）、防洪限流、跨重启幂等与归档级联停用 | [0015-scheduler-decoupling-and-controlled-wake-endpoints.md](0015-scheduler-decoupling-and-controlled-wake-endpoints.md) |
 
 ### 新增 ADR 约定
 

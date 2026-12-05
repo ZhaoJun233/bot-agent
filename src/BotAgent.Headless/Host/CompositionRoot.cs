@@ -310,6 +310,8 @@ internal static partial class CompositionRoot
         public Services.Profiles.AttestedProfileProvenanceRegistry ProfileProvenance { get; set; } = null!;
         public StorageModule.BotAgent.Adapters.Persistence.AgentSessionRepository? SessionRepository { get; set; }
         public StorageModule.BotAgent.Adapters.Persistence.AgentSubagentStore? SubagentStore { get; set; }
+        public StorageModule.BotAgent.Adapters.Persistence.AgentWakeStore? WakeStore { get; set; }
+        public BotAgent.Engine.Agent.WakeEventDispatcher? WakeDispatcher { get; set; }
         public BotAgent.Headless.Adapters.Execution.LocalContainerExecutionTarget? ExecutionTarget { get; set; }
         public BotAgent.Headless.Adapters.Execution.ExecutionTargetRegistry? ExecutionTargets { get; set; }
         public BotAgent.Engine.Agent.ToolApprovalCoordinator? ToolApprovals { get; set; }

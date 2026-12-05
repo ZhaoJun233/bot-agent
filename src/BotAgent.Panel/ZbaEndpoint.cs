@@ -196,6 +196,8 @@ public sealed partial class ZbaEndpoint
                 "providers.models" => await HandleProviderModelsAsync(CreateCaller(principal!), match.Values["key"], requestId, ct).ConfigureAwait(false),
                 var op when op.StartsWith("agent.sessions.", StringComparison.Ordinal)
                     => await HandleAgentSessionRouteAsync(match, CreateCaller(principal!), request, query, requestId, ct).ConfigureAwait(false),
+                var op when op.StartsWith("wakes.", StringComparison.Ordinal)
+                    => await HandleWakeRouteAsync(match, principal, request, query, requestId, ct).ConfigureAwait(false),
                 _ => Error(404, "not_found", "路径不存在。", requestId: requestId)
             };
 

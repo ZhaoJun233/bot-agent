@@ -162,9 +162,9 @@ public static partial class Program
                 $"hits {hitsBeforeCeiling}->{pages.Hits}");
         }
 
-        // 6) 验证 SQLite Schema v18（user_version=18，configuration_field_modes 无 153 行，meta 有档案）
-        Check("★ SQLite PRAGMA user_version 为 18",
-            DbProbe.Count(dataDir, "PRAGMA user_version;") == 18);
+        // 6) 验证 SQLite Schema v19（user_version=19，configuration_field_modes 无 153 行，meta 有档案）
+        Check("★ SQLite PRAGMA user_version 为 19",
+            DbProbe.Count(dataDir, "PRAGMA user_version;") == 19);
         Check("★ configuration_field_modes 不含字段 153（纯 registered 集合）",
             DbProbe.Count(dataDir, "SELECT COUNT(*) FROM configuration_field_modes WHERE field_id = 153;") == 0);
         var metaPayload = DbProbe.Text(dataDir, "SELECT value FROM meta WHERE key = 'configuration_conversation_profiles';");

@@ -29,6 +29,7 @@ internal static partial class ZbaOpenApi
         ((JsonObject)schemas["ZbaPluginMutationRequest"]!["properties"]!)["previewId"] = NullableString();
         AddLifecycleSchemas(schemas);
         AddAgentSessionSchemas(schemas);
+        AddWakeSchemas(schemas);
         return schemas;
     }
 

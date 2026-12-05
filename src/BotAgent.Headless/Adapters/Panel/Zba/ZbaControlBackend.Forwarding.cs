@@ -173,4 +173,22 @@ internal sealed partial class ZbaControlBackend
 
     public ValueTask<ZbaSubagentControlResult> ControlAgentSubagentAsync(ConfigurationCaller caller, string sessionId, string childId, ZbaSubagentControlRequest request, string idempotencyKey, CancellationToken ct = default)
         => RequireBusiness(ct).ControlAgentSubagentAsync(caller, sessionId, childId, request, idempotencyKey, ct);
+
+    public ValueTask<ZbaWakeListResponse> ListWakesAsync(ConfigurationCaller caller, string? targetSessionId, CancellationToken ct = default)
+        => RequireBusiness(ct).ListWakesAsync(caller, targetSessionId, ct);
+
+    public ValueTask<ZbaWakeCreateResponse> CreateWakeAsync(ConfigurationCaller caller, ZbaWakeCreateRequest request, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).CreateWakeAsync(caller, request, idempotencyKey, ct);
+
+    public ValueTask<ZbaWakeEndpointSummary> UpdateWakeAsync(ConfigurationCaller caller, string endpointId, ZbaWakeUpdateRequest request, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).UpdateWakeAsync(caller, endpointId, request, idempotencyKey, ct);
+
+    public ValueTask<ZbaWakeDeleteResponse> DeleteWakeAsync(ConfigurationCaller caller, string endpointId, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).DeleteWakeAsync(caller, endpointId, idempotencyKey, ct);
+
+    public ValueTask<ZbaWakeRotateSecretResponse> RotateWakeSecretAsync(ConfigurationCaller caller, string endpointId, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).RotateWakeSecretAsync(caller, endpointId, idempotencyKey, ct);
+
+    public ValueTask<(int HttpStatus, string Code, string? BatchId)> TriggerWakeAsync(string endpointId, string rawBody, IReadOnlyDictionary<string, string> headers, CancellationToken ct = default)
+        => RequireBusiness(ct).TriggerWakeAsync(endpointId, rawBody, headers, ct);
 }

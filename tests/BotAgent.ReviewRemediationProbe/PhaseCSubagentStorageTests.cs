@@ -24,8 +24,8 @@ internal static class PhaseCSubagentStorageTests
             "SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='agent_subagents';");
         var triggerCount = StorageDatabase.Scalar<long>(
             "SELECT COUNT(1) FROM sqlite_master WHERE type='trigger' AND name='trg_agent_subagents_no_nesting';");
-        check(userVersion == 18 && tableCount == 1 && triggerCount == 1,
-            "v18 upgrades SQLite schema cleanly with agent_subagents and trg_agent_subagents_no_nesting");
+        check(userVersion == 19 && tableCount == 1 && triggerCount == 1,
+            "v19 upgrades SQLite schema cleanly with agent_subagents and trg_agent_subagents_no_nesting");
 
         var now = new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero);
         var sessions = new StorageSessionRepo();

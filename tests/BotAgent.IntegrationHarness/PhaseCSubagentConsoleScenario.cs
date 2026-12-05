@@ -41,8 +41,8 @@ public static partial class Program
         using var bot = StartBot(BuildEnv());
         await WaitForPortAsync(panelPort, cts.Token, bot);
 
-        Check("★ 真宿主升级至 v18 且创建 agent_subagents 表与 trg_agent_subagents_no_nesting 触发器",
-            DbProbe.Count(dataDir, "PRAGMA user_version;") == 18
+        Check("★ 真宿主升级至 v19 且创建 agent_subagents 表与 trg_agent_subagents_no_nesting 触发器",
+            DbProbe.Count(dataDir, "PRAGMA user_version;") == 19
             && DbProbe.Count(dataDir, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='agent_subagents';") == 1
             && DbProbe.Count(dataDir, "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name='trg_agent_subagents_no_nesting';") == 1);
 

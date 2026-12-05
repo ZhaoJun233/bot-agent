@@ -44,6 +44,18 @@ internal sealed class ZbaSecurity
 
     internal bool Configured => _adminHash is not null || _readHash is not null;
 
+    internal bool MatchesZbaToken(ZbaRequest request)
+    {
+        if (!Configured) return false;
+        if (!request.Headers.TryGetValue("Authorization", out var header) || string.IsNullOrWhiteSpace(header))
+            return false;
+        var parts = header.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 2 || !parts[0].Equals("Bearer", StringComparison.OrdinalIgnoreCase))
+            return false;
+        var tokenHash = Hash(parts[1]);
+        return tokenHash is not null && (Matches(tokenHash, _adminHash) || Matches(tokenHash, _readHash));
+    }
+
     internal ZbaAuthOutcome Authorize(ZbaRequest request, ZbaScope required)
     {
         if (!Configured)

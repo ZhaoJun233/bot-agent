@@ -33,6 +33,7 @@ public sealed class ScheduledDeliveryAdapter : IScheduledDeliveryPort
     private readonly IWorkspaceConversationStore? _workspaceStore;
     private readonly Action<string>? _onWorkspaceAppended;
     private readonly Func<string, string, CancellationToken, Task<(bool Ok, string Code)>>? _dispatchTask;
+    private readonly Func<ScheduledJobRecord, long, string, CancellationToken, Task<ScheduledDeliveryResult>>? _dispatchSessionExecution;
     private readonly Func<DateTimeOffset> _utcNow;
     private readonly Action<string> _log;
     private readonly PluginGate? _pluginGate;
@@ -49,7 +50,8 @@ public sealed class ScheduledDeliveryAdapter : IScheduledDeliveryPort
         Func<string, string, CancellationToken, Task<(bool Ok, string Code)>>? dispatchTask = null,
         Func<DateTimeOffset>? utcNow = null,
         Action<string>? log = null,
-        PluginGate? pluginGate = null)
+        PluginGate? pluginGate = null,
+        Func<ScheduledJobRecord, long, string, CancellationToken, Task<ScheduledDeliveryResult>>? dispatchSessionExecution = null)
     {
         _box = box ?? throw new ArgumentNullException(nameof(box));
         _source = source ?? throw new ArgumentNullException(nameof(source));
@@ -63,6 +65,7 @@ public sealed class ScheduledDeliveryAdapter : IScheduledDeliveryPort
         _utcNow = utcNow ?? (() => Clock.UtcNow);
         _log = log ?? (_ => { });
         _pluginGate = pluginGate;
+        _dispatchSessionExecution = dispatchSessionExecution;
     }
 
     public async Task<ScheduledDeliveryResult> DeliverAsync(
@@ -71,21 +74,22 @@ public sealed class ScheduledDeliveryAdapter : IScheduledDeliveryPort
         string? missedNotice,
         CancellationToken ct)
     {
+        var deliveryScope = job.EffectiveDeliveryTargetKey;
         if (!_box.Current.AiModeEnabled)
             return new(false, ScheduledDeliveryStatus.Skipped, "ai_mode_disabled");
         if (_pluginGate is not null && !_pluginGate.Allows(PluginGate.SchedulerCapability))
             return new(false, ScheduledDeliveryStatus.Skipped, "scheduler_disabled");
-        if (ScheduledJobValidator.IsQqOfficialScope(job.ScopeKey))
+        if (ScheduledJobValidator.IsQqOfficialScope(deliveryScope))
             return new(false, ScheduledDeliveryStatus.Skipped, "passive_trigger_required");
 
         if (!ScheduledJobValidator.ValidatePayload(job.PayloadJson, out var rawText, out var payloadErr))
             return new(false, ScheduledDeliveryStatus.Failed, payloadErr);
 
-        var quotaRejected = CheckQuota(job.ScopeKey);
+        var quotaRejected = CheckQuota(deliveryScope);
         if (quotaRejected is not null)
             return quotaRejected;
 
-        var isWorkspace = string.Equals(job.ScopeKey, SchedulerLimits.WorkspaceOwnerScopeKey, StringComparison.Ordinal);
+        var isWorkspace = string.Equals(deliveryScope, SchedulerLimits.WorkspaceOwnerScopeKey, StringComparison.Ordinal);
 
         // 离线超过 15 分钟的跳过告警：绝不补跑 CronTask / CronDigest 或过时提醒正文，只发轻量恢复提示。
         if (!string.IsNullOrWhiteSpace(missedNotice))
@@ -93,7 +97,7 @@ public sealed class ScheduledDeliveryAdapter : IScheduledDeliveryPort
             var noticeBody = $"[定时调度恢复提示 | {job.JobId}] {missedNotice}";
             if (isWorkspace)
                 return DeliverToWorkspace(job, scheduledUnix, noticeBody);
-            return await DeliverToChatScopeAsync(job.ScopeKey, noticeBody, ct).ConfigureAwait(false);
+            return await DeliverToChatScopeAsync(deliveryScope, noticeBody, ct).ConfigureAwait(false);
         }
 
         EffectiveConversationSettings? chatEffective = null;
@@ -101,7 +105,7 @@ public sealed class ScheduledDeliveryAdapter : IScheduledDeliveryPort
         PlatformSourceLease? lease = null;
         if (!isWorkspace)
         {
-            var admission = CheckChatScopeAdmission(job.ScopeKey, out router, out lease, out chatEffective);
+            var admission = CheckChatScopeAdmission(deliveryScope, out router, out lease, out chatEffective);
             if (admission is not null) return admission;
         }
 
@@ -111,9 +115,11 @@ public sealed class ScheduledDeliveryAdapter : IScheduledDeliveryPort
                 return new(false, ScheduledDeliveryStatus.Skipped, "agent_bridge_disabled");
             if (chatEffective is { AllowsReadOnlyTools: false })
                 return new(false, ScheduledDeliveryStatus.Skipped, "conversation_profile_denied");
+            if (!string.IsNullOrWhiteSpace(job.ExecutionSessionId) && _dispatchSessionExecution is not null)
+                return await _dispatchSessionExecution(job, scheduledUnix, rawText, ct).ConfigureAwait(false);
             if (_dispatchTask is null)
                 return new(false, ScheduledDeliveryStatus.Failed, "task_runtime_unavailable");
-            var (ok, code) = await _dispatchTask(job.ScopeKey, rawText, ct).ConfigureAwait(false);
+            var (ok, code) = await _dispatchTask(deliveryScope, rawText, ct).ConfigureAwait(false);
             return new(ok, ok ? ScheduledDeliveryStatus.Succeeded : ScheduledDeliveryStatus.Failed, code);
         }
 
@@ -132,7 +138,7 @@ public sealed class ScheduledDeliveryAdapter : IScheduledDeliveryPort
         if (isWorkspace)
             return DeliverToWorkspace(job, scheduledUnix, body);
 
-        return await SendAdmittedChatBodyAsync(job.ScopeKey, body, router, lease, ct).ConfigureAwait(false);
+        return await SendAdmittedChatBodyAsync(deliveryScope, body, router, lease, ct).ConfigureAwait(false);
     }
 
     private async Task<string> ResolveJobBodyAsync(ScheduledJobRecord job, string rawText, CancellationToken ct)
@@ -146,7 +152,7 @@ public sealed class ScheduledDeliveryAdapter : IScheduledDeliveryPort
             if (_plugins.TryGetContribution<IDigestContribution>("preset.feature.digest", out var digest)
                 && digest is not null && digest.IsReady)
             {
-                var result = await digest.SummarizeAsync(job.ScopeKey, 30, 24, string.IsNullOrWhiteSpace(rawText) ? null : rawText, ct)
+                var result = await digest.SummarizeAsync(job.EffectiveOriginScopeKey, 30, 24, string.IsNullOrWhiteSpace(rawText) ? null : rawText, ct)
                     .ConfigureAwait(false);
                 if (result.Ok && !string.IsNullOrWhiteSpace(result.Summary))
                     return $"[定时纪要]\n{result.Summary}";

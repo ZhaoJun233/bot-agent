@@ -24,9 +24,9 @@ Bot Agent 以嵌入式 **SQLite**（`Microsoft.Data.Sqlite`）为主存储，辅
 | `PRAGMA foreign_keys` | `ON` | 强制开启外键约束（服务于 `configuration_operations` 与 `configuration_revoked_names`） |
 | 写门栓与防重入 | `WriteGate` + `WriteDepth` | 全进程串行化写事务；写回调内部再次触发写或备份直接抛出 `database_nested_write` |
 
-### 1.3 Schema 版本演进历史（`PRAGMA user_version = 18`）
+### 1.3 Schema 版本演进历史（`PRAGMA user_version = 19`）
 
-启动时检测 `PRAGMA user_version > 18` 会立刻抛出 `database_schema_newer` 并终止启动；`meta['configuration_schema'] > 1` 会抛出 `configuration_schema_newer`。迁移遵循**只前向**原则（除 v15 用量拆表提供独立离线逆迁移工具外，常规升级不降级）。
+启动时检测 `PRAGMA user_version > 19` 会立刻抛出 `database_schema_newer` 并终止启动；`meta['configuration_schema'] > 1` 会抛出 `configuration_schema_newer`。迁移遵循**只前向**原则（除 v15 用量拆表提供独立离线逆迁移工具外，常规升级不降级）。
 
 | 目标版本 | 变更内容摘要 | 幂等性 / 兼容策略 |
 | :---: | :--- | :--- |
@@ -47,6 +47,7 @@ Bot Agent 以嵌入式 **SQLite**（`Microsoft.Data.Sqlite`）为主存储，辅
 | v16 | 持久 Agent Session 内核（[迁移脚本](../../src/BotAgent.Storage/Schema/host.agent.15-16.up.sql) / [ADR-0012](../decisions/0012-persistent-agent-session-kernel-and-input-queue.md)）：新增 `agent_sessions`、`agent_rollout_entries`、`agent_input_queue`、`agent_model_attempts` | `LegacyAgentSessionImporter` 一次性只读导入 `agent-sessions.json` 并归档为 `.migrated`；启动对账收敛 `active_run_id` |
 | v17 | `IExecutionTarget` 环境快照与工具级审批挂起（[迁移脚本](../../src/BotAgent.Storage/Schema/host.agent.16-17.up.sql) / [ADR-0013](../decisions/0013-execution-target-env-snapshot-native-tools-and-tool-approval.md)）：新增 `agent_tool_suspensions`、`agent_env_snapshots` | 绝不落盘 HMAC 密钥/签名票据；启动单事务对账统一将 `waiting` 挂起单收敛为 `lost_on_restart` |
 | v18 | 1 层持久异步子代理（[迁移脚本](../../src/BotAgent.Storage/Schema/host.agent.17-18.up.sql) / [ADR-0014](../decisions/0014-single-layer-subagents-authorized-search-and-workconsole-transcript.md)）：新增 `agent_subagents` 与禁套娃触发器 `trg_agent_subagents_no_nesting` | 禁止子代理继续派生子代理；启动单事务对账将 `waiting_approval -> stopped`、`running -> failed` |
+| v19 | 受控外部 Wake 唤醒端点（[迁移脚本](../../src/BotAgent.Storage/Schema/host.agent.18-19.up.sql) / [ADR-0015](../decisions/0015-scheduler-decoupling-and-controlled-wake-endpoints.md)）：新增 `agent_wake_endpoints`、`agent_wake_batches` 与触发器 `trg_agent_wake_no_subagent` | `agent_wake_endpoints` 仅存 `secret_ref` 与 `secret_sha256`（明文托管于 `secrets`）；禁绑定子代理；默认停用；超 7 天/单端点 500 条终态批次自动裁剪 |
 
 ---
 

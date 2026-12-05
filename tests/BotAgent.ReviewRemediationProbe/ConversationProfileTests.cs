@@ -391,8 +391,8 @@ internal static class ConversationProfileTests
             Require(save1.Code == ConfigurationResultCode.Ok && save1.Receipt?.Decision == ConfigurationDecision.Changed,
                 "save1_failed:" + save1.Code);
 
-            // Verify Schema at v18 and configuration_field_modes has ZERO rows for field_id=153
-            Require(AppDatabase.Scalar<long>("PRAGMA user_version") == 18, "schema_version_must_be_18");
+            // Verify Schema at v19 and configuration_field_modes has ZERO rows for field_id=153
+            Require(AppDatabase.Scalar<long>("PRAGMA user_version") == 19, "schema_version_must_be_19");
             Require(AppDatabase.Scalar<long>("SELECT COUNT(*) FROM configuration_field_modes WHERE field_id=153") == 0,
                 "no_field_modes_row_for_153");
 

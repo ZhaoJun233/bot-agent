@@ -335,6 +335,7 @@ internal static partial class CompositionRoot
             sessionCoordinator: a.SessionCoordinator);
         a.Zba.AttachToolApprovals(a.ToolApprovals, a.SessionCoordinator);
         a.Zba.AttachAgentSessions(a.SessionRepository, a.SessionCoordinator, a.SubagentOrchestrator, a.SubagentStore, () => a.ModelRegistry.Captured);
+        a.Zba.AttachWakes(a.WakeStore, a.WakeDispatcher);
         a.OnToolApprovalWaiting = s => a.Zba.EmitToolApprovalWaiting(s);
         a.OnAgentSessionEvent = (evtType, sid, state, reason) => a.Zba.EmitAgentSessionEvent(evtType, sid, state, reason);
     }

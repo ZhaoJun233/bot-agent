@@ -13,7 +13,7 @@
 
 ---
 
-## 一、ZBA 契约（114 条路由条目，`/zba/v1/*`）
+## 一、ZBA 契约（120 条路由条目，`/zba/v1/*`）
 
 下表对应当前宿主的显式组合。三个配额端点与六个 schema 由 `contracts/quota/QuotaHttpContract.cs` 提供；通用 Panel 不隐式注册配额路由。路由、meta 能力、405 Allow 与 OpenAPI 使用同一冻结目录，见 [HTTP 契约注册](architecture/http-contract-registration.md)。D2 已落地运行期独立插件 UI 会话/资产交付（`/zba/v1/plugins/{id}/ui/...`）与多包组合事务（`/zba/v1/plugins/bundle/...`）；按 [ADR-0011](decisions/0011-plugin-spi-v2-legacy-retirement-and-testkit.md)（Q10），宿主永久不向第三方插件开放动态注册任意业务 HTTP 路由的能力。
 
@@ -136,6 +136,12 @@
 | `GET` | `/zba/v1/agent/sessions/{id}/attempts` | Read · 需令牌 | `agent.sessions.attempts` | 读取模型调用尝试与协议回退诊断列表（`limit <= 200`） |
 | `GET` | `/zba/v1/agent/sessions/{id}/subagents` | Read · 需令牌 | `agent.sessions.subagents.list` | 列出当前根会话直属 1 层异步子代理列表 |
 | `POST` | `/zba/v1/agent/sessions/{id}/subagents/{childId}/control` | Admin · 需令牌 | `agent.sessions.subagents.control` | 控制指定子代理（`send`/`followup`/`steer`/`stop`/`archive`） |
+| `GET` | `/zba/v1/wakes` | Admin · 需令牌 | `wakes.list` | 列出已注册 Wake 端点（不回显明文 Secret，仅给掩码前缀） |
+| `POST` | `/zba/v1/wakes` | Admin · 需令牌 | `wakes.create` | 为根会话创建受控 Wake 端点（默认停用，仅响应返回一次明文 Secret） |
+| `PATCH` | `/zba/v1/wakes/{id}` | Admin · 需令牌 | `wakes.update` | 更新 Wake 端点名称、鉴权模式、启停状态或限流缓冲参数 |
+| `DELETE` | `/zba/v1/wakes/{id}` | Admin · 需令牌 | `wakes.delete` | 删除 Wake 端点并吊销关联凭据 |
+| `POST` | `/zba/v1/wakes/{id}/rotate-secret` | Admin · 需令牌 | `wakes.rotateSecret` | 轮换 Wake 端点密钥并一次性返回新明文 Secret |
+| `POST` | `/zba/v1/wakes/{id}/trigger` | **独立 Endpoint Secret** | `wakes.trigger` | 外部事件唤醒触发（Bearer / HMAC-SHA256，严禁混用 ZBA 令牌；默认停用 `403`、归档 `409`、超频 `429`） |
 
 **安全导入迁移（#152 M2）**：新增只读发现与预览仍要求 Admin 身份。`previewId` 绑定完整技术清单、来源快照、调用者与安装状态代际，有效期 10 分钟；来源、候选、依赖或代际变化须重新预览。首次确认在回执预留和 ZIP 下载前校验预览；已完成的同幂等键请求优先回放原回执。新安装在发布 Pending 状态前通过既有配置协调器清除残留启用意图，之后须另行启用。停用不是进程隔离：加载程序集、模块初始化、构造器或属性访问仍可能执行第三方代码，权限声明不构成沙箱。旧 `plugins/sources/resolve` 仅保留只读单候选兼容，不能绕过预览。M2 当时未迁移更新协议；当前 M3 候选补充如下。
 

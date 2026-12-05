@@ -306,7 +306,14 @@ internal sealed partial class ZbaHostBackend
 
         try
         {
-            repo.UpdateStatus(WorkspaceOwnerAccess(), sessionId, AgentSessionStatus.Archived, _now());
+            var now = _now();
+            repo.UpdateStatus(WorkspaceOwnerAccess(), sessionId, AgentSessionStatus.Archived, now);
+            _wakeRepo?.DisableByTargetSession(sessionId, now);
+            if (_schedulerStore is not null)
+            {
+                _schedulerStore.DisableByExecutionSession(sessionId, now.ToUnixTimeSeconds());
+                _schedulerRunner?.NotifyScheduleChanged();
+            }
             var updated = repo.GetSession(WorkspaceOwnerAccess(), sessionId) ?? session with { Status = AgentSessionStatus.Archived };
             EmitAgentSessionEvent("agent.session.updated", sessionId, "archived", null);
             return ToSummary(updated, false);

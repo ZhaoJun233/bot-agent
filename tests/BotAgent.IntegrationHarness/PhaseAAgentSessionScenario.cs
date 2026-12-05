@@ -91,8 +91,8 @@ public static partial class Program
             await WaitForPortAsync(botWsPort, cts.Token, bot);
             await WaitForPortAsync(panelPort, cts.Token, bot);
 
-            Check("★ v18 数据库版本升级成功且完成一次性 JSON 归档重命名",
-                DbProbe.Count(dataDir, "PRAGMA user_version;") == 18
+            Check("★ v19 数据库版本升级成功且完成一次性 JSON 归档重命名",
+                DbProbe.Count(dataDir, "PRAGMA user_version;") == 19
                 && !File.Exists(legacyJsonPath)
                 && File.Exists(migratedJsonPath)
                 && DbProbe.Text(dataDir, "SELECT value FROM meta WHERE key='agent_sessions_json_imported_v16';") is { Length: > 0 });

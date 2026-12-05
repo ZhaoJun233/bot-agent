@@ -62,6 +62,7 @@ internal static class Program
         await RunAsync("Phase 4 MCP & RBAC contracts", () => Phase4ZbaChecks.RunAsync((value, label) => Check(label, value)));
         await RunAsync("Phase 5 Scheduler, Todo & Workspace contracts", () => Phase5ZbaChecks.RunAsync((value, label) => Check(label, value)));
         await RunAsync("Phase C Agent Sessions, Queue, Search & Subagents contracts", () => PhaseCAgentSessionChecks.RunAsync((value, label) => Check(label, value)));
+        await RunAsync("Phase D Controlled Wake endpoints & token isolation", () => PhaseDWakeChecks.RunAsync((value, label) => Check(label, value)));
 
         Console.WriteLine();
         Console.WriteLine($"passed={_passed} failed={_failed} skipped={_skipped}");
@@ -362,6 +363,12 @@ internal static class Program
             => Req("DELETE", route.Template.Replace("{id}", "ws-smoke").Replace("{inputId}", "in-1"), null, AdminToken, idempotencyKey: "agent-route-smoke-6"),
         "agent.sessions.subagents.control"
             => Req("POST", route.Template.Replace("{id}", "ws-smoke").Replace("{childId}", "sub-1"), "{\"action\":\"stop\"}", AdminToken, idempotencyKey: "agent-route-smoke-7"),
+        "wakes.list" => Req("GET", route.Template, token: AdminToken),
+        "wakes.create" => Req("POST", route.Template, "{\"targetSessionId\":\"ws-smoke\",\"displayName\":\"Smoke\",\"authMode\":\"bearer\"}", AdminToken, idempotencyKey: "wake-route-smoke-1"),
+        "wakes.update" => Req("PATCH", route.Template.Replace("{id}", "wk-1"), "{\"enabled\":true}", AdminToken, idempotencyKey: "wake-route-smoke-2"),
+        "wakes.delete" => Req("DELETE", route.Template.Replace("{id}", "wk-1"), null, AdminToken, idempotencyKey: "wake-route-smoke-3"),
+        "wakes.rotateSecret" => Req("POST", route.Template.Replace("{id}", "wk-1"), "{}", AdminToken, idempotencyKey: "wake-route-smoke-4"),
+        "wakes.trigger" => Req("POST", route.Template.Replace("{id}", "wk-1"), "{\"text\":\"smoke\"}", token: null),
         _ => throw new InvalidOperationException("unmapped synthetic route " + route.OperationId)
     };
 

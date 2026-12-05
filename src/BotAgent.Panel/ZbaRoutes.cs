@@ -71,7 +71,13 @@ internal static class ZbaRoutes
         new("GET", "/zba/v1/agent/sessions/{id}/rollout", ZbaScope.Read, false, "agent.sessions.rollout", "Paginate rollout history entries for an authorized session", null, "ZbaAgentRolloutPage"),
         new("GET", "/zba/v1/agent/sessions/{id}/attempts", ZbaScope.Read, false, "agent.sessions.attempts", "List bounded model attempts recorded for a session", null, "ZbaAgentAttemptPage"),
         new("GET", "/zba/v1/agent/sessions/{id}/subagents", ZbaScope.Read, false, "agent.sessions.subagents.list", "List direct 1-layer subagents under a root session", null, "ZbaSubagentListResponse"),
-        new("POST", "/zba/v1/agent/sessions/{id}/subagents/{childId}/control", ZbaScope.Admin, false, "agent.sessions.subagents.control", "Send input, steer, stop, or archive a child subagent", "ZbaSubagentControlRequest", "ZbaSubagentControlResult")
+        new("POST", "/zba/v1/agent/sessions/{id}/subagents/{childId}/control", ZbaScope.Admin, false, "agent.sessions.subagents.control", "Send input, steer, stop, or archive a child subagent", "ZbaSubagentControlRequest", "ZbaSubagentControlResult"),
+        new("GET", "/zba/v1/wakes", ZbaScope.Admin, false, "wakes.list", "List registered wake endpoints without exposing plaintext secrets", null, "ZbaWakeListResponse"),
+        new("POST", "/zba/v1/wakes", ZbaScope.Admin, false, "wakes.create", "Register a controlled wake endpoint (disabled by default)", "ZbaWakeCreateRequest", "ZbaWakeCreateResponse"),
+        new("PATCH", "/zba/v1/wakes/{id}", ZbaScope.Admin, false, "wakes.update", "Update wake endpoint configuration or enable toggle", "ZbaWakeUpdateRequest", "ZbaWakeEndpointSummary"),
+        new("DELETE", "/zba/v1/wakes/{id}", ZbaScope.Admin, false, "wakes.delete", "Delete a wake endpoint and revoke its secret", null, "ZbaWakeDeleteResponse"),
+        new("POST", "/zba/v1/wakes/{id}/rotate-secret", ZbaScope.Admin, false, "wakes.rotateSecret", "Rotate endpoint secret and return the new secret once", "ZbaAgentOptionalActionRequest", "ZbaWakeRotateSecretResponse"),
+        new("POST", "/zba/v1/wakes/{id}/trigger", ZbaScope.Read, true, "wakes.trigger", "Trigger a controlled wake endpoint using its independent endpoint secret", null, "ZbaWakeTriggerResponse")
     };
 
     internal static IReadOnlyList<ZbaRouteInfo> All => RouteTable;
@@ -90,6 +96,7 @@ internal static class ZbaRoutes
         "agent.sessions.rollout" => new[] { "epoch", "beforeSeq", "limit" },
         "agent.sessions.attempts" => new[] { "limit" },
         "agent.sessions.subagents.list" => new[] { "includeArchived" },
+        "wakes.list" => new[] { "targetSessionId" },
         _ => Array.Empty<string>()
     };
 

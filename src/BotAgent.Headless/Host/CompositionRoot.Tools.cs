@@ -227,12 +227,64 @@ internal static partial class CompositionRoot
             dispatchTask: (scopeKey, prompt, ct) => DispatchScheduledAgentTask(a, scopeKey, prompt, ct),
             utcNow: () => BotAgent.Adapters.Time.Clock.UtcNow,
             log: a.Ui.EmitLog,
-            pluginGate: a.PluginGate);
+            pluginGate: a.PluginGate,
+            dispatchSessionExecution: (job, schedUnix, prompt, ct) => DispatchScheduledSessionExecutionAsync(a, job, schedUnix, prompt, ct));
         a.ScheduledJobs = new BotAgent.Engine.Scheduler.ScheduledJobRunner(
             a.ScheduledJobStore,
             delivery,
             () => BotAgent.Adapters.Time.Clock.UtcNow,
-            a.Ui.EmitLog);
+            a.Ui.EmitLog,
+            isExecutionSessionArchived: sid => a.SessionRepository?.GetSessionInternal(sid) is not { Status: BotAgent.Domain.Agent.AgentSessionStatus.Active });
+    }
+
+    private static async Task<BotAgent.Domain.Scheduler.ScheduledDeliveryResult> DispatchScheduledSessionExecutionAsync(
+        Assembly a,
+        BotAgent.Domain.Scheduler.ScheduledJobRecord job,
+        long scheduledUnix,
+        string prompt,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!a.Box.Current.EnableAgentBridge)
+            return new(false, BotAgent.Domain.Scheduler.ScheduledDeliveryStatus.Skipped, "agent_bridge_disabled");
+        if (!a.Box.Current.EnableServerAgent)
+            return new(false, BotAgent.Domain.Scheduler.ScheduledDeliveryStatus.Skipped, "server_agent_disabled");
+        if (a.SessionRepository is null || a.SessionCoordinator is null || string.IsNullOrWhiteSpace(job.ExecutionSessionId))
+            return new(false, BotAgent.Domain.Scheduler.ScheduledDeliveryStatus.Failed, "agent_sessions_unavailable");
+
+        var session = a.SessionRepository.GetSessionInternal(job.ExecutionSessionId.Trim());
+        if (session is null)
+            return new(false, BotAgent.Domain.Scheduler.ScheduledDeliveryStatus.Failed, "execution_session_not_found");
+        if (session.ScopeKind == BotAgent.Domain.Agent.AgentScopeKind.Subagent)
+            return new(false, BotAgent.Domain.Scheduler.ScheduledDeliveryStatus.Skipped, "wake_subagent_forbidden");
+        if (session.Status != BotAgent.Domain.Agent.AgentSessionStatus.Active)
+            return new(false, BotAgent.Domain.Scheduler.ScheduledDeliveryStatus.Skipped, "execution_session_archived");
+
+        var idempKey = $"sched:{job.JobId}:{scheduledUnix}";
+        var metadata = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            jobId = job.JobId,
+            originScopeKey = job.EffectiveOriginScopeKey,
+            executionSessionId = session.SessionId,
+            deliveryTargetKey = job.EffectiveDeliveryTargetKey,
+        });
+        var contextText = $"[ScheduledTask:{job.JobId} origin={job.EffectiveOriginScopeKey} delivery={job.EffectiveDeliveryTargetKey}] {prompt}";
+        await a.SessionCoordinator.InjectContextAsync(session.SessionId, "schedule", contextText, metadata, idempKey, ct).ConfigureAwait(false);
+
+        var access = new BotAgent.Domain.Agent.AgentAccessContext(
+            session.ScopeKind,
+            session.ScopeKey,
+            session.ScopeKind == BotAgent.Domain.Agent.AgentScopeKind.WorkspaceOwner,
+            session.SessionId);
+        var fresh = a.SessionRepository.GetSessionInternal(session.SessionId);
+        if (fresh is { Status: BotAgent.Domain.Agent.AgentSessionStatus.Active, ActiveRunId: null })
+        {
+            var cont = await a.SessionCoordinator.ContinueAsync(access, session.SessionId, ct).ConfigureAwait(false);
+            return cont.Accepted
+                ? new(true, BotAgent.Domain.Scheduler.ScheduledDeliveryStatus.Succeeded, $"session_dispatched:{cont.RunId}")
+                : new(false, BotAgent.Domain.Scheduler.ScheduledDeliveryStatus.Failed, cont.ReasonCode);
+        }
+        return new(true, BotAgent.Domain.Scheduler.ScheduledDeliveryStatus.Succeeded, "session_queued");
     }
 
     private static Task<(bool Delivered, string Code)> DispatchScheduledAgentTask(
@@ -487,6 +539,15 @@ internal static partial class CompositionRoot
         a.SubagentOrchestrator = subagentOrch;
         a.SessionCoordinator = coordinator;
         a.SessionCoordinator.ReconcileOnStartup();
+        var wakeStore = new StorageModule::BotAgent.Adapters.Persistence.AgentWakeStore();
+        a.WakeStore = wakeStore;
+        a.WakeDispatcher = new BotAgent.Engine.Agent.WakeEventDispatcher(
+            wakeStore,
+            sessionRepo,
+            coordinator,
+            () => BotAgent.Adapters.Time.Clock.UtcNow,
+            (evtType, sid, state, reason) => a.OnAgentSessionEvent?.Invoke(evtType, sid, state, reason),
+            msg => FileLog.Write("Wake", msg));
         return localTarget;
     }
 

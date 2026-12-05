@@ -207,8 +207,10 @@ internal static class Baseline
     /// 与两份精确登记仓储（AgentToolSuspensionStore=8、AgentEnvSnapshotStore=3），全 src 实测 SQL 字面量合计 189。
     /// Phase C / ADR-0014（v18）：agent_subagents 增量表迁移（host.agent.17-18.up.sql = 1）
     /// 与 AgentSubagentStore=8，全 src 实测 SQL 字面量合计 198。
+    /// Phase D / ADR-0015（v19）：agent_wake_endpoints / agent_wake_batches 增量表迁移（host.agent.18-19.up.sql = 1）
+    /// 与 AgentWakeStore=13，全 src 实测 SQL 字面量合计 212。
     /// </summary>
-    public const int SqlLiteralTotal = 198;
+    public const int SqlLiteralTotal = 212;
 
     // ── R3：直接文件 IO 只允许出现在 Adapters/** 与下列具名例外 ──
     public const string FileIoAllowedPrefix = "src/BotAgent.Headless/Adapters/";
@@ -278,7 +280,7 @@ internal static class Baseline
         ["src/BotAgent.Storage/TokenUsageStore.cs"] = "Independent UTC token metering, available without quota state",
     };
 
-    // Phase A (v16), Phase B (v17) & Phase C (v18): persistent SQLite repositories in Storage.
+    // Phase A (v16), Phase B (v17), Phase C (v18) & Phase D (v19): persistent SQLite repositories in Storage.
     public static readonly IReadOnlyDictionary<string, string> AgentSessionSqlPaths = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["src/BotAgent.Storage/AgentSessionRepository.cs"] = "v16 persistent agent_sessions repository",
@@ -287,6 +289,7 @@ internal static class Baseline
         ["src/BotAgent.Storage/AgentToolSuspensionStore.cs"] = "v17 persistent agent_tool_suspensions repository",
         ["src/BotAgent.Storage/AgentEnvSnapshotStore.cs"] = "v17 persistent agent_env_snapshots repository",
         ["src/BotAgent.Storage/AgentSubagentStore.cs"] = "v18 persistent agent_subagents repository",
+        ["src/BotAgent.Storage/AgentWakeStore.cs"] = "v19 persistent agent_wake_endpoints and agent_wake_batches repository",
     };
 
     // Exact SQL inputs, scanned once at their source owner even when retained by Storage.
@@ -299,6 +302,7 @@ internal static class Baseline
         ["src/BotAgent.Storage/Schema/host.agent.15-16.up.sql"] = "src/BotAgent.Storage/BotAgent.Storage.csproj",
         ["src/BotAgent.Storage/Schema/host.agent.16-17.up.sql"] = "src/BotAgent.Storage/BotAgent.Storage.csproj",
         ["src/BotAgent.Storage/Schema/host.agent.17-18.up.sql"] = "src/BotAgent.Storage/BotAgent.Storage.csproj",
+        ["src/BotAgent.Storage/Schema/host.agent.18-19.up.sql"] = "src/BotAgent.Storage/BotAgent.Storage.csproj",
     };
 
     public const string AgentProject = "packages/agent/backend/BotAgent.Package.Agent.csproj";

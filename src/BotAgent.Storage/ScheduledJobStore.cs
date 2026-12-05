@@ -320,6 +320,31 @@ public sealed class ScheduledJobStore : IScheduledJobStore
         }
     }
 
+    public void DisableByExecutionSession(string sessionId, long updatedUnix)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId)) return;
+        lock (_gate)
+        {
+            AppDatabase.Write(conn =>
+            {
+                var ledger = ParseJobs(AppDatabase.GetMetaInTransaction(conn, JobsMetaKey));
+                var changed = false;
+                for (var i = 0; i < ledger.Jobs.Count; i++)
+                {
+                    var j = ledger.Jobs[i];
+                    if (j.Enabled && string.Equals(j.ExecutionSessionId, sessionId, StringComparison.Ordinal))
+                    {
+                        ledger.Jobs[i] = j with { Enabled = false, UpdatedUnix = updatedUnix };
+                        changed = true;
+                    }
+                }
+                if (!changed) return;
+                var nextRev = checked(ledger.Revision + 1);
+                AppDatabase.SetMetaInTransaction(conn, JobsMetaKey, JsonSerializer.Serialize(ledger with { Revision = nextRev }));
+            });
+        }
+    }
+
     public bool TryClaimRunSlot(
         string jobId,
         long scheduledFireUnix,
@@ -523,7 +548,10 @@ public sealed class ScheduledJobStore : IScheduledJobStore
         var raw = JsonSerializer.Serialize(new object?[]
         {
             job.ScopeKey, job.Kind, job.CronExpr, job.TimezoneIana,
-            job.PayloadJson, job.MissedPolicy, job.Enabled, job.NextFireUnix
+            job.PayloadJson, job.MissedPolicy, job.Enabled, job.NextFireUnix,
+            job.OriginScopeKey ?? string.Empty,
+            job.ExecutionSessionId ?? string.Empty,
+            job.DeliveryTargetKey ?? string.Empty
         });
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(raw)));
     }

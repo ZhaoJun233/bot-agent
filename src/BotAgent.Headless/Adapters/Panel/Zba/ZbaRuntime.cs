@@ -47,6 +47,9 @@ internal sealed class ZbaRuntime : IAsyncDisposable
         Func<IReadOnlyList<PersistedModelProvider>>? modelProviders = null)
         => _backend.AttachAgentSessions(agentSessions, coordinator, subagentOrchestrator, subagentRepo, modelProviders);
 
+    internal void AttachWakes(IWakeEndpointRepository? wakeRepo, IWakeEventDispatcher? wakeDispatcher)
+        => _backend.AttachWakes(wakeRepo, wakeDispatcher);
+
     internal void EmitAgentSessionEvent(string eventType, string sessionId, string? state, string? reasonCode)
         => _backend.EmitAgentSessionEvent(eventType, sessionId, state, reasonCode);
 

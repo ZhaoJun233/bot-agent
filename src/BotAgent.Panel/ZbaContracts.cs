@@ -606,6 +606,30 @@ public interface IZbaBackend
         ConfigurationCaller caller, string sessionId, string childId, ZbaSubagentControlRequest request, string idempotencyKey, CancellationToken ct = default)
         => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
 
+    ValueTask<ZbaWakeListResponse> ListWakesAsync(
+        ConfigurationCaller caller, string? targetSessionId, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "wakes_unavailable", "Wake endpoints are unavailable.");
+
+    ValueTask<ZbaWakeCreateResponse> CreateWakeAsync(
+        ConfigurationCaller caller, ZbaWakeCreateRequest request, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "wakes_unavailable", "Wake endpoints are unavailable.");
+
+    ValueTask<ZbaWakeEndpointSummary> UpdateWakeAsync(
+        ConfigurationCaller caller, string endpointId, ZbaWakeUpdateRequest request, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "wakes_unavailable", "Wake endpoints are unavailable.");
+
+    ValueTask<ZbaWakeDeleteResponse> DeleteWakeAsync(
+        ConfigurationCaller caller, string endpointId, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "wakes_unavailable", "Wake endpoints are unavailable.");
+
+    ValueTask<ZbaWakeRotateSecretResponse> RotateWakeSecretAsync(
+        ConfigurationCaller caller, string endpointId, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "wakes_unavailable", "Wake endpoints are unavailable.");
+
+    ValueTask<(int HttpStatus, string Code, string? BatchId)> TriggerWakeAsync(
+        string endpointId, string rawBody, IReadOnlyDictionary<string, string> headers, CancellationToken ct = default)
+        => ValueTask.FromResult((503, "wakes_unavailable", (string?)null));
+
 }
 
 internal static class ZbaCallers

@@ -191,6 +191,7 @@ internal static class Program
             await RunAsync("phase A v16 agent storage & coordinator kernel", () => PhaseAAgentStorageTests.RunAsync(Check));
             await RunAsync("phase B v17 execution target, model client & tool suspension", () => PhaseBStorageExecutionTests.RunAsync(Check));
             await RunAsync("phase C v18 agent_subagents, trigger, search & restart reconcile", () => PhaseCSubagentStorageTests.RunAsync(Check));
+            await RunAsync("phase D v19 wake endpoints, no-subagent trigger & Q8 batch prune", () => PhaseDWakeStorageTests.RunAsync(Check));
             Console.WriteLine($"Passed {_passed}; failed {_failed}");
             return _failed == 0 ? 0 : 1;
         }

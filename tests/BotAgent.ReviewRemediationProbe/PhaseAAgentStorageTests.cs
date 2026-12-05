@@ -77,7 +77,7 @@ internal static class PhaseAAgentStorageTests
                 """);
 
             StorageDatabase.Initialize(dbPath);
-            Check(StorageDatabase.Scalar<long>("PRAGMA user_version") == 18, "v15 upgrades through v16–v17 to v18 cleanly");
+            Check(StorageDatabase.Scalar<long>("PRAGMA user_version") == 19, "v15 upgrades through v16–v18 to v19 cleanly");
             Check(StorageDatabase.Scalar<long>("SELECT COUNT(*) FROM agent_tasks WHERE id='t-v15'") == 1, "existing agent_tasks row preserved across v16 upgrade");
 
             var t0 = new DateTimeOffset(2026, 12, 4, 12, 0, 0, TimeSpan.Zero);

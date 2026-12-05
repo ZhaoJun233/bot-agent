@@ -24,9 +24,9 @@ Bot Agent uses embedded **SQLite** (`Microsoft.Data.Sqlite`) as its primary stor
 | `PRAGMA foreign_keys` | `ON` | Enforces FK integrity (`configuration_operations`, `configuration_revoked_names`) |
 | Write Gate & Reentrancy | `WriteGate` + `WriteDepth` | Process-wide serialized writes; nested writes or backups throw `database_nested_write` |
 
-### 1.3 Schema Evolution History (`PRAGMA user_version = 18`)
+### 1.3 Schema Evolution History (`PRAGMA user_version = 19`)
 
-Startup throws `database_schema_newer` if `user_version > 18` and `configuration_schema_newer` if `meta['configuration_schema'] > 1`. Migrations are **forward-only** (except Schema v15's offline reverse-migration CLI tool for token usage).
+Startup throws `database_schema_newer` if `user_version > 19` and `configuration_schema_newer` if `meta['configuration_schema'] > 1`. Migrations are **forward-only** (except Schema v15's offline reverse-migration CLI tool for token usage).
 
 | Target Version | Summary of Changes | Idempotency / Compatibility Strategy |
 | :---: | :--- | :--- |
@@ -47,6 +47,7 @@ Startup throws `database_schema_newer` if `user_version > 18` and `configuration
 | v16 | Persistent Agent Session kernel ([migration SQL](../../src/BotAgent.Storage/Schema/host.agent.15-16.up.sql) / [ADR-0012](../decisions/0012-persistent-agent-session-kernel-and-input-queue.md)): added `agent_sessions`, `agent_rollout_entries`, `agent_input_queue`, `agent_model_attempts` | One-time read-only `agent-sessions.json` import -> `.migrated` backup; startup reconciles dangling `active_run_id` |
 | v17 | `IExecutionTarget` env snapshots & tool-level approvals ([migration SQL](../../src/BotAgent.Storage/Schema/host.agent.16-17.up.sql) / [ADR-0013](../decisions/0013-execution-target-env-snapshot-native-tools-and-tool-approval.md)): added `agent_tool_suspensions`, `agent_env_snapshots` | Never stores HMAC secrets or signed tickets; startup reconciles `waiting` suspensions to `lost_on_restart` |
 | v18 | Single-layer persistent async subagents ([migration SQL](../../src/BotAgent.Storage/Schema/host.agent.17-18.up.sql) / [ADR-0014](../decisions/0014-single-layer-subagents-authorized-search-and-workconsole-transcript.md)): added `agent_subagents` + `trg_agent_subagents_no_nesting` | Enforces max 1-layer nesting at DB trigger level; startup settles `waiting_approval -> stopped`, `running -> failed` |
+| v19 | Controlled Wake endpoints ([migration SQL](../../src/BotAgent.Storage/Schema/host.agent.18-19.up.sql) / [ADR-0015](../decisions/0015-scheduler-decoupling-and-controlled-wake-endpoints.md)): added `agent_wake_endpoints`, `agent_wake_batches`, and `trg_agent_wake_no_subagent` | Stores only `secret_ref` + `secret_sha256` (secret managed in `secrets`), forbids binding subagents, disabled by default, prunes terminal batches > 7d / > 500 per endpoint |
 
 ---
 

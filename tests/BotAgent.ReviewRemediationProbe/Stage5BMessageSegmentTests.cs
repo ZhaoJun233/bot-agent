@@ -587,8 +587,8 @@ internal static class Stage5BMessageSegmentTests
             StorageDatabase.Initialize(dbPath);
             var userVer = StorageDatabase.Scalar<long>("PRAGMA user_version;");
             var cols = StorageDatabase.Query("PRAGMA table_info(messages);", r => r.GetString(1));
-            Check(userVer == 18 && cols.Contains("segments_json"),
-                "Initialize upgrades legacy v15 messages table idempotently to v18");
+            Check(userVer == 19 && cols.Contains("segments_json"),
+                "Initialize upgrades legacy v15 messages table idempotently to v19");
 
             var store = new StorageConvStore();
             var loaded = store.LoadAsync();

@@ -50,8 +50,8 @@ public static partial class Program
         await WaitForPortAsync(botWsPort, cts.Token, bot);
         await WaitForPortAsync(panelPort, cts.Token, bot);
 
-        Check("★ 真宿主启动升级到 SQLite v18 并建出 agent_tool_suspensions 与 agent_env_snapshots",
-            DbProbe.Count(dataDir, "PRAGMA user_version;") == 18
+        Check("★ 真宿主启动升级到 SQLite v19 并建出 agent_tool_suspensions 与 agent_env_snapshots",
+            DbProbe.Count(dataDir, "PRAGMA user_version;") == 19
             && DbProbe.Count(dataDir, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('agent_tool_suspensions','agent_env_snapshots');") == 2);
 
         using var protocol = new MockProtocol { SelfId = 10001 };

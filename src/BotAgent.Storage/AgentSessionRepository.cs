@@ -257,6 +257,7 @@ public sealed class AgentSessionRepository : IAgentSessionRepository
         {
             var attempts = AgentInputQueueRepository.PruneAttemptsInTx(conn, now);
             var (rolloutRows, workspaceBytes) = AgentRolloutRepository.PruneRetentionInTx(conn, now);
+            AgentWakeStore.PruneBatchesInTx(conn, now);
             counts = (attempts, rolloutRows, workspaceBytes);
         });
         return counts;

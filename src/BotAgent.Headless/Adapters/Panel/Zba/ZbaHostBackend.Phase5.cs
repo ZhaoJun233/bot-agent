@@ -1,4 +1,5 @@
 using System.Text.Json;
+using BotAgent.Domain.Agent;
 using BotAgent.Domain.Configuration;
 using BotAgent.Domain.Identity;
 using BotAgent.Domain.Plugins;
@@ -83,6 +84,31 @@ internal sealed partial class ZbaHostBackend
             throw new ZbaBackendException(400, err, "定时任务参数无效。");
         }
 
+        if (!ScheduledJobValidator.ValidateDecoupledTargets(
+                request.OriginScopeKey,
+                request.ExecutionSessionId,
+                request.DeliveryTargetKey,
+                request.ScopeKey,
+                out var decoupleErr))
+        {
+            throw new ZbaBackendException(400, decoupleErr, "定时任务来源/执行/投递目标配置无效。");
+        }
+
+        var originTrimmed = string.IsNullOrWhiteSpace(request.OriginScopeKey) ? null : request.OriginScopeKey.Trim();
+        var execSessionTrimmed = string.IsNullOrWhiteSpace(request.ExecutionSessionId) ? null : request.ExecutionSessionId.Trim();
+        var deliveryTrimmed = string.IsNullOrWhiteSpace(request.DeliveryTargetKey) ? null : request.DeliveryTargetKey.Trim();
+
+        if (execSessionTrimmed is not null && _agentSessions is not null)
+        {
+            var execSession = _agentSessions.GetSessionInternal(execSessionTrimmed);
+            if (execSession is null)
+                throw new ZbaBackendException(404, "session_not_found", "执行会话不存在。");
+            if (execSession.ScopeKind == AgentScopeKind.Subagent)
+                throw new ZbaBackendException(403, "wake_subagent_forbidden", "定时任务不可直接绑定子代理会话执行。");
+            if (execSession.Status != AgentSessionStatus.Active)
+                throw new ZbaBackendException(409, "session_archived", "执行会话已归档。");
+        }
+
         var jobId = string.IsNullOrWhiteSpace(request.JobId)
             ? "job-" + Guid.NewGuid().ToString("N")[..12]
             : request.JobId.Trim();
@@ -98,7 +124,10 @@ internal sealed partial class ZbaHostBackend
             payloadJson,
             missed,
             request.Enabled,
-            request.NextFireUnix);
+            request.NextFireUnix,
+            originTrimmed ?? string.Empty,
+            execSessionTrimmed ?? string.Empty,
+            deliveryTrimmed ?? string.Empty);
 
         var record = new ScheduledJobRecord(
             JobId: jobId,
@@ -114,7 +143,12 @@ internal sealed partial class ZbaHostBackend
             LastFiredUnix: null,
             FailureCount: 0,
             CreatedUnix: nowUnix,
-            UpdatedUnix: nowUnix);
+            UpdatedUnix: nowUnix)
+        {
+            OriginScopeKey = originTrimmed,
+            ExecutionSessionId = execSessionTrimmed,
+            DeliveryTargetKey = deliveryTrimmed,
+        };
 
         var res = _schedulerStore.UpsertJob(record, request.ExpectedRevision, request.IdempotencyKey, requestDigest);
         if (!res.Ok)
@@ -398,6 +432,8 @@ internal sealed partial class ZbaHostBackend
             var isWorkspace = string.Equals(j.ScopeKey, SchedulerLimits.WorkspaceOwnerScopeKey, StringComparison.Ordinal);
             var masked = !isWorkspace && (!isAdmin || maskSensitive) ? AgentMask.ChatLabel(j.ScopeKey) : j.ScopeKey;
             var redactForRead = !isAdmin;
+            var originView = MaskOptionalScope(j.OriginScopeKey, redactForRead);
+            var deliveryView = MaskOptionalScope(j.DeliveryTargetKey, redactForRead);
             return new ZbaScheduledJobView(
                 j.JobId,
                 redactForRead ? masked : j.ScopeKey,
@@ -410,9 +446,20 @@ internal sealed partial class ZbaHostBackend
                 j.Enabled,
                 j.NextFireUnix,
                 j.LastFiredUnix,
-                j.FailureCount);
+                j.FailureCount,
+                originView,
+                j.ExecutionSessionId,
+                deliveryView);
         }).ToArray();
         return new ZbaSchedulerJobsResponse(snap.Revision, views);
+    }
+
+    private static string? MaskOptionalScope(string? value, bool redactForRead)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        if (!redactForRead || string.Equals(value, SchedulerLimits.WorkspaceOwnerScopeKey, StringComparison.Ordinal))
+            return value;
+        return AgentMask.ChatLabel(value);
     }
 
     private static ZbaPersonalTodosResponse BuildTodosResponse(PersonalTodoSnapshotView snap)
