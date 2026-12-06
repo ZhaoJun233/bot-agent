@@ -21,6 +21,14 @@ const FEATURE_IDS = [
 ]
 
 function resolveReleasesRoot(): string {
+  const exactRoot = process.env.BOTAGENT_OFFICIAL_RELEASES_ROOT?.trim()
+  if (exactRoot) {
+    const resolved = path.resolve(exactRoot)
+    if (!fs.existsSync(resolved)) {
+      throw new Error(`Official plugin releases directory not found: ${resolved}`)
+    }
+    return resolved
+  }
   const configured = process.env.BOTAGENT_OFFICIAL_PLUGINS_DIR?.trim()
   let marketplaceRoot: string
   if (configured) {

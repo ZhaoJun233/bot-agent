@@ -794,4 +794,52 @@ describe('AgentWorkspaceView Phase 2 UI', () => {
     expect(client.createAgentSession).toHaveBeenCalledTimes(1)
     expect(client.promptAgentSession).toHaveBeenLastCalledWith('ws-created', '重试发出的第一句')
   })
+
+  it('defaults compaction_summary body collapsed while keeping text testable, starts composer at rows=1, tracks scroll topbar hairline, and toggles draft extra options', async () => {
+    const client = makeWorkspaceClient()
+    const wrapper = mount(AgentWorkspaceView, {
+      props: {
+        client,
+        mode: 'admin',
+        writesEnabled: true,
+        active: true,
+        status: makeStatus(),
+      },
+    })
+    mounted.push(wrapper)
+    await flushPromises()
+
+    // 1. Composer textarea starts at rows="1"
+    expect(wrapper.get('[data-testid="wc-input-text"]').attributes('rows')).toBe('1')
+
+    // 2. Topbar toggles .is-scrolled only when transcript scrollTop > 8 and resets on session switch
+    const header = wrapper.get('[data-testid="agent-session-header"]')
+    const transcript = wrapper.get('[data-testid="wc-transcript"]')
+    expect(header.classes()).not.toContain('is-scrolled')
+    Object.defineProperty(transcript.element, 'scrollTop', { value: 24, writable: true, configurable: true })
+    await transcript.trigger('scroll')
+    expect(header.classes()).toContain('is-scrolled')
+
+    // Switch to ws-second (which contains compaction_summary): header hairline resets & compaction is default-collapsed
+    await wrapper.get('[data-testid="agent-thread-item-ws-second"] .agw-thread-main').trigger('click')
+    await flushPromises()
+    expect(header.classes()).not.toContain('is-scrolled')
+
+    const compactionToggle = wrapper.get('[data-testid="wc-compaction-card"] .agw-compaction-toggle')
+    const compactionBody = wrapper.get('[data-testid="wc-compaction-card"] .agw-compaction-body')
+    expect(compactionToggle.attributes('aria-expanded')).toBe('false')
+    expect((compactionBody.element as HTMLElement).style.display).toBe('none')
+    await compactionToggle.trigger('click')
+    expect(compactionToggle.attributes('aria-expanded')).toBe('true')
+    expect((compactionBody.element as HTMLElement).style.display).toBe('')
+
+    // 3. DraftBar mobile extra toggle updates aria-expanded while keeping cwd/model mounted
+    await wrapper.get('[data-testid="agent-new-session"]').trigger('click')
+    const moreBtn = wrapper.get('[data-testid="agent-draft-more-toggle"]')
+    expect(moreBtn.attributes('aria-expanded')).toBe('false')
+    await moreBtn.trigger('click')
+    expect(moreBtn.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.find('[data-testid="agent-draft-cwd"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="agent-draft-model"]').exists()).toBe(true)
+  })
 })

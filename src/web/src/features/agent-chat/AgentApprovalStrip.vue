@@ -57,7 +57,7 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
       </button>
       <button
         type="button"
-        class="tonal"
+        class="agw-approval-detail-btn"
         :disabled="props.busy"
         data-testid="agent-approval-detail"
         @click="emit('open-drawer')"
@@ -74,11 +74,11 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 14px;
-  padding: 10px 14px;
-  border: 1px solid var(--border);
+  gap: 4px 10px;
+  padding: 6px 12px;
+  border: 0;
   border-left: 2px solid var(--warn-text);
-  border-radius: var(--radius-md);
+  border-radius: 0;
   background: var(--warn-bg);
   color: var(--text);
   min-width: 0;
@@ -89,7 +89,7 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 1px;
 }
 
 .agw-approval-head {
@@ -98,6 +98,7 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
   align-items: center;
   gap: 8px;
   font-size: var(--text-sm);
+  line-height: 1.3;
 }
 
 .agw-approval-tag {
@@ -120,7 +121,7 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
   margin: 0;
   font-size: var(--text-sm);
   color: var(--text);
-  line-height: 1.5;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 
@@ -128,17 +129,33 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex: none;
 }
 
 .agw-approval-actions button {
-  min-height: var(--control-sm);
+  min-height: 28px;
+  padding: 3px 10px;
+}
+
+.agw-approval-detail-btn {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+}
+
+.agw-approval-detail-btn:hover:not(:disabled) {
+  background: var(--surface);
+  color: var(--text);
 }
 
 @media (max-width: 640px) {
   .agw-approval-strip {
-    padding: 8px 10px;
+    padding: 7px 10px;
     gap: 6px 10px;
   }
 }

@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { ADMIN_TOKEN, goToSettingsSection, openSettingsHub } from '../e2e/_helpers/navigation'
+import { ADMIN_TOKEN, connectToApp, goToSettingsSection, openSettingsHub } from '../e2e/_helpers/navigation'
+import { quota } from '../fixtures/quotas'
 
 const OUT = process.env.VISUAL_OUT ?? path.resolve('test-results/redesign')
 
@@ -27,6 +28,7 @@ async function shot(page: Page, name: string, fullPageOverride?: boolean): Promi
     name.includes('dialog') ||
     name.includes('marketplace') ||
     name.includes('agent-') ||
+    name.includes('plugin-ui') ||
     name.includes('rich-transcript') ||
     name.includes('rich-attempts-drawer')
   await page.screenshot({
@@ -144,6 +146,16 @@ for (const vp of viewports) {
       }
       await expect(page.getByTestId('agent-draft-bar')).toBeVisible()
       await noOverflow(page)
+      if (vp.width <= 900) {
+        const headerBox = await page.getByTestId('agent-session-header').boundingBox()
+        expect(headerBox).not.toBeNull()
+        expect(headerBox!.height, 'mobile topbar should stay single-line <= 48px').toBeLessThanOrEqual(48)
+      }
+      if (vp.width === 1440) {
+        const dockBox = await page.locator('.agw-dock-wrap').boundingBox()
+        expect(dockBox).not.toBeNull()
+        expect(dockBox!.height, 'desktop draft dock should stay <= 160px').toBeLessThanOrEqual(160)
+      }
       await shot(page, `${vp.width}-${theme}-01b-agent-chat-draft`, false)
 
       // Inspector 4-tab drawer overlay
@@ -422,6 +434,20 @@ for (const vp of richViewports) {
                   sourceSessionId: sessionId,
                   createdAt: now,
                 },
+                {
+                  entryId: 'ent-5',
+                  seq: 5,
+                  kind: 'compaction_summary',
+                  role: 'system',
+                  runId: 'run-vis-1',
+                  contentText: '历史第 1 轮工具输出与上下文已自动折叠归档。',
+                  payloadJson: '{}',
+                  contentBytes: 56,
+                  truncated: false,
+                  compactionEpoch: 1,
+                  sourceSessionId: sessionId,
+                  createdAt: now,
+                },
               ],
             },
           })
@@ -563,12 +589,35 @@ for (const vp of richViewports) {
       await page.getByTestId('agent-unlock-admin').click()
 
       await expect(page.getByTestId('wc-entry-4')).toBeVisible()
+      await expect(page.getByTestId('wc-compaction-card')).toBeVisible()
+      await expect(page.locator('[data-testid="wc-compaction-card"] .agw-compaction-body')).toBeHidden()
       await expect(page.getByTestId('agent-approval-strip')).toBeVisible()
       await expect(page.getByTestId('wc-queue-panel')).toBeVisible()
       // Expand first activity block to audit timeline rendering
       const activityToggle = page.locator('[data-testid^="wc-activity-toggle-"]').first()
       await activityToggle.click()
       await noOverflow(page)
+      if (vp.width <= 900) {
+        const headerBox = await page.getByTestId('agent-session-header').boundingBox()
+        expect(headerBox).not.toBeNull()
+        expect(headerBox!.height, 'mobile topbar should stay single-line <= 48px').toBeLessThanOrEqual(48)
+      }
+      const richDockBox = await page.locator('.agw-dock-wrap').boundingBox()
+      expect(richDockBox).not.toBeNull()
+      if (vp.width >= 1024) {
+        expect(richDockBox!.height, 'desktop rich overlay dock should stay <= 220px').toBeLessThanOrEqual(220)
+      }
+      if (vp.width <= 640) {
+        expect(richDockBox!.height, 'mobile rich overlay dock should stay <= 44dvh').toBeLessThanOrEqual(
+          Math.ceil(vp.height * 0.44) + 2
+        )
+        const transcriptBox = await page.getByTestId('wc-transcript').boundingBox()
+        expect(transcriptBox).not.toBeNull()
+        expect(
+          transcriptBox!.height,
+          'mobile reading area should stay >= 42% of viewport height'
+        ).toBeGreaterThanOrEqual(Math.floor(vp.height * 0.42))
+      }
       await shot(page, `${vp.width}-${theme}-rich-transcript`, false)
 
       // Open Attempts drawer via 1-line hint
@@ -586,3 +635,235 @@ for (const vp of richViewports) {
     })
   }
 }
+
+const pluginUiViewports = [
+  { width: 1440, height: 900 },
+  { width: 390, height: 844 },
+  { width: 320, height: 700 },
+] as const
+
+const pluginUiCases = [
+  {
+    pluginId: 'preset.feature.token-quota',
+    shortName: 'token-quota',
+    expectedText: '测试群A',
+    versionLocator: '#quota-meta',
+  },
+  {
+    pluginId: 'preset.feature.stickers',
+    shortName: 'stickers',
+    expectedText: '活跃代际会话已建立',
+    versionLocator: '#generation-badge',
+  },
+  {
+    pluginId: 'preset.feature.personal-todo',
+    shortName: 'personal-todo',
+    expectedText: '复核插件外链样式与暗色对比度',
+    versionLocator: null,
+  },
+  {
+    pluginId: 'preset.feature.scheduler',
+    shortName: 'scheduler',
+    expectedText: 'job-syn-morning',
+    versionLocator: null,
+  },
+] as const
+
+test.describe('plugin-ui-visual', () => {
+  test.beforeAll(async ({ request }) => {
+    await expect.poll(async () => {
+      const res = await request.get('/zba/v1/quotas', {
+        headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
+      })
+      return res.status()
+    }, { timeout: 20_000, intervals: [200, 500, 1000] }).toBe(200)
+  })
+
+  for (const vp of pluginUiViewports) {
+    for (const theme of ['light', 'dark'] as const) {
+      test(`plugin-ui-matrix ${vp.width} ${theme}`, async ({ page }) => {
+        const consoleErrors: string[] = []
+        page.on('console', (msg) => {
+          if (msg.type() === 'error') consoleErrors.push(msg.text())
+        })
+        page.on('pageerror', (err) => consoleErrors.push(err.message))
+
+        await page.setViewportSize(vp)
+        await page.addInitScript((value) => {
+          if (window.top === window) localStorage.setItem('botagent-appearance', value)
+        }, theme)
+
+        await page.route('**/zba/v1/quotas', (route) => route.fulfill({
+          json: {
+            items: [
+              quota({
+                sourceKey: 'group:10001',
+                displayName: '测试群A',
+                dailyTokenLimit: 50000,
+                usedTokens: 1234,
+                revision: '3',
+              }),
+              quota({
+                sourceKey: 'group:10002',
+                displayName: '合成长标题工作群：多端配额与窄屏换行核查',
+                dailyTokenLimit: 120000,
+                usedTokens: 45678,
+                revision: '7',
+              }),
+            ],
+          },
+        }))
+
+        await page.route('**/zba/v1/todos', (route) => route.fulfill({
+          json: {
+            revision: 2,
+            items: [
+              {
+                todoId: 'todo-syn-1',
+                ownerScopeKey: 'owner',
+                title: '复核插件外链样式与暗色对比度',
+                notes: null,
+                priority: 1,
+                status: 'open',
+                dueUnix: null,
+                linkedJobId: null,
+                sourceHint: 'web',
+                createdUnix: 1733443200,
+                updatedUnix: 1733443200,
+              },
+              {
+                todoId: 'todo-syn-2',
+                ownerScopeKey: 'owner',
+                title: '确认 320px 窄屏无横向溢出',
+                notes: null,
+                priority: 2,
+                status: 'done',
+                dueUnix: null,
+                linkedJobId: null,
+                sourceHint: 'web',
+                createdUnix: 1733443200,
+                updatedUnix: 1733443200,
+              },
+            ],
+          },
+        }))
+
+        await page.route('**/zba/v1/scheduler/jobs', (route) => route.fulfill({
+          json: {
+            revision: 3,
+            jobs: [
+              {
+                jobId: 'job-syn-morning',
+                scopeKey: 'group:10001',
+                maskedScope: '群 10001',
+                kind: 'cron',
+                cronExpr: '0 9 * * *',
+                timezoneIana: 'Asia/Shanghai',
+                text: '合成晨报推送',
+                missedPolicy: 'skip_and_notify',
+                enabled: true,
+                nextFireUnix: 1765000000,
+                lastFiredUnix: null,
+                failureCount: 0,
+                originScopeKey: null,
+                executionSessionId: null,
+                deliveryTargetKey: null,
+              },
+              {
+                jobId: 'job-syn-weekly',
+                scopeKey: 'group:10002',
+                maskedScope: '群 10002',
+                kind: 'cron',
+                cronExpr: '0 18 * * 5',
+                timezoneIana: 'Asia/Shanghai',
+                text: '合成周报汇总',
+                missedPolicy: 'skip_and_notify',
+                enabled: false,
+                nextFireUnix: 1765500000,
+                lastFiredUnix: null,
+                failureCount: 0,
+                originScopeKey: null,
+                executionSessionId: null,
+                deliveryTargetKey: null,
+              },
+            ],
+          },
+        }))
+
+        await connectToApp(page, ADMIN_TOKEN, '/web/')
+        await goToSettingsSection(page, 'plugins')
+        await expect(page.getByTestId('plugins-page')).toBeVisible()
+        await page.getByTestId('plugins-enable-admin').click()
+        await expect(page.getByTestId('global-admin-toggle')).toHaveAttribute('data-mode', 'admin')
+
+        const expect201 = Boolean(process.env.BOTAGENT_OFFICIAL_RELEASES_ROOT?.includes('2.0.1'))
+        const expectedBg = theme === 'dark' ? 'rgb(23, 26, 29)' : 'rgb(255, 255, 255)'
+
+        for (const item of pluginUiCases) {
+          const openBtn = page.getByTestId(`plugin-open-ui-${item.pluginId}`)
+          await openBtn.scrollIntoViewIfNeeded()
+          await expect(openBtn).toBeVisible()
+          await openBtn.click()
+
+          await expect(page.getByTestId('plugin-ui-dialog')).toBeVisible()
+          await dialogFits(page)
+
+          const iframe = page.locator('[data-testid="plugin-ui-dialog"] iframe.plugin-ui-iframe')
+          await expect(iframe).not.toHaveClass(/is-pending/)
+
+          const hostCheck = await page.evaluate(() => {
+            const dialog = document.querySelector('[data-testid="plugin-ui-dialog"]')
+            const frameEl = dialog?.querySelector('iframe.plugin-ui-iframe')
+            const bodyEl = dialog?.querySelector('.management-dialog-body')
+            return {
+              frameColorScheme: frameEl ? getComputedStyle(frameEl).colorScheme : '',
+              bodyFlush: bodyEl?.classList.contains('management-dialog-body-flush') ?? false,
+              bodyOverflowY: bodyEl ? getComputedStyle(bodyEl).overflowY : '',
+            }
+          })
+          expect(hostCheck).toEqual({
+            frameColorScheme: theme,
+            bodyFlush: true,
+            bodyOverflowY: 'hidden',
+          })
+
+          const frame = page.frameLocator('[data-testid="plugin-ui-dialog"] iframe.plugin-ui-iframe')
+          await expect(frame.locator('html')).toHaveAttribute('data-theme', theme)
+          await expect(frame.locator('body')).toContainText(item.expectedText)
+          if (expect201 && item.versionLocator) {
+            await expect(frame.locator(item.versionLocator)).toContainText('v2.0.1')
+          }
+          if (item.shortName === 'token-quota') {
+            await expect(frame.locator('#recovery-panel')).toBeHidden()
+          }
+
+          const frameHandle = await iframe.elementHandle()
+          const contentFrame = await frameHandle?.contentFrame()
+          expect(contentFrame).not.toBeNull()
+          const innerCheck = await contentFrame!.evaluate(() => ({
+            clientWidth: document.documentElement.clientWidth,
+            scrollWidth: document.documentElement.scrollWidth,
+            styleSheetsCount: document.styleSheets.length,
+            bodyBg: getComputedStyle(document.body).backgroundColor,
+          }))
+          expect(
+            innerCheck.scrollWidth,
+            `${item.shortName} iframe horizontal overflow (${innerCheck.scrollWidth} > ${innerCheck.clientWidth})`
+          ).toBeLessThanOrEqual(innerCheck.clientWidth + 1)
+          if (expect201) {
+            expect(innerCheck.styleSheetsCount, `${item.shortName} external style.css loaded`).toBeGreaterThanOrEqual(1)
+            expect(innerCheck.bodyBg, `${item.shortName} Ink & Mineral theme bg`).toBe(expectedBg)
+          }
+
+          await noOverflow(page)
+          await shot(page, `plugin-ui-${vp.width}-${theme}-${item.shortName}`, false)
+
+          await frame.locator('#close-btn').click()
+          await expect(page.getByTestId('plugin-ui-dialog')).toHaveCount(0)
+        }
+
+        expect(consoleErrors).toEqual([])
+      })
+    }
+  }
+})

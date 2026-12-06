@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { canonicalManifest, samePreviewManifest } from '../../src/api/plugin-manifest-values'
 import { ZbaRequestError, type ZbaClient, type ZbaPluginPackageManifest } from '../../src/api/zba'
 import { isPluginUiSession, isSafePluginUiEntryUrl, type ZbaPluginUiSession } from '../../src/api/plugin-ui'
-import { createIframeBridgeController } from '../../src/features/capabilities/plugin-ui-iframe-bridge'
+import {
+  clampPluginUiFrameHeight,
+  createIframeBridgeController,
+} from '../../src/features/capabilities/plugin-ui-iframe-bridge'
 import { pendingOperations } from '../../src/shared/sync/pending-operations'
 
 const SHA_A = 'a'.repeat(64)
@@ -253,5 +256,70 @@ describe('D2.1 manifest UI canonicalization and iframe bridge security (A14/A16/
     expect(recovery.ok).toBe(true)
     expect(findQuota).toHaveBeenCalledWith(origKey)
     expect(await bridge.dispatch(validReq('operations.list'))).toEqual({ ok: true, data: [] })
+  })
+
+  it('parses channel-bound ready/resize lifecycle events and rejects forged, disposed, or out-of-range payloads', async () => {
+    const saveQuota = vi.fn()
+    const client = { saveQuota } as unknown as ZbaClient
+    const bridge = createIframeBridgeController(makeSession(), () => ({
+      client,
+      mode: 'admin',
+      writesEnabled: true,
+      active: true,
+      theme: 'dark',
+      currentGenerationId: 'gen-1',
+      onClose: vi.fn(),
+    }))
+
+    expect(bridge.parseLifecycleEvent({ type: 'zba.ui.ready', channelId: bridge.channelId })).toEqual({ type: 'ready' })
+    expect(bridge.parseLifecycleEvent({ type: 'zba.ui.resize', channelId: bridge.channelId, height: 312.4 })).toEqual({
+      type: 'resize',
+      height: 312.4,
+    })
+
+    // Forged channel, invalid height, and unrelated/null messages return null
+    expect(bridge.parseLifecycleEvent({ type: 'zba.ui.ready', channelId: 'ch-wrong' })).toBeNull()
+    expect(bridge.parseLifecycleEvent({ type: 'zba.ui.resize', channelId: 'ch-wrong', height: 320 })).toBeNull()
+    expect(bridge.parseLifecycleEvent({ type: 'zba.ui.resize', channelId: bridge.channelId, height: Number.NaN })).toBeNull()
+    expect(bridge.parseLifecycleEvent({ type: 'zba.ui.resize', channelId: bridge.channelId, height: 0 })).toBeNull()
+    expect(bridge.parseLifecycleEvent({ type: 'zba.ui.resize', channelId: bridge.channelId, height: -120 })).toBeNull()
+    expect(bridge.parseLifecycleEvent({ type: 'zba.ui.resize', channelId: bridge.channelId, height: '400' })).toBeNull()
+    expect(bridge.parseLifecycleEvent({ type: 'zba.ui.request', channelId: bridge.channelId })).toBeNull()
+    expect(bridge.parseLifecycleEvent(null)).toBeNull()
+
+    // Lifecycle messages must never bypass request dispatch
+    expect(await bridge.dispatch({ type: 'zba.ui.ready', channelId: bridge.channelId })).toEqual({
+      ok: false,
+      error: 'plugin_ui_invalid_message',
+    })
+    expect(await bridge.dispatch({ type: 'zba.ui.resize', channelId: bridge.channelId, height: 320 })).toEqual({
+      ok: false,
+      error: 'plugin_ui_invalid_message',
+    })
+    expect(saveQuota).not.toHaveBeenCalled()
+
+    bridge.dispose()
+    expect(bridge.parseLifecycleEvent({ type: 'zba.ui.ready', channelId: bridge.channelId })).toBeNull()
+    expect(bridge.parseLifecycleEvent({ type: 'zba.ui.resize', channelId: bridge.channelId, height: 320 })).toBeNull()
+  })
+
+  it('clamps iframe height safely across desktop and mobile viewports', () => {
+    // 1440x900 desktop: max = min(680, 900 - 160) = 680, floor = 220
+    expect(clampPluginUiFrameHeight(120, 1440, 900)).toBe(220)
+    expect(clampPluginUiFrameHeight(345.2, 1440, 900)).toBe(346)
+    expect(clampPluginUiFrameHeight(1200, 1440, 900)).toBe(680)
+
+    // Short desktop 1280x700: max = 700 - 160 = 540
+    expect(clampPluginUiFrameHeight(640, 1280, 700)).toBe(540)
+
+    // Mobile 390x844: max = 844 - 120 = 724
+    expect(clampPluginUiFrameHeight(900, 390, 844)).toBe(724)
+
+    // Narrow mobile 320x700: max = 700 - 120 = 580
+    expect(clampPluginUiFrameHeight(900, 320, 700)).toBe(580)
+
+    // Tiny viewport keeps floor >= 220
+    expect(clampPluginUiFrameHeight(100, 320, 250)).toBe(220)
+    expect(clampPluginUiFrameHeight(500, 320, 250)).toBe(220)
   })
 })

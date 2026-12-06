@@ -41,6 +41,17 @@ describe('issue148 shared modal ergonomics', () => {
     expect(original.inert).toBe(true)
     expect(document.body.style.overflow).not.toBe('hidden')
   })
+
+  it('toggles management-dialog-body-flush only when bodyFlush is true', async () => {
+    const wrapper = mount(ManagementDialog, { attachTo: document.body,
+      props: { title: '示例', titleId: 'flush-title', testId: 'flush-dialog' } })
+    wrappers.push(wrapper); await flushPromises()
+    const body = document.querySelector('[data-testid="flush-dialog"] .management-dialog-body')!
+    expect(body.classList.contains('management-dialog-body-flush')).toBe(false)
+
+    await wrapper.setProps({ bodyFlush: true }); await flushPromises()
+    expect(body.classList.contains('management-dialog-body-flush')).toBe(true)
+  })
 })
 
 describe('issue148 provider draft protection', () => {

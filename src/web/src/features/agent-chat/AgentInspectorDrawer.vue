@@ -193,7 +193,7 @@ defineExpose({ clearDrafts })
           </label>
           <button
             type="button"
-            class="tonal"
+            class="agw-drawer-ghost"
             :disabled="props.disabled || !props.selectedSessionId"
             data-testid="wc-sub-refresh"
             @click="emit('refresh-subagents')"
@@ -342,7 +342,7 @@ defineExpose({ clearDrafts })
           <span class="agw-panel-note">模型调用明细（Attempts）</span>
           <button
             type="button"
-            class="tonal"
+            class="agw-drawer-ghost"
             :disabled="props.disabled || !props.selectedSessionId"
             data-testid="inspector-attempts-refresh"
             @click="emit('refresh-attempts')"
@@ -420,7 +420,7 @@ defineExpose({ clearDrafts })
         <div class="agw-hub-links">
           <button
             type="button"
-            class="tonal"
+            class="agw-hub-link-btn"
             data-testid="inspector-goto-platforms"
             @click="emit('open-settings', 'platforms')"
           >
@@ -428,7 +428,7 @@ defineExpose({ clearDrafts })
           </button>
           <button
             type="button"
-            class="tonal"
+            class="agw-hub-link-btn"
             data-testid="inspector-goto-execution-nodes"
             @click="emit('open-settings', 'execution-nodes')"
           >
@@ -436,7 +436,7 @@ defineExpose({ clearDrafts })
           </button>
           <button
             type="button"
-            class="tonal"
+            class="agw-hub-link-btn"
             data-testid="inspector-goto-personal"
             @click="emit('open-settings', 'personal')"
           >
@@ -444,7 +444,7 @@ defineExpose({ clearDrafts })
           </button>
           <button
             type="button"
-            class="tonal"
+            class="agw-hub-link-btn"
             data-testid="inspector-goto-overview"
             @click="emit('open-settings', 'overview')"
           >
@@ -462,7 +462,7 @@ defineExpose({ clearDrafts })
   inset: 0;
   z-index: 49;
   background: var(--bg);
-  opacity: 0.48;
+  opacity: 0.24;
 }
 
 .agw-inspector-drawer {
@@ -475,7 +475,7 @@ defineExpose({ clearDrafts })
   display: flex;
   flex-direction: column;
   background: var(--surface);
-  border-left: 1px solid var(--border);
+  border-left: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-2);
   box-sizing: border-box;
   min-width: 0;
@@ -485,8 +485,7 @@ defineExpose({ clearDrafts })
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
+  padding: 12px 16px 6px;
 }
 
 .agw-drawer-top h2 {
@@ -503,17 +502,23 @@ defineExpose({ clearDrafts })
   padding: 0;
   display: inline-grid;
   place-items: center;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
+  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+}
+
+.agw-drawer-close:hover:not(:disabled) {
+  background: var(--surface-muted);
+  color: var(--text);
 }
 
 .agw-drawer-tabs {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
+  border-bottom: 1px solid var(--border-subtle);
+  background: transparent;
 }
 
 .agw-drawer-tab {
@@ -581,7 +586,7 @@ defineExpose({ clearDrafts })
   flex-direction: column;
   gap: 6px;
   padding: 12px 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-subtle);
   min-width: 0;
 }
 
@@ -603,12 +608,13 @@ defineExpose({ clearDrafts })
 }
 
 .agw-state-tag {
-  padding: 2px 6px;
-  border: 1px solid var(--border);
+  padding: 2px 7px;
+  border: 0;
   border-radius: var(--radius-sm);
   background: var(--surface-muted);
   color: var(--text-muted);
   font-size: var(--text-sm);
+  font-weight: 500;
 }
 
 .agw-item-meta,
@@ -624,9 +630,26 @@ defineExpose({ clearDrafts })
 .agw-tool-chip {
   font-family: var(--font-mono);
   padding: 1px 6px;
+  border: 0;
   border-radius: var(--radius-sm);
-  background: var(--accent-soft);
-  color: var(--accent-deep);
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.agw-drawer-ghost {
+  min-height: 28px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+}
+
+.agw-drawer-ghost:hover:not(:disabled) {
+  background: var(--surface-muted);
+  color: var(--text);
 }
 
 .agw-item-summary,
@@ -694,7 +717,7 @@ defineExpose({ clearDrafts })
   justify-content: space-between;
   gap: 12px;
   padding: 10px 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-subtle);
   font-size: var(--text-sm);
 }
 
@@ -706,6 +729,24 @@ defineExpose({ clearDrafts })
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+
+.agw-hub-link-btn {
+  min-height: var(--control-h);
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-align: center;
+  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+}
+
+.agw-hub-link-btn:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-deep);
 }
 
 .agw-link-btn {

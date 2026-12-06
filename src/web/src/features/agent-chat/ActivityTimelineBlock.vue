@@ -20,6 +20,7 @@ const emit = defineEmits<{
       :data-testid="`wc-activity-toggle-${props.block.id}`"
       @click="emit('toggle', props.block.id)"
     >
+      <span class="agw-activity-caret" aria-hidden="true">{{ props.expanded ? '▾' : '▸' }}</span>
       <span class="agw-activity-summary">
         <span>活动轨迹 · {{ props.block.entries.length }} 项（seq {{ props.block.seqStart }}–{{ props.block.seqEnd }}）</span>
         <span v-if="props.block.toolNames.length > 0" class="agw-activity-tools">
@@ -29,7 +30,7 @@ const emit = defineEmits<{
           · 含截断
         </span>
       </span>
-      <span class="agw-activity-chevron">{{ props.expanded ? '收起 ▲' : '展开 ▼' }}</span>
+      <span class="agw-activity-chevron">{{ props.expanded ? '收起' : '展开' }}</span>
     </button>
 
     <div
@@ -58,29 +59,34 @@ const emit = defineEmits<{
 <style scoped>
 .agw-activity-group {
   min-width: 0;
-  margin: 6px 0;
+  margin: 2px 0;
 }
 
 .agw-activity-toggle {
   width: 100%;
-  min-height: 34px;
+  min-height: 30px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 6px 12px;
-  border: 1px solid var(--border);
+  gap: 8px;
+  padding: 4px 8px;
+  border: 0;
   border-radius: var(--radius-sm);
-  background: var(--surface-muted);
-  color: var(--text);
+  background: transparent;
+  color: var(--text-muted);
   font-size: var(--text-sm);
   text-align: left;
-  transition: border-color var(--duration-fast) var(--ease), background-color var(--duration-fast) var(--ease);
+  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
 }
 
 .agw-activity-toggle:hover:not(:disabled) {
-  border-color: var(--border-strong);
-  background: var(--surface);
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.agw-activity-caret {
+  flex: none;
+  color: var(--text-soft);
 }
 
 .agw-activity-summary {
@@ -108,12 +114,12 @@ const emit = defineEmits<{
 }
 
 .agw-activity-timeline {
-  margin: 8px 0 6px 10px;
-  padding-left: 16px;
+  margin: 4px 0 4px 8px;
+  padding-left: 14px;
   border-left: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -140,10 +146,6 @@ const emit = defineEmits<{
 
 .agw-truncated-flag {
   margin-left: 4px;
-  padding: 1px 6px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--warn-bg);
   color: var(--warn-text);
   font-size: var(--text-sm);
   font-weight: 500;
@@ -152,9 +154,9 @@ const emit = defineEmits<{
 .agw-activity-pre {
   margin: 0;
   padding: 10px 12px;
-  max-height: 280px;
+  max-height: 220px;
   overflow: auto;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: var(--radius-sm);
   background: var(--surface-muted);
   color: var(--text);

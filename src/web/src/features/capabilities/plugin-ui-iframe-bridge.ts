@@ -33,6 +33,35 @@ export type BridgeActionHandler = (
   state: IframeBridgeHostState
 ) => Promise<{ ok: true; data: unknown } | { ok: false; error: string }>
 
+export const PLUGIN_UI_MIN_HEIGHT = 220
+export const PLUGIN_UI_DESKTOP_MAX_HEIGHT = 680
+export const PLUGIN_UI_DESKTOP_CHROME_OFFSET = 160
+export const PLUGIN_UI_MOBILE_BREAKPOINT = 640
+export const PLUGIN_UI_MOBILE_CHROME_OFFSET = 120
+export const PLUGIN_UI_HANDSHAKE_TIMEOUT_MS = 4000
+
+export type IframeBridgeLifecycleEvent =
+  | { type: 'ready' }
+  | { type: 'resize'; height: number }
+
+/** Clamp an iframe-requested height between the minimum floor and the viewport-aware dialog budget. */
+export function clampPluginUiFrameHeight(
+  requestedHeight: number,
+  viewportWidth: number,
+  viewportHeight: number,
+): number {
+  const safeViewportWidth = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 1440
+  const safeViewportHeight = Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : 900
+  const isMobile = safeViewportWidth <= PLUGIN_UI_MOBILE_BREAKPOINT
+  const maxHeight = Math.max(
+    PLUGIN_UI_MIN_HEIGHT,
+    isMobile
+      ? Math.floor(safeViewportHeight - PLUGIN_UI_MOBILE_CHROME_OFFSET)
+      : Math.min(PLUGIN_UI_DESKTOP_MAX_HEIGHT, Math.floor(safeViewportHeight - PLUGIN_UI_DESKTOP_CHROME_OFFSET)),
+  )
+  return Math.min(maxHeight, Math.max(PLUGIN_UI_MIN_HEIGHT, Math.ceil(requestedHeight)))
+}
+
 const TOKEN_QUOTA_PLUGIN_ID = 'preset.feature.token-quota'
 const SCHEDULER_PLUGIN_ID = 'preset.feature.scheduler'
 const PERSONAL_TODO_PLUGIN_ID = 'preset.feature.personal-todo'
@@ -374,6 +403,22 @@ export function createIframeBridgeController(
     }
   }
 
+  function parseLifecycleEvent(msg: unknown): IframeBridgeLifecycleEvent | null {
+    if (disposed || typeof msg !== 'object' || msg === null) return null
+    const record = msg as Record<string, unknown>
+    if (record.channelId !== channelId) return null
+    if (record.type === 'zba.ui.ready') {
+      return { type: 'ready' }
+    }
+    if (record.type === 'zba.ui.resize') {
+      if (typeof record.height !== 'number' || !Number.isFinite(record.height) || record.height <= 0) {
+        return null
+      }
+      return { type: 'resize', height: record.height }
+    }
+    return null
+  }
+
   function initPayload() {
     const state = getState()
     return {
@@ -397,6 +442,7 @@ export function createIframeBridgeController(
   return {
     channelId,
     dispatch,
+    parseLifecycleEvent,
     initPayload,
     dispose() { disposed = true },
   }

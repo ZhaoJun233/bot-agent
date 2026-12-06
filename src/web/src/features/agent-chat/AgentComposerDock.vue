@@ -1,21 +1,34 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { ZbaAgentInputKind } from '../../api/zba'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   modelValue: string
   kind: ZbaAgentInputKind
   isDraftMode: boolean
   isRunning: boolean
   disabled: boolean
   archived: boolean
-}>()
+  attachedTop?: boolean
+}>(), {
+  attachedTop: false,
+})
 
 const emit = defineEmits<{
   'update:modelValue': [text: string]
   'update:kind': [kind: ZbaAgentInputKind]
   submit: []
 }>()
+
+const textareaRef = ref<HTMLTextAreaElement | null>(null)
+
+function syncTextareaHeight(): void {
+  const el = textareaRef.value
+  if (!el) return
+  el.style.height = 'auto'
+  const nextHeight = Math.min(180, Math.max(36, el.scrollHeight))
+  el.style.height = `${nextHeight}px`
+}
 
 const effectiveKind = computed<ZbaAgentInputKind>(() =>
   props.isDraftMode ? 'prompt' : props.kind
@@ -39,6 +52,17 @@ watch(
   }
 )
 
+watch(
+  () => props.modelValue,
+  () => {
+    void nextTick(syncTextareaHeight)
+  }
+)
+
+onMounted(() => {
+  syncTextareaHeight()
+})
+
 function selectKind(nextKind: ZbaAgentInputKind): void {
   if (props.isDraftMode && nextKind !== 'prompt') return
   emit('update:kind', nextKind)
@@ -47,6 +71,7 @@ function selectKind(nextKind: ZbaAgentInputKind): void {
 function handleInput(event: Event): void {
   const target = event.target as HTMLTextAreaElement
   emit('update:modelValue', target.value)
+  syncTextareaHeight()
 }
 
 function handleKeydown(event: KeyboardEvent): void {
@@ -72,12 +97,14 @@ function handleSubmit(): void {
   <form
     v-else
     class="agw-composer"
+    :class="{ 'is-attached-top': props.attachedTop }"
     data-testid="wc-composer"
     @submit.prevent="handleSubmit"
   >
     <textarea
+      ref="textareaRef"
       :value="props.modelValue"
-      rows="3"
+      rows="1"
       class="agw-composer-input"
       placeholder="输入指令、追问或运行中 Steer 引导（Enter 发送，Shift+Enter 换行）"
       :disabled="props.disabled"
@@ -133,7 +160,7 @@ function handleSubmit(): void {
 
       <button
         type="submit"
-        class="btn primary"
+        class="btn primary agw-composer-submit"
         :disabled="!canSubmit"
         data-testid="wc-input-submit"
       >
@@ -146,9 +173,10 @@ function handleSubmit(): void {
 <style scoped>
 .agw-archived-hint {
   margin: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  border: 0;
+  border-left: 2px solid var(--border-strong);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   background: var(--surface-muted);
   color: var(--text-muted);
   font-size: var(--text-sm);
@@ -157,33 +185,40 @@ function handleSubmit(): void {
 .agw-composer {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--border-input);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  transition: border-color var(--duration-fast) var(--ease);
+  gap: 2px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--surface-muted);
+  transition: border-color var(--duration-fast) var(--ease), background-color var(--duration-fast) var(--ease);
   min-width: 0;
 }
 
+.agw-composer.is-attached-top {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
 .agw-composer:focus-within {
+  background: var(--surface);
   border-color: var(--primary);
 }
 
 .agw-composer-input {
   width: 100%;
   min-width: 0;
-  min-height: 76px;
-  max-height: 220px;
-  padding: 2px 0;
+  min-height: 36px;
+  max-height: 180px;
+  padding: 4px 2px 2px;
   border: 0;
   border-radius: 0;
   background: transparent;
   color: var(--text);
   font-family: var(--font-sans);
   font-size: var(--text-body);
-  line-height: 1.55;
-  resize: vertical;
+  line-height: 1.45;
+  resize: none;
+  overflow-y: auto;
   box-sizing: border-box;
 }
 
@@ -196,9 +231,8 @@ function handleSubmit(): void {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border-subtle);
+  gap: 6px 10px;
+  padding-top: 2px;
 }
 
 .agw-composer-modes {
@@ -209,6 +243,12 @@ function handleSubmit(): void {
   min-width: 0;
 }
 
+.agw-composer-submit {
+  min-height: var(--control-sm);
+  padding: 4px 14px;
+  font-size: var(--text-sm);
+}
+
 .agw-running-tip {
   font-size: var(--text-sm);
   color: var(--warn-text);
@@ -216,12 +256,12 @@ function handleSubmit(): void {
 
 @media (max-width: 640px) {
   .agw-composer {
-    padding: 8px 10px;
-    gap: 6px;
+    padding: 6px 10px;
+    gap: 2px;
   }
 
   .agw-composer-input {
-    min-height: 54px;
+    min-height: 34px;
   }
 }
 </style>

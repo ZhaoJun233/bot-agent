@@ -33,19 +33,21 @@ const emit = defineEmits<{
   'load-older': []
   prefill: [promptText: string]
   'open-attempts': [runId: string]
+  'scroll-change': [scrolled: boolean]
 }>()
 
 const feedEl = ref<HTMLElement | null>(null)
 const isNearBottom = ref(true)
+let lastScrolled = false
 const expandedActivityIds = reactive<Record<string, boolean>>({})
-const collapsedCompactionIds = reactive<Record<string, boolean>>({})
+const expandedCompactionIds = reactive<Record<string, boolean>>({})
 
 function toggleActivity(blockId: string): void {
   expandedActivityIds[blockId] = !expandedActivityIds[blockId]
 }
 
 function toggleCompaction(entryId: string): void {
-  collapsedCompactionIds[entryId] = !collapsedCompactionIds[entryId]
+  expandedCompactionIds[entryId] = !expandedCompactionIds[entryId]
 }
 
 function isAttemptIssue(attempt: ZbaAgentAttemptView): boolean {
@@ -107,6 +109,11 @@ function handleScroll(): void {
   const el = feedEl.value
   if (!el) return
   isNearBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight <= 64
+  const scrolled = el.scrollTop > 8
+  if (scrolled !== lastScrolled) {
+    lastScrolled = scrolled
+    emit('scroll-change', scrolled)
+  }
 }
 
 async function scrollToBottom(): Promise<void> {
@@ -115,6 +122,11 @@ async function scrollToBottom(): Promise<void> {
   if (!el) return
   el.scrollTop = el.scrollHeight
   isNearBottom.value = true
+  const scrolled = el.scrollTop > 8
+  if (scrolled !== lastScrolled) {
+    lastScrolled = scrolled
+    emit('scroll-change', scrolled)
+  }
 }
 
 watch(
@@ -133,10 +145,12 @@ function resetExpanded(): void {
   for (const key of Object.keys(expandedActivityIds)) {
     delete expandedActivityIds[key]
   }
-  for (const key of Object.keys(collapsedCompactionIds)) {
-    delete collapsedCompactionIds[key]
+  for (const key of Object.keys(expandedCompactionIds)) {
+    delete expandedCompactionIds[key]
   }
   isNearBottom.value = true
+  lastScrolled = false
+  emit('scroll-change', false)
 }
 
 defineExpose({ resetExpanded, scrollToBottom })
@@ -154,7 +168,7 @@ defineExpose({ resetExpanded, scrollToBottom })
         <div v-if="props.nextBeforeSeq !== null" class="agw-load-older-row">
           <button
             type="button"
-            class="tonal"
+            class="agw-load-older-btn"
             :disabled="props.busy"
             data-testid="wc-load-older"
             @click="emit('load-older')"
@@ -217,16 +231,16 @@ defineExpose({ resetExpanded, scrollToBottom })
               <button
                 type="button"
                 class="agw-compaction-toggle"
-                :aria-expanded="!collapsedCompactionIds[block.entry.entryId]"
+                :aria-expanded="Boolean(expandedCompactionIds[block.entry.entryId])"
                 @click="toggleCompaction(block.entry.entryId)"
               >
                 上下文压缩摘要 · epoch {{ block.entry.compactionEpoch }} (#{{ block.entry.seq }})
-                {{ collapsedCompactionIds[block.entry.entryId] ? '展开' : '收起' }}
+                {{ expandedCompactionIds[block.entry.entryId] ? '收起' : '展开' }}
               </button>
               <span class="agw-compaction-line" aria-hidden="true" />
             </div>
             <div
-              v-if="!collapsedCompactionIds[block.entry.entryId]"
+              v-show="Boolean(expandedCompactionIds[block.entry.entryId])"
               class="agw-compaction-body"
             >
               <SafeMarkdown :text="block.entry.contentText" />
@@ -319,7 +333,7 @@ defineExpose({ resetExpanded, scrollToBottom })
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 24px 20px 28px;
+  padding: 20px 20px 24px;
 }
 
 .agw-reading-col {
@@ -328,7 +342,7 @@ defineExpose({ resetExpanded, scrollToBottom })
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 24px;
   min-width: 0;
 }
 
@@ -337,19 +351,42 @@ defineExpose({ resetExpanded, scrollToBottom })
   justify-content: center;
 }
 
+.agw-load-older-btn {
+  min-height: 30px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  transition: color var(--duration-fast) var(--ease);
+}
+
+.agw-load-older-btn:hover:not(:disabled) {
+  color: var(--text);
+}
+
 .agw-turn-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
+  gap: 6px;
   font-size: var(--text-sm);
-  color: var(--text-muted);
-  margin-bottom: 6px;
+  color: var(--text-soft);
+  margin-bottom: 4px;
 }
 
 .agw-turn-meta strong {
-  color: var(--text);
+  color: var(--text-muted);
   font-weight: 600;
+  transition: color var(--duration-fast) var(--ease);
+}
+
+.agw-user-turn:hover .agw-turn-meta strong,
+.agw-user-turn:focus-within .agw-turn-meta strong,
+.agw-assistant-turn:hover .agw-turn-meta strong,
+.agw-assistant-turn:focus-within .agw-turn-meta strong {
+  color: var(--text);
 }
 
 .agw-mono {
@@ -370,9 +407,9 @@ defineExpose({ resetExpanded, scrollToBottom })
 
 .agw-user-bubble {
   max-width: min(65ch, 88%);
-  padding: 12px 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  padding: 10px 16px;
+  border: 0;
+  border-radius: var(--radius-lg);
   background: var(--surface-muted);
   min-width: 0;
 }
@@ -397,19 +434,20 @@ defineExpose({ resetExpanded, scrollToBottom })
 .agw-attempt-hint {
   margin-top: 8px;
   min-height: 28px;
-  padding: 2px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  padding: 4px 10px;
+  border: 0;
+  border-left: 2px solid var(--warn-text);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   background: var(--warn-bg);
   color: var(--warn-text);
   font-size: var(--text-sm);
   font-weight: 500;
   text-align: left;
-  transition: border-color var(--duration-fast) var(--ease), background-color var(--duration-fast) var(--ease);
+  transition: opacity var(--duration-fast) var(--ease);
 }
 
 .agw-attempt-hint:hover:not(:disabled) {
-  border-color: var(--border-strong);
+  opacity: 0.9;
 }
 
 .agw-compaction-card {
@@ -428,24 +466,31 @@ defineExpose({ resetExpanded, scrollToBottom })
 .agw-compaction-line {
   flex: 1 1 24px;
   height: 1px;
-  background: var(--border);
+  background: var(--border-subtle);
 }
 
 .agw-compaction-toggle {
   min-height: 28px;
-  padding: 2px 10px;
-  border: 1px solid var(--border);
+  padding: 2px 8px;
+  border: 0;
   border-radius: var(--radius-sm);
-  background: var(--surface-muted);
+  background: transparent;
   color: var(--text-muted);
   font-size: var(--text-sm);
+  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+}
+
+.agw-compaction-toggle:hover:not(:disabled) {
+  background: var(--surface-muted);
+  color: var(--text);
 }
 
 .agw-compaction-body {
-  padding: 12px 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface-muted);
+  padding: 8px 0 8px 14px;
+  border: 0;
+  border-left: 2px solid var(--border);
+  border-radius: 0;
+  background: transparent;
 }
 
 .agw-subagent-report {
@@ -455,9 +500,10 @@ defineExpose({ resetExpanded, scrollToBottom })
 }
 
 .agw-system-notice {
-  padding: 10px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  padding: 8px 14px;
+  border: 0;
+  border-left: 2px solid var(--border-strong);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   background: var(--surface-muted);
   min-width: 0;
 }
@@ -508,16 +554,17 @@ defineExpose({ resetExpanded, scrollToBottom })
   align-items: flex-start;
   gap: 6px;
   padding: 12px 14px;
-  border: 1px solid var(--border);
+  border: 0;
+  border-left: 2px solid transparent;
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--surface-muted);
   color: var(--text);
   text-align: left;
   transition: border-color var(--duration-fast) var(--ease), background-color var(--duration-fast) var(--ease);
 }
 
 .agw-starter-btn:hover:not(:disabled) {
-  border-color: var(--primary);
+  border-left-color: var(--primary);
   background: var(--accent-tint);
 }
 
@@ -540,12 +587,18 @@ defineExpose({ resetExpanded, scrollToBottom })
   z-index: 10;
   min-height: 34px;
   padding: 4px 12px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
   font-size: var(--text-sm);
   box-shadow: var(--shadow-1);
+}
+
+@media (min-width: 901px) {
+  .agw-reading-col {
+    gap: 26px;
+  }
 }
 
 @media (max-width: 640px) {

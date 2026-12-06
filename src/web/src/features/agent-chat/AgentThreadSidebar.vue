@@ -138,7 +138,7 @@ function handleOpenSearch(event: MouseEvent): void {
 
       <button
         type="button"
-        class="tonal agw-action-search"
+        class="agw-action-search"
         :disabled="!props.canWrite"
         aria-label="检索历史"
         data-testid="agent-search-trigger"
@@ -261,7 +261,7 @@ function handleOpenSearch(event: MouseEvent): void {
     <div class="agw-sidebar-foot">
       <button
         type="button"
-        class="tonal agw-settings-btn"
+        class="agw-settings-btn"
         aria-label="设置中心"
         data-testid="open-settings-hub"
         title="设置中心"
@@ -315,7 +315,7 @@ function handleOpenSearch(event: MouseEvent): void {
   flex-direction: column;
   gap: 12px;
   padding: 12px;
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--border-subtle);
   background: var(--bg);
   box-sizing: border-box;
   min-width: 0;
@@ -365,8 +365,7 @@ function handleOpenSearch(event: MouseEvent): void {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--border);
+  padding-bottom: 2px;
   width: 100%;
 }
 
@@ -445,6 +444,15 @@ function handleOpenSearch(event: MouseEvent): void {
   gap: 6px;
   min-height: var(--control-h);
   padding-inline: 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+}
+
+.agw-action-search:hover:not(:disabled) {
+  color: var(--text);
 }
 
 .agw-kbd {
@@ -571,17 +579,18 @@ function handleOpenSearch(event: MouseEvent): void {
 }
 
 .agw-thread-act {
-  min-height: 26px;
+  min-height: 24px;
   padding: 2px 6px;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: transparent;
   color: var(--text-muted);
   font-size: var(--text-sm);
+  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
 }
 
 .agw-thread-act:hover:not(:disabled) {
-  border-color: var(--border-strong);
+  background: var(--surface);
   color: var(--text);
 }
 
@@ -616,8 +625,7 @@ function handleOpenSearch(event: MouseEvent): void {
 .agw-sidebar-foot {
   margin-top: auto;
   width: 100%;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
+  padding-top: 4px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -630,7 +638,16 @@ function handleOpenSearch(event: MouseEvent): void {
   gap: 8px;
   padding: 8px 10px;
   min-height: var(--control-h);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
   text-align: left;
+  transition: background-color var(--duration-fast) var(--ease);
+}
+
+.agw-settings-btn:hover:not(:disabled) {
+  background: var(--surface-muted);
 }
 
 .agw-settings-copy {
@@ -664,18 +681,23 @@ function handleOpenSearch(event: MouseEvent): void {
   flex: 1 1 auto;
   min-height: 32px;
   padding: 4px 8px;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: transparent;
   color: var(--text-muted);
   font-size: var(--text-sm);
   font-weight: 500;
   text-align: center;
+  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+}
+
+.agw-mode-pill:hover:not(:disabled) {
+  background: var(--surface-muted);
+  color: var(--text);
 }
 
 .agw-mode-pill[data-mode="admin"] {
   background: var(--accent-soft);
-  border-color: var(--accent-strong);
   color: var(--accent-deep);
   font-weight: 600;
 }

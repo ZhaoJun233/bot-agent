@@ -12,7 +12,8 @@ const props = withDefaults(defineProps<{
   fallback?: HTMLElement | null
   wide?: boolean
   drawer?: boolean
-}>(), { active: true, trigger: null, fallback: null, wide: false })
+  bodyFlush?: boolean
+}>(), { active: true, trigger: null, fallback: null, wide: false, bodyFlush: false })
 const emit = defineEmits<{ close: [] }>()
 const root = ref<HTMLElement | null>(null)
 const heading = ref<HTMLElement | null>(null)
@@ -55,7 +56,7 @@ onBeforeUnmount(() => {
           </div>
           <button type="button" class="icon-close" aria-label="关闭" :data-testid="props.testId + '-close'" @click="emit('close')">×</button>
         </header>
-        <div class="management-dialog-body">
+        <div class="management-dialog-body" :class="{ 'management-dialog-body-flush': props.bodyFlush }">
           <slot />
         </div>
         <footer v-if="$slots.footer" class="management-dialog-footer">
@@ -116,6 +117,12 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 18px 24px 22px;
+}
+.management-dialog-body.management-dialog-body-flush {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 .management-dialog-footer {
   display: flex;
