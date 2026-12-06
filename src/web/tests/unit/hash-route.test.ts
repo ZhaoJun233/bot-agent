@@ -122,4 +122,42 @@ describe('hash-route deep module', () => {
     expect(listenerCount('hashchange')).toBe(0)
     expect(listenerCount('popstate')).toBe(0)
   })
+
+  it('P2-5: deduplicates concurrent popstate + hashchange for the same target without blocking forced overrides', async () => {
+    const { win, emit } = createWindowStub('#/settings/execution-nodes')
+    let resolveGuard!: (allowed: boolean) => void
+    const guard = vi.fn(() => new Promise<boolean>((resolve) => {
+      resolveGuard = resolve
+    }))
+
+    const router = useHashRoute({ windowLike: win, guard })
+    expect(router.route.value).toEqual({ view: 'settings', section: 'execution-nodes' })
+
+    // Browsers frequently fire popstate immediately followed by hashchange for the same navigation.
+    emit('popstate', '#/chat')
+    emit('hashchange', '#/chat')
+    expect(guard).toHaveBeenCalledTimes(1)
+
+    resolveGuard(false)
+    await vi.waitFor(() => {
+      expect(win.location.hash).toBe('#/settings/execution-nodes')
+    })
+
+    // After rejection settles, a fresh navigation can invoke guard again
+    let resolveSecond!: (allowed: boolean) => void
+    guard.mockImplementationOnce(() => new Promise<boolean>((resolve) => {
+      resolveSecond = resolve
+    }))
+    emit('hashchange', '#/chat')
+    expect(guard).toHaveBeenCalledTimes(2)
+
+    // Forced override (e.g. clearSession lock/401) preempts a pending async guard cleanly
+    await expect(router.navigateTo({ view: 'agent' }, () => true)).resolves.toBe(true)
+    resolveSecond(false)
+    await vi.waitFor(() => {
+      expect(router.route.value).toEqual({ view: 'agent', section: 'execution-nodes' })
+    })
+
+    router.dispose()
+  })
 })

@@ -496,4 +496,280 @@ describe('useAgentSessionStore deep module', () => {
 
     disconnect()
   })
+
+  it('P1-1: keeps in-flight enqueue, draft submit, search, subagent, and attempt calls alive across concurrent background refresh()', async () => {
+    const mock = makeMockClient()
+    const scheduler = new EventScheduler(mock.client, { intervalMs: 60_000 })
+    const store = useAgentSessionStore({
+      getClient: () => mock.client,
+      canWrite: () => true,
+      acquireEvents: () => ({ scheduler, release: () => scheduler.stop() }),
+    })
+
+    await store.refresh()
+
+    // 1. Concurrent refresh during Steer enqueue does NOT drop completion or fail to clear composerText
+    const enqueueGate = deferred<ZbaAgentActionResult>()
+    ;(mock.client.enqueueAgentInput as ReturnType<typeof vi.fn>).mockReturnValueOnce(enqueueGate.promise)
+    store.composerKind.value = 'steer'
+    store.composerText.value = '运行中插队检查'
+    const submitPromise = store.submitInput()
+    await store.refresh(true)
+    enqueueGate.resolve({
+      accepted: true,
+      replayed: false,
+      reasonCode: 'queued',
+      sessionId: 'ws-001',
+      inputId: 'in-99',
+    })
+    await expect(submitPromise).resolves.toBe(true)
+    expect(store.composerText.value).toBe('')
+
+    // 2. Concurrent refresh between createAgentSession and promptAgentSession does NOT abort prompt
+    const createGate = deferred<ZbaAgentSessionSummary>()
+    mock.createAgentSession.mockReturnValueOnce(createGate.promise)
+    store.enterDraftSession()
+    store.composerText.value = '草稿并发事件测试'
+    const draftSubmit = store.submitInput()
+    await store.refresh(true)
+    mock.listAgentSessions.mockResolvedValue({
+      items: [makeSession({ sessionId: 'ws-race', title: '草稿并发事件测试' }), makeSession()],
+      workspaceTotalBytes: 256,
+      softLimitWarning: false,
+    })
+    createGate.resolve(makeSession({ sessionId: 'ws-race', title: '草稿并发事件测试' }))
+    await expect(draftSubmit).resolves.toBe(true)
+    expect(mock.promptAgentSession).toHaveBeenCalledWith('ws-race', '草稿并发事件测试')
+    expect(store.selectedSessionId.value).toBe('ws-race')
+    expect(store.isDraftMode.value).toBe(false)
+
+    // 3. Concurrent refresh during searchRollout, refreshSubagents, loadAttempts does NOT discard results
+    const searchGate = deferred<ZbaAgentSearchResponse>()
+    const subGate = deferred<ZbaSubagentListResponse>()
+    const attemptGate = deferred<ZbaAgentAttemptPage>()
+    mock.searchAgentSessions.mockReturnValueOnce(searchGate.promise)
+    mock.listAgentSubagents.mockReturnValueOnce(subGate.promise)
+    mock.listAgentAttempts.mockReturnValueOnce(attemptGate.promise)
+
+    const pSearch = store.searchRollout('竞态检索')
+    const pSub = store.refreshSubagents()
+    const pAttempts = store.loadAttempts()
+
+    ;(mock.client.listEvents as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      items: [{ sequence: 10, type: 'agent.session.updated', at: '2026-12-06T00:00:00Z' }],
+      nextSequence: 10,
+      resyncRequired: false,
+      generatedAt: '2026-12-06T00:00:00Z',
+    })
+    const disconnect = store.connectEvents()
+    await scheduler.pollOnce()
+
+    searchGate.resolve({
+      query: '竞态检索',
+      hits: [
+        {
+          sessionId: 'ws-race',
+          sourceSessionId: 'ws-race',
+          entryId: 'e-race',
+          seq: 1,
+          kind: 'assistant_message',
+          snippet: '命中结果',
+          startOffset: 0,
+          totalChars: 4,
+          createdAt: '2026-12-06T00:00:00Z',
+        },
+      ],
+    })
+    subGate.resolve({
+      parentSessionId: 'ws-race',
+      items: [
+        {
+          childSessionId: 'sub-race',
+          parentSessionId: 'ws-race',
+          title: '并发子代理',
+          state: 'idle',
+          delegatedTools: ['read'],
+          modelProfileId: 'primary',
+          inheritContext: false,
+          lastReportSeq: 1,
+          createdAt: '2026-12-06T00:00:00Z',
+          updatedAt: '2026-12-06T00:00:00Z',
+        },
+      ],
+    })
+    attemptGate.resolve({
+      sessionId: 'ws-race',
+      items: [
+        {
+          attemptId: 'att-race',
+          runId: 'run-race',
+          stepIndex: 1,
+          attemptIndex: 1,
+          protocolMode: 'native_tools',
+          fallbackReason: '',
+          providerId: 'primary',
+          modelId: 'synthetic-model',
+          status: 'succeeded',
+          promptTokens: 50,
+          completionTokens: 20,
+          durationMs: 120,
+          errorCode: '',
+          safeErrorSummary: '',
+          createdAt: '2026-12-06T00:00:00Z',
+        },
+      ],
+    })
+
+    await Promise.all([pSearch, pSub, pAttempts])
+    expect(store.searchState.hits.map((h) => h.entryId)).toEqual(['e-race'])
+    expect(store.subagents.value.map((s) => s.childSessionId)).toEqual(['sub-race'])
+    expect(store.attempts.value.map((a) => a.attemptId)).toEqual(['att-race'])
+
+    disconnect()
+  })
+
+  it('P1-2: guards finally { busy = false } with busySeq across clearSensitiveState() and loadOlder() races', async () => {
+    const mock = makeMockClient()
+    const store = useAgentSessionStore({
+      getClient: () => mock.client,
+      canWrite: () => true,
+    })
+
+    await store.refresh()
+
+    // Slow op A in flight -> clearSensitiveState() -> op B starts -> slow op A finishes late
+    const opAGate = deferred<ZbaAgentActionResult>()
+    const opBGate = deferred<ZbaAgentSessionSummary>()
+    mock.promptAgentSession.mockReturnValueOnce(opAGate.promise)
+    mock.createAgentSession.mockReturnValueOnce(opBGate.promise)
+
+    const pA = store.submitInput('迟到请求 A')
+    expect(store.busy.value).toBe(true)
+
+    store.clearSensitiveState()
+    expect(store.busy.value).toBe(false)
+
+    const pB = store.createSession('新请求 B')
+    expect(store.busy.value).toBe(true)
+
+    opAGate.resolve({ accepted: true, replayed: false, reasonCode: 'ok', sessionId: 'ws-001', runId: 'r-old' })
+    await pA
+    // Must still remain busy for op B!
+    expect(store.busy.value).toBe(true)
+
+    opBGate.resolve(makeSession({ sessionId: 'ws-b', title: '新请求 B' }))
+    await pB
+    expect(store.busy.value).toBe(false)
+
+    // Preempted loadOlder() also unlocks cleanly without affecting subsequent operations
+    mock.readAgentRollout.mockResolvedValueOnce({
+      sessionId: 'ws-b',
+      headSeq: 20,
+      compactionEpoch: 0,
+      nextBeforeSeq: 10,
+      items: [],
+    })
+    await store.selectSession('ws-b')
+    expect(store.nextBeforeSeq.value).toBe(10)
+
+    const olderGate = deferred<ZbaAgentRolloutPage>()
+    mock.readAgentRollout.mockReturnValueOnce(olderGate.promise)
+    const pOlder = store.loadOlder()
+    expect(store.busy.value).toBe(true)
+    const pRefresh = store.refresh()
+    olderGate.resolve({
+      sessionId: 'ws-b',
+      headSeq: 20,
+      compactionEpoch: 0,
+      nextBeforeSeq: null,
+      items: [],
+    })
+    await Promise.all([pOlder, pRefresh])
+    expect(store.busy.value).toBe(false)
+  })
+
+  it('P1-3: makes created draft session immediately visible if create succeeds and prompt fails, avoiding split UI or duplicate create', async () => {
+    const mock = makeMockClient()
+    const onError = vi.fn()
+    const store = useAgentSessionStore({
+      getClient: () => mock.client,
+      canWrite: () => true,
+      onError,
+    })
+
+    store.enterDraftSession()
+    store.draftConfig.title = '失败重试测试'
+    store.draftConfig.targetId = 'node:node-1'
+    store.composerText.value = '首句发送内容'
+
+    mock.promptAgentSession.mockRejectedValueOnce(new Error('network_timeout'))
+    await expect(store.submitInput()).resolves.toBe(false)
+
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(store.isDraftMode.value).toBe(false)
+    expect(store.selectedSessionId.value).toBe('ws-new')
+    expect(store.selectedSession.value?.sessionId).toBe('ws-new')
+    expect(store.sessions.value.some((s) => s.sessionId === 'ws-new')).toBe(true)
+    expect(store.composerText.value).toBe('首句发送内容')
+
+    // Retrying submits directly to ws-new without calling createAgentSession a second time
+    mock.listAgentSessions.mockResolvedValueOnce({
+      items: [makeSession({ sessionId: 'ws-new', title: '失败重试测试', targetId: 'node:node-1' })],
+      workspaceTotalBytes: 256,
+      softLimitWarning: false,
+    })
+    await expect(store.submitInput()).resolves.toBe(true)
+    expect(mock.createAgentSession).toHaveBeenCalledTimes(1)
+    expect(mock.promptAgentSession).toHaveBeenCalledTimes(2)
+    expect(mock.promptAgentSession).toHaveBeenLastCalledWith('ws-new', '首句发送内容')
+  })
+
+  it('P2-6 & P2-4: uses accurate archive notice per target session and disables duplicate approval management when host manages approvals', async () => {
+    const mock = makeMockClient()
+    const notices: string[] = []
+    const scheduler = new EventScheduler(mock.client, { intervalMs: 60_000 })
+    const archiveAgentSession = vi.fn(async (sessionId: string) => makeSession({ sessionId, status: 'archived' }))
+    ;(mock.client as unknown as Record<string, unknown>).archiveAgentSession = archiveAgentSession
+    mock.listAgentSessions.mockResolvedValue({
+      items: [
+        makeSession({ sessionId: 'ws-001', title: '主会话A', isCurrent: true }),
+        makeSession({ sessionId: 'ws-002', title: '后台会话B', isCurrent: false }),
+      ],
+      workspaceTotalBytes: 512,
+      softLimitWarning: false,
+    })
+
+    const store = useAgentSessionStore({
+      getClient: () => mock.client,
+      canWrite: () => true,
+      manageApprovals: () => false,
+      acquireEvents: () => ({ scheduler, release: () => scheduler.stop() }),
+      onNotice: (msg) => notices.push(msg),
+    })
+
+    await store.refresh()
+    expect(store.selectedSessionId.value).toBe('ws-001')
+
+    await store.runAction('archive', 'ws-002')
+    expect(notices[0]).toBe('已归档会话 后台会话B。')
+
+    await store.runAction('archive')
+    expect(notices[1]).toBe('已归档当前会话。')
+
+    // With manageApprovals: () => false, neither approval.waiting nor decideApproval invokes store.loadApprovals()
+    ;(mock.client.listEvents as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      items: [{ sequence: 20, type: 'agent.tool.approval.waiting', at: '2026-12-06T00:00:00Z' }],
+      nextSequence: 20,
+      resyncRequired: false,
+      generatedAt: '2026-12-06T00:00:00Z',
+    })
+    const disconnect = store.connectEvents()
+    await scheduler.pollOnce()
+    expect(mock.listApprovals).not.toHaveBeenCalled()
+
+    await expect(store.decideApproval('apr-1', true)).resolves.toBe(true)
+    expect(mock.listApprovals).not.toHaveBeenCalled()
+
+    disconnect()
+  })
 })

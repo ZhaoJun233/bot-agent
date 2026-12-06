@@ -45,6 +45,7 @@ export interface ExecutionTargetOption {
 export interface UseAgentSessionStoreOptions {
   getClient: () => ZbaClient
   canWrite: () => boolean
+  manageApprovals?: () => boolean
   acquireEvents?: typeof acquireScheduler
   onError?: (err: unknown) => void
   onNotice?: (message: string) => void
@@ -116,7 +117,9 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
   })
 
   let loadSeq = 0
+  let contextEpoch = 0
   let mutationSeq = 0
+  let busySeq = 0
   let searchSeq = 0
   let subagentSeq = 0
   let attemptSeq = 0
@@ -165,9 +168,38 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     attempts.value = []
   }
 
+  function beginBusy(): number {
+    const bSeq = ++busySeq
+    busy.value = true
+    return bSeq
+  }
+
+  function endBusy(bSeq: number): void {
+    if (bSeq === busySeq) {
+      busy.value = false
+    }
+  }
+
+  function upsertSession(summary: ZbaAgentSessionSummary): void {
+    const idx = sessions.value.findIndex((s) => s.sessionId === summary.sessionId)
+    if (idx >= 0) {
+      const next = [...sessions.value]
+      next[idx] = summary
+      sessions.value = next
+    } else {
+      sessions.value = [summary, ...sessions.value]
+    }
+  }
+
+  function shouldManageApprovals(): boolean {
+    return options.manageApprovals ? options.manageApprovals() : true
+  }
+
   function clearSensitiveState(): void {
     ++loadSeq
+    ++contextEpoch
     ++mutationSeq
+    ++busySeq
     ++searchSeq
     ++subagentSeq
     ++attemptSeq
@@ -211,6 +243,8 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
   }
 
   async function loadSessionDetail(sessionId: string, client: ZbaClient, seq: number): Promise<void> {
+    const baseSubSeq = subagentSeq
+    const baseAttemptSeq = attemptSeq
     const attemptsPromise = typeof client.listAgentAttempts === 'function'
       ? client.listAgentAttempts(sessionId, 50).catch(() => null)
       : Promise.resolve(null)
@@ -232,8 +266,12 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     rolloutEntries.value = rolloutPage.items
     nextBeforeSeq.value = rolloutPage.nextBeforeSeq ?? null
     pendingInputs.value = inputResp.items
-    subagents.value = subResp.items
-    attempts.value = attemptsResp ? attemptsResp.items : []
+    if (baseSubSeq === subagentSeq) {
+      subagents.value = subResp.items
+    }
+    if (baseAttemptSeq === attemptSeq) {
+      attempts.value = attemptsResp ? attemptsResp.items : []
+    }
   }
 
   async function loadExecutionTargets(throwOnError = false): Promise<void> {
@@ -294,8 +332,6 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     const client = options.getClient()
     if (!options.canWrite() || !hasAgentClientSupport(client)) return
     const seq = ++loadSeq
-    ++subagentSeq
-    ++attemptSeq
     try {
       const page = await client.listAgentSessions({
         scopeKind: 'workspace_owner',
@@ -333,6 +369,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
 
   function enterDraftSession(): void {
     ++loadSeq
+    ++contextEpoch
     ++subagentSeq
     ++attemptSeq
     ++mutationSeq
@@ -349,6 +386,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     selectedSessionId.value = sessionId
     clearSessionDetailState()
     const seq = ++loadSeq
+    ++contextEpoch
     ++subagentSeq
     ++attemptSeq
     ++mutationSeq
@@ -370,15 +408,17 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
   async function createSession(overrideTitle?: string): Promise<ZbaAgentSessionSummary | null> {
     const client = options.getClient()
     if (!options.canWrite() || busy.value || !hasAgentClientSupport(client)) return null
-    const baseLoad = loadSeq
     const mSeq = ++mutationSeq
-    busy.value = true
+    const bSeq = beginBusy()
     try {
       const req = buildCreateRequest(overrideTitle)
       const created = await client.createAgentSession(req)
-      if (mSeq !== mutationSeq || baseLoad !== loadSeq || client !== options.getClient() || !options.canWrite()) {
+      if (mSeq !== mutationSeq || client !== options.getClient() || !options.canWrite()) {
         return null
       }
+      // 作废更早的后台 refresh，避免旧会话列表覆盖刚创建的会话选择。
+      ++loadSeq
+      upsertSession(created)
       isDraftMode.value = false
       resetDraftConfig()
       selectedSessionId.value = created.sessionId
@@ -390,7 +430,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
       if (mSeq === mutationSeq && client === options.getClient() && options.canWrite()) notifyError(err)
       return null
     } finally {
-      busy.value = false
+      endBusy(bSeq)
     }
   }
 
@@ -400,16 +440,17 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     const text = (overrideText ?? composerText.value).trim()
     if (!text) return false
 
-    const baseLoad = loadSeq
     const mSeq = ++mutationSeq
-    busy.value = true
+    const bSeq = beginBusy()
     try {
       if (isDraftMode.value || !selectedSessionId.value) {
         const autoTitle = draftConfig.title.trim() || deriveSessionTitleFromText(text)
         const created = await client.createAgentSession(buildCreateRequest(autoTitle))
-        if (mSeq !== mutationSeq || baseLoad !== loadSeq || client !== options.getClient() || !options.canWrite()) {
+        if (mSeq !== mutationSeq || client !== options.getClient() || !options.canWrite()) {
           return false
         }
+        ++loadSeq
+        upsertSession(created)
         isDraftMode.value = false
         resetDraftConfig()
         selectedSessionId.value = created.sessionId
@@ -418,7 +459,6 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
         await client.promptAgentSession(created.sessionId, text)
         if (
           mSeq !== mutationSeq
-          || baseLoad !== loadSeq
           || client !== options.getClient()
           || !options.canWrite()
           || selectedSessionId.value !== created.sessionId
@@ -438,7 +478,6 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
       }
       if (
         mSeq !== mutationSeq
-        || baseLoad !== loadSeq
         || client !== options.getClient()
         || !options.canWrite()
         || selectedSessionId.value !== sessionId
@@ -454,7 +493,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
       }
       return false
     } finally {
-      busy.value = false
+      endBusy(bSeq)
     }
   }
 
@@ -464,14 +503,12 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     const sessionId = selectedSessionId.value
     const client = options.getClient()
     if (!options.canWrite() || busy.value || !sessionId || isDraftMode.value) return
-    const baseLoad = loadSeq
     const mSeq = ++mutationSeq
-    busy.value = true
+    const bSeq = beginBusy()
     try {
       const resp = await run(client, sessionId)
       if (
         mSeq !== mutationSeq
-        || baseLoad !== loadSeq
         || client !== options.getClient()
         || !options.canWrite()
         || selectedSessionId.value !== sessionId
@@ -484,7 +521,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
         notifyError(err)
       }
     } finally {
-      busy.value = false
+      endBusy(bSeq)
     }
   }
 
@@ -511,34 +548,41 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     const sessionId = targetSessionId ?? selectedSessionId.value
     const client = options.getClient()
     if (!options.canWrite() || busy.value || !sessionId) return
-    const baseLoad = loadSeq
+    const targetTitle = sessions.value.find((s) => s.sessionId === sessionId)?.title
+    const isCurrentTarget = sessionId === selectedSessionId.value
     const mSeq = ++mutationSeq
-    busy.value = true
+    const bSeq = beginBusy()
     try {
       if (action === 'continue') {
         await client.continueAgentSession(sessionId)
       } else if (action === 'stop') {
         await client.stopAgentSession(sessionId, 'stopped_by_user')
-        if (mSeq !== mutationSeq || baseLoad !== loadSeq || client !== options.getClient() || !options.canWrite()) return
+        if (mSeq !== mutationSeq || client !== options.getClient() || !options.canWrite()) return
         notifyNotice('已请求停止当前运行。')
       } else if (action === 'compact') {
         await client.compactAgentSession(sessionId)
-        if (mSeq !== mutationSeq || baseLoad !== loadSeq || client !== options.getClient() || !options.canWrite()) return
+        if (mSeq !== mutationSeq || client !== options.getClient() || !options.canWrite()) return
         notifyNotice('已完成上下文压缩摘要。')
       } else if (action === 'fork') {
         const forked = await client.forkAgentSession(sessionId, {})
-        if (mSeq !== mutationSeq || baseLoad !== loadSeq || client !== options.getClient() || !options.canWrite()) return
+        if (mSeq !== mutationSeq || client !== options.getClient() || !options.canWrite()) return
+        ++loadSeq
+        upsertSession(forked)
         isDraftMode.value = false
         selectedSessionId.value = forked.sessionId
         clearSessionDetailState()
         notifyNotice(`已创建独立分叉会话 ${forked.title}`)
       } else if (action === 'archive') {
         await client.archiveAgentSession(sessionId)
-        if (mSeq !== mutationSeq || baseLoad !== loadSeq || client !== options.getClient() || !options.canWrite()) return
-        notifyNotice('已归档当前会话。')
+        if (mSeq !== mutationSeq || client !== options.getClient() || !options.canWrite()) return
+        notifyNotice(
+          isCurrentTarget
+            ? '已归档当前会话。'
+            : (targetTitle ? `已归档会话 ${targetTitle}。` : '已归档所选会话。')
+        )
       } else if (action === 'restore') {
         await client.restoreAgentSession(sessionId)
-        if (mSeq !== mutationSeq || baseLoad !== loadSeq || client !== options.getClient() || !options.canWrite()) return
+        if (mSeq !== mutationSeq || client !== options.getClient() || !options.canWrite()) return
         notifyNotice('已恢复归档会话。')
       }
       if (mSeq === mutationSeq && client === options.getClient() && options.canWrite()) {
@@ -549,7 +593,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
         notifyError(err)
       }
     } finally {
-      busy.value = false
+      endBusy(bSeq)
     }
   }
 
@@ -561,14 +605,12 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     const sessionId = selectedSessionId.value
     const client = options.getClient()
     if (!options.canWrite() || busy.value || !sessionId || isDraftMode.value) return
-    const baseLoad = loadSeq
     const mSeq = ++mutationSeq
-    busy.value = true
+    const bSeq = beginBusy()
     try {
       await client.controlAgentSubagent(sessionId, childId, { action, text })
       if (
         mSeq !== mutationSeq
-        || baseLoad !== loadSeq
         || client !== options.getClient()
         || !options.canWrite()
         || selectedSessionId.value !== sessionId
@@ -581,7 +623,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
         notifyError(err)
       }
     } finally {
-      busy.value = false
+      endBusy(bSeq)
     }
   }
 
@@ -589,22 +631,23 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     const sessionId = selectedSessionId.value
     const client = options.getClient()
     if (!options.canWrite() || !sessionId || isDraftMode.value || !hasAgentClientSupport(client)) return
-    const baseLoad = loadSeq
+    const epoch = contextEpoch
     const seq = ++subagentSeq
     try {
       const resp = await client.listAgentSubagents(sessionId, includeArchivedSubagents.value)
       if (
         seq !== subagentSeq
-        || baseLoad !== loadSeq
+        || epoch !== contextEpoch
         || client !== options.getClient()
         || !options.canWrite()
         || selectedSessionId.value !== sessionId
+        || isDraftMode.value
       ) {
         return
       }
       subagents.value = resp.items
     } catch (err) {
-      if (seq === subagentSeq && baseLoad === loadSeq && client === options.getClient() && options.canWrite()) {
+      if (seq === subagentSeq && epoch === contextEpoch && client === options.getClient() && options.canWrite()) {
         notifyError(err)
       }
     }
@@ -614,22 +657,23 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     const sessionId = selectedSessionId.value
     const client = options.getClient()
     if (!options.canWrite() || !sessionId || isDraftMode.value || typeof client.listAgentAttempts !== 'function') return
-    const baseLoad = loadSeq
+    const epoch = contextEpoch
     const seq = ++attemptSeq
     try {
       const resp = await client.listAgentAttempts(sessionId, limit)
       if (
         seq !== attemptSeq
-        || baseLoad !== loadSeq
+        || epoch !== contextEpoch
         || client !== options.getClient()
         || !options.canWrite()
         || selectedSessionId.value !== sessionId
+        || isDraftMode.value
       ) {
         return
       }
       attempts.value = resp.items
     } catch (err) {
-      if (seq === attemptSeq && baseLoad === loadSeq && client === options.getClient() && options.canWrite() && selectedSessionId.value === sessionId) {
+      if (seq === attemptSeq && epoch === contextEpoch && client === options.getClient() && options.canWrite() && selectedSessionId.value === sessionId) {
         notifyError(err)
       }
     }
@@ -639,7 +683,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     const client = options.getClient()
     if (!options.canWrite() || busy.value || typeof client.decideApproval !== 'function') return false
     const mSeq = ++mutationSeq
-    busy.value = true
+    const bSeq = beginBusy()
     try {
       const result = await client.decideApproval(approvalId, approve)
       if (mSeq !== mutationSeq || client !== options.getClient() || !options.canWrite()) return false
@@ -647,7 +691,9 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
         pendingApprovals.value = pendingApprovals.value.filter((item) => item.id !== approvalId)
         notifyNotice(approve ? '已批准该工具调用请求。' : '已拒绝该工具调用请求。')
       }
-      await loadApprovals()
+      if (shouldManageApprovals()) {
+        await loadApprovals()
+      }
       if (!isDraftMode.value && selectedSessionId.value) {
         await refresh()
       }
@@ -658,7 +704,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
       }
       return false
     } finally {
-      busy.value = false
+      endBusy(bSeq)
     }
   }
 
@@ -667,7 +713,6 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     const q = searchState.query.trim()
     const client = options.getClient()
     if (!options.canWrite() || searchState.searching || !q || !hasAgentClientSupport(client)) return
-    const baseLoad = loadSeq
     const seq = ++searchSeq
     searchState.searching = true
     try {
@@ -676,11 +721,11 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
         scopeKind: 'workspace_owner',
         limit: 50,
       })
-      if (seq !== searchSeq || baseLoad !== loadSeq || client !== options.getClient() || !options.canWrite()) return
+      if (seq !== searchSeq || client !== options.getClient() || !options.canWrite()) return
       searchState.hits = resp.hits
       searchState.searchedQuery = resp.query
     } catch (err) {
-      if (seq === searchSeq && baseLoad === loadSeq && client === options.getClient() && options.canWrite()) {
+      if (seq === searchSeq && client === options.getClient() && options.canWrite()) {
         notifyError(err)
       }
     } finally {
@@ -706,7 +751,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
       return
     }
     const seq = ++loadSeq
-    busy.value = true
+    const bSeq = beginBusy()
     try {
       const older = await client.readAgentRollout(sessionId, { beforeSeq: cursor, limit: 50 })
       if (
@@ -728,7 +773,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
         notifyError(err)
       }
     } finally {
-      busy.value = false
+      endBusy(bSeq)
     }
   }
 
@@ -770,7 +815,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
       }))
     }
 
-    if (typeof client.listApprovals === 'function') {
+    if (typeof client.listApprovals === 'function' && shouldManageApprovals()) {
       offs.push(lease.scheduler.subscribe({
         name: 'agent-approvals',
         matches: (event: ZbaEvent) =>

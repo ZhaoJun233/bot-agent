@@ -87,6 +87,7 @@ function handleNotice(msg: string): void {
 const store = useAgentSessionStore({
   getClient: () => props.client,
   canWrite: () => canWrite.value,
+  manageApprovals: () => props.approvals === undefined,
   onError: handleError,
   onNotice: handleNotice,
 })
@@ -641,7 +642,7 @@ defineExpose({
             />
 
             <AgentDraftBar
-              v-if="store.isDraftMode.value || !store.selectedSession.value"
+              v-if="store.isDraftMode.value || !store.selectedSessionId.value"
               :draft-config="store.draftConfig"
               :execution-targets="store.executionTargets.value"
               :busy="store.busy.value"
@@ -651,7 +652,7 @@ defineExpose({
             <AgentComposerDock
               :model-value="store.composerText.value"
               :kind="store.composerKind.value"
-              :is-draft-mode="store.isDraftMode.value || !store.selectedSession.value"
+              :is-draft-mode="store.isDraftMode.value || !store.selectedSessionId.value"
               :is-running="store.isRunning.value"
               :disabled="store.busy.value"
               :archived="store.isArchived.value"

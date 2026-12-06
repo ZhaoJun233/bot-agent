@@ -150,6 +150,7 @@ export function useHashRoute(options: UseHashRouteOptions = {}): HashRouteContro
 
   let navSeq = 0
   let disposed = false
+  let pendingTransition: { targetKey: string; seq: number; promise: Promise<boolean> } | null = null
 
   function normalizeTarget(target: HashRouteTarget): HashRouteState {
     if (target.view === 'settings') {
@@ -167,7 +168,8 @@ export function useHashRoute(options: UseHashRouteOptions = {}): HashRouteContro
   async function applyTransition(
     nextState: HashRouteState,
     guardFn: RouteLeaveGuard | undefined,
-    replaceHash: boolean
+    replaceHash: boolean,
+    dedupe: boolean
   ): Promise<boolean> {
     if (disposed) return false
     const current = route.value
@@ -176,26 +178,43 @@ export function useHashRoute(options: UseHashRouteOptions = {}): HashRouteContro
     const targetHash = formatHashRoute(nextState)
 
     if (sameView) {
+      ++navSeq
+      pendingTransition = null
       route.value = nextState
       writeHash(win, targetHash, true)
       return true
     }
 
+    if (dedupe && pendingTransition && pendingTransition.targetKey === targetHash) {
+      return pendingTransition.promise
+    }
+
     const seq = ++navSeq
-    let allowed = true
-    if (typeof guardFn === 'function') {
-      allowed = await guardFn(current, nextState)
-    }
-    if (disposed || seq !== navSeq) return false
+    const promise = (async () => {
+      try {
+        let allowed = true
+        if (typeof guardFn === 'function') {
+          allowed = await guardFn(current, nextState)
+        }
+        if (disposed || seq !== navSeq) return false
 
-    if (!allowed) {
-      writeHash(win, formatHashRoute(current), true)
-      return false
-    }
+        if (!allowed) {
+          writeHash(win, formatHashRoute(current), true)
+          return false
+        }
 
-    route.value = nextState
-    writeHash(win, targetHash, replaceHash)
-    return true
+        route.value = nextState
+        writeHash(win, targetHash, replaceHash)
+        return true
+      } finally {
+        if (pendingTransition?.seq === seq) {
+          pendingTransition = null
+        }
+      }
+    })()
+
+    pendingTransition = { targetKey: targetHash, seq, promise }
+    return promise
   }
 
   async function navigateTo(
@@ -203,7 +222,7 @@ export function useHashRoute(options: UseHashRouteOptions = {}): HashRouteContro
     guardOverride?: RouteLeaveGuard
   ): Promise<boolean> {
     const nextState = normalizeTarget(target)
-    return applyTransition(nextState, guardOverride ?? options.guard, false)
+    return applyTransition(nextState, guardOverride ?? options.guard, false, guardOverride === undefined)
   }
 
   async function syncFromHash(): Promise<void> {
@@ -211,7 +230,7 @@ export function useHashRoute(options: UseHashRouteOptions = {}): HashRouteContro
     const parsed = parseHashStrict(win.location.hash, route.value.section)
     if (!parsed.valid) {
       const sanitized = parsed.state
-      const changed = await applyTransition(sanitized, options.guard, true)
+      const changed = await applyTransition(sanitized, options.guard, true, true)
       if (!changed) {
         writeHash(win, formatHashRoute(route.value), true)
       } else {
@@ -219,7 +238,7 @@ export function useHashRoute(options: UseHashRouteOptions = {}): HashRouteContro
       }
       return
     }
-    await applyTransition(parsed.state, options.guard, true)
+    await applyTransition(parsed.state, options.guard, true, true)
   }
 
   const onExternalHashChange: EventListener = () => {
@@ -235,6 +254,7 @@ export function useHashRoute(options: UseHashRouteOptions = {}): HashRouteContro
     if (disposed) return
     disposed = true
     ++navSeq
+    pendingTransition = null
     if (win) {
       win.removeEventListener('hashchange', onExternalHashChange)
       win.removeEventListener('popstate', onExternalHashChange)

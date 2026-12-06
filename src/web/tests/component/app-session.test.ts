@@ -292,4 +292,56 @@ describe('App dual-view Hash routing (#/chat <-> #/settings/:section)', () => {
     expect(window.location.hash).not.toContain('token')
     expect(wrapper.find('[data-testid="agent-workspace-view"]').isVisible()).toBe(true)
   })
+
+  it('P2-4: triggers listApprovals only once per approval waiting event when App and AgentWorkspaceView share EventScheduler in admin mode', async () => {
+    const listApprovals = vi.fn(async () => [])
+    const listEvents = vi.fn(async (after: number): Promise<{
+      items: import('../../src/api/zba').ZbaEvent[]
+      nextSequence: number
+      resyncRequired: boolean
+      generatedAt: string
+    }> => ({
+      items: [],
+      nextSequence: after,
+      resyncRequired: false,
+      generatedAt: '2026-12-06T00:00:00Z',
+    }))
+    clients.set('approval-once', sessionClient('approval-once', {
+      checkAdmin: async () => true,
+      listApprovals,
+      listEvents,
+      listExecutionNodes: async () => ({ enabled: false, serverPinSha256: '', items: [] }),
+      listAgentSessions: async () => ({ items: [], workspaceTotalBytes: 0, softLimitWarning: false }),
+    }))
+
+    const wrapper = await mountApp()
+    await wrapper.get('[data-testid="token-input"]').setValue('approval-once')
+    await wrapper.get('[data-testid="connect-button"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.get('[data-testid="global-admin-toggle"]').trigger('click')
+    await flushPromises()
+
+    const vm = wrapper.vm as unknown as { client: import('../../src/api/zba').ZbaClient }
+    const { acquireScheduler } = await import('../../src/shared/sync/event-scheduler')
+    const lease = acquireScheduler(vm.client)
+
+    // Initial sync initializes cursor without extra listApprovals burst assertion
+    await lease.scheduler.pollOnce()
+    await flushPromises()
+    listApprovals.mockClear()
+
+    // Incremental approval.waiting event while in admin mode must call listApprovals strictly ONCE (App host-approvals only)
+    listEvents.mockResolvedValueOnce({
+      items: [{ sequence: 1, type: 'agent.tool.approval.waiting', at: '2026-12-06T00:00:01Z' }],
+      nextSequence: 1,
+      resyncRequired: false,
+      generatedAt: '2026-12-06T00:00:01Z',
+    })
+    await lease.scheduler.pollOnce()
+    await flushPromises()
+
+    expect(listApprovals).toHaveBeenCalledTimes(1)
+    lease.release()
+  })
 })

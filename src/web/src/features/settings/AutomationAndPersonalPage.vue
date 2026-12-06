@@ -232,10 +232,6 @@ async function loadAll(throwOnError = false): Promise<void> {
           messages.value = []
           lastSequence.value = 0
         }
-
-        if (canWrite.value && writableAtStart && wakeSectionRef.value) {
-          await wakeSectionRef.value.reload()
-        }
       } catch (err) {
         if (unmounted || activeClient !== props.client) continue
         handleError(err)
@@ -245,6 +241,13 @@ async function loadAll(throwOnError = false): Promise<void> {
   } finally {
     loading.value = false
     emit('busy', false)
+  }
+}
+
+async function reload(): Promise<void> {
+  await loadAll()
+  if (canWrite.value && wakeSectionRef.value) {
+    await wakeSectionRef.value.reload()
   }
 }
 
@@ -673,7 +676,7 @@ function discardSecretsOnLeave(): void {
   clearSensitiveState()
 }
 
-defineExpose({ reload: loadAll, draftCount, requestLeave, discardSecretsOnLeave })
+defineExpose({ reload, draftCount, requestLeave, discardSecretsOnLeave })
 </script>
 
 <template>

@@ -36,6 +36,18 @@ function saveEdit(inputId: string): void {
   cancelEdit()
 }
 
+function handleEditKeydown(event: KeyboardEvent, inputId: string): void {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    cancelEdit()
+    return
+  }
+  if (event.key !== 'Enter') return
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  saveEdit(inputId)
+}
+
 function moveItem(index: number, delta: -1 | 1): void {
   const nextIndex = index + delta
   if (nextIndex < 0 || nextIndex >= props.items.length) return
@@ -84,8 +96,7 @@ defineExpose({ resetEditing })
               type="text"
               :disabled="props.disabled || !props.canWrite"
               :data-testid="`wc-queue-edit-input-${item.inputId}`"
-              @keydown.enter.prevent="saveEdit(item.inputId)"
-              @keydown.escape.prevent="cancelEdit"
+              @keydown="handleEditKeydown($event, item.inputId)"
             />
             <div class="agw-queue-actions">
               <button

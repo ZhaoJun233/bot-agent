@@ -118,6 +118,8 @@ function draftTestIdFor(sectionId: SettingsSectionId): string | undefined {
   if (sectionId === 'providers') return 'nav-providers-draft'
   if (sectionId === 'platforms') return 'nav-platforms-draft'
   if (sectionId === 'plugins') return 'nav-plugins-draft'
+  if (sectionId === 'execution-nodes') return 'nav-execution-nodes-draft'
+  if (sectionId === 'personal') return 'nav-personal-draft'
   return undefined
 }
 
@@ -221,12 +223,11 @@ async function openSection(
 
   await nextTick()
   if (wasMounted && !sameSection) {
+    // ExecutionNodesPage 与 AutomationAndPersonalPage 在 props.active 切为 true 时已通过自身 watcher 刷新，避免双发请求。
     if (sectionId === 'providers') await providersPage.value?.reload()
     else if (sectionId === 'platforms') await platformsPage.value?.reload()
-    else if (sectionId === 'execution-nodes') await executionNodesPage.value?.reload()
     else if (sectionId === 'plugins') await pluginsPage.value?.reload()
     else if (sectionId === 'configuration') await configurationPage.value?.refreshOnEnter()
-    else if (sectionId === 'personal') await personalPage.value?.reload()
     else if (sectionId === 'tasks') await tasksPage.value?.reload()
     else if (sectionId === 'traces') await tracesPage.value?.reload()
   }

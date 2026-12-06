@@ -743,4 +743,55 @@ describe('AgentWorkspaceView Phase 2 UI', () => {
     expect(wrapper.find('[data-testid="wc-console"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="agent-readonly-gate"]').exists()).toBe(true)
   })
+
+  it('keeps newly created draft session visible if initial prompt fails and blocks IME Enter submit in queue inline editor', async () => {
+    const promptError = vi.fn(async () => {
+      throw new Error('upstream_timeout')
+    })
+    const client = makeWorkspaceClient()
+    const wrapper = mount(AgentWorkspaceView, {
+      props: {
+        client,
+        mode: 'admin',
+        writesEnabled: true,
+        active: true,
+        status: makeStatus(),
+      },
+    })
+    mounted.push(wrapper)
+    await flushPromises()
+
+    // P2-3: Queue inline edit <input> ignores IME composition Enter (isComposing / keyCode 229)
+    await wrapper.get('[data-testid="wc-queue-edit-in-a"]').trigger('click')
+    const editInput = wrapper.get('[data-testid="wc-queue-edit-input-in-a"]')
+    await editInput.setValue('IME 组词未上屏')
+    await editInput.trigger('keydown', { key: 'Enter', isComposing: true })
+    await editInput.trigger('keydown', { key: 'Enter', keyCode: 229 })
+    expect(client.updateAgentInput).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="wc-queue-edit-input-in-a"]').exists()).toBe(true)
+
+    await editInput.trigger('keydown', { key: 'Enter', isComposing: false })
+    await flushPromises()
+    expect(client.updateAgentInput).toHaveBeenCalledWith('ws-main', 'in-a', { text: 'IME 组词未上屏' })
+
+    // P1-3 UI integration: create succeeds + prompt throws -> draft bar disappears, sidebar shows new thread, composer retains text
+    ;(client.promptAgentSession as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(promptError)
+    await wrapper.get('[data-testid="agent-new-session"]').trigger('click')
+    await wrapper.get('[data-testid="wc-new-title"]').setValue('首句失败可见会话')
+    await wrapper.get('[data-testid="wc-input-text"]').setValue('重试发出的第一句')
+    await wrapper.get('[data-testid="wc-composer"]').trigger('submit')
+    await flushPromises()
+
+    expect(client.createAgentSession).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="error-notice"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="agent-draft-bar"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="agent-thread-item-ws-created"]').exists()).toBe(true)
+    expect((wrapper.get('[data-testid="wc-input-text"]').element as HTMLTextAreaElement).value).toBe('重试发出的第一句')
+
+    // Retry sends directly without calling createAgentSession again
+    await wrapper.get('[data-testid="wc-composer"]').trigger('submit')
+    await flushPromises()
+    expect(client.createAgentSession).toHaveBeenCalledTimes(1)
+    expect(client.promptAgentSession).toHaveBeenLastCalledWith('ws-created', '重试发出的第一句')
+  })
 })
