@@ -15,17 +15,10 @@
 }
 .page-heading h1 {
   margin: 0;
-  font-size: var(--text-2xl);
-  font-weight: 650;
+  font-size: var(--text-display);
+  font-weight: 600;
   line-height: 1.3;
   letter-spacing: -0.02em;
-}
-.eyebrow {
-  margin: 0 0 6px;
-  color: var(--accent-deep);
-  font: 600 var(--text-xs)/1.4 var(--font-mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 .subtitle,
 .page-heading-meta {
@@ -50,9 +43,15 @@
   min-width: 0;
   padding: 20px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--surface);
-  box-shadow: var(--shadow-1);
+}
+.panel .panel {
+  padding: 16px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
 }
 .panel-heading {
   display: flex;
@@ -319,9 +318,8 @@ td strong {
   gap: 14px;
   padding: 16px 20px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--surface);
-  box-shadow: var(--shadow-1);
 }
 .ov-health-main {
   display: flex;
@@ -362,9 +360,8 @@ td strong {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--surface);
-  box-shadow: var(--shadow-1);
 }
 .ov-card {
   display: flex;
@@ -541,16 +538,14 @@ td strong {
   gap: 12px;
   padding: 16px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--surface);
-  box-shadow: var(--shadow-1);
   text-align: left;
-  transition: border-color var(--duration-fast) var(--ease), box-shadow var(--duration-fast) var(--ease);
+  transition: border-color var(--duration-fast) var(--ease), background-color var(--duration-fast) var(--ease);
 }
 .ov-quick-card:hover:not(:disabled) {
   border-color: var(--accent-brand);
-  box-shadow: var(--shadow-hover);
-  background: var(--surface);
+  background: var(--accent-tint);
 }
 .ov-quick-text {
   min-width: 0;
@@ -906,14 +901,12 @@ tr.dirty td {
   gap: 14px;
   padding: 18px 20px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--surface);
-  box-shadow: var(--shadow-1);
-  transition: border-color var(--duration-fast) var(--ease), box-shadow var(--duration-fast) var(--ease);
+  transition: border-color var(--duration-fast) var(--ease);
 }
 .cap-card:hover {
   border-color: var(--accent-brand);
-  box-shadow: var(--shadow-hover);
 }
 .cap-card-head {
   display: flex;
@@ -1146,4 +1139,159 @@ tr.dirty td {
   overflow-wrap: anywhere;
   font-size: var(--text-sm);
   line-height: 1.75;
+}
+
+/* Segmented Control & Safe Markdown Primitives */
+.segmented-control {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  gap: 2px;
+}
+.segmented-control-item {
+  min-height: var(--control-sm);
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius-sm) - 2px);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.segmented-control-item:hover:not(:disabled) {
+  color: var(--text);
+  background: transparent;
+  border-color: transparent;
+}
+.segmented-control-item[aria-pressed="true"],
+.segmented-control-item.is-active {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--accent-deep);
+  font-weight: 600;
+}
+
+.safe-md {
+  color: var(--text);
+  font-size: var(--text-body);
+  line-height: 1.6;
+  max-width: 65ch;
+  min-width: 0;
+}
+.safe-md > :first-child {
+  margin-top: 0;
+}
+.safe-md > :last-child {
+  margin-bottom: 0;
+}
+.safe-md-p {
+  margin: 0 0 14px;
+  overflow-wrap: anywhere;
+}
+.safe-md-heading {
+  margin: 20px 0 8px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+  color: var(--text);
+}
+.safe-md-h2 {
+  font-size: var(--text-heading);
+}
+.safe-md-h3,
+.safe-md-h4,
+.safe-md-h5,
+.safe-md-h6 {
+  font-size: var(--text-body);
+}
+.safe-md-list {
+  margin: 0 0 14px;
+  padding-left: 22px;
+  font-size: var(--text-body);
+  line-height: 1.6;
+}
+.safe-md-list li + li {
+  margin-top: 4px;
+}
+.safe-md-quote {
+  margin: 0 0 14px;
+  padding: 4px 0 4px 14px;
+  border-left: 2px solid var(--primary);
+  color: var(--text-muted);
+}
+.safe-md-quote > :last-child {
+  margin-bottom: 0;
+}
+.safe-md-hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 18px 0;
+}
+.safe-md-codeblock {
+  margin: 0 0 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+.safe-md-codehead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.safe-md-lang {
+  font: 500 var(--text-sm)/1.4 var(--font-mono);
+  color: var(--text-soft);
+  text-transform: lowercase;
+}
+.safe-md-copy {
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+.safe-md-copy:hover:not(:disabled) {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+.safe-md-pre {
+  margin: 0;
+  padding: 14px 16px;
+  overflow-x: auto;
+  font: var(--text-sm)/1.6 var(--font-mono);
+  color: var(--text);
+  tab-size: 2;
+}
+.safe-md-pre code {
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+}
+.safe-md-table-wrap {
+  margin: 0 0 16px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.safe-md-table th,
+.safe-md-table td {
+  font-size: var(--text-sm);
+  padding: 8px 12px;
+}
+.safe-md-link {
+  color: var(--accent-deep);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
 }

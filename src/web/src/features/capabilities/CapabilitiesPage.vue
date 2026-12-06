@@ -1454,7 +1454,6 @@ defineExpose({
     <p v-if="configurationRecoveryNotice" class="inline-notice" role="status" data-testid="cap-configuration-recovery-notice">{{ configurationRecoveryNotice }}</p>
     <header class="page-heading">
       <div>
-        <p class="eyebrow">插件与平台</p>
         <h1 id="capabilities-title" ref="pageHeading" tabindex="-1">已登记能力</h1>
         <p class="cap-description">管理平台连接、插件与模型服务，查看运行状态并执行受支持的操作。</p>
         <p class="subtitle">
@@ -1915,7 +1914,6 @@ defineExpose({
 .capabilities .page-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 20px; margin-bottom: 0; }
 .page-heading > div:first-child { flex: 1 1 360px; min-width: 0; }
 .page-heading h1 { margin: 0; font-size: 1.75rem; line-height: 1.25; letter-spacing: -.035em; }
-.eyebrow { margin: 0 0 8px; color: var(--accent-deep); font-size: 0.75rem; font-weight: 650; letter-spacing: .1em; }
 .cap-description { color: var(--text-muted); margin: 10px 0 6px; line-height: 1.65; }
 .subtitle { margin: 0; color: var(--text-soft); font-size: 0.75rem; }
 .heading-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

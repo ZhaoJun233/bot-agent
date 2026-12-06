@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { connectToApp, goToSettingsSection } from './_helpers/navigation'
 
 const ADMIN_TOKEN = 'synthetic-web-admin-token'
 const READ_TOKEN = 'synthetic-web-read-token'
@@ -6,13 +7,7 @@ const adminHeaders = { Authorization: 'Bearer ' + ADMIN_TOKEN }
 const readHeaders = { Authorization: 'Bearer ' + READ_TOKEN }
 
 async function connectAdmin(page: Page): Promise<void> {
-  await page.goto('/')
-  const token = page.getByTestId('token-input')
-  if (await token.isVisible()) {
-    await token.fill(ADMIN_TOKEN)
-    await page.getByTestId('connect-button').click()
-  }
-  await expect(page.getByTestId('overview')).toBeVisible()
+  await connectToApp(page, ADMIN_TOKEN)
 }
 
 async function cleanupPhase4State(request: APIRequestContext): Promise<void> {
@@ -53,7 +48,7 @@ test('Phase 4: console MCP SSRF block & non-echo secret + cross-platform RBAC *R
 
   try {
     await connectAdmin(page)
-    await page.getByTestId('nav-configuration').click()
+    await goToSettingsSection(page, 'configuration')
     await expect(page.getByTestId('system-configuration')).toBeVisible()
 
     await page.getByTestId('sysconfig-tab-agent').click()
@@ -107,7 +102,7 @@ test('Phase 4: console MCP SSRF block & non-echo secret + cross-platform RBAC *R
 
     await page.reload()
     await connectAdmin(page)
-    await page.getByTestId('nav-configuration').click()
+    await goToSettingsSection(page, 'configuration')
     await page.getByTestId('sysconfig-tab-agent').click()
     await expect(page.getByTestId('access-roles-card')).toBeVisible()
     const rbacEnableAdmin = page.getByTestId('rbac-enable-admin')

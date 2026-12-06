@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
+import { ADMIN_TOKEN, connectToOverview, goToSettingsSection } from '../e2e/_helpers/navigation'
 import { quota } from '../fixtures/quotas'
 const OUT = process.env.VISUAL_OUT ?? path.resolve('test-results/quotas')
 for (const width of [1440, 1024, 768, 390, 375, 320]) {
@@ -12,13 +13,10 @@ for (const width of [1440, 1024, 768, 390, 375, 320]) {
         quota({ displayName: '群聊 100***01 · synthetic-long-display-label-for-wrapping', usedTokens: 2147483647, remainingTokens: 0, energySaving: true }),
         quota({ sourceKey: 'group:20002', displayName: '群聊 200***02' })
       ] } }))
-      await page.goto('/web/')
-      await page.getByTestId('token-input').fill('synthetic-web-admin-token')
-      await page.getByTestId('connect-button').click()
-      await expect(page.getByTestId('overview')).toBeVisible()
-      await page.getByTestId('enable-admin').click()
-      await expect(page.getByTestId('mode-badge')).toHaveText('管理员模式')
-      await page.getByTestId('nav-plugins').click()
+      await connectToOverview(page, ADMIN_TOKEN, '/web/')
+      await page.getByTestId('global-admin-toggle').click()
+      await expect(page.getByTestId('global-admin-toggle')).toHaveAttribute('data-mode', 'admin')
+      await goToSettingsSection(page, 'plugins')
       await page.getByTestId('cap-settings-plugin:preset.feature.token-quota').click()
       await expect(page.getByTestId('quota-source-0')).toContainText('节能模式')
       await expect(page.getByTestId('quota-plugin-toggle')).toBeEnabled()

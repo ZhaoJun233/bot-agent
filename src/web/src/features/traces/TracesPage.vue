@@ -170,7 +170,6 @@ defineExpose({ reload })
       ref="headerRef"
       title="轨迹与缓存"
       title-id="traces-title"
-      eyebrow="TURN TRACES"
       description="观测最近轮次的耗时、token 用量、缓存命中率与节点执行分布。"
     >
       <template #metadata>
@@ -340,7 +339,6 @@ defineExpose({ reload })
       drawer
       @close="closeTraceDetail"
     >
-      <template #eyebrow><span class="eyebrow">TRACE BREAKDOWN</span></template>
       <div class="trace-drawer-body">
         <dl class="trace-drawer-meta">
           <div><dt>运行 ID</dt><dd class="mono"><BreakableId :value="selectedTrace.runId" copyable /></dd></div>

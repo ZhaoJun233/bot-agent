@@ -1308,7 +1308,6 @@ defineExpose({
   >
     <header v-if="!props.embedded" class="page-heading">
       <div>
-        <p class="eyebrow">系统管理 / 配置</p>
         <h1 :id="domId('configuration-title')" ref="pageHeading" tabindex="-1">{{ editorTitle }}</h1>
         <p class="page-description">{{ capability?.summary ?? '管理机器人基础行为、人设、冷却、上下文与并发参数。' }}</p>
         <p class="subtitle">
@@ -1958,7 +1957,7 @@ defineExpose({
 <style scoped>
 .configuration { display: grid; gap: 20px; min-width: 0; }
 .config-body { min-width: 0; }
-.capability-editor .page-heading .eyebrow, .capability-editor .page-heading h1, .capability-editor .page-description { display: none; }
+.capability-editor .page-heading h1, .capability-editor .page-description { display: none; }
 .capability-editor .page-heading { margin: 0; border-bottom: 0; padding-bottom: 0; }
 .capability-editor .config-body { display: block; }
 .capability-editor .config-nav { display: flex; flex-wrap: wrap; position: static; gap: 8px; margin-bottom: 16px; }
@@ -1973,7 +1972,7 @@ defineExpose({
 .plugin-notice { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
 .settings-table, .provider-table { display: block; width: 100%; border: 0; }
 .settings-table tbody, .provider-table tbody { display: block; }
-.settings-table tr { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 20px; padding: 14px 0; border-bottom: 1px solid var(--border-subtle); }
+.settings-table tr { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 20px; padding: 8px 0; border-bottom: 1px solid var(--border-subtle); }
 .settings-table tr:first-child { padding-top: 4px; }
 .settings-table tbody tr:hover td, .settings-table tbody tr.dirty td { background: transparent; }
 .config-body--basic { display: block; }
@@ -1987,8 +1986,10 @@ defineExpose({
 .settings-table td, .provider-table td { display: block; border: 0; padding: 0; min-width: 0; }
 .setting-identity { flex: 0 0 218px; }
 .setting-editor { flex: 1 1 calc(100% - 240px); }
-.settings-table .setting-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--text-muted); font-size: var(--text-xs); }
+.setting-identity .cell-sub { line-height: 1.35; }
+.settings-table .setting-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; color: var(--text-muted); font-size: var(--text-xs); line-height: 1.35; }
 .setting-meta .meta-label, .setting-meta .cell-sub { display: inline; margin: 0; }
+.setting-editor .switch-field { min-height: 32px; gap: 8px; }
 .setting-editor .config-input { max-width: 640px; }
 .setting-editor select.config-input, .setting-editor input[type="number"] { max-width: 220px; }
 .multiline-wrap { display: grid; gap: 4px; max-width: 640px; }
@@ -1998,9 +1999,9 @@ defineExpose({
 .dirty-pill { display: inline-block; margin-top: 4px; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-deep); font-size: var(--text-xs); font-weight: 600; }
 .field-inline-error { margin: 6px 0 0; font-size: var(--text-xs); color: var(--bad-text); font-weight: 500; }
 .meta-label { display: block; color: var(--text-soft); font-size: var(--text-xs); margin-bottom: 4px; }
-.config-input { font-size: var(--text-base); min-height: 40px; padding-block: 6px; }
-.config-label { font-size: var(--text-base); font-weight: 600; }
-.config-key { font-size: var(--text-xs); margin-top: 3px; }
+.config-input { font-size: var(--text-base); min-height: 36px; padding-block: 5px; }
+.config-label { font-size: var(--text-base); font-weight: 600; line-height: 1.35; }
+.config-key { font-size: var(--text-xs); line-height: 1.35; margin-top: 2px; }
 .policy-section { display: grid; gap: 10px; min-width: 0; }
 .policy-section--divided { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--border); }
 .policy-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; margin-bottom: 4px; }
@@ -2032,6 +2033,7 @@ defineExpose({
   .configuration { gap: 16px; }
   .settings-table tr { gap: 8px 14px; }
   .setting-identity, .setting-editor { flex-basis: 100%; }
+  .setting-editor .switch-field { min-height: 44px; }
   .config-input { height: 44px; min-height: 44px; }
   .setting-meta .meta-label { display: inline; margin-right: 8px; }
   .secret-list, .receipt-grid { grid-template-columns: minmax(0,1fr); }

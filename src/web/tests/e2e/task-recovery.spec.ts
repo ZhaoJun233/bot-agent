@@ -1,11 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
+import { connectToApp, goToSettingsSection } from './_helpers/navigation'
 
 async function connect(page: Page): Promise<void> {
-  await page.goto('/')
-  await page.getByTestId('token-input').fill('synthetic-web-admin-token')
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-tasks').click()
+  await connectToApp(page, 'synthetic-web-admin-token')
+  await goToSettingsSection(page, 'tasks')
   await page.getByTestId('task-enable-admin').click()
   await expect(page.getByTestId('task-mode-badge')).toHaveText('管理员模式')
 }

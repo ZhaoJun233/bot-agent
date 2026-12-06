@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { retiredReplyFields } from '../../src/features/configuration/reply-pacing'
+import { connectToApp, goToSettingsSection } from './_helpers/navigation'
 
 const ADMIN_TOKEN = 'synthetic-web-admin-token'
 const headers = { Authorization: 'Bearer ' + ADMIN_TOKEN }
@@ -34,13 +35,8 @@ async function writePacingValues(request: APIRequestContext, values: Record<stri
 }
 
 async function openSettings(page: Page): Promise<void> {
-  await page.goto('/')
-  const token = page.getByTestId('token-input')
-  if (await token.isVisible()) {
-    await token.fill(ADMIN_TOKEN)
-    await page.getByTestId('connect-button').click()
-  }
-  await page.getByTestId('nav-configuration').click()
+  await connectToApp(page, ADMIN_TOKEN)
+  await goToSettingsSection(page, 'configuration')
   await expect(page.getByTestId('config-fields')).toBeVisible()
   const enableAdmin = page.getByTestId('config-enable-admin')
   if (await enableAdmin.isVisible()) await enableAdmin.click()

@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { goToSettingsSection, submitToken } from './_helpers/navigation'
 
 /**
  * PNL-03：保存成功的配置在宿主进程重启后仍与已保存版本一致。
@@ -126,10 +127,8 @@ async function readConfiguration(request: APIRequestContext): Promise<{
 }
 
 async function openConfiguration(page: Page): Promise<void> {
-  await page.getByTestId('token-input').fill(ADMIN_TOKEN)
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible({ timeout: 15_000 })
-  await page.getByTestId('nav-configuration').click()
+  await submitToken(page, ADMIN_TOKEN)
+  await goToSettingsSection(page, 'configuration')
   await expect(page.getByTestId('config-fields')).toBeVisible()
   await expect(page.getByTestId('config-field-groupInterjectionCooldownSeconds')).toBeVisible()
 }

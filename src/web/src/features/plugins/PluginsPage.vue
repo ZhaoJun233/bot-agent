@@ -310,7 +310,6 @@ defineExpose({
   <section class="domain-page plugins-page" data-testid="plugins-page">
     <PageHeader
       ref="headerRef"
-      eyebrow="PLUGIN CENTER"
       title="插件中心"
       title-id="plugins-title"
       description="管理对话功能插件与第三方扩展的启停、参数、运行界面及市场安装；模型供应商与消息平台已独立分栏。"

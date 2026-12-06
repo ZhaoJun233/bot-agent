@@ -135,7 +135,7 @@ function openComponent(component: ZbaComponent, event: MouseEvent): void {
 
 <template>
   <section class="overview" data-testid="overview" aria-labelledby="overview-title">
-    <PageHeader title="系统概览" title-id="overview-title" eyebrow="WORKSPACE OVERVIEW" description="掌握系统运行健康度，点击任意异常组件或错误直达排查。">
+    <PageHeader title="系统概览" title-id="overview-title" description="掌握系统运行健康度，点击任意异常组件或错误直达排查。">
       <template #metadata>
         <p class="ov-sub">
           <span v-if="uptimeLabel">已连续运行 <strong>{{ uptimeLabel }}</strong></span>

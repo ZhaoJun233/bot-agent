@@ -1,25 +1,28 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { writeFile } from 'node:fs/promises'
+import { ADMIN_TOKEN, goToSettingsSection, type SettingsSection } from './_helpers/navigation'
 
-const pages = [
+const pages: ReadonlyArray<readonly [SettingsSection, string, string]> = [
   ['overview', '概览', 'overview'],
+  ['platforms', 'Bot 与消息通道', 'platforms-page'],
   ['providers', '模型供应商', 'providers-page'],
-  ['platforms', '消息平台', 'platforms-page'],
+  ['execution-nodes', '执行节点', 'execution-nodes-page'],
   ['plugins', '插件中心', 'plugins-page'],
   ['configuration', '系统配置', 'system-configuration'],
+  ['personal', '自动化与个人', 'workspace-page'],
   ['tasks', '任务', 'tasks'],
   ['traces', '轨迹与缓存', 'traces'],
   ['logs', '运行日志', 'runtime-logs-page'],
-] as const
+]
 
 async function connect(page: Page, theme: string, info: TestInfo): Promise<void> {
   await page.addInitScript(value => localStorage.setItem('botagent-appearance', value), theme)
   await page.goto('/')
   await expect(page.getByTestId('token-input')).toBeVisible()
   await capture(page, info, `${theme}-${page.viewportSize()!.width}-authentication`)
-  await page.getByTestId('token-input').fill('synthetic-web-admin-token')
+  await page.getByTestId('token-input').fill(ADMIN_TOKEN)
   await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
+  await expect(page.getByTestId('agent-workspace-view')).toBeVisible()
 }
 
 async function capture(page: Page, info: TestInfo, label: string) {
@@ -108,20 +111,22 @@ async function capture(page: Page, info: TestInfo, label: string) {
 
 for (const theme of ['light', 'dark']) {
   for (const width of [320, 390, 768, 1280]) {
-    test(`inventory ${theme} ${width}px: eight main views`, async ({ page }, info) => {
+    test(`inventory ${theme} ${width}px: agent workspace and ten settings views`, async ({ page }, info) => {
       await page.setViewportSize({ width, height: 900 })
       await connect(page, theme, info)
       await page.evaluate(value => { document.documentElement.dataset.theme = value }, theme)
+      await capture(page, info, `${theme}-${width}-agent-workspace`)
+
       for (const [key, label, testId] of pages) {
-        await page.getByTestId(`nav-${key}`).click()
+        await goToSettingsSection(page, key)
         await expect(page.getByTestId(testId), label).toBeVisible()
         await capture(page, info, `${theme}-${width}-${key}`)
       }
-      await page.getByTestId('nav-configuration').click()
+      await goToSettingsSection(page, 'configuration')
       await page.getByTestId('config-enable-admin').click()
       await expect(page.getByTestId('config-mode-badge')).toHaveText('管理员模式')
       await capture(page, info, `${theme}-${width}-configuration-admin`)
-      await page.getByTestId('nav-providers').click()
+      await goToSettingsSection(page, 'providers')
       await page.getByTestId('cap-add-provider').click()
       await expect(page.getByTestId('provider-editor')).toBeVisible()
       await capture(page, info, `${theme}-${width}-provider-dialog`)

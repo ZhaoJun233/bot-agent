@@ -1,14 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
-
-const READ_TOKEN = 'synthetic-web-read-token'
-const ADMIN_TOKEN = 'synthetic-web-admin-token'
+import { ADMIN_TOKEN, connectToApp, connectToOverview, goToSettingsSection, openSettingsHub, READ_TOKEN } from './_helpers/navigation'
 
 /** 只为下方局部键盘行为用例准备场景；不代表从认证开始的纯键盘主线。 */
 async function connectWithPointer(page: Page, token: string): Promise<void> {
-  await page.goto('/')
-  await page.getByTestId('token-input').fill(token)
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
+  await connectToOverview(page, token)
 }
 
 /** 从产品的初始自动焦点开始认证；不修正焦点，也不跳过连接按钮的 Tab 路径。 */
@@ -23,7 +18,7 @@ async function connectWithKeyboard(page: Page, token: string): Promise<void> {
   await expect(page.getByTestId('connect-button')).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.getByTestId('auth-gate')).toBeHidden()
-  await expect(page.getByTestId('overview')).toBeVisible()
+  await expect(page.getByTestId('agent-workspace-view')).toBeVisible()
 }
 
 /** 当前焦点元素的稳定描述：用于断言"焦点在谁身上"，而不是只看可见性。 */
@@ -113,15 +108,30 @@ test('键盘：认证页自动聚焦令牌输入，全程打字 + Enter 直接�
   await page.keyboard.type(READ_TOKEN)
   await expect(page.getByTestId('token-input')).toHaveValue(READ_TOKEN)
   await page.keyboard.press('Enter')
-  await expect(page.getByTestId('overview')).toBeVisible()
+  await expect(page.getByTestId('agent-workspace-view')).toBeVisible()
 })
 
-test('键盘：Tab 顺序覆盖八个导航入口，焦点始终可见', async ({ page }) => {
-  await connectWithPointer(page, READ_TOKEN)
+test('键盘：Tab 顺序覆盖工作台与设置中心十个导航入口，焦点始终可见', async ({ page }) => {
+  await connectToApp(page, READ_TOKEN)
 
   // 认证框收起后焦点回到文档起点，所以这里就是自然的"从头 Tab"；
   // 不调用 blur —— 脚本改焦点等于绕过键盘路径（SR-EVIDENCE-01）。
   expect(await focused(page), '认证框收起后焦点应回到文档起点').toBe('body')
+  const inspectVisibleFocus = async () => page.evaluate(() => {
+    const el = document.activeElement as HTMLElement | null
+    if (!el || el === document.body) return false
+    const style = getComputedStyle(el)
+    const outline = style.outlineStyle !== 'none' && parseFloat(style.outlineWidth || '0') > 0
+    const shadow = style.boxShadow !== 'none'
+    const rect = el.getBoundingClientRect()
+    return rect.width > 0 && rect.height > 0 && (outline || shadow)
+  })
+
+  await tabTo(page, 'open-settings-hub')
+  expect(await inspectVisibleFocus(), 'open-settings-hub 焦点应可见').toBe(true)
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('settings-hub')).toBeVisible()
+
   const seen: string[] = []
   const invisible: string[] = []
   for (let step = 0; step < 50; step += 1) {
@@ -132,19 +142,22 @@ test('键盘：Tab 顺序覆盖八个导航入口，焦点始终可见', async (
     if (id === 'body') continue
     // 每一步焦点都必须落在有可见轮廓的元素上（不是"看不见的焦点"）；
     // 只看第 40 步会随可聚焦元素个数变化而撞上 body，测不到真问题。
-    const visible = await page.evaluate(() => {
-      const el = document.activeElement as HTMLElement | null
-      if (!el || el === document.body) return false
-      const style = getComputedStyle(el)
-      const outline = style.outlineStyle !== 'none' && parseFloat(style.outlineWidth || '0') > 0
-      const shadow = style.boxShadow !== 'none'
-      const rect = el.getBoundingClientRect()
-      return rect.width > 0 && rect.height > 0 && (outline || shadow)
-    })
+    const visible = await inspectVisibleFocus()
     if (!visible) invisible.push(id)
   }
 
-  for (const nav of ['nav-overview', 'nav-providers', 'nav-platforms', 'nav-plugins', 'nav-configuration', 'nav-tasks', 'nav-traces', 'nav-logs']) {
+  for (const nav of [
+    'nav-overview',
+    'nav-platforms',
+    'nav-providers',
+    'nav-execution-nodes',
+    'nav-plugins',
+    'nav-configuration',
+    'nav-personal',
+    'nav-tasks',
+    'nav-traces',
+    'nav-logs',
+  ]) {
     expect(seen, nav).toContain(nav)
   }
   expect(seen.some((id) => id !== 'body'), '至少有一步焦点落在元素上').toBe(true)
@@ -294,6 +307,10 @@ test('键盘：配置代际读取失败时，能力确认框仍能接住焦点�
 test('键盘：配置保存主线全程只用键盘完成', async ({ page }) => {
   await connectWithKeyboard(page, ADMIN_TOKEN)
 
+  await tabTo(page, 'open-settings-hub')
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('settings-hub')).toBeVisible()
+
   // 进入配置页：Tab 到导航按钮再 Enter（不是 click）。
   await tabTo(page, 'nav-configuration')
   await page.keyboard.press('Enter')
@@ -337,6 +354,9 @@ test('键盘：配置保存主线全程只用键盘完成', async ({ page }) => 
  */
 test('键盘：任务提交主线全程只用键盘完成', async ({ page }) => {
   await connectWithKeyboard(page, ADMIN_TOKEN)
+  await tabTo(page, 'open-settings-hub')
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('settings-hub')).toBeVisible()
   await tabTo(page, 'nav-tasks')
   await page.keyboard.press('Enter')
   await expect(page.getByTestId('tasks')).toBeVisible()
@@ -369,6 +389,9 @@ test('键盘：任务提交主线全程只用键盘完成', async ({ page }) => 
  */
 test('键盘：能力执行主线全程只用键盘完成', async ({ page }) => {
   await connectWithKeyboard(page, ADMIN_TOKEN)
+  await tabTo(page, 'open-settings-hub')
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('settings-hub')).toBeVisible()
   await tabTo(page, 'nav-platforms')
   await page.keyboard.press('Enter')
   await expect(page.getByTestId('platforms-page')).toBeVisible()

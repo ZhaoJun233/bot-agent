@@ -880,7 +880,6 @@ defineExpose({
   <section class="tasks" data-testid="tasks">
     <header class="page-heading">
       <div>
-        <p class="eyebrow">AGENT TASKS</p>
         <h1 id="tasks-title">Agent 任务与审批</h1>
         <p class="subtitle">
           进行中 <strong>{{ activeTasks.length }}</strong> · 待审批 <strong>{{ approvalView.pendingCount }}</strong>
@@ -935,7 +934,6 @@ defineExpose({
     <div class="task-workspace">
       <section class="panel task-composer" data-testid="task-submit-panel" aria-labelledby="task-composer-title">
         <div class="panel-heading">
-          <p class="section-eyebrow">任务编排</p>
           <h2 id="task-composer-title">提交任务</h2>
           <p class="config-guide">把要交给后台 Agent 的工作写在这里，与群内 <code>//</code> 指令一致。</p>
         </div>
@@ -1059,7 +1057,6 @@ defineExpose({
 
       <section class="panel task-approvals" data-testid="task-approvals" aria-labelledby="task-approvals-title">
         <div class="panel-heading">
-          <p class="section-eyebrow">人工确认</p>
           <div class="task-section-title">
             <h2 id="task-approvals-title">待审批</h2>
             <div class="approval-head-tools">
@@ -1141,7 +1138,6 @@ defineExpose({
     <section class="panel task-history" aria-labelledby="task-history-title">
       <div class="task-history-heading">
         <div>
-          <p class="section-eyebrow">执行记录</p>
           <h2 id="task-history-title">任务历史</h2>
         </div>
         <p class="task-history-meta">当前已载入 {{ tasks.length }} 项 · 进行中 {{ activeTasks.length }}</p>
@@ -1243,7 +1239,6 @@ defineExpose({
       >
         <div class="task-drawer-head">
           <div>
-            <p class="section-eyebrow">执行输出</p>
             <div class="task-section-title">
               <h2 id="task-detail-title">任务结果</h2>
               <span v-if="detail" class="status-badge" :data-tone="stateTone(detail.state)">{{ stateLabel(detail.state) }}</span>
@@ -1292,7 +1287,6 @@ defineExpose({
       >
         <div class="task-drawer-head">
           <div>
-            <p class="section-eyebrow">执行输出</p>
             <h2>正在读取任务结果…</h2>
             <p v-if="selectedTaskId" class="task-result-id">任务 {{ selectedTaskId }}</p>
           </div>
@@ -1315,7 +1309,6 @@ defineExpose({
 .tasks .panel-heading { display: grid; gap: 6px; margin: 0 0 18px; }
 .tasks .panel-heading h2, .task-history-heading h2 { margin: 0; color: var(--text); font-size: var(--text-lg); font-weight: 650; letter-spacing: -0.02em; line-height: 1.35; }
 .tasks .panel-heading p { margin: 0; color: var(--text-muted); font-size: var(--text-sm); line-height: 1.6; }
-.tasks .section-eyebrow { margin: 0 0 2px; color: var(--text-soft); font-size: var(--text-xs); font-weight: 650; line-height: 1.4; letter-spacing: 0.08em; }
 .task-section-title { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
 .approval-head-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .approval-reload-btn { min-height: 30px; padding: 4px 10px; font-size: var(--text-xs); }

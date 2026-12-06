@@ -99,6 +99,7 @@ afterEach(() => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount()
   clients.clear()
   constructed = []
+  window.location.hash = ''
 })
 
 async function mountApp() {
@@ -175,6 +176,7 @@ it('events401 revokes the App session without waiting for a manual refresh', asy
   await lease.scheduler.pollOnce(); await flushPromises()
   expect(vm.token).toBe('')
   expect(wrapper.find('[data-testid="connection-state"]').exists()).toBe(false)
+  expect(wrapper.find('[data-testid="agent-workspace-view"]').exists()).toBe(false)
   lease.release()
 })
 
@@ -199,7 +201,7 @@ describe('Sidebar storage fallback (synthetic)', () => {
     await wrapper.get('[data-testid="token-input"]').setValue('synthetic-sidebar-read-token')
     await wrapper.get('[data-testid="connect-button"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="overview"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="agent-workspace-view"]').exists()).toBe(true)
     return wrapper
   }
 
@@ -250,5 +252,44 @@ describe('Sidebar storage fallback (synthetic)', () => {
     expect(toggle.attributes('aria-expanded')).toBe('true')
     expect(toggle.attributes('aria-label')).toBe('收起侧栏')
     expect(wrapper.find('.app-shell--rail').exists()).toBe(false)
+  })
+})
+
+describe('App dual-view Hash routing (#/chat <-> #/settings/:section)', () => {
+  it('lands on #/chat AgentWorkspaceView by default and switches cleanly to SettingsHub and back', async () => {
+    const wrapper = await mountApp()
+    await wrapper.get('[data-testid="token-input"]').setValue('synthetic-hash-nav-token')
+    await wrapper.get('[data-testid="connect-button"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="agent-workspace-view"]').isVisible()).toBe(true)
+    expect(wrapper.find('[data-testid="settings-hub"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="open-settings-hub"]').trigger('click')
+    await flushPromises()
+    expect(window.location.hash).toBe('#/settings/overview')
+    expect(wrapper.find('[data-testid="settings-hub"]').isVisible()).toBe(true)
+    expect(wrapper.find('[data-testid="overview"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="nav-execution-nodes"]').trigger('click')
+    await flushPromises()
+    expect(window.location.hash).toBe('#/settings/execution-nodes')
+
+    await wrapper.get('[data-testid="settings-back-to-agent"]').trigger('click')
+    await flushPromises()
+    expect(window.location.hash).toBe('#/chat')
+    expect(wrapper.find('[data-testid="agent-workspace-view"]').isVisible()).toBe(true)
+  })
+
+  it('sanitizes unsafe hash containing query params back to #/chat without leaking secrets', async () => {
+    window.location.hash = '#/settings/overview?token=synthetic-leaked-secret'
+    const wrapper = await mountApp()
+    await wrapper.get('[data-testid="token-input"]').setValue('synthetic-sanitize-token')
+    await wrapper.get('[data-testid="connect-button"]').trigger('click')
+    await flushPromises()
+
+    expect(window.location.hash).toBe('#/chat')
+    expect(window.location.hash).not.toContain('token')
+    expect(wrapper.find('[data-testid="agent-workspace-view"]').isVisible()).toBe(true)
   })
 })

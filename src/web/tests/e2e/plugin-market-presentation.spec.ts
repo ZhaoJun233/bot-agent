@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { PluginPresentationMetadata, ZbaBuiltinPlugin } from '../../src/api/plugin-presentation'
+import { connectToApp, goToSettingsSection } from './_helpers/navigation'
 
 const presetNames = [
   ['music', '点歌'], ['voice', '语音'], ['stickers', '表情包'], ['poke', '戳一戳'],
@@ -50,11 +51,8 @@ async function mockMarket(page: Page, offline = false): Promise<string[]> {
   return writes
 }
 async function openMarket(page: Page): Promise<void> {
-  await page.goto('/')
-  await page.getByTestId('token-input').fill('synthetic-web-admin-token')
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-plugins').click()
+  await connectToApp(page, 'synthetic-web-admin-token')
+  await goToSettingsSection(page, 'plugins')
   await page.getByTestId('plugins-tab-catalog').click()
   await expect(page.getByTestId('marketplace-workspace')).toBeVisible()
 }

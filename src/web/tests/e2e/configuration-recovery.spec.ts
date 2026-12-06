@@ -1,13 +1,12 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
+import { goToSettingsSection, submitToken } from './_helpers/navigation'
 
 const headers = { Authorization: 'Bearer synthetic-web-admin-token' }
 async function enterConfiguration(page: Page) {
-  await page.getByTestId('token-input').fill('synthetic-web-admin-token')
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-configuration').click()
+  await submitToken(page, 'synthetic-web-admin-token')
+  await goToSettingsSection(page, 'configuration')
   await expect(page.getByTestId('config-fields')).toBeVisible()
   await page.getByTestId('config-enable-admin').click()
   await expect(page.getByTestId('config-mode-badge')).toHaveText('管理员模式')

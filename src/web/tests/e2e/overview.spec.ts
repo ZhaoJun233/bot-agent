@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { connectToOverview, openSettingsHub, submitToken } from './_helpers/navigation'
 
 const READ_TOKEN = 'synthetic-web-read-token'
 const ADMIN_TOKEN = 'synthetic-web-admin-token'
@@ -15,8 +16,8 @@ test('真实 Headless：只读令牌可加载概览，令牌只在内存', async
   await expect(page.getByRole('heading', { name: '连接 BotAgent' })).toBeVisible()
   await expect(page.getByTestId('not-configured')).toHaveCount(0)
 
-  await connect(page, READ_TOKEN)
-
+  await submitToken(page, READ_TOKEN)
+  await openSettingsHub(page)
   await expect(page.getByTestId('overview')).toBeVisible()
   await expect(page.getByTestId('mode-badge')).toHaveText('标准模式')
   await expect(page.getByTestId('connection-state')).toContainText('已连接')
@@ -41,6 +42,7 @@ test('错误令牌保留认证门并显示安全错误码', async ({ page }) => 
   await expect(page.getByTestId('error-notice')).toContainText('令牌无效')
   await expect(page.getByTestId('error-notice')).toContainText('unauthorized')
   await expect(page.getByTestId('overview')).toHaveCount(0)
+  await expect(page.getByTestId('agent-workspace-view')).toHaveCount(0)
 })
 
 test('真实 401 后可修正令牌并重试，认证门不会卡在连接中', async ({ page }) => {
@@ -51,7 +53,8 @@ test('真实 401 后可修正令牌并重试，认证门不会卡在连接中', 
   await expect(page.getByTestId('token-input')).toBeEnabled()
   await expect(page.getByTestId('connect-button')).toBeEnabled()
 
-  await connect(page, READ_TOKEN)
+  await submitToken(page, READ_TOKEN)
+  await openSettingsHub(page)
   await expect(page.getByTestId('overview')).toBeVisible()
   await expect(page.getByTestId('mode-badge')).toHaveText('标准模式')
 })
@@ -65,8 +68,7 @@ test('只读令牌不能进入管理员模式，且不产生写请求', async ({
     }
   })
 
-  await page.goto('/')
-  await connect(page, READ_TOKEN)
+  await connectToOverview(page, READ_TOKEN)
   await expect(page.getByTestId('overview')).toBeVisible()
 
   await page.getByTestId('enable-admin').click()
@@ -83,8 +85,7 @@ test('只读令牌不能进入管理员模式，且不产生写请求', async ({
 })
 
 test('管理员令牌可显式进入/退出管理员模式', async ({ page }) => {
-  await page.goto('/')
-  await connect(page, ADMIN_TOKEN)
+  await connectToOverview(page, ADMIN_TOKEN)
   await expect(page.getByTestId('overview')).toBeVisible()
   await expect(page.getByTestId('mode-badge')).toHaveText('标准模式')
 
@@ -96,8 +97,7 @@ test('管理员令牌可显式进入/退出管理员模式', async ({ page }) =>
 })
 
 test('锁定会使进行中的管理员探测失效，重连只读令牌仍为只读', async ({ page }) => {
-  await page.goto('/')
-  await connect(page, ADMIN_TOKEN)
+  await connectToOverview(page, ADMIN_TOKEN)
   await expect(page.getByTestId('overview')).toBeVisible()
 
   let releaseProbe!: () => void
@@ -127,15 +127,15 @@ test('锁定会使进行中的管理员探测失效，重连只读令牌仍为�
   await pendingClick
   await page.unroute(probePattern)
 
-  await connect(page, READ_TOKEN)
+  await submitToken(page, READ_TOKEN)
+  await openSettingsHub(page)
   await expect(page.getByTestId('overview')).toBeVisible()
   await expect(page.getByTestId('mode-badge')).toHaveText('标准模式')
   await expect(page.getByTestId('enable-admin')).toBeEnabled()
 })
 
 test('兼容性变化会使在途管理员探测失效，不进入管理员模式', async ({ page }) => {
-  await page.goto('/')
-  await connect(page, ADMIN_TOKEN)
+  await connectToOverview(page, ADMIN_TOKEN)
   await expect(page.getByTestId('overview')).toBeVisible()
 
   let releaseProbe!: () => void
@@ -177,8 +177,7 @@ test('兼容性变化会使在途管理员探测失效，不进入管理员模�
 })
 
 test('锁定清空内存令牌，刷新后仍需重新认证', async ({ page }) => {
-  await page.goto('/')
-  await connect(page, READ_TOKEN)
+  await connectToOverview(page, READ_TOKEN)
   await expect(page.getByTestId('overview')).toBeVisible()
 
   await page.getByTestId('lock').click()
@@ -190,8 +189,7 @@ test('锁定清空内存令牌，刷新后仍需重新认证', async ({ page }) 
 })
 
 test('刷新失败时保留旧数据并明确标记 stale', async ({ page }) => {
-  await page.goto('/')
-  await connect(page, READ_TOKEN)
+  await connectToOverview(page, READ_TOKEN)
   await expect(page.getByTestId('overview')).toBeVisible()
   const originalState = await page.getByTestId('overview-state').textContent()
 
@@ -206,8 +204,7 @@ test('刷新失败时保留旧数据并明确标记 stale', async ({ page }) => 
 })
 
 test('合法 JSON 的无效 status 形状不能覆盖上次有效快照', async ({ page }) => {
-  await page.goto('/')
-  await connect(page, READ_TOKEN)
+  await connectToOverview(page, READ_TOKEN)
   await expect(page.getByTestId('overview')).toBeVisible()
 
   const originalState = await page.getByTestId('overview-state').textContent()
@@ -228,8 +225,7 @@ test('合法 JSON 的无效 status 形状不能覆盖上次有效快照', async 
 })
 
 test('契约版本不兼容时禁用管理员入口并说明原因', async ({ page }) => {
-  await page.goto('/')
-  await connect(page, READ_TOKEN)
+  await connectToOverview(page, READ_TOKEN)
   await expect(page.getByTestId('overview')).toBeVisible()
 
   await page.route('**/zba/v1/meta', (route) => route.fulfill({
@@ -270,8 +266,7 @@ test('真实无令牌宿主返回 503 zba_not_configured，页面不伪装成功
 })
 
 test('503 保持旧数据并显示不可用，而不是伪装成功', async ({ page }) => {
-  await page.goto('/')
-  await connect(page, READ_TOKEN)
+  await connectToOverview(page, READ_TOKEN)
   await expect(page.getByTestId('overview')).toBeVisible()
 
   await page.route('**/zba/v1/status', (route) => route.fulfill({

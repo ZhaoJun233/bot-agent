@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Response } from '@playwright/test'
 import { quota } from '../fixtures/quotas'
+import { connectToApp, goToSettingsSection } from './_helpers/navigation'
 const ADMIN = 'synthetic-web-admin-token'
 const READ = 'synthetic-web-read-token'
 
@@ -35,11 +36,8 @@ async function expectHotApplied(page: Page, response: Response, enabled: boolean
   }).toBe(enabled ? 4 : 2) // Running / Disabled; no host restart.
 }
 async function open(page: import('@playwright/test').Page, token: string) {
-  await page.goto('/web/')
-  await page.getByTestId('token-input').fill(token)
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-plugins').click()
+  await connectToApp(page, token, '/web/')
+  await goToSettingsSection(page, 'plugins')
   await expect(page.getByTestId('cap-item-plugin:preset.feature.token-quota')).toContainText('Token 配额')
 }
 test('quota plugin: real host card, read-only list and keyboard focus under /web', async ({ page }) => {

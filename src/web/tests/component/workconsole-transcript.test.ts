@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import WorkConsoleTranscript from '../../src/features/workspace/WorkConsoleTranscript.vue'
-import WorkspacePage from '../../src/features/workspace/WorkspacePage.vue'
+import AgentWorkspaceView from '../../src/features/agent-chat/AgentWorkspaceView.vue'
 import {
   ZbaRequestError,
   type ZbaAgentRolloutEntryView,
@@ -194,6 +193,8 @@ function makeConsoleClient(overrides: Partial<Record<string, unknown>> = {}): Zb
       hits: [{ sessionId: 'ws-second', sourceSessionId: 'ws-second', entryId: 'e-s1', seq: 1, kind: 'compaction_summary', snippet: '已压缩摘要内容', startOffset: 0, totalChars: 7, createdAt: '2026-12-05T00:00:00Z' }],
     })),
     listAgentSubagents: vi.fn(async (sessionId: string) => ({ parentSessionId: sessionId, items: [...subagents] })),
+    listAgentAttempts: vi.fn(async () => ({ items: [] })),
+    listExecutionNodes: vi.fn(async () => ({ enabled: false, serverPinSha256: '', items: [] })),
     controlAgentSubagent: vi.fn(async (_sessionId: string, childId: string, req: { action: string }) => {
       subagents = subagents.map((s) => (s.childSessionId === childId ? { ...s, state: req.action === 'archive' ? 'archived' : 'running' } : s))
       return { ok: true, childSessionId: childId, action: req.action, state: req.action === 'archive' ? 'archived' : 'running', reasonCode: 'ok' }
@@ -202,11 +203,12 @@ function makeConsoleClient(overrides: Partial<Record<string, unknown>> = {}): Zb
   } as unknown as ZbaClient
 }
 
-describe('WorkConsoleTranscript & WorkspacePage Phase C integration', () => {
+describe('AgentWorkspaceView Phase C integration', () => {
   it('renders soft limit banner, collapsible Activity Line, older rollout pagination, queue ops, compact/fork & subagent drawer', async () => {
     const client = makeConsoleClient()
-    const wrapper = mount(WorkConsoleTranscript, {
-      props: { client, canWrite: true, active: true },
+    const wrapper = mount(AgentWorkspaceView, {
+      attachTo: document.body,
+      props: { client, mode: 'admin', writesEnabled: true, active: true },
     })
     mounted.push(wrapper)
     await flushPromises()
@@ -246,7 +248,8 @@ describe('WorkConsoleTranscript & WorkspacePage Phase C integration', () => {
     await flushPromises()
     expect(client.deleteAgentInput).toHaveBeenCalledWith('ws-main', 'in-b')
 
-    // Authorized search scoped to workspace_owner & jump to hit session
+    // Authorized search scoped to workspace_owner & jump to hit session via search modal
+    await wrapper.get('[data-testid="agent-search-trigger"]').trigger('click')
     await wrapper.get('[data-testid="wc-search-input"]').setValue('压缩摘要')
     await wrapper.get('[data-testid="wc-search-submit"]').trigger('click')
     await flushPromises()
@@ -255,9 +258,10 @@ describe('WorkConsoleTranscript & WorkspacePage Phase C integration', () => {
     await flushPromises()
     expect(wrapper.get('[data-testid="wc-compaction-card"]').text()).toContain('已压缩摘要内容')
 
-    // Compact & Fork back on ws-main
-    await wrapper.get('[data-testid="wc-session-select"]').setValue('ws-main')
+    // Compact back on ws-main via session more menu
+    await wrapper.get('[data-testid="agent-thread-item-ws-main"] .agw-thread-main').trigger('click')
     await flushPromises()
+    await wrapper.get('[data-testid="agent-session-more"]').trigger('click')
     await wrapper.get('[data-testid="wc-compact"]').trigger('click')
     await flushPromises()
     expect(client.compactAgentSession).toHaveBeenCalledWith('ws-main')
@@ -276,31 +280,33 @@ describe('WorkConsoleTranscript & WorkspacePage Phase C integration', () => {
     expect((wrapper.get('[data-testid="wc-sub-stop-sub-1"]').element as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('surfaces scope_not_allowed error and enforces read-mode gating + immediate wipe on lock in WorkspacePage', async () => {
+  it('surfaces scope_not_allowed error and enforces read-mode gating + immediate wipe on lock in AgentWorkspaceView', async () => {
     const client = makeConsoleClient({
       searchAgentSessions: vi.fn(async () => {
         throw new ZbaRequestError(403, 'scope_not_allowed', '禁止跨权访问')
       }),
     })
-    const wrapper = mount(WorkspacePage, {
-      props: { client, mode: 'admin', writesEnabled: true, active: true },
+    const wrapper = mount(AgentWorkspaceView, {
+      attachTo: document.body,
+      props: { client, mode: 'read', writesEnabled: false, active: true },
     })
     mounted.push(wrapper)
     await flushPromises()
 
-    // Default remains quick chat view
-    expect(wrapper.find('[data-testid="ws-messages"]').exists()).toBe(true)
+    // Read-only mode blocks private rollout console and shows unlock gate
+    expect(wrapper.find('[data-testid="agent-readonly-gate"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="wc-console"]').exists()).toBe(false)
 
-    // Switch to WorkConsole tab
-    await wrapper.get('[data-testid="ws-view-console"]').trigger('click')
+    // Switch to admin mode
+    await wrapper.setProps({ mode: 'admin', writesEnabled: true })
     await flushPromises()
     expect(wrapper.find('[data-testid="wc-console"]').exists()).toBe(true)
 
+    await wrapper.get('[data-testid="agent-search-trigger"]').trigger('click')
     await wrapper.get('[data-testid="wc-search-input"]').setValue('forbidden')
     await wrapper.get('[data-testid="wc-search-submit"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-testid="ws-error"]').text()).toContain('workspace:owner')
+    expect(wrapper.get('[data-testid="error-notice"]').text()).toContain('workspace:owner')
     // P2-3: business 403 scope_not_allowed must NOT demote admin or emit auth-expired
     expect(wrapper.emitted('auth-expired')).toBeUndefined()
 
@@ -312,6 +318,7 @@ describe('WorkConsoleTranscript & WorkspacePage Phase C integration', () => {
     })
     await wrapper.setProps({ client: forbiddenClient })
     await flushPromises()
+    await wrapper.get('[data-testid="agent-search-trigger"]').trigger('click')
     await wrapper.get('[data-testid="wc-search-input"]').setValue('denied')
     await wrapper.get('[data-testid="wc-search-submit"]').trigger('click')
     await flushPromises()
@@ -321,7 +328,7 @@ describe('WorkConsoleTranscript & WorkspacePage Phase C integration', () => {
     await wrapper.setProps({ mode: 'read', writesEnabled: false })
     await flushPromises()
     expect(wrapper.find('[data-testid="wc-console"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="ws-readonly-banner"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="agent-readonly-gate"]').exists()).toBe(true)
   })
 
   it('P1-5 guards refreshSubagents, selectSession failure, runSearch, and queue mutations against stale out-of-order responses', async () => {
@@ -372,8 +379,9 @@ describe('WorkConsoleTranscript & WorkspacePage Phase C integration', () => {
       deleteAgentInput: vi.fn(() => deletePromise),
     })
 
-    const wrapper = mount(WorkConsoleTranscript, {
-      props: { client, canWrite: true, active: true },
+    const wrapper = mount(AgentWorkspaceView, {
+      attachTo: document.body,
+      props: { client, mode: 'admin', writesEnabled: true, active: true },
     })
     mounted.push(wrapper)
     await flushPromises()
@@ -381,7 +389,7 @@ describe('WorkConsoleTranscript & WorkspacePage Phase C integration', () => {
     // 1. Subagent refresh in flight on ws-main while switching to ws-second
     await wrapper.get('[data-testid="wc-subagents-toggle"]').trigger('click')
     await wrapper.get('[data-testid="wc-sub-refresh"]').trigger('click')
-    await wrapper.get('[data-testid="wc-session-select"]').setValue('ws-second')
+    await wrapper.get('[data-testid="agent-thread-item-ws-second"] .agw-thread-main').trigger('click')
     await flushPromises()
     resolveSubA({
       parentSessionId: 'ws-main',
@@ -392,23 +400,24 @@ describe('WorkConsoleTranscript & WorkspacePage Phase C integration', () => {
     expect(wrapper.find('[data-testid="wc-sub-card-sub-b-only"]').exists()).toBe(true)
 
     // 2. Switching to ws-second when detail load fails clears ws-main stale data immediately
-    await wrapper.get('[data-testid="wc-session-select"]').setValue('ws-main')
+    await wrapper.get('[data-testid="agent-thread-item-ws-main"] .agw-thread-main').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="wc-transcript"]').text()).toContain('请检查环境')
 
     failSecondDetail = true
-    await wrapper.get('[data-testid="wc-session-select"]').setValue('ws-second')
+    await wrapper.get('[data-testid="agent-thread-item-ws-second"] .agw-thread-main').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="wc-transcript"]').text()).not.toContain('请检查环境')
-    expect(wrapper.emitted('error')).toHaveLength(1)
+    expect(wrapper.find('[data-testid="error-notice"]').exists()).toBe(true)
     failSecondDetail = false
 
     // 3. runSearch in flight when clearSensitiveState() (or read downgrade) runs does not backfill
-    await wrapper.get('[data-testid="wc-session-select"]').setValue('ws-main')
+    await wrapper.get('[data-testid="agent-thread-item-ws-main"] .agw-thread-main').trigger('click')
     await flushPromises()
+    await wrapper.get('[data-testid="agent-search-trigger"]').trigger('click')
     await wrapper.get('[data-testid="wc-search-input"]').setValue('race-query')
     await wrapper.get('[data-testid="wc-search-submit"]').trigger('click')
-    await wrapper.setProps({ canWrite: false })
+    await wrapper.setProps({ mode: 'read', writesEnabled: false })
     await flushPromises()
     resolveSearch({
       query: 'race-query',
@@ -418,10 +427,10 @@ describe('WorkConsoleTranscript & WorkspacePage Phase C integration', () => {
     expect(wrapper.find('[data-testid="wc-search-results"]').exists()).toBe(false)
 
     // 4. Pending input mutation in flight when switching / downgrading does not overwrite pendingInputs
-    await wrapper.setProps({ canWrite: true })
+    await wrapper.setProps({ mode: 'admin', writesEnabled: true })
     await flushPromises()
     await wrapper.get('[data-testid="wc-queue-delete-in-a"]').trigger('click')
-    await wrapper.setProps({ canWrite: false })
+    await wrapper.setProps({ mode: 'read', writesEnabled: false })
     await flushPromises()
     resolveDelete({
       sessionId: 'ws-main',

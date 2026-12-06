@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import WorkspacePage from '../../src/features/workspace/WorkspacePage.vue'
+import AgentWorkspaceView from '../../src/features/agent-chat/AgentWorkspaceView.vue'
+import AutomationAndPersonalPage from '../../src/features/settings/AutomationAndPersonalPage.vue'
 import { createIframeBridgeController } from '../../src/features/capabilities/plugin-ui-iframe-bridge'
 import { type ZbaPluginUiSession } from '../../src/api/plugin-ui'
 import type { ZbaClient } from '../../src/api/zba'
@@ -16,6 +17,7 @@ function makeClient(overrides: Partial<Record<string, unknown>> = {}): ZbaClient
   return {
     baseUrl: '',
     token: 'test-token',
+    listEvents: vi.fn(async () => ({ items: [], nextSequence: 0, resyncRequired: false, generatedAt: '2026-11-23T00:00:00Z' })),
     events: vi.fn(async () => ({ items: [], nextSequence: 0, resyncRequired: false, serverTime: '2026-11-23T00:00:00Z' })),
     listPersonalTodos: vi.fn(async () => ({
       revision: 1,
@@ -167,6 +169,9 @@ function makeClient(overrides: Partial<Record<string, unknown>> = {}): ZbaClient
       items: [{ id: 'task-1', state: 1, createdAt: '2026-11-23T00:00:00Z', updatedAt: '2026-11-23T00:00:00Z' }],
       nextCursor: null,
     })),
+    listWakes: vi.fn(async () => ({ items: [] })),
+    listAgentSessions: vi.fn(async () => ({ items: [], workspaceTotalBytes: 0, softLimitWarning: false })),
+    listExecutionNodes: vi.fn(async () => ({ enabled: false, serverPinSha256: '', items: [] })),
     listApprovals: vi.fn(async () => [
       { id: 'appr-1', toolId: 'mcp.docs.write', summary: '写入工作台文档', session: 'workspace:owner', expiresAt: '2026-11-23T01:00:00Z', policyVersion: 1 },
     ]),
@@ -175,10 +180,10 @@ function makeClient(overrides: Partial<Record<string, unknown>> = {}): ZbaClient
   } as unknown as ZbaClient
 }
 
-describe('Phase 5 WorkspacePage & iframe bridge ownership', () => {
-  it('gates workspace messages and todos in read mode, never calling admin endpoints', async () => {
+describe('Phase 5 AutomationAndPersonalPage & iframe bridge ownership', () => {
+  it('gates workspace messages, todos, and wakes in read mode, never calling admin endpoints', async () => {
     const client = makeClient()
-    const wrapper = mount(WorkspacePage, {
+    const wrapper = mount(AutomationAndPersonalPage, {
       props: { client, mode: 'read', writesEnabled: false, active: true },
     })
     mounted.push(wrapper)
@@ -188,6 +193,7 @@ describe('Phase 5 WorkspacePage & iframe bridge ownership', () => {
     expect(wrapper.find('[data-testid="ws-messages"]').exists()).toBe(false)
     expect(client.readWorkspaceMessages).not.toHaveBeenCalled()
     expect(client.listPersonalTodos).not.toHaveBeenCalled()
+    expect(client.listWakes).not.toHaveBeenCalled()
 
     await wrapper.get('[data-testid="ws-unlock-admin"]').trigger('click')
     expect(wrapper.emitted('enable-admin')?.length).toBe(1)
@@ -195,7 +201,7 @@ describe('Phase 5 WorkspacePage & iframe bridge ownership', () => {
 
   it('handles todo cascade cancel, scheduler CRUD, workspace send, attachment >10MiB rejection, identity toggle & approval', async () => {
     const client = makeClient()
-    const wrapper = mount(WorkspacePage, {
+    const wrapper = mount(AutomationAndPersonalPage, {
       props: { client, mode: 'admin', writesEnabled: true, active: true },
     })
     mounted.push(wrapper)
@@ -205,6 +211,7 @@ describe('Phase 5 WorkspacePage & iframe bridge ownership', () => {
     expect(wrapper.get('[data-testid="ws-todo-list"]').text()).toContain('已有待办项')
 
     // Complete todo with linkedJobId -> cascades to reload scheduled jobs
+    await wrapper.get('[data-testid="ap-tab-todos"]').trigger('click')
     await wrapper.get('[data-testid="ws-todo-complete-todo-1"]').trigger('click')
     await flushPromises()
     expect(client.savePersonalTodo).toHaveBeenCalledTimes(1)
@@ -217,6 +224,7 @@ describe('Phase 5 WorkspacePage & iframe bridge ownership', () => {
     expect(client.savePersonalTodo).toHaveBeenCalledTimes(2)
 
     // Reject invalid once_reminder without silent +5m fallback
+    await wrapper.get('[data-testid="ap-tab-automation"]').trigger('click')
     await wrapper.get('[data-testid="ws-sched-when"]').setValue('not-a-valid-date')
     await wrapper.get('[data-testid="ws-sched-text"]').setValue('无效日期测试')
     await wrapper.get('[data-testid="ws-sched-add"]').trigger('click')
@@ -239,6 +247,7 @@ describe('Phase 5 WorkspacePage & iframe bridge ownership', () => {
     expect(wrapper.get('[data-testid="ws-sched-runs-list"]').text()).toContain('workspace_delivered')
 
     // Send workspace message
+    await wrapper.get('[data-testid="ap-tab-identity-chat"]').trigger('click')
     await wrapper.get('[data-testid="ws-input"]').setValue('请总结今日工作台待办')
     await wrapper.get('form.ws-composer').trigger('submit')
     await flushPromises()
@@ -272,8 +281,13 @@ describe('Phase 5 WorkspacePage & iframe bridge ownership', () => {
     await flushPromises()
     expect(client.toggleWorkspaceIdentity).toHaveBeenCalledTimes(1)
 
-    // Approve pending tool request
-    await wrapper.get('[data-testid="ws-approval-approve-appr-1"]').trigger('click')
+    // Approve pending tool request on AgentWorkspaceView inline approval strip
+    const wsView = mount(AgentWorkspaceView, {
+      props: { client, mode: 'admin', writesEnabled: true, active: true },
+    })
+    mounted.push(wsView)
+    await flushPromises()
+    await wsView.get('[data-testid="agent-approval-approve-appr-1"]').trigger('click')
     await flushPromises()
     expect(client.decideApproval).toHaveBeenCalledWith('appr-1', true)
 
@@ -457,7 +471,7 @@ describe('Phase 5 WorkspacePage & iframe bridge ownership', () => {
 
   it('clears jobs, drafts, and unredacted reminders when downgraded from admin to read', async () => {
     const client = makeClient()
-    const wrapper = mount(WorkspacePage, {
+    const wrapper = mount(AutomationAndPersonalPage, {
       props: { client, mode: 'admin', writesEnabled: true, active: true },
     })
     mounted.push(wrapper)

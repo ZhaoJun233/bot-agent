@@ -1,17 +1,7 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { expect, test, type APIRequestContext } from '@playwright/test'
+import { ADMIN_TOKEN, connectToApp, goToSettingsSection } from './_helpers/navigation'
 
-const ADMIN_TOKEN = 'synthetic-web-admin-token'
 const adminHeaders = { Authorization: 'Bearer ' + ADMIN_TOKEN }
-
-async function connectAdmin(page: Page): Promise<void> {
-  await page.goto('/')
-  const token = page.getByTestId('token-input')
-  if (await token.isVisible()) {
-    await token.fill(ADMIN_TOKEN)
-    await page.getByTestId('connect-button').click()
-  }
-  await expect(page.getByTestId('overview')).toBeVisible()
-}
 
 async function cleanupPhase5State(request: APIRequestContext): Promise<void> {
   const todosRes = await request.get('/zba/v1/todos', { headers: adminHeaders })
@@ -63,15 +53,18 @@ test('Phase 5: Workspace CRUD (todos, scheduler, identity), narrow 320px tabs, a
   await cleanupPhase5State(request)
 
   try {
-    await connectAdmin(page)
-    await page.getByTestId('nav-workspace').click()
+    await connectToApp(page, ADMIN_TOKEN)
+    await goToSettingsSection(page, 'personal')
     await expect(page.getByTestId('workspace-page')).toBeVisible()
+    await page.getByTestId('ap-tab-identity-chat').click()
     await expect(page.getByTestId('ws-readonly-banner')).toBeVisible()
     await page.getByTestId('ws-unlock-admin').click()
     await expect(page.getByTestId('global-admin-toggle')).toHaveAttribute('data-mode', 'admin')
     await expect(page.getByTestId('ws-messages')).toBeVisible()
 
     // 1. Personal Todo add -> complete -> delete
+    await page.getByTestId('ap-tab-todos').click()
+    await expect(page.getByTestId('ap-section-todos')).toBeVisible()
     await page.getByTestId('ws-todo-title').fill('E2E-合成个人待办')
     await page.getByTestId('ws-todo-add').click()
     const todoList = page.getByTestId('ws-todo-list')
@@ -86,6 +79,8 @@ test('Phase 5: Workspace CRUD (todos, scheduler, identity), narrow 320px tabs, a
     await expect(todoList).not.toContainText('E2E-合成个人待办')
 
     // 2. Scheduled job create -> toggle pause/resume -> delete
+    await page.getByTestId('ap-tab-automation').click()
+    await expect(page.getByTestId('ap-section-automation')).toBeVisible()
     await page.getByTestId('ws-sched-scope').fill('workspace:owner')
     await page.getByTestId('ws-sched-kind').selectOption('cron_text')
     await page.getByTestId('ws-sched-when').fill('*/15 * * * *')
@@ -110,6 +105,8 @@ test('Phase 5: Workspace CRUD (todos, scheduler, identity), narrow 320px tabs, a
     await expect(schedList).not.toContainText('E2E-合成定时任务')
 
     // 3. Cross-platform identity toggle with inline confirmation & persistence check
+    await page.getByTestId('ap-tab-identity-chat').click()
+    await expect(page.getByTestId('ap-section-identity-chat')).toBeVisible()
     const idCheckbox = page.getByTestId('ws-identity-enabled')
     await expect(idCheckbox).toBeEnabled()
     await idCheckbox.check()
@@ -142,11 +139,12 @@ test('Phase 5: Workspace CRUD (todos, scheduler, identity), narrow 320px tabs, a
 
     // 5. Narrow 320px mobile tabs layout without horizontal overflow
     await page.setViewportSize({ width: 320, height: 700 })
-    await page.getByTestId('ws-tab-lists').click()
+    await page.getByTestId('ap-tab-todos').click()
     await expect(page.getByTestId('ws-todo-list')).toBeVisible()
-    await page.getByTestId('ws-tab-ops').click()
-    await expect(page.getByTestId('ws-tasks')).toBeVisible()
-    await page.getByTestId('ws-tab-chat').click()
+    await page.getByTestId('ap-tab-automation').click()
+    await expect(page.getByTestId('ws-sched-list')).toBeVisible()
+    await expect(page.getByTestId('wake-endpoints-section')).toBeVisible()
+    await page.getByTestId('ap-tab-identity-chat').click()
     await expect(page.getByTestId('ws-messages')).toBeVisible()
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(overflow).toBeLessThanOrEqual(1)

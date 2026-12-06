@@ -1,14 +1,12 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs/promises'
+import { connectToApp, goToSettingsSection } from './_helpers/navigation'
 
 const token = 'synthetic-web-admin-token'
 
 async function openTasks(page: import('@playwright/test').Page) {
-  await page.goto('/')
-  await page.getByTestId('token-input').fill(token)
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-tasks').click()
+  await connectToApp(page, token)
+  await goToSettingsSection(page, 'tasks')
   await expect(page.getByTestId('tasks')).toBeVisible()
 }
 

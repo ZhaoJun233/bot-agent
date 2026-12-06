@@ -230,7 +230,6 @@ onBeforeUnmount(() => { endSession(); alive = false })
 <template>
   <ManagementDialog title="插件市场" title-id="marketplace-title" test-id="marketplace" wide
     :active="props.active" :trigger="props.trigger" :fallback="props.fallback" @close="close">
-    <template #eyebrow><span class="eyebrow">PLUGIN MARKETPLACE</span></template>
     <p class="muted">
       内置能力无需安装；扩展包默认停用。安装、更新、卸载的生效状态以操作回执为准，可能等待热应用或需要重启宿主。清单下载地址仅由服务端解析；
       此处也不会回显任何密钥原文。
@@ -290,7 +289,6 @@ onBeforeUnmount(() => { endSession(); alive = false })
 </template>
 
 <style scoped>
-.eyebrow { color: var(--accent-deep); font-size: 0.75rem; font-weight: 650; letter-spacing: .1em; }
 .muted, .field-hint { color: var(--text-muted); font-size: 0.8125rem; line-height: 1.7; }
 .notice { overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin-block: 12px; background: var(--surface-muted); color: var(--text-muted); font-size: 0.8125rem; line-height: 1.65; }
 .notice.warn { background: var(--warn-bg); color: var(--warn-text); border-color: var(--border-strong); }

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { quota } from '../fixtures/quotas'
+import { connectToApp, goToSettingsSection } from './_helpers/navigation'
 
 const ADMIN = 'synthetic-web-admin-token'
 
@@ -14,11 +15,8 @@ async function openMarketplace(page: import('@playwright/test').Page): Promise<v
       plugins: [],
     },
   }))
-  await page.goto('/web/')
-  await page.getByTestId('token-input').fill(ADMIN)
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-plugins').click()
+  await connectToApp(page, ADMIN, '/web/')
+  await goToSettingsSection(page, 'plugins')
   await expect(page.getByTestId('plugins-page')).toBeVisible()
   await page.getByTestId('plugins-enable-admin').click()
   await expect(page.getByTestId('global-admin-toggle')).toHaveAttribute('data-mode', 'admin')
@@ -131,11 +129,8 @@ test('runtime plugin UI: real stickers iframe completes zba.ui.init handshake an
 
 test('runtime plugin UI: direct plugin card entry opens stickers iframe with synced dark theme', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('botagent-appearance', 'dark'))
-  await page.goto('/web/')
-  await page.getByTestId('token-input').fill(ADMIN)
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-plugins').click()
+  await connectToApp(page, ADMIN, '/web/')
+  await goToSettingsSection(page, 'plugins')
   await expect(page.getByTestId('plugins-page')).toBeVisible()
   await page.getByTestId('plugins-enable-admin').click()
   await expect(page.getByTestId('global-admin-toggle')).toHaveAttribute('data-mode', 'admin')

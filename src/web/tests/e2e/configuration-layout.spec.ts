@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page, type Response } from '@playwright/test'
+import { connectToApp, goToSettingsSection } from './_helpers/navigation'
 
 async function expectHotApplied(page: Page, response: Response, enabled: boolean): Promise<void> {
   expect(response.status()).toBe(200)
@@ -33,10 +34,7 @@ async function expectHotApplied(page: Page, response: Response, enabled: boolean
 }
 
 async function connect(page: Page): Promise<void> {
-  await page.goto('/')
-  await page.getByTestId('token-input').fill('synthetic-web-admin-token')
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
+  await connectToApp(page, 'synthetic-web-admin-token')
 }
 
 async function compactField(row: Locator, desktop: boolean): Promise<void> {
@@ -74,7 +72,7 @@ for (const width of [1850, 1024, 390]) {
   test('configuration density ' + width + ': basic and capability fields stay compact; dialog closes stay square', async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 950 })
     await connect(page)
-    await page.getByTestId('nav-configuration').click()
+    await goToSettingsSection(page, 'configuration')
     await page.getByTestId('config-enable-admin').click()
     await compactField(page.getByTestId('config-field-aiModeEnabled'), width > 600)
     await compactField(page.getByTestId('config-field-groupInterjectionCooldownSeconds'), width > 600)
@@ -95,7 +93,7 @@ for (const width of [1850, 1024, 390]) {
     }
 
     // Domain drawers: Model Providers (routing + editor), Message Platforms (policy), Plugins (voice/music/poke/token-quota)
-    await page.getByTestId('nav-providers').click()
+    await goToSettingsSection(page, 'providers')
     await page.getByTestId('providers-routing-settings').click()
     {
       const dialog = page.getByTestId('ability-configuration-dialog')
@@ -120,7 +118,7 @@ for (const width of [1850, 1024, 390]) {
       await expect(dialog).toHaveCount(0)
     }
 
-    await page.getByTestId('nav-platforms').click()
+    await goToSettingsSection(page, 'platforms')
     await expect(page.getByTestId('platforms-open-settings')).toHaveCount(0)
     await page.getByTestId('platform-policy-qq.official').click()
     {
@@ -143,7 +141,7 @@ for (const width of [1850, 1024, 390]) {
       await expect(dialog).toHaveCount(0)
     }
 
-    await page.getByTestId('nav-plugins').click()
+    await goToSettingsSection(page, 'plugins')
     for (const [trigger, field] of [
       ['cap-settings-plugin:preset.feature.voice', 'enableVoice'],
       ['cap-settings-plugin:preset.feature.music', 'enableMusic'],
@@ -177,7 +175,7 @@ for (const width of [1850, 1024, 390]) {
 
 test('all preset plugin cards expose visible switches; quota toggle and restore hot-apply with durable receipts', async ({ page }, testInfo) => {
   await connect(page)
-  await page.getByTestId('nav-plugins').click()
+  await goToSettingsSection(page, 'plugins')
   await page.getByTestId('plugins-enable-admin').click()
   for (const key of ['music', 'voice', 'stickers', 'poke', 'vibes', 'profiles', 'websearch', 'token-quota']) {
     const toggle = page.getByTestId('cap-switch-plugin:preset.feature.' + key)

@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
+import { connectToOverview, goToSettingsSection, submitToken } from './_helpers/navigation'
 
 const ADMIN = 'synthetic-web-admin-token'
 const READ = 'synthetic-web-read-token'
@@ -57,12 +58,9 @@ test('leaving the task page keeps a pending decision unknown until manual recove
   } finally { release() }
 })
 
-async function openTasks(page: import('@playwright/test').Page, token: string): Promise<void> {
-  await page.goto('/')
-  await page.getByTestId('token-input').fill(token)
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-tasks').click()
+async function openTasks(page: Page, token: string): Promise<void> {
+  await connectToOverview(page, token)
+  await goToSettingsSection(page, 'tasks')
   await expect(page.getByTestId('tasks')).toBeVisible()
 }
 
@@ -265,10 +263,8 @@ test('任务页：锁定并重新认证后仍能只读核对上一次未决提�
 
   await page.getByTestId('lock').click()
   await expect(page.getByTestId('token-input')).toBeVisible()
-  await page.getByTestId('token-input').fill(ADMIN)
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-tasks').click()
+  await submitToken(page, ADMIN)
+  await goToSettingsSection(page, 'tasks')
 
   // 只恢复最小关联信息：幂等键在，任务内容不在
   await expect(page.getByTestId('task-idempotency-key')).toHaveText(key!)

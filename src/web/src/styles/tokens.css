@@ -1,172 +1,180 @@
-/* BotAgent Console Design Tokens. All color tokens use 6-digit #hex for contrast-audit compatibility. */
+/* BotAgent Console Design Tokens (Ink & Mineral). All color tokens use 6-digit #hex for contrast-audit compatibility. */
 :root {
   color-scheme: light;
 
   /* Surfaces & Borders */
-  --bg: #f5f7fa;
-  --bg-soft: #eaeff5;
+  --bg: #f7f7f5;
+  --bg-soft: #ecece7;
   --surface: #ffffff;
-  --surface-muted: #f1f5f9;
-  --border: #dde4ed;
-  --border-subtle: #e6ecf3;
-  --border-strong: #64748b;
-  --border-input: #64748b;
+  --surface-muted: #f0f0ec;
+  --border: #e2e2dc;
+  --border-subtle: #ebebe6;
+  --border-strong: #6c716a;
+  --border-input: #6c716a;
 
   /* Text Hierarchy (>= 4.5:1 on light surfaces) */
-  --text: #141c24;
-  --text-muted: #475569;
-  --text-soft: #526071;
+  --text: #16181a;
+  --text-muted: #52575c;
+  --text-soft: #5d6268;
 
-  /* Brand & Accent */
-  --primary: #1b6599;
-  --primary-hover: #155380;
+  /* Brand & Accent (Mineral Pine) */
+  --primary: #145a4c;
+  --primary-hover: #0f473c;
   --on-primary: #ffffff;
-  --accent: #e7f2fb;
-  --accent-strong: #d5e8f8;
-  --accent-deep: #185c8c;
-  --accent-brand: #2b85c2;
-  --accent-soft: #e7f2fb;
-  --accent-tint: #f2f8fd;
-  --on-accent: #15517c;
+  --accent: #e6f2ef;
+  --accent-soft: #e6f2ef;
+  --accent-strong: #cde4de;
+  --accent-tint: #f1f7f5;
+  --accent-deep: #114f43;
+  --accent-brand: #145a4c;
+  --on-accent: #114f43;
 
   /* Semantic Status Pairs */
-  --ok-bg: #e7f7ee;
-  --ok-text: #0a6638;
-  --warn-bg: #fef6df;
-  --warn-text: #7c4d00;
-  --bad-bg: #fdeceb;
-  --bad-text: #b42318;
-  --danger: #b42318;
-  --neutral-bg: #edf1f6;
-  --neutral-text: #475569;
+  --ok-bg: #e7f5ee;
+  --ok-text: #0d6238;
+  --warn-bg: #fbf3dc;
+  --warn-text: #784b00;
+  --bad-bg: #fbe9e7;
+  --bad-text: #ad2419;
+  --danger: #ad2419;
+  --neutral-bg: #ededeb;
+  --neutral-text: #52575c;
 
   /* Domain Accents (Providers / Platforms / Plugins / System) */
-  --domain-provider-bg: #eef2ff;
-  --domain-provider-text: #3730a3;
-  --domain-platform-bg: #e6f6f8;
-  --domain-platform-text: #0f5f70;
-  --domain-plugin-bg: #e8f7f0;
-  --domain-plugin-text: #0f6346;
-  --domain-system-bg: #f1f5f9;
-  --domain-system-text: #475569;
+  --domain-provider-bg: #edf1f8;
+  --domain-provider-text: #2a3e7a;
+  --domain-platform-bg: #e6f3f2;
+  --domain-platform-text: #0f5a57;
+  --domain-plugin-bg: #e6f2ef;
+  --domain-plugin-text: #114f43;
+  --domain-system-bg: #f0f0ec;
+  --domain-system-text: #4c5156;
 
-  /* Typography */
-  --font-body: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --font-display: "Bahnschrift", "Segoe UI Variable Display", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --font-mono: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+  /* Typography (2 font families + legacy aliases) */
+  --font-sans: Inter, "Segoe UI Variable Text", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+  --font-body: var(--font-sans);
+  --font-display: var(--font-sans);
 
-  /* Type Scale (rem only — scales cleanly at 200% zoom) */
-  --text-xs: 0.75rem;
+  /* Type Scale (3 core body steps + architectural h1 + legacy aliases) */
+  --text-heading: 1.125rem;
+  --text-body: 0.9375rem;
   --text-sm: 0.8125rem;
-  --text-base: 0.875rem;
-  --text-md: 0.9375rem;
-  --text-lg: 1.0625rem;
-  --text-xl: 1.375rem;
-  --text-2xl: 1.5625rem;
+  --text-display: clamp(1.375rem, 1.8vw, 1.625rem);
 
-  /* Radii & Controls */
+  --text-xs: var(--text-sm);
+  --text-base: var(--text-body);
+  --text-md: var(--text-body);
+  --text-lg: var(--text-heading);
+  --text-xl: 1.375rem;
+  --text-2xl: var(--text-display);
+
+  /* Radii & Controls (3 rational engineering radii) */
   --radius-sm: 6px;
-  --radius: 9px;
-  --radius-lg: 13px;
-  --radius-xl: 18px;
+  --radius: 6px;
+  --radius-md: 10px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
   --control-h: 36px;
   --control-sm: 30px;
   --control-lg: 44px;
 
   /* Elevation & Motion */
-  --shadow-1: 0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.06);
-  --shadow-hover: 0 6px 18px rgba(15, 23, 42, 0.07), 0 2px 6px rgba(15, 23, 42, 0.05);
-  --shadow-2: 0 20px 50px rgba(15, 23, 42, 0.16);
-  --duration-fast: 120ms;
-  --duration: 180ms;
-  --ease: cubic-bezier(0.2, 0.7, 0.3, 1);
+  --shadow-1: 0 1px 2px rgba(22, 24, 26, 0.04);
+  --shadow-hover: 0 2px 8px rgba(22, 24, 26, 0.06);
+  --shadow-2: 0 12px 32px rgba(22, 24, 26, 0.12);
+  --duration-fast: 140ms;
+  --duration: 160ms;
+  --duration-slow: 220ms;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
 
   /* Layout Dimensions */
   --content-max: 1420px;
-  --sidebar-w: 244px;
-  --sidebar-rail: 60px;
+  --reading-max: 820px;
+  --sidebar-w: 260px;
+  --sidebar-rail: 52px;
 
   /* Runtime Log Terminal Palette */
-  --term-bg: #fafcff;
-  --term-head: #f1f5f9;
-  --term-border: #dde4ed;
-  --term-text: #141c24;
-  --term-muted: #526071;
-  --term-time: #256436;
-  --term-info: #185c8c;
-  --term-warn: #7c4d00;
-  --term-error: #b42318;
-  --term-error-text: #991f17;
-  --term-source: #5b3f96;
-  --term-user: #256e33;
-  --term-path: #185c8c;
-  --term-hover: #edf4fc;
-  --term-scroll: #c1ccd9;
+  --term-bg: #fafaf8;
+  --term-head: #f0f0ec;
+  --term-border: #e2e2dc;
+  --term-text: #16181a;
+  --term-muted: #52575c;
+  --term-time: #114f43;
+  --term-info: #145a4c;
+  --term-warn: #784b00;
+  --term-error: #ad2419;
+  --term-error-text: #8f1c14;
+  --term-source: #4e3b82;
+  --term-user: #0d6238;
+  --term-path: #114f43;
+  --term-hover: #e6f2ef;
+  --term-scroll: #c9cbc4;
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --bg: #0e1217;
-  --bg-soft: #141a22;
-  --surface: #161c24;
-  --surface-muted: #1e2631;
-  --border: #2a3442;
-  --border-subtle: #232c38;
-  --border-strong: #7d8b9e;
-  --border-input: #7d8b9e;
+  --bg: #111315;
+  --bg-soft: #16191c;
+  --surface: #171a1d;
+  --surface-muted: #1e2226;
+  --border: #2b3036;
+  --border-subtle: #24292e;
+  --border-strong: #80878f;
+  --border-input: #80878f;
 
-  --text: #edf1f7;
-  --text-muted: #b7c2d0;
-  --text-soft: #9aa7b8;
+  --text: #edeff2;
+  --text-muted: #adb5bd;
+  --text-soft: #9ca4ad;
 
-  --primary: #5fb0e5;
-  --primary-hover: #79c0ee;
-  --on-primary: #0b1824;
-  --accent: #162b3d;
-  --accent-strong: #1d3950;
-  --accent-deep: #8cc9f0;
-  --accent-brand: #5fb0e5;
-  --accent-soft: #162b3d;
-  --accent-tint: #142434;
-  --on-accent: #d2e9fa;
+  --primary: #4fb39d;
+  --primary-hover: #67c4b0;
+  --on-primary: #0b1c18;
+  --accent: #162d28;
+  --accent-soft: #162d28;
+  --accent-strong: #20423b;
+  --accent-tint: #142420;
+  --accent-deep: #7ad2be;
+  --accent-brand: #4fb39d;
+  --on-accent: #bfece2;
 
-  --ok-bg: #122d20;
-  --ok-text: #84dfa6;
-  --warn-bg: #31250c;
-  --warn-text: #f6cd6d;
-  --bad-bg: #391b1a;
-  --bad-text: #ffb1a7;
-  --danger: #ffb1a7;
-  --neutral-bg: #232b36;
-  --neutral-text: #c2cbd6;
+  --ok-bg: #132b1f;
+  --ok-text: #7ddba3;
+  --warn-bg: #2f240e;
+  --warn-text: #f2c96b;
+  --bad-bg: #381b19;
+  --bad-text: #ffaba3;
+  --danger: #ffaba3;
+  --neutral-bg: #23272c;
+  --neutral-text: #bcc3cb;
 
-  --domain-provider-bg: #212442;
-  --domain-provider-text: #bcc7ff;
-  --domain-platform-bg: #122e36;
-  --domain-platform-text: #7fdce8;
-  --domain-plugin-bg: #132e25;
-  --domain-plugin-text: #80e2ba;
-  --domain-system-bg: #232b36;
-  --domain-system-text: #c2cbd6;
+  --domain-provider-bg: #1c2233;
+  --domain-provider-text: #b7c6f5;
+  --domain-platform-bg: #142c2c;
+  --domain-platform-text: #7ed9d4;
+  --domain-plugin-bg: #162d28;
+  --domain-plugin-text: #7ad2be;
+  --domain-system-bg: #23272c;
+  --domain-system-text: #bcc3cb;
 
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.25);
-  --shadow-hover: 0 8px 24px rgba(0, 0, 0, 0.4);
-  --shadow-2: 0 20px 56px rgba(0, 0, 0, 0.58);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.30);
+  --shadow-hover: 0 4px 14px rgba(0, 0, 0, 0.34);
+  --shadow-2: 0 14px 40px rgba(0, 0, 0, 0.50);
 
-  --term-bg: #0c1015;
-  --term-head: #141a22;
-  --term-border: #252f3d;
-  --term-text: #e6ecf4;
-  --term-muted: #9aa7b8;
-  --term-time: #89cc97;
-  --term-info: #78cef7;
-  --term-warn: #f6cd6d;
-  --term-error: #ff7b7b;
-  --term-error-text: #ffb5b5;
-  --term-source: #cfaeff;
-  --term-user: #8be067;
-  --term-path: #8cc9f0;
-  --term-hover: #18202b;
-  --term-scroll: #364152;
+  --term-bg: #0f1113;
+  --term-head: #171a1d;
+  --term-border: #2b3036;
+  --term-text: #edeff2;
+  --term-muted: #9ca4ad;
+  --term-time: #7ddba3;
+  --term-info: #7ad2be;
+  --term-warn: #f2c96b;
+  --term-error: #ff8e85;
+  --term-error-text: #ffaba3;
+  --term-source: #c9b5ff;
+  --term-user: #7ddba3;
+  --term-path: #7ad2be;
+  --term-hover: #1b2421;
+  --term-scroll: #394048;
 }

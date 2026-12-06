@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import type { ZbaPluginSettings } from '../../src/api/zba'
+import { connectToApp, goToSettingsSection } from './_helpers/navigation'
 
 const ID = 'preset.feature.websearch'
 const PATH = '/zba/v1/plugins/' + ID + '/settings'
@@ -31,11 +32,8 @@ async function readConfiguration(request: APIRequestContext): Promise<{
   return response.json()
 }
 async function openSettings(page: Page, token = ADMIN, admin = true): Promise<void> {
-  await page.goto('/web/')
-  await page.getByTestId('token-input').fill(token)
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-plugins').click()
+  await connectToApp(page, token, '/web/')
+  await goToSettingsSection(page, 'plugins')
   if (admin) await page.getByTestId('plugins-enable-admin').click()
   await page.getByTestId(triggerId).click()
   await expect(page.getByTestId('declared-plugin-settings-dialog')).toBeVisible()

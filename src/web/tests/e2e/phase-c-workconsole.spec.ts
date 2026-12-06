@@ -1,17 +1,7 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { expect, test, type APIRequestContext } from '@playwright/test'
+import { ADMIN_TOKEN, connectToApp } from './_helpers/navigation'
 
-const ADMIN_TOKEN = 'synthetic-web-admin-token'
 const adminHeaders = { Authorization: 'Bearer ' + ADMIN_TOKEN }
-
-async function connectAdmin(page: Page): Promise<void> {
-  await page.goto('/')
-  const token = page.getByTestId('token-input')
-  if (await token.isVisible()) {
-    await token.fill(ADMIN_TOKEN)
-    await page.getByTestId('connect-button').click()
-  }
-  await expect(page.getByTestId('overview')).toBeVisible()
-}
 
 async function archiveE2ESessions(request: APIRequestContext): Promise<void> {
   const res = await request.get('/zba/v1/agent/sessions?includeArchived=false&limit=100', { headers: adminHeaders })
@@ -33,30 +23,29 @@ test('Phase C: WorkConsole Transcript, Queue Steer/FollowUp, Compact/Fork, Autho
   await archiveE2ESessions(request)
 
   try {
-    await connectAdmin(page)
-    await page.getByTestId('nav-workspace').click()
-    await expect(page.getByTestId('workspace-page')).toBeVisible()
-    await page.getByTestId('ws-unlock-admin').click()
-    await expect(page.getByTestId('ws-messages')).toBeVisible()
-
-    // Switch center pane to unified Agent WorkConsole
-    await page.getByTestId('ws-view-console').click()
+    await connectToApp(page, ADMIN_TOKEN)
+    await expect(page.getByTestId('agent-readonly-gate')).toBeVisible()
+    await page.getByTestId('agent-unlock-admin').click()
     await expect(page.getByTestId('wc-console')).toBeVisible()
 
-    // 1. Create a fresh workspace:owner Agent session
+    // 1. Create a fresh workspace:owner Agent session via Draft Bar
     await page.getByTestId('wc-new-title').fill('E2E-C2-工作台会话')
     await page.getByTestId('wc-create-session').click()
-    await expect(page.getByTestId('wc-session-select')).toContainText('E2E-C2-工作台会话')
-    const createdId = await page.getByTestId('wc-session-select').inputValue()
+    const createdRow = page.locator('[data-testid="agent-active-threads"] [data-testid^="agent-thread-item-"]', {
+      hasText: 'E2E-C2-工作台会话',
+    }).first()
+    await expect(createdRow).toBeVisible()
+    const createdTestId = (await createdRow.getAttribute('data-testid')) ?? ''
+    const createdId = createdTestId.replace('agent-thread-item-', '')
     expect(createdId).toMatch(/^ws-/)
 
     // 2. Enqueue FollowUp items, edit #1, promote #2 to Steer, reorder & delete #1
-    await page.getByTestId('wc-input-kind').selectOption('followup')
+    await page.getByTestId('agent-mode-followup').click()
     await page.getByTestId('wc-input-text').fill('E2E-C2-队列1')
     await page.getByTestId('wc-input-submit').click()
     await expect(page.getByTestId('wc-queue-panel')).toContainText('E2E-C2-队列1')
 
-    await page.getByTestId('wc-input-kind').selectOption('followup')
+    await page.getByTestId('agent-mode-followup').click()
     await page.getByTestId('wc-input-text').fill('E2E-C2-队列2')
     await page.getByTestId('wc-input-submit').click()
     await expect(page.getByTestId('wc-queue-panel')).toContainText('E2E-C2-队列2')
@@ -77,6 +66,7 @@ test('Phase C: WorkConsole Transcript, Queue Steer/FollowUp, Compact/Fork, Autho
     await expect(page.getByTestId('wc-queue-panel')).toContainText('E2E-C2-队列2')
 
     // 3. Continue consumes remaining queued input into rollout
+    await page.getByTestId('agent-session-more').click()
     await page.getByTestId('wc-continue').click()
     await expect(page.getByTestId('wc-transcript')).toContainText('E2E-C2-队列2')
 
@@ -88,13 +78,18 @@ test('Phase C: WorkConsole Transcript, Queue Steer/FollowUp, Compact/Fork, Autho
       return target?.activeRunId ?? null
     }, { timeout: 15_000 }).toBeNull()
 
+    await page.getByTestId('agent-session-more').click()
     await page.getByTestId('wc-refresh').click()
 
     // 4. Authorized rollout search scoped to workspace_owner + negative chat_agent rejection
+    await page.getByTestId('agent-search-trigger').click()
+    await expect(page.getByTestId('agent-search-modal')).toBeVisible()
     await page.getByTestId('wc-search-input').fill('E2E-C2-队列2')
     await page.getByTestId('wc-search-submit').click()
     await expect(page.getByTestId('wc-search-results')).toContainText('E2E-C2-队列2')
     await page.getByTestId('wc-search-clear').click()
+    await page.getByTestId('agent-search-close').click()
+    await expect(page.getByTestId('agent-search-modal')).toHaveCount(0)
 
     const forbiddenSearch = await request.post('/zba/v1/agent/sessions/search', {
       headers: adminHeaders,
@@ -105,19 +100,28 @@ test('Phase C: WorkConsole Transcript, Queue Steer/FollowUp, Compact/Fork, Autho
     expect(forbiddenJson.error?.code).toBe('scope_not_allowed')
 
     // 5. Compact & Fork
+    await page.getByTestId('agent-session-more').click()
     await page.getByTestId('wc-compact').click()
     await expect(page.getByTestId('wc-compaction-card')).toBeVisible()
 
+    await page.getByTestId('agent-session-more').click()
     await page.getByTestId('wc-fork').click()
     await expect(page.getByTestId('ws-notice')).toContainText('独立分叉')
-    const forkedId = await page.getByTestId('wc-session-select').inputValue()
+    const activeThreadRow = page.locator('[data-testid="agent-active-threads"] [data-testid^="agent-thread-item-"].is-active')
+    await expect(activeThreadRow).toHaveCount(1)
+    const forkedTestId = (await activeThreadRow.getAttribute('data-testid')) ?? ''
+    const forkedId = forkedTestId.replace('agent-thread-item-', '')
     expect(forkedId).not.toBe(createdId)
 
     // 6. Archive & Restore
+    await page.getByTestId('agent-session-more').click()
     await page.getByTestId('wc-archive').click()
     await expect(page.getByTestId('ws-notice')).toContainText('归档')
     await page.getByTestId('wc-include-archived').check()
-    await page.getByTestId('wc-session-select').selectOption(forkedId)
+    const archivedRow = page.getByTestId(`agent-thread-item-${forkedId}`)
+    await expect(archivedRow).toBeVisible()
+    await archivedRow.locator('.agw-thread-main').click()
+    await page.getByTestId('agent-session-more').click()
     await expect(page.getByTestId('wc-restore')).toBeVisible()
     await page.getByTestId('wc-restore').click()
     await expect(page.getByTestId('ws-notice')).toContainText('恢复')
@@ -130,12 +134,11 @@ test('Phase C: WorkConsole Transcript, Queue Steer/FollowUp, Compact/Fork, Autho
 
     // 8. Locking admin mode immediately clears WorkConsole state
     await page.getByTestId('global-admin-toggle').click()
-    await expect(page.getByTestId('ws-readonly-banner')).toBeVisible()
+    await expect(page.getByTestId('agent-readonly-gate')).toBeVisible()
     await expect(page.getByTestId('wc-console')).toHaveCount(0)
 
     // 9. Dark/Light theme toggle & 320px narrow mobile layout without overflow
-    await page.getByTestId('ws-unlock-admin').click()
-    await page.getByTestId('ws-view-console').click()
+    await page.getByTestId('agent-unlock-admin').click()
     await expect(page.getByTestId('wc-console')).toBeVisible()
 
     for (const theme of ['dark', 'light'] as const) {

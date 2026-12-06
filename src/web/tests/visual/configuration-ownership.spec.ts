@@ -1,16 +1,14 @@
 import { test, expect } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
+import { ADMIN_TOKEN, connectToApp, goToSettingsSection } from '../e2e/_helpers/navigation'
 const out = process.env.VISUAL_OUT ?? 'test-results/configuration-ownership'
 for (const width of [1440, 768, 390, 320]) for (const theme of ['light', 'dark']) {
   test('ability configuration ' + width + ' ' + theme, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 })
     await page.addInitScript(value => localStorage.setItem('botagent-appearance', value), theme)
-    await page.goto('/web/')
-    await page.getByTestId('token-input').fill('synthetic-web-admin-token')
-    await page.getByTestId('connect-button').click()
-    await expect(page.getByTestId('overview')).toBeVisible()
-    await page.getByTestId('nav-configuration').click()
+    await connectToApp(page, ADMIN_TOKEN, '/web/')
+    await goToSettingsSection(page, 'configuration')
     await page.getByTestId('config-enable-admin').click()
     await expect(page.getByTestId('config-fields')).toBeVisible()
     await expect(page.getByTestId('config-nav-model')).toHaveCount(0)
@@ -24,7 +22,7 @@ for (const width of [1440, 768, 390, 320]) for (const theme of ['light', 'dark']
       await page.screenshot({ path: path.join(out, width + '-' + theme + '-' + tab + '.png'), fullPage: true, animations: 'disabled' })
     }
 
-    await page.getByTestId('nav-providers').click()
+    await goToSettingsSection(page, 'providers')
     await page.getByTestId('providers-routing-settings').click()
     {
       const dialog = page.getByTestId('ability-configuration-dialog')
@@ -53,7 +51,7 @@ for (const width of [1440, 768, 390, 320]) for (const theme of ['light', 'dark']
       await expect(dialog).toHaveCount(0)
     }
 
-    await page.getByTestId('nav-platforms').click()
+    await goToSettingsSection(page, 'platforms')
     await expect(page.getByTestId('platforms-open-settings')).toHaveCount(0)
     for (const [driverId, suffix] of [['qq.private', 'qq-private'], ['feishu', 'feishu']] as const) {
       await page.getByTestId('platform-policy-' + driverId).click()

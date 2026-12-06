@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
+import { connectToApp, goToSettingsSection } from './_helpers/navigation'
 
 // #111：能力设置里的「模型字段」与「白名单管理」两条端到端用例。
 // 配置页的保存/冲突/秘密输入等通用行为已在 configuration.spec.ts 覆盖；
@@ -27,11 +28,8 @@ type ConfigurationSnapshot = {
 }
 
 async function openConfiguration(page: Page): Promise<void> {
-  await page.goto('/')
-  await page.getByTestId('token-input').fill(ADMIN_TOKEN)
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-configuration').click()
+  await connectToApp(page, ADMIN_TOKEN)
+  await goToSettingsSection(page, 'configuration')
   await expect(page.getByTestId('configuration')).toBeVisible()
   await page.getByTestId('config-enable-admin').click()
   await expect(page.getByTestId('config-mode-badge')).toHaveText('管理员模式')

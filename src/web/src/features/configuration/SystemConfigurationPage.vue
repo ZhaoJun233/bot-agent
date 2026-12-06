@@ -257,7 +257,6 @@ defineExpose({
 <template>
   <section class="domain-page sysconfig-page" data-testid="system-configuration">
     <PageHeader
-      eyebrow="SYSTEM CONFIGURATION"
       title="系统配置"
       title-id="sysconfig-title"
       description="统一管理机器人基础行为与人设、对话编排、内置 Agent 工具、健康日报与核心系统包状态。"

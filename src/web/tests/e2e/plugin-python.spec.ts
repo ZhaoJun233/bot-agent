@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { pythonManifest } from '../fixtures/python-plugin'
+import { connectToApp, goToSettingsSection } from './_helpers/navigation'
 async function setup(page: Page, ready: boolean) {
   const writes: unknown[] = []
   const item = { manifest: pythonManifest, enabled: false, status: 'available', restartRequired: false, isCompatible: ready, compatibilityMessage: ready ? null : 'Python 解释器未配置；环境尚未准备完成' }
@@ -15,11 +16,8 @@ async function setup(page: Page, ready: boolean) {
     writes.push(route.request().postDataJSON())
     await route.fulfill({ json: { revision: 'python-r2', operation: { id: 'python-install', pluginId: pythonManifest.id, kind: 'install', status: 'installed', restartRequired: false } } })
   })
-  await page.goto('/web/')
-  await page.getByTestId('token-input').fill('synthetic-web-admin-token')
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-plugins').click()
+  await connectToApp(page, 'synthetic-web-admin-token', '/web/')
+  await goToSettingsSection(page, 'plugins')
   await page.getByTestId('plugins-enable-admin').click()
   await page.getByTestId('plugins-tab-catalog').click()
   await expect(page.getByTestId('marketplace-workspace')).toBeVisible()

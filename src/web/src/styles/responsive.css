@@ -35,50 +35,6 @@
   .app-shell--console {
     flex-direction: column;
   }
-  .app-frame {
-    margin-left: 0;
-  }
-  .sidebar {
-    position: static;
-    width: 100%;
-    height: auto;
-    flex: none;
-    overflow: visible;
-    padding: 12px 18px;
-    gap: 12px;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-  }
-  .sidebar-brand {
-    padding: 0;
-    border: 0;
-  }
-  .sidebar-brand .brand-text,
-  .side-nav-group,
-  .sidebar-note,
-  .sidebar-footer,
-  .sidebar-rail-toggle {
-    display: none;
-  }
-  .side-nav {
-    display: flex;
-    flex-wrap: wrap;
-    flex: 1;
-    justify-content: flex-end;
-    gap: 4px;
-  }
-  .side-nav-item {
-    min-height: 38px;
-    padding: 7px 10px;
-    font-size: var(--text-sm);
-    gap: 6px;
-  }
-  .side-nav-item.active::before {
-    display: none;
-  }
   .topbar {
     position: static;
     min-height: 50px;
@@ -118,50 +74,6 @@
   .page-help summary {
     width: 44px;
     height: 44px;
-  }
-  .sidebar {
-    display: block;
-    padding: 14px 14px 10px;
-  }
-  .sidebar-brand {
-    margin-bottom: 12px;
-  }
-  .sidebar-brand .brand-text {
-    display: block;
-  }
-  .sidebar-brand .brand-text span {
-    display: none;
-  }
-  .sidebar-brand .brand-badge {
-    width: 30px;
-    height: 30px;
-    border-radius: 8px;
-  }
-  /* 9 primary destinations form a symmetrical 3x3 touch grid on small phones */
-  .side-nav {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 4px;
-  }
-  .side-nav-item {
-    justify-content: center;
-    flex-direction: column;
-    gap: 4px;
-    padding: 6px 2px;
-    min-height: 56px;
-    min-width: 0;
-    font-size: var(--text-xs);
-    line-height: 1.25;
-    white-space: normal;
-    overflow-wrap: anywhere;
-    text-align: center;
-    position: relative;
-  }
-  .nav-badge {
-    position: absolute;
-    right: 2px;
-    top: 2px;
-    font-size: var(--text-xs);
   }
   .topbar {
     padding: 8px 14px;
@@ -309,28 +221,13 @@
     padding: 64px 14px 32px;
   }
   .auth-card {
-    grid-template-columns: 1fr;
-    box-shadow: var(--shadow-1);
-  }
-  .auth-story {
-    padding: 22px;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
+    padding: 22px 18px;
   }
   .auth-brand-head {
-    margin: 0;
-  }
-  .auth-story h2,
-  .auth-story > p,
-  .auth-points,
-  .auth-story-foot {
-    display: none;
-  }
-  .auth-entry {
-    padding: 26px 22px;
+    margin-bottom: 16px;
   }
   .auth-card-head {
-    margin-bottom: 20px;
+    margin-bottom: 18px;
   }
   .auth-main {
     padding: 0;
@@ -342,52 +239,10 @@
   .app-shell--rail {
     --sidebar-w: var(--sidebar-rail);
   }
-  .app-shell--rail .sidebar {
-    padding-inline: 8px;
-  }
-  .app-shell--rail .sidebar-brand {
-    flex-direction: column;
-    gap: 8px;
-    padding-inline: 0;
-  }
-  .app-shell--rail .sidebar-rail-toggle {
-    margin-left: 0;
-  }
-  .app-shell--rail .brand-text,
-  .app-shell--rail .side-nav-group,
-  .app-shell--rail .sidebar-note,
-  .app-shell--rail .sidebar-footer {
-    display: none;
-  }
-  .app-shell--rail .side-nav-item {
-    justify-content: center;
-    padding-inline: 0;
-  }
-  .app-shell--rail .side-nav-item.active::before {
-    left: -8px;
-  }
-  .app-shell--rail .side-nav-text {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-  }
-  .app-shell--rail .nav-badge {
-    position: absolute;
-    top: 2px;
-    right: 2px;
-    min-width: 16px;
-    padding: 0 3px;
-    font-size: 0.6875rem;
-    line-height: 16px;
-  }
 }
 
 /* Global reflow, hit-target, and reduced-motion guarantees */
-:where(.app-shell, .app-layout, .app-workspace, .app-main, .dialog, .panel) {
+:where(.app-shell, .app-layout, .app-workspace, .app-main, .dialog, .panel, .settings-hub, .settings-frame, .agw-shell, .agw-main-stage) {
   min-width: 0;
 }
 :where(.topbar-actions, .dialog-actions, .heading-actions) {

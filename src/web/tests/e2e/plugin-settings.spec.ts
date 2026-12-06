@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { connectToOverview, goToSettingsSection } from './_helpers/navigation'
 // Keep this browser fixture standalone: the unit fixture imports JSON through Vite.
 const syntheticSettings = [
   { key: 'caption', label: '标题', type: 'string', defaultValue: '示例' },
@@ -11,10 +12,7 @@ const syntheticManifest = {
 }
 
 async function connect(page: Page): Promise<void> {
-  await page.goto('/web/')
-  await page.getByTestId('token-input').fill('synthetic-web-admin-token')
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
+  await connectToOverview(page, 'synthetic-web-admin-token', '/web/')
 }
 
 test('基础配置切到模型供应商路由设置时保留基础草稿且不混入模块字段', async ({ page }) => {
@@ -86,7 +84,7 @@ test('市场仅交接设置入口，声明式设置在独立窄屏弹窗中保�
   })
   await page.setViewportSize({ width: 390, height: 844 })
   await connect(page)
-  await page.getByTestId('nav-plugins').click()
+  await goToSettingsSection(page, 'plugins')
   await page.getByTestId('plugins-enable-admin').click()
   await page.getByTestId('plugins-tab-catalog').click()
   await expect(page.getByTestId('marketplace-settings')).toBeVisible()

@@ -1,15 +1,13 @@
 import { expect, test } from '@playwright/test'
+import { connectToApp, goToSettingsSection } from './_helpers/navigation'
 
 test('official messaging: real host read scope, no writes, fresh observations, keyboard and narrow screen', async ({ page }, testInfo) => {
   const writes: string[] = []
   page.on('request', request => {
     if (request.method() === 'POST' && /\/(execute|save|validate)$/.test(new URL(request.url()).pathname)) writes.push(request.url())
   })
-  await page.goto('/')
-  await page.getByTestId('token-input').fill('synthetic-web-read-token')
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-platforms').click()
+  await connectToApp(page, 'synthetic-web-read-token')
+  await goToSettingsSection(page, 'platforms')
   const trigger = page.locator('[data-testid^="cap-messaging-driver:qq.official"]').first()
   await expect(trigger).toBeVisible()
   const firstResponse = page.waitForResponse(response => response.url().endsWith('/capabilities/inspect'))

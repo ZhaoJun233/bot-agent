@@ -323,7 +323,6 @@ defineExpose({
   <section class="domain-page providers-page" data-testid="providers-page">
     <PageHeader
       ref="headerRef"
-      eyebrow="MODEL PROVIDERS"
       title="模型供应商"
       title-id="providers-title"
       description="按模型供应商独立管理 API 根地址、默认模型、API Key 与连接测试；右侧可统一调整全局路由与采样参数。"
@@ -546,7 +545,6 @@ defineExpose({
       drawer
       @close="closeDetail"
     >
-      <template #eyebrow><span class="eyebrow">MODEL PROVIDER DETAIL</span></template>
       <dl class="detail-kv">
         <div><dt>供应商标识</dt><dd class="mono"><BreakableId :value="detailTarget.key" copyable /></dd></div>
         <div><dt>运行状态</dt><dd><StatusBadge :tone="runtimeTone(detailTarget.descriptor.runtimeState)" :label="runtimeLabel(detailTarget.descriptor.runtimeState)" dot /></dd></div>
