@@ -55,7 +55,7 @@ internal static partial class CompositionRoot
     /// 模型与媒体层：模型客户端（三个出网分别 60s / 聊天超时 / 8s）、两个仓储、表情包运营、本机 agent 桥、
     /// 语音、音乐与链接预览、联网研究。都是"拿到配置就能造出来"的件，与用例之间的接线无关（见 Build）。
     /// </summary>
-    private static (OpenAiClient Brain, ConversationStore Store, MemberProfileStore Profiles, StickerService Stickers,
+    private static (OpenAiClient Brain, IAgentModelClient AgentModel, ConversationStore Store, MemberProfileStore Profiles, StickerService Stickers,
         VoiceUseCase Voice, MusicUseCase Music, ResearchPluginServices ResearchServices)
         BuildModelAndMediaLayer(AppSettings settings, SettingsBox settingsBox, IQqChatSource source, ISecretsRepository secrets, ModelProviderStore providerStore,
             ModelProviderRegistry modelRegistry, ToolCircuitBreaker ttsBreaker, ToolCircuitBreaker sttBreaker, ToolCircuitBreaker searchBreaker,
@@ -213,10 +213,37 @@ internal static partial class CompositionRoot
         researchServices.RegisterForPlugin<IVoiceHostPorts>("preset.feature.voice", voice.CreateHostPorts());
 
 
+        var agentModel = new BotAgent.Model.AgentModelClient(
+            modelAuxHttp,
+            () =>
+            {
+                var current = settingsBox.Current;
+                var primary = modelRegistry.Captured.FirstOrDefault(p => p.IsEnabled) ?? modelRegistry.Captured.FirstOrDefault();
+                if (primary is not null)
+                {
+                    var route = TryBuildCurrentProviderRouteWithPlugins(primary, current, plugins);
+                    if (route is not null)
+                    {
+                        var agentModelName = string.IsNullOrWhiteSpace(current.AgentServerModel) ? route.ModelName : current.AgentServerModel.Trim();
+                        return route with { ModelName = agentModelName };
+                    }
+                }
+                var url = string.IsNullOrWhiteSpace(current.AgentServerBaseUrl) ? current.ModelBaseUrl : current.AgentServerBaseUrl;
+                var key = string.IsNullOrWhiteSpace(current.AgentServerApiKey) ? current.ApiKey : current.AgentServerApiKey;
+                var mdl = string.IsNullOrWhiteSpace(current.AgentServerModel) ? current.Model : current.AgentServerModel;
+                return string.IsNullOrWhiteSpace(key) ? null : new ModelProviderRoute("default", url, mdl, key);
+            },
+            profileId =>
+            {
+                var p = modelRegistry.Captured.FirstOrDefault(x => string.Equals(x.Id, profileId, StringComparison.Ordinal));
+                return p is null ? null : TryBuildCurrentProviderRouteWithPlugins(p, settingsBox.Current, plugins);
+            },
+            TimeSpan.FromSeconds(60));
+
         foreach (var fetcher in new IDisposable[] { modelAuxHttp, modelChatHttp, imageHttp, voiceHttp, sttHttp, mediaHttp, publicMediaHttp })
             registerTransport?.Invoke(fetcher);
 
-        return (brain, store, profiles, stickers, voice, music, researchServices);
+        return (brain, agentModel, store, profiles, stickers, voice, music, researchServices);
     }
 
     /// <summary>
@@ -517,13 +544,14 @@ internal static partial class CompositionRoot
         a.TtsBreaker = new ToolCircuitBreaker("tts");
         a.SttBreaker = new ToolCircuitBreaker("stt");
         a.SearchBreaker = new ToolCircuitBreaker("search");
-        var (brain, store, profiles, stickers, voice, music, researchServices) =
+        var (brain, agentModel, store, profiles, stickers, voice, music, researchServices) =
             BuildModelAndMediaLayer(a.Settings, a.Box, a.Source, a.Secrets, a.ProviderStore, a.ModelRegistry,
                 a.TtsBreaker, a.SttBreaker, a.SearchBreaker, a.PluginRuntime.Registry,
                 () => a.PluginRuntime.TryReadEffectiveValues("preset.feature.voice"),
                 a.PlatformRegistry.GetCapabilities<IPlatformMediaResolver>(),
                 a.OwnedTransports.Add);
         a.Brain = brain;
+        a.AgentModel = agentModel;
         a.Store = store;
         a.Profiles = profiles;
         a.Stickers = stickers;

@@ -1,13 +1,11 @@
 import { expect, test } from '@playwright/test'
+import { connectToApp, goToSettingsSection } from './_helpers/navigation'
 
 const READ = 'synthetic-web-read-token'
 
 async function openTraces(page: import('@playwright/test').Page, token: string): Promise<void> {
-  await page.goto('/')
-  await page.getByTestId('token-input').fill(token)
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-traces').click()
+  await connectToApp(page, token)
+  await goToSettingsSection(page, 'traces')
   await expect(page.getByTestId('traces')).toBeVisible()
 }
 

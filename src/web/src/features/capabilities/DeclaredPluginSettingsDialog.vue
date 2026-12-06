@@ -183,7 +183,6 @@ onBeforeUnmount(() => { endSession(); alive = false })
 <template>
   <ManagementDialog ref="dialog" title="插件声明设置" title-id="declared-plugin-settings-title" test-id="declared-plugin-settings-dialog"
     :active="props.active" :trigger="props.trigger" :fallback="props.fallback" @close="close">
-    <template #eyebrow><span class="eyebrow">PLUGIN SETTINGS</span></template>
     <p class="muted">只显示插件声明的设置；密钥不回显，保存时仅提交本次变更。</p>
     <div v-if="!canWrite" class="notice" data-testid="declared-plugin-settings-readonly">
       当前只读。<button v-if="props.mode !== 'admin'" type="button" @click="emit('enable-admin')">启用管理员操作</button>
@@ -226,7 +225,6 @@ onBeforeUnmount(() => { endSession(); alive = false })
 </template>
 
 <style scoped>
-.eyebrow { color: var(--accent-deep); font-size: 0.75rem; font-weight: 650; letter-spacing: .1em; }
 .muted, .field-hint { color: var(--text-muted); font-size: 0.8125rem; line-height: 1.7; }
 .notice { overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin-block: 12px; background: var(--surface-muted); color: var(--text-muted); font-size: 0.8125rem; line-height: 1.65; }
 .notice.warn { background: var(--warn-bg); color: var(--warn-text); border-color: var(--border-strong); }

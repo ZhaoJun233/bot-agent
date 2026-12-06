@@ -31,19 +31,20 @@ This document summarizes Bot Agent's repository layout, coding standards & autom
 ├── tools/
 │   ├── BotAgent.PluginBundle/      # Bundled plugin release packager
 │   ├── BotAgent.OfficialIdentityMigration/  # QQ Official legacy identity compatibility tool
+│   ├── BotAgent.ExecutionNode/     # Phase E remote .NET 10 NativeAOT Execution Node worker
 │   ├── mask-cjk.py                 # CJK log-masking helper for privacy-safe triage
 │   └── gencert.sh                  # Self-signed TLS cert generator for local reverse proxies
 ├── tests/
 │   ├── BotAgent.ArchitectureProbe/ # Sub-second dependency, ratchet, version, CI & doc-link gatekeeper
-│   ├── BotAgent.IntegrationHarness/# Process-level synthetic scenario runner (88 scenarios across S1–S166)
-│   └── *Probe/                     # 40 focused white-box probes & evals (including ArchitectureProbe & PipelineEval)
+│   ├── BotAgent.IntegrationHarness/# Process-level synthetic scenario runner (99 unique scenario tags / 101 registrations across S1–S178)
+│   └── *Probe/                     # 41 focused white-box probes & evals (including ArchitectureProbe, ExecutionNodeProbe, PipelineEval & Python ServerFilesProbe)
 └── docs/
     ├── index.md / index.en.md      # Unified documentation hub
     ├── glossary.md                 # Domain glossary & security invariants
     ├── domain/                     # Core business rules (with .en.md mirror)
     ├── storage/                    # Database design & persistence (with .en.md mirror)
     ├── architecture/               # Module boundaries, resolvers, web design system & plugin SDK
-    ├── decisions/                  # ADR 0001–0011 & this index (with .en.md mirror)
+    ├── decisions/                  # ADR 0001–0016 & this index (with .en.md mirror)
     └── operations/                 # Deployment, CI gates, migrations, recovery & runbook (with .en.md mirror)
 ```
 
@@ -104,7 +105,7 @@ flowchart LR
 | Area | Chosen Technology | Rationale & Trade-Offs |
 | :--- | :--- | :--- |
 | **Backend Runtime** | .NET 10 Headless Modular Monolith (`BotAgent.Headless`) | Compile-time safety and low-RSS execution suitable for `1 GB` servers without microservice mesh overhead, keeping clean module boundaries via `contracts/` + `src/` |
-| **Persistence** | SQLite (WAL) + Schema-v15 Isolated `meta` JSON Ledgers | Zero external DB daemon; single-file `VACUUM INTO` hot backups simplify rollback; hashed `meta` buckets with CAS and size caps let Phase 3–5 evolve without risky table rewrites |
+| **Persistence** | SQLite (WAL) + Schema-v19 Incremental Tables & `meta` JSON Ledgers | Zero external DB daemon; single-file `VACUUM INTO` hot backups simplify rollback; v16–v19 add persistent Agent Session kernel, env snapshot, tool-approval suspension, 1-layer subagent, and controlled wake endpoint tables while config extensions use CAS `meta` ledgers |
 | **Console & Control Plane** | Standalone Vue 3 SPA (`/web/`) + ZBA v1 Bearer API | Decouples frontend releases from host binary; OpenAPI generated directly from `PanelRoutes` ensures single source of truth; unset admin token fails closed with `503` |
 | **Plugin & Sandbox Model** | 7 Contracts (SPI 2.0) + 9 Bundled `system.*` Pkgs + 13 Marketplace Features + Sandboxed iframes | Host bundles only `system.*` core & platform drivers; `preset.feature.*` packages install on demand from `ZhaoJun233/bot-agent-plugins` under `OfficialPresetPolicy`; `origin === "null"` iframes isolate UIs & tokens |
 | **Container Packaging** | Prebuilt `app.tar.gz` + [`Dockerfile.app`](../../Dockerfile.app) | Eliminates `dotnet publish` swap exhaustion on `1 GB` production hosts by keeping build workloads on dev/CI machines |
@@ -126,6 +127,11 @@ flowchart LR
 | **0009** | Platform Trunk Inversion, `PlatformEvent` Hierarchy, Outbound Decorator Pipeline & `MessageSegment` | Inverts host/engine onto `IPlatformAdapter`/`IPlatformMessenger`/`IPlatformEventBus`, adds immutable `PlatformEvent` tree eliminating fake messages, upgrades multi-instance `IPlatformDriverContribution` across 4 platform driver packages, establishes 4-stage outbound messenger pipeline + aggregated `/readyz`, and locks Stage 5B `MessageSegment` + incremental SQLite schema evolution | [ADR-0009](0009-platform-trunk-inversion-and-message-segments.md) |
 | **0010** | Unified Inbound Transport Driver & Minimal Kestrel Admission Verdict | Records Stage 4 Q3 Linux x86_64 POC verdict (`PASS_ADMIT_KESTREL`: `+8.26 MiB` RSS / `+47.5 ms` cold start) and specifies Stage 5C `IInboundHttpServer`/`IPlatformWebhookRegistry`, zero-MVC minimal `KestrelServer`, and `Dockerfile.app` `aspnet:10.0` digest transition constraints | [ADR-0010](0010-unified-inbound-transport-driver.md) |
 | **0011** | Layered Plugin SPI 2.0, Staged Legacy Control-Plane Retirement, Config Shrink & `BotAgent.TestKit` | Documents boundary review for all 9 `> 1000`-line `src/` files and locks Stage 6 batches (6A Harness migration to `/zba/v1/*`, 6B legacy `/api/*` retirement + `ConfigurationStore`/`SettingsStore <= 1000` + `MaxFileLines 1591 -> 1355`, 6C 19→7 contracts `2.0.0` + SDK-distributed `BotAgent.TestKit`), preserving Q8–Q11 and Fail-Closed isolation | [ADR-0011](0011-plugin-spi-v2-legacy-retirement-and-testkit.md) |
+| **0012** | Persistent Agent Session Kernel, Input Queue & SQLite Schema v16 | Retires `pi`/`Device` dead code, splits `AgentCommandService`/`ServerAgentRunner`, establishes 4 v16 SQLite tables, one-time `agent-sessions.json` import, `AgentSessionCoordinator` 5-primitive queue, non-destructive Compact/Fork, and Q8 tiered retention | [ADR-0012](0012-persistent-agent-session-kernel-and-input-queue.md) |
+| **0013** | `IExecutionTarget`, Deterministic Env Snapshot, Native Tools & Tool Approval (v17) | Introduces `LocalContainerExecutionTarget` (`edit_file` / bounded async `write_stdin`) retiring `ServerAgentRunner.cs` from `FileIoAllowedFiles`, Q6 allowlisted `SKILL.md`/`AGENTS.md` + deterministic `EnvironmentSnapshot`, Q4 `AgentExecutionLoop`/`AgentModelClient` with observable JSON fallback, and Q5 v17 tool-level suspend/resume approval | [ADR-0013](0013-execution-target-env-snapshot-native-tools-and-tool-approval.md) |
+| **0014** | Single-Layer Persistent Async Subagents, Authorized Search & Unified WorkConsole (v18) | Adds `agent_subagents` with `trg_agent_subagents_no_nesting`, Q7 owner-only root admission, read-only default + permanent IM `send_message` exclusion, allowlisted model check, and idempotent terminal wakeup; exposes 19 `workspace:owner`-isolated `/zba/v1/agent/sessions*` routes and unifies `WorkspaceService` history | [ADR-0014](0014-single-layer-subagents-authorized-search-and-workconsole-transcript.md) |
+| **0015** | Scheduler Origin/Execution/Delivery Decoupling & Controlled Wake Endpoints (v19) | Extends `ScheduledJobRecord` with optional `OriginScopeKey`/`ExecutionSessionId`/`DeliveryTargetKey` preserving passive QQ Official guards; adds SQLite v19 `agent_wake_endpoints`/`agent_wake_batches` + `trg_agent_wake_no_subagent`, default-disabled high-entropy Bearer/HMAC triggers rejecting ZBA tokens, rate limiting/flood coalescing, and archive cascade | [ADR-0015](0015-scheduler-decoupling-and-controlled-wake-endpoints.md) |
+| **0016** | POC-Gated Remote `.NET 10 NativeAOT` Execution Node (v2.4) | Disabled by default (`BOTAGENT_EXECUTION_NODES_ENABLED`); adds reflection-free single-file NativeAOT worker (outbound WS + Server Pin + one-time pairing secret + `WorkRoot` containment), 32-byte per-command memory-only Bearer tokens with immediate revocation on exit/disconnect/kill, `switch_target` with handle affinity, and POC RSS budgets (`<= 5 MiB` disabled, `<= 15 MiB` 1 online node) | [ADR-0016](0016-remote-nativeaot-execution-node.md) |
 
 ### Adding a New ADR
 

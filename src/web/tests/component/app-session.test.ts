@@ -99,6 +99,7 @@ afterEach(() => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount()
   clients.clear()
   constructed = []
+  window.location.hash = ''
 })
 
 async function mountApp() {
@@ -175,6 +176,7 @@ it('events401 revokes the App session without waiting for a manual refresh', asy
   await lease.scheduler.pollOnce(); await flushPromises()
   expect(vm.token).toBe('')
   expect(wrapper.find('[data-testid="connection-state"]').exists()).toBe(false)
+  expect(wrapper.find('[data-testid="agent-workspace-view"]').exists()).toBe(false)
   lease.release()
 })
 
@@ -199,7 +201,7 @@ describe('Sidebar storage fallback (synthetic)', () => {
     await wrapper.get('[data-testid="token-input"]').setValue('synthetic-sidebar-read-token')
     await wrapper.get('[data-testid="connect-button"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="overview"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="agent-workspace-view"]').exists()).toBe(true)
     return wrapper
   }
 
@@ -250,5 +252,96 @@ describe('Sidebar storage fallback (synthetic)', () => {
     expect(toggle.attributes('aria-expanded')).toBe('true')
     expect(toggle.attributes('aria-label')).toBe('收起侧栏')
     expect(wrapper.find('.app-shell--rail').exists()).toBe(false)
+  })
+})
+
+describe('App dual-view Hash routing (#/chat <-> #/settings/:section)', () => {
+  it('lands on #/chat AgentWorkspaceView by default and switches cleanly to SettingsHub and back', async () => {
+    const wrapper = await mountApp()
+    await wrapper.get('[data-testid="token-input"]').setValue('synthetic-hash-nav-token')
+    await wrapper.get('[data-testid="connect-button"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="agent-workspace-view"]').isVisible()).toBe(true)
+    expect(wrapper.find('[data-testid="settings-hub"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="open-settings-hub"]').trigger('click')
+    await flushPromises()
+    expect(window.location.hash).toBe('#/settings/overview')
+    expect(wrapper.find('[data-testid="settings-hub"]').isVisible()).toBe(true)
+    expect(wrapper.find('[data-testid="overview"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="nav-execution-nodes"]').trigger('click')
+    await flushPromises()
+    expect(window.location.hash).toBe('#/settings/execution-nodes')
+
+    await wrapper.get('[data-testid="settings-back-to-agent"]').trigger('click')
+    await flushPromises()
+    expect(window.location.hash).toBe('#/chat')
+    expect(wrapper.find('[data-testid="agent-workspace-view"]').isVisible()).toBe(true)
+  })
+
+  it('sanitizes unsafe hash containing query params back to #/chat without leaking secrets', async () => {
+    window.location.hash = '#/settings/overview?token=synthetic-leaked-secret'
+    const wrapper = await mountApp()
+    await wrapper.get('[data-testid="token-input"]').setValue('synthetic-sanitize-token')
+    await wrapper.get('[data-testid="connect-button"]').trigger('click')
+    await flushPromises()
+
+    expect(window.location.hash).toBe('#/chat')
+    expect(window.location.hash).not.toContain('token')
+    expect(wrapper.find('[data-testid="agent-workspace-view"]').isVisible()).toBe(true)
+  })
+
+  it('P2-4: triggers listApprovals only once per approval waiting event when App and AgentWorkspaceView share EventScheduler in admin mode', async () => {
+    const listApprovals = vi.fn(async () => [])
+    const listEvents = vi.fn(async (after: number): Promise<{
+      items: import('../../src/api/zba').ZbaEvent[]
+      nextSequence: number
+      resyncRequired: boolean
+      generatedAt: string
+    }> => ({
+      items: [],
+      nextSequence: after,
+      resyncRequired: false,
+      generatedAt: '2026-12-06T00:00:00Z',
+    }))
+    clients.set('approval-once', sessionClient('approval-once', {
+      checkAdmin: async () => true,
+      listApprovals,
+      listEvents,
+      listExecutionNodes: async () => ({ enabled: false, serverPinSha256: '', items: [] }),
+      listAgentSessions: async () => ({ items: [], workspaceTotalBytes: 0, softLimitWarning: false }),
+    }))
+
+    const wrapper = await mountApp()
+    await wrapper.get('[data-testid="token-input"]').setValue('approval-once')
+    await wrapper.get('[data-testid="connect-button"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.get('[data-testid="global-admin-toggle"]').trigger('click')
+    await flushPromises()
+
+    const vm = wrapper.vm as unknown as { client: import('../../src/api/zba').ZbaClient }
+    const { acquireScheduler } = await import('../../src/shared/sync/event-scheduler')
+    const lease = acquireScheduler(vm.client)
+
+    // Initial sync initializes cursor without extra listApprovals burst assertion
+    await lease.scheduler.pollOnce()
+    await flushPromises()
+    listApprovals.mockClear()
+
+    // Incremental approval.waiting event while in admin mode must call listApprovals strictly ONCE (App host-approvals only)
+    listEvents.mockResolvedValueOnce({
+      items: [{ sequence: 1, type: 'agent.tool.approval.waiting', at: '2026-12-06T00:00:01Z' }],
+      nextSequence: 1,
+      resyncRequired: false,
+      generatedAt: '2026-12-06T00:00:01Z',
+    })
+    await lease.scheduler.pollOnce()
+    await flushPromises()
+
+    expect(listApprovals).toHaveBeenCalledTimes(1)
+    lease.release()
   })
 })

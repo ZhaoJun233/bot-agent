@@ -2,10 +2,12 @@ extern alias StorageModule;
 
 using BotAgent.Adapters.Agent;
 using BotAgent.Adapters.Persistence;
+using BotAgent.Domain.Agent;
 using BotAgent.Domain.Configuration;
 using BotAgent.Domain.Management;
 using BotAgent.Domain.Plugins;
 using BotAgent.Domain.Ports;
+using BotAgent.Engine.Agent;
 using BotAgent.Engine.Runtime;
 using BotAgent.Panel;
 using BotAgent.Services;
@@ -30,6 +32,31 @@ internal sealed class ZbaRuntime : IAsyncDisposable
 
     internal ZbaEndpoint Endpoint { get; }
     internal IZbaBackend Backend => _backend;
+
+    internal void AttachToolApprovals(ToolApprovalCoordinator? toolApprovals, AgentSessionCoordinator? coordinator)
+        => _backend.AttachToolApprovals(toolApprovals, coordinator);
+
+    internal void EmitToolApprovalWaiting(ToolSuspensionState suspension)
+        => _backend.EmitToolApprovalWaiting(suspension);
+
+    internal void AttachAgentSessions(
+        IAgentSessionRepository? agentSessions,
+        AgentSessionCoordinator? coordinator,
+        ISubagentOrchestrator? subagentOrchestrator = null,
+        ISubagentRepository? subagentRepo = null,
+        Func<IReadOnlyList<PersistedModelProvider>>? modelProviders = null)
+        => _backend.AttachAgentSessions(agentSessions, coordinator, subagentOrchestrator, subagentRepo, modelProviders);
+
+    internal void AttachWakes(IWakeEndpointRepository? wakeRepo, IWakeEventDispatcher? wakeDispatcher)
+        => _backend.AttachWakes(wakeRepo, wakeDispatcher);
+
+    internal void AttachExecutionNodes(
+        BotAgent.Headless.Adapters.Execution.ExecutionNodeHub? hub,
+        IExecutionTargetRegistry? targets)
+        => _backend.AttachExecutionNodes(hub, targets);
+
+    internal void EmitAgentSessionEvent(string eventType, string sessionId, string? state, string? reasonCode)
+        => _backend.EmitAgentSessionEvent(eventType, sessionId, state, reasonCode);
 
     internal static ZbaRuntime Create(
         SettingsBox box,
@@ -67,7 +94,9 @@ internal sealed class ZbaRuntime : IAsyncDisposable
         Action<Action>? registerWorkspaceNotifier = null,
         Action<string>? onClearWorkspaceDocuments = null,
         ITokenUsageRecorder? usage = null,
-        ZbaOpsDependencies? ops = null)
+        ZbaOpsDependencies? ops = null,
+        IAgentSessionRepository? agentSessions = null,
+        AgentSessionCoordinator? sessionCoordinator = null)
     {
         var context = controlPlane?.Context ?? ZbaRuntimeContext.Create(now, hadStoredConfigurationBeforeStartup);
         var options = context.Options;
@@ -159,7 +188,9 @@ internal sealed class ZbaRuntime : IAsyncDisposable
                 utcNow: () => now().ToUniversalTime(),
                 onClearDocuments: onClearWorkspaceDocuments,
                 isAiEnabled: () => box.Current.AiModeEnabled,
-                usage: usage);
+                usage: usage,
+                agentSessions: agentSessions,
+                sessionCoordinator: sessionCoordinator);
         }
         if (schedStore is not null || pTodoStore is not null || workspaceService is not null)
         {

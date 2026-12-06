@@ -53,28 +53,15 @@ function submit(): void {
 <template>
   <section class="auth-stage" data-testid="auth-gate" aria-labelledby="auth-title">
     <div class="auth-card">
-      <aside class="auth-story" aria-label="BotAgent 控制台">
-        <div class="auth-brand-head">
-          <span class="brand-badge auth-logo"><BrandMark :size="26" /></span>
-          <div class="auth-wordmark"><strong>BotAgent</strong><span>AGENT CONSOLE</span></div>
-        </div>
-        <p class="eyebrow">YOUR AGENT, UNDER CONTROL</p>
-        <h2>模型、平台与插件，<br />各归其位、清晰可控。</h2>
-        <p>面向 BotAgent 的现代管理控制台，分离管理模型供应商、消息平台驱动与扩展插件，让运行状态和关键审批始终透明。</p>
-        <ul class="auth-points">
-          <li><AppIcon name="provider" :size="17" />模型供应商路由与凭据，独立集中管理</li>
-          <li><AppIcon name="platform" :size="17" />QQ / 飞书等消息平台驱动与白名单策略一目了然</li>
-          <li><AppIcon name="plugin" :size="17" />功能插件、沙箱界面与市场扩展按需开关</li>
-          <li><AppIcon name="shield" :size="17" />默认只读进入，敏感写操作与工具调用显式审批</li>
-        </ul>
-        <div class="auth-story-foot">BOTAGENT CONSOLE · {{ props.contractVersion || 'zba-1.0' }}</div>
-      </aside>
-
       <div class="auth-entry">
+        <div class="auth-brand-head">
+          <span class="brand-badge auth-logo"><BrandMark :size="24" /></span>
+          <span class="auth-wordmark"><strong>BotAgent</strong></span>
+        </div>
+
         <header class="auth-card-head">
-          <p class="eyebrow">控制台认证</p>
           <h1 id="auth-title">连接 BotAgent</h1>
-          <p class="auth-subtitle">输入访问令牌以连接你的 BotAgent 服务端，默认以安全只读模式进入。</p>
+          <p class="auth-subtitle">输入访问令牌以连接服务端，默认以安全只读模式进入；令牌仅驻留页面内存。</p>
         </header>
 
         <form class="auth-form" :aria-busy="props.busy" @submit.prevent="submit">

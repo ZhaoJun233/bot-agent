@@ -114,7 +114,6 @@ defineExpose({ reload: poll })
       title-id="runtime-logs-title"
       title="运行日志"
       description="按时间从旧到新每秒拉取脱敏安全摘要；离页或隐藏窗口自动暂停。"
-      eyebrow="REALTIME / SAFE LOGS"
     >
       <template #metadata>
         <span class="safe-chip logs-safety"><AppIcon name="shield" :size="14" />只读脱敏视图 · 上限 600 条</span>

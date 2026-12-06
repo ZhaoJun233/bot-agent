@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import type { PluginPreviewRequest } from '../../src/api/plugin-import'
 import type { ZbaPluginCatalog } from '../../src/api/zba'
 import type { PluginPackageManifest } from '../../src/features/capabilities/plugin-manifest'
+import { connectToApp, goToSettingsSection } from './_helpers/navigation'
 
 const HEADERS = { Authorization: 'Bearer synthetic-web-admin-token' }
 const SOURCE = 'https://github.com/example-org/example-plugins'
@@ -13,11 +14,8 @@ function manifest(id = ALPHA, version = '1.0.0'): PluginPackageManifest {
     apiVersion: 1, targetFramework: 'net8.0', permissions: [], dependencies: [], settings: [] }
 }
 async function openMarket(page: Page, tab: 'catalog' | 'import' = 'import') {
-  await page.goto('/')
-  await page.getByTestId('token-input').fill('synthetic-web-admin-token')
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-plugins').click()
+  await connectToApp(page, 'synthetic-web-admin-token')
+  await goToSettingsSection(page, 'plugins')
   await page.getByTestId('plugins-enable-admin').click()
   await page.getByTestId(tab === 'catalog' ? 'plugins-tab-catalog' : 'plugins-tab-import').click()
   await expect(page.getByTestId('marketplace-workspace')).toBeVisible()

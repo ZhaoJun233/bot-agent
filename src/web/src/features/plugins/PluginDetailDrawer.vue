@@ -30,12 +30,6 @@ const emit = defineEmits<{
     drawer
     @close="emit('close')"
   >
-    <template #eyebrow>
-      <span class="eyebrow">
-        {{ props.plugin.origin === 'builtin-feature' ? 'BUILTIN FEATURE PLUGIN' : 'EXTENSION PLUGIN' }}
-      </span>
-    </template>
-
     <div class="detail-stack">
       <p class="detail-summary">{{ props.plugin.summary }}</p>
 

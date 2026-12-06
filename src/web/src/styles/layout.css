@@ -1,9 +1,12 @@
-/* Application shell, sidebar navigation, sticky topbar, and auth stage */
+/* Application shell, settings topbar, and auth stage */
 .app-shell {
   min-height: 100dvh;
+  width: 100%;
 }
 .app-shell--console {
   display: flex;
+  width: 100%;
+  min-width: 0;
 }
 
 .sidebar {
@@ -348,7 +351,7 @@
   margin: 0 auto;
 }
 
-/* Authentication Gate */
+/* Authentication Gate (Single-column architectural card) */
 .app-shell--auth {
   position: relative;
   display: flex;
@@ -358,8 +361,9 @@
   background: var(--bg);
 }
 .auth-main {
+  width: 100%;
+  max-width: 440px;
   padding: 0;
-  max-width: 920px;
 }
 .auth-appearance {
   position: absolute;
@@ -370,94 +374,43 @@
   width: 100%;
 }
 .auth-card {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
   background: var(--surface);
-  box-shadow: var(--shadow-2);
-}
-.auth-story {
-  display: flex;
-  flex-direction: column;
-  padding: 40px;
-  background: var(--surface-muted);
-  border-right: 1px solid var(--border);
-}
-.auth-brand-head {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  margin-bottom: 48px;
-}
-.auth-wordmark strong {
-  display: block;
-  font: 600 1.3125rem/1.2 var(--font-display);
-  letter-spacing: -0.02em;
-}
-.auth-wordmark span {
-  display: block;
-  margin-top: 4px;
-  color: var(--text-soft);
-  font-size: var(--text-xs);
-  letter-spacing: 0.08em;
-}
-.auth-story h2 {
-  margin: 8px 0 14px;
-  font-size: 1.75rem;
-  line-height: 1.35;
-  letter-spacing: -0.02em;
-  font-weight: 650;
-}
-.auth-story > p {
-  color: var(--text-muted);
-  font-size: var(--text-base);
-  line-height: 1.75;
-  margin: 0;
-}
-.auth-points {
-  list-style: none;
-  margin: 26px 0 36px;
-  padding: 0;
-  display: grid;
-  gap: 14px;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-}
-.auth-points li {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-}
-.auth-story-foot {
-  margin-top: auto;
-  padding-top: 20px;
-  border-top: 1px solid var(--border);
-  font: var(--text-xs) var(--font-mono);
-  letter-spacing: 0.05em;
-  color: var(--text-soft);
+  padding: 28px;
 }
 .auth-entry {
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  padding: 40px;
+  gap: 0;
+}
+.auth-brand-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+.auth-wordmark strong {
+  display: block;
+  font: 600 var(--text-heading)/1.25 var(--font-sans);
+  letter-spacing: -0.02em;
+  color: var(--text);
 }
 .auth-card-head {
-  margin-bottom: 24px;
+  margin-bottom: 20px;
 }
 .auth-card-head h1 {
   margin: 0;
-  font-size: var(--text-2xl);
+  font-size: var(--text-display);
   letter-spacing: -0.02em;
-  font-weight: 650;
+  font-weight: 600;
+  line-height: 1.25;
 }
 .auth-subtitle {
   margin: 8px 0 0;
-  font-size: var(--text-base);
+  font-size: var(--text-body);
   color: var(--text-muted);
-  line-height: 1.65;
+  line-height: 1.6;
 }
 .auth-form {
   display: flex;
@@ -488,7 +441,7 @@
   margin: 0;
   color: var(--text-soft);
   font-size: var(--text-sm);
-  line-height: 1.65;
+  line-height: 1.6;
 }
 .auth-submit {
   width: 100%;
@@ -499,10 +452,10 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 24px;
-  padding-top: 18px;
+  margin-top: 20px;
+  padding-top: 16px;
   border-top: 1px solid var(--border);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   color: var(--text-soft);
 }
 .auth-token-help {
@@ -517,5 +470,5 @@
 }
 .auth-token-help p {
   margin: 8px 0 0;
-  line-height: 1.7;
+  line-height: 1.65;
 }

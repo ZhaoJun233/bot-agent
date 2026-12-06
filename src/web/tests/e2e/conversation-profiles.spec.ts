@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
+import { connectToOverview } from './_helpers/navigation'
 
 const ADMIN_TOKEN = 'synthetic-web-admin-token'
 const headers = { Authorization: 'Bearer ' + ADMIN_TOKEN }
@@ -61,13 +62,7 @@ async function cleanupSyntheticProfile(request: APIRequestContext): Promise<void
 }
 
 async function connectAdmin(page: Page): Promise<void> {
-  await page.goto('/')
-  const token = page.getByTestId('token-input')
-  if (await token.isVisible()) {
-    await token.fill(ADMIN_TOKEN)
-    await page.getByTestId('connect-button').click()
-  }
-  await expect(page.getByTestId('overview')).toBeVisible()
+  await connectToOverview(page, ADMIN_TOKEN)
   const enableAdmin = page.getByTestId('enable-admin')
   if (await enableAdmin.isVisible()) {
     await enableAdmin.click()

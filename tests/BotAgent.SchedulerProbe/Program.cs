@@ -51,7 +51,7 @@ try
     using (var cmd = conn.CreateCommand())
     {
         cmd.CommandText = "PRAGMA user_version;";
-        Check(Convert.ToInt64(cmd.ExecuteScalar()) == 15, "SQLite user_version remains 15 (zero schema migration)");
+        Check(Convert.ToInt64(cmd.ExecuteScalar()) == 19, "SQLite user_version upgrades to 19");
     }
 
     var tz = CronSchedule.TryResolveTimeZone("Asia/Shanghai", out var shanghaiTz)
@@ -401,6 +401,47 @@ try
         "Real ZbaHostBackend redacts scheduler text and scopeKey for read-only callers even when maskSensitive=false");
     Check(adminItem.Text == "synthetic reminder zba-redact-test" && adminItem.ScopeKey == "private:10001",
         "Real ZbaHostBackend preserves scheduler text and raw scopeKey for admin callers when maskSensitive=false");
+
+    // 6. Phase D decoupled origin/execution/delivery fields & legacy JSON compat
+    var legacyJson = """
+        {"JobId":"leg-1","ScopeKey":"private:10001","CreatorUserId":"u1","Kind":"cron_text","CronExpr":"*/5 * * * *","TimezoneIana":"Asia/Shanghai","PayloadJson":"{\"text\":\"hi\"}","MissedPolicy":"skip_and_notify","Enabled":true,"NextFireUnix":1800000000,"LastFiredUnix":null,"FailureCount":0,"CreatedUnix":1700000000,"UpdatedUnix":1700000000}
+        """;
+    var legRecord = JsonSerializer.Deserialize<ScheduledJobRecord>(legacyJson)!;
+    Check(legRecord.EffectiveOriginScopeKey == "private:10001"
+        && legRecord.ExecutionSessionId is null
+        && legRecord.EffectiveDeliveryTargetKey == "private:10001",
+        "Legacy ScheduledJobRecord JSON deserializes cleanly with origin/delivery fallback to ScopeKey");
+
+    Check(!ScheduledJobValidator.ValidateDecoupledTargets("workspace:owner", "ws-exec-1", "official:10001", "workspace:owner", out var offDelErr)
+        && offDelErr == "passive_trigger_required",
+        "ScheduledJobValidator.ValidateDecoupledTargets blocks official deliveryTargetKey");
+    Check(ScheduledJobValidator.ValidateDecoupledTargets("private:10001", "ws-exec-1", "workspace:owner", "private:10001", out _),
+        "ScheduledJobValidator.ValidateDecoupledTargets accepts decoupled origin/execution/delivery");
+
+    var decUpsert = jobStore.UpsertJob(
+        NewJob("job-dec-p1", "private:10001", ScheduledJobKind.CronTask, "*/5 * * * *",
+            virtualNow.AddMinutes(10).ToUnixTimeSeconds(), virtualNow.ToUnixTimeSeconds()) with
+        {
+            OriginScopeKey = "private:10001",
+            ExecutionSessionId = "ws-exec-99",
+            DeliveryTargetKey = "workspace:owner",
+        },
+        idempotencyKey: "sched-dec-idem-1");
+    var decReplayConflict = jobStore.UpsertJob(
+        NewJob("job-dec-p1", "private:10001", ScheduledJobKind.CronTask, "*/5 * * * *",
+            virtualNow.AddMinutes(10).ToUnixTimeSeconds(), virtualNow.ToUnixTimeSeconds()) with
+        {
+            OriginScopeKey = "private:10001",
+            ExecutionSessionId = "ws-exec-99",
+            DeliveryTargetKey = "private:10002",
+        },
+        idempotencyKey: "sched-dec-idem-1");
+    Check(decUpsert.Ok && !decReplayConflict.Ok && decReplayConflict.ReasonCode == "idempotency_key_conflict",
+        "ScheduledJobStore HashJob detects deliveryTargetKey conflict on reused idempotencyKey");
+
+    jobStore.DisableByExecutionSession("ws-exec-99", virtualNow.ToUnixTimeSeconds());
+    Check(jobStore.FindJob("job-dec-p1")?.Enabled == false,
+        "ScheduledJobStore.DisableByExecutionSession disables bound jobs");
 
     Console.WriteLine($"BotAgent.SchedulerProbe: {passed} passed, 0 failed");
     return 0;

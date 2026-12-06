@@ -116,4 +116,94 @@ internal sealed partial class ZbaControlBackend
 
     public ValueTask<ZbaProviderModels> ListProviderModelsAsync(ConfigurationCaller caller, string providerKey, CancellationToken ct = default)
         => RequireBusiness(ct).ListProviderModelsAsync(caller, providerKey, ct);
+
+    public ValueTask<ZbaAgentSessionPage> ListAgentSessionsAsync(ConfigurationCaller caller, string? scopeKind, string? scopeKey, bool includeArchived, int limit, CancellationToken ct = default)
+        => RequireBusiness(ct).ListAgentSessionsAsync(caller, scopeKind, scopeKey, includeArchived, limit, ct);
+
+    public ValueTask<ZbaAgentSessionSummary> CreateAgentSessionAsync(ConfigurationCaller caller, ZbaAgentSessionCreateRequest request, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).CreateAgentSessionAsync(caller, request, idempotencyKey, ct);
+
+    public ValueTask<ZbaAgentActionResult> PromptAgentSessionAsync(ConfigurationCaller caller, string sessionId, ZbaAgentPromptRequest request, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).PromptAgentSessionAsync(caller, sessionId, request, idempotencyKey, ct);
+
+    public ValueTask<ZbaAgentInputListResponse> ListAgentInputsAsync(ConfigurationCaller caller, string sessionId, CancellationToken ct = default)
+        => RequireBusiness(ct).ListAgentInputsAsync(caller, sessionId, ct);
+
+    public ValueTask<ZbaAgentActionResult> EnqueueAgentInputAsync(ConfigurationCaller caller, string sessionId, ZbaAgentInputRequest request, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).EnqueueAgentInputAsync(caller, sessionId, request, idempotencyKey, ct);
+
+    public ValueTask<ZbaAgentInputListResponse> UpdateAgentInputAsync(ConfigurationCaller caller, string sessionId, string inputId, ZbaAgentInputUpdateRequest request, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).UpdateAgentInputAsync(caller, sessionId, inputId, request, idempotencyKey, ct);
+
+    public ValueTask<ZbaAgentInputListResponse> ReorderAgentInputsAsync(ConfigurationCaller caller, string sessionId, ZbaAgentInputReorderRequest request, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).ReorderAgentInputsAsync(caller, sessionId, request, idempotencyKey, ct);
+
+    public ValueTask<ZbaAgentInputListResponse> DeleteAgentInputAsync(ConfigurationCaller caller, string sessionId, string inputId, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).DeleteAgentInputAsync(caller, sessionId, inputId, idempotencyKey, ct);
+
+    public ValueTask<ZbaAgentActionResult> ContinueAgentSessionAsync(ConfigurationCaller caller, string sessionId, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).ContinueAgentSessionAsync(caller, sessionId, idempotencyKey, ct);
+
+    public ValueTask<ZbaAgentActionResult> StopAgentSessionAsync(ConfigurationCaller caller, string sessionId, string? reasonCode, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).StopAgentSessionAsync(caller, sessionId, reasonCode, idempotencyKey, ct);
+
+    public ValueTask<ZbaAgentRolloutEntryView> CompactAgentSessionAsync(ConfigurationCaller caller, string sessionId, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).CompactAgentSessionAsync(caller, sessionId, idempotencyKey, ct);
+
+    public ValueTask<ZbaAgentSessionSummary> ForkAgentSessionAsync(ConfigurationCaller caller, string sessionId, ZbaAgentForkRequest request, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).ForkAgentSessionAsync(caller, sessionId, request, idempotencyKey, ct);
+
+    public ValueTask<ZbaAgentSessionSummary> ArchiveAgentSessionAsync(ConfigurationCaller caller, string sessionId, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).ArchiveAgentSessionAsync(caller, sessionId, idempotencyKey, ct);
+
+    public ValueTask<ZbaAgentSessionSummary> RestoreAgentSessionAsync(ConfigurationCaller caller, string sessionId, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).RestoreAgentSessionAsync(caller, sessionId, idempotencyKey, ct);
+
+    public ValueTask<ZbaAgentRolloutPage> ReadAgentRolloutAsync(ConfigurationCaller caller, string sessionId, int compactionEpoch, long? beforeSeq, int limit, CancellationToken ct = default)
+        => RequireBusiness(ct).ReadAgentRolloutAsync(caller, sessionId, compactionEpoch, beforeSeq, limit, ct);
+
+    public ValueTask<ZbaAgentAttemptPage> ListAgentAttemptsAsync(ConfigurationCaller caller, string sessionId, int limit, CancellationToken ct = default)
+        => RequireBusiness(ct).ListAgentAttemptsAsync(caller, sessionId, limit, ct);
+
+    public ValueTask<ZbaAgentSearchResponse> SearchAgentSessionsAsync(ConfigurationCaller caller, ZbaAgentSearchRequest request, CancellationToken ct = default)
+        => RequireBusiness(ct).SearchAgentSessionsAsync(caller, request, ct);
+
+    public ValueTask<ZbaSubagentListResponse> ListAgentSubagentsAsync(ConfigurationCaller caller, string sessionId, bool includeArchived, CancellationToken ct = default)
+        => RequireBusiness(ct).ListAgentSubagentsAsync(caller, sessionId, includeArchived, ct);
+
+    public ValueTask<ZbaSubagentControlResult> ControlAgentSubagentAsync(ConfigurationCaller caller, string sessionId, string childId, ZbaSubagentControlRequest request, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).ControlAgentSubagentAsync(caller, sessionId, childId, request, idempotencyKey, ct);
+
+    public ValueTask<ZbaWakeListResponse> ListWakesAsync(ConfigurationCaller caller, string? targetSessionId, CancellationToken ct = default)
+        => RequireBusiness(ct).ListWakesAsync(caller, targetSessionId, ct);
+
+    public ValueTask<ZbaWakeCreateResponse> CreateWakeAsync(ConfigurationCaller caller, ZbaWakeCreateRequest request, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).CreateWakeAsync(caller, request, idempotencyKey, ct);
+
+    public ValueTask<ZbaWakeEndpointSummary> UpdateWakeAsync(ConfigurationCaller caller, string endpointId, ZbaWakeUpdateRequest request, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).UpdateWakeAsync(caller, endpointId, request, idempotencyKey, ct);
+
+    public ValueTask<ZbaWakeDeleteResponse> DeleteWakeAsync(ConfigurationCaller caller, string endpointId, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).DeleteWakeAsync(caller, endpointId, idempotencyKey, ct);
+
+    public ValueTask<ZbaWakeRotateSecretResponse> RotateWakeSecretAsync(ConfigurationCaller caller, string endpointId, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).RotateWakeSecretAsync(caller, endpointId, idempotencyKey, ct);
+
+    public ValueTask<(int HttpStatus, string Code, string? BatchId)> TriggerWakeAsync(string endpointId, string rawBody, IReadOnlyDictionary<string, string> headers, CancellationToken ct = default)
+        => RequireBusiness(ct).TriggerWakeAsync(endpointId, rawBody, headers, ct);
+
+    public ValueTask<ZbaExecutionNodeListResponse> ListExecutionNodesAsync(ConfigurationCaller caller, CancellationToken ct = default)
+        => RequireBusiness(ct).ListExecutionNodesAsync(caller, ct);
+
+    public ValueTask<ZbaExecutionNodePairingResponse> CreateExecutionNodePairingAsync(ConfigurationCaller caller, ZbaExecutionNodePairingRequest request, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).CreateExecutionNodePairingAsync(caller, request, idempotencyKey, ct);
+
+    public ValueTask<ZbaExecutionNodeSummary> UpdateExecutionNodeAsync(ConfigurationCaller caller, string nodeId, ZbaExecutionNodePatchRequest request, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).UpdateExecutionNodeAsync(caller, nodeId, request, idempotencyKey, ct);
+
+    public ValueTask<ZbaExecutionNodeKillResponse> KillExecutionNodeAsync(ConfigurationCaller caller, string nodeId, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).KillExecutionNodeAsync(caller, nodeId, idempotencyKey, ct);
+
+    public ValueTask<ZbaExecutionNodeKillResponse> KillAllExecutionNodesAsync(ConfigurationCaller caller, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).KillAllExecutionNodesAsync(caller, idempotencyKey, ct);
 }

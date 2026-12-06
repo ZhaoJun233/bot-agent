@@ -11,6 +11,9 @@ export interface ZbaScheduledJobView {
   nextFireUnix: number
   lastFiredUnix?: number | null
   failureCount: number
+  originScopeKey?: string | null
+  executionSessionId?: string | null
+  deliveryTargetKey?: string | null
 }
 
 export interface ZbaScheduledJobRunView {
@@ -40,6 +43,9 @@ export interface ZbaSchedulerSaveRequest {
   missedPolicy?: string | null
   enabled: boolean
   nextFireUnix: number
+  originScopeKey?: string | null
+  executionSessionId?: string | null
+  deliveryTargetKey?: string | null
 }
 
 export interface ZbaSchedulerDeleteRequest {
@@ -139,6 +145,9 @@ export function isScheduledJobView(value: unknown): value is ZbaScheduledJobView
     && isInt(value.nextFireUnix)
     && isOptNullInt(value.lastFiredUnix)
     && isInt(value.failureCount)
+    && isOptNullStr(value.originScopeKey)
+    && isOptNullStr(value.executionSessionId)
+    && isOptNullStr(value.deliveryTargetKey)
 }
 
 export function isSchedulerJobsResponse(value: unknown): value is ZbaSchedulerJobsResponse {

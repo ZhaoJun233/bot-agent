@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { connectToApp, goToSettingsSection } from './_helpers/navigation'
 
 const epoch = 'a'.repeat(32)
 function feed(start = 1, count = 3, hasMore = false) {
@@ -9,11 +10,8 @@ function feed(start = 1, count = 3, hasMore = false) {
   }) }
 }
 async function openLogs(page: Page) {
-  await page.goto('/')
-  await page.getByTestId('token-input').fill('synthetic-web-read-token')
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByRole('button', { name: '运行日志', exact: true }).click()
+  await connectToApp(page, 'synthetic-web-read-token')
+  await goToSettingsSection(page, 'logs')
   await expect(page.getByRole('heading', { name: '运行日志' })).toBeVisible()
 }
 async function installClipboard(page: Page) {

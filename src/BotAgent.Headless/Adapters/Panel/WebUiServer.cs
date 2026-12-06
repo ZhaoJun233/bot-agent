@@ -66,8 +66,15 @@ public sealed partial class WebUiServer : IDisposable
     private int _routesStarted;
     private int _disposed;
     private ZbaEndpoint? _zba;
+    private BotAgent.Headless.Adapters.Execution.ExecutionNodeHub? _executionNodeHub;
 
     public void AttachZba(ZbaEndpoint endpoint) => _zba = endpoint ?? throw new ArgumentNullException(nameof(endpoint));
+
+    internal void AttachExecutionNodes(BotAgent.Headless.Adapters.Execution.ExecutionNodeHub? hub)
+    {
+        _executionNodeHub = hub;
+        MountExecutionNodeEndpoints();
+    }
 
     internal IHttpFetcher NeteaseHttp => _neteaseHttp;
     internal IPlatformWebhookRegistry Webhooks => _webhooks;

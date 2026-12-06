@@ -170,6 +170,18 @@ public static partial class Program
         await Scenario("s77", RunOfficialAgentRecallScenarioAsync);
         await Scenario("s78", RunOfficialPluginGateScenarioAsync);
         await Scenario("s166", RunBareHostScenarioAsync);
+        await Scenario("s167", RunPhaseASessionImportLifecycleScenarioAsync);
+        await Scenario("s168", RunPhaseARestartReconcileIsolationScenarioAsync);
+        await Scenario("s169", RunPhaseASqliteConstraintsScenarioAsync);
+        await Scenario("s170", RunPhaseBExecutionTargetScenarioAsync);
+        await Scenario("s171", RunPhaseBV17ConstraintsAndCascadeScenarioAsync);
+        await Scenario("s172", RunPhaseBZbaApprovalAndRestartScenarioAsync);
+        await Scenario("s173", RunPhaseCUnifiedWorkspaceAndSearchScenarioAsync);
+        await Scenario("s174", RunPhaseCQueueArchiveAndEventsScenarioAsync);
+        await Scenario("s175", RunPhaseCSubagentSpawnControlAndRestartScenarioAsync);
+        await Scenario("s176", RunPhaseDWakeLifecycleAndRestartReplayScenarioAsync);
+        await Scenario("s177", RunPhaseDSchedulerDecouplingAndHmacWakeScenarioAsync);
+        await Scenario("s178", RunPhaseEExecutionNodeScenarioAsync);
         }
         catch (Exception ex)
         {

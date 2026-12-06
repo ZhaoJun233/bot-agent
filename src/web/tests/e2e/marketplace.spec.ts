@@ -1,15 +1,13 @@
 import { expect, test } from '@playwright/test'
 import type { PluginPreviewRequest } from '../../src/api/plugin-import'
+import { connectToApp, goToSettingsSection } from './_helpers/navigation'
 
 const ADMIN = 'synthetic-web-admin-token'
 const READ = 'synthetic-web-read-token'
 
 async function connect(page: import('@playwright/test').Page, token: string): Promise<void> {
-  await page.goto('/')
-  await page.getByTestId('token-input').fill(token)
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-plugins').click()
+  await connectToApp(page, token)
+  await goToSettingsSection(page, 'plugins')
   await expect(page.getByTestId('plugins-page')).toBeVisible()
 }
 

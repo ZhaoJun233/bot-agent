@@ -13,7 +13,7 @@
 
 ---
 
-## 一、ZBA 契约（95 条路由条目，`/zba/v1/*`）
+## 一、ZBA 契约（125 条路由条目，`/zba/v1/*`）
 
 下表对应当前宿主的显式组合。三个配额端点与六个 schema 由 `contracts/quota/QuotaHttpContract.cs` 提供；通用 Panel 不隐式注册配额路由。路由、meta 能力、405 Allow 与 OpenAPI 使用同一冻结目录，见 [HTTP 契约注册](architecture/http-contract-registration.md)。D2 已落地运行期独立插件 UI 会话/资产交付（`/zba/v1/plugins/{id}/ui/...`）与多包组合事务（`/zba/v1/plugins/bundle/...`）；按 [ADR-0011](decisions/0011-plugin-spi-v2-legacy-retirement-and-testkit.md)（Q10），宿主永久不向第三方插件开放动态注册任意业务 HTTP 路由的能力。
 
@@ -117,6 +117,36 @@
 | `POST` | `/zba/v1/diagnostics/music/qr/check` | Admin · 需令牌 | `diagnostics.music.qr_check` | 轮询网易云扫码状态并在 803 时安全持久化密钥库 cookie |
 | `POST` | `/zba/v1/diagnostics/music/test` | Admin · 需令牌 | `diagnostics.music.test` | 执行音乐搜索、歌词与音源链路诊断自测 |
 | `POST` | `/zba/v1/diagnostics/search` | Admin · 需令牌 | `research.test` | 执行联网搜索或网页正文抽取自测（受 SSRF 门禁约束） |
+| `GET` | `/zba/v1/agent/sessions` | Read · 需令牌 | `agent.sessions.list` | 列出 `workspace:owner` 持久 Agent 会话与软上限告警状态 |
+| `POST` | `/zba/v1/agent/sessions` | Admin · 需令牌 | `agent.sessions.create` | 新建 `workspace:owner` 持久 Agent 会话（需幂等键） |
+| `POST` | `/zba/v1/agent/sessions/search` | Read · 需令牌 | `agent.sessions.search` | 仅限 `workspace:owner` 的受权字面子串检索（`limit <= 200`；查 `chat_agent` 返回 `403`） |
+| `POST` | `/zba/v1/agent/sessions/{id}/prompt` | Admin · 需令牌 | `agent.sessions.prompt` | 启动空闲 WorkConsole 会话执行轮次（运行中返回 `409 session_busy`） |
+| `GET` | `/zba/v1/agent/sessions/{id}/inputs` | Read · 需令牌 | `agent.sessions.inputs.list` | 读取会话待消费驱动输入队列 |
+| `POST` | `/zba/v1/agent/sessions/{id}/inputs` | Admin · 需令牌 | `agent.sessions.inputs.enqueue` | 向队列追加 `steer`、`followup` 或 `prompt` 输入 |
+| `POST` | `/zba/v1/agent/sessions/{id}/inputs/reorder` | Admin · 需令牌 | `agent.sessions.inputs.reorder` | 重排待消费输入队列顺序 |
+| `PATCH` | `/zba/v1/agent/sessions/{id}/inputs/{inputId}` | Admin · 需令牌 | `agent.sessions.inputs.update` | 编辑待消费输入正文或升级为 `steer` 引导 |
+| `DELETE` | `/zba/v1/agent/sessions/{id}/inputs/{inputId}` | Admin · 需令牌 | `agent.sessions.inputs.delete` | 取消并移除待消费输入项 |
+| `POST` | `/zba/v1/agent/sessions/{id}/continue` | Admin · 需令牌 | `agent.sessions.continue` | 在空闲会话上继续消费排队输入 |
+| `POST` | `/zba/v1/agent/sessions/{id}/stop` | Admin · 需令牌 | `agent.sessions.stop` | 取消当前活跃 Agent Run |
+| `POST` | `/zba/v1/agent/sessions/{id}/compact` | Admin · 需令牌 | `agent.sessions.compact` | 对空闲会话执行无损 Compaction 摘要检查点 |
+| `POST` | `/zba/v1/agent/sessions/{id}/fork` | Admin · 需令牌 | `agent.sessions.fork` | 基于指定序号分叉出独立无 IM 绑定的会话副本 |
+| `POST` | `/zba/v1/agent/sessions/{id}/archive` | Admin · 需令牌 | `agent.sessions.archive` | 归档指定 WorkConsole 会话 |
+| `POST` | `/zba/v1/agent/sessions/{id}/restore` | Admin · 需令牌 | `agent.sessions.restore` | 恢复已归档的 WorkConsole 会话 |
+| `GET` | `/zba/v1/agent/sessions/{id}/rollout` | Read · 需令牌 | `agent.sessions.rollout` | 按 Compaction 纪元与游标分页读取 Rollout 轨迹（`limit <= 200`） |
+| `GET` | `/zba/v1/agent/sessions/{id}/attempts` | Read · 需令牌 | `agent.sessions.attempts` | 读取模型调用尝试与协议回退诊断列表（`limit <= 200`） |
+| `GET` | `/zba/v1/agent/sessions/{id}/subagents` | Read · 需令牌 | `agent.sessions.subagents.list` | 列出当前根会话直属 1 层异步子代理列表 |
+| `POST` | `/zba/v1/agent/sessions/{id}/subagents/{childId}/control` | Admin · 需令牌 | `agent.sessions.subagents.control` | 控制指定子代理（`send`/`followup`/`steer`/`stop`/`archive`） |
+| `GET` | `/zba/v1/wakes` | Admin · 需令牌 | `wakes.list` | 列出已注册 Wake 端点（不回显明文 Secret，仅给掩码前缀） |
+| `POST` | `/zba/v1/wakes` | Admin · 需令牌 | `wakes.create` | 为根会话创建受控 Wake 端点（默认停用，仅响应返回一次明文 Secret） |
+| `PATCH` | `/zba/v1/wakes/{id}` | Admin · 需令牌 | `wakes.update` | 更新 Wake 端点名称、鉴权模式、启停状态或限流缓冲参数 |
+| `DELETE` | `/zba/v1/wakes/{id}` | Admin · 需令牌 | `wakes.delete` | 删除 Wake 端点并吊销关联凭据 |
+| `POST` | `/zba/v1/wakes/{id}/rotate-secret` | Admin · 需令牌 | `wakes.rotateSecret` | 轮换 Wake 端点密钥并一次性返回新明文 Secret |
+| `POST` | `/zba/v1/wakes/{id}/trigger` | **独立 Endpoint Secret** | `wakes.trigger` | 外部事件唤醒触发（Bearer / HMAC-SHA256，严禁混用 ZBA 令牌；默认停用 `403`、归档 `409`、超频 `429`） |
+| `GET` | `/zba/v1/execution-nodes` | Read · 需令牌 | `executionNodes.list` | 查看 Phase E 远端 `.NET 10 NativeAOT` 执行节点状态、Server Pin 与活跃临时授权数（默认关闭时返回 `enabled=false`） |
+| `POST` | `/zba/v1/execution-nodes/pairings` | Admin · 需令牌 | `executionNodes.pairing.create` | 为指定 `nodeId` 签发一次性过期配对口令与 Server Pin（未启用返回 `403 execution_nodes_disabled`） |
+| `PATCH` | `/zba/v1/execution-nodes/{nodeId}` | Admin · 需令牌 | `executionNodes.update` | 开关单节点的每命令临时 Bearer 回调授权（关闭时立即吊销该节点在途授权） |
+| `POST` | `/zba/v1/execution-nodes/{nodeId}/kill` | Admin · 需令牌 | `executionNodes.kill` | 一键断开指定远端节点并立即吊销全部在途命令授权与活跃进程句柄 |
+| `POST` | `/zba/v1/execution-nodes/kill-all` | Admin · 需令牌 | `executionNodes.killAll` | 全局 Fail-Closed 熔断开关：作废全部配对口令、吊销全部临时授权并断开所有远端执行节点 |
 
 **安全导入迁移（#152 M2）**：新增只读发现与预览仍要求 Admin 身份。`previewId` 绑定完整技术清单、来源快照、调用者与安装状态代际，有效期 10 分钟；来源、候选、依赖或代际变化须重新预览。首次确认在回执预留和 ZIP 下载前校验预览；已完成的同幂等键请求优先回放原回执。新安装在发布 Pending 状态前通过既有配置协调器清除残留启用意图，之后须另行启用。停用不是进程隔离：加载程序集、模块初始化、构造器或属性访问仍可能执行第三方代码，权限声明不构成沙箱。旧 `plugins/sources/resolve` 仅保留只读单候选兼容，不能绕过预览。M2 当时未迁移更新协议；当前 M3 候选补充如下。
 
@@ -129,7 +159,7 @@
 
 ---
 
-## 二、宿主保留的最小探针、指标与平台回调（6 条非 ZBA 端点）
+## 二、宿主保留的最小探针、指标与平台回调（8 条非 ZBA 端点）
 
 > **Stage 6B 退役声明**：旧 `/api/*` 控制面与 `PanelLegacy*.cs` 已全面退役移除（未匹配路径统一返回 `404`）。
 > 宿主 `PanelRoutes.cs` 与 `PlatformWebhookRegistry.cs` 仅保留容器健康检查、运维指标、`/favicon.ico` 及外部平台入站 Webhook：
@@ -142,6 +172,8 @@
 | `GET` | `/status` | `PanelRoutes.cs` (Exact) | 宿主运行状态摘要（配口令/面板令牌时需凭证） |
 | `GET` | `/metrics` | `PanelRoutes.cs` (Exact) | Prometheus 格式进程内计数器与耗时分位指标 |
 | `POST` | `/api/webhooks/feishu` | `PlatformWebhookRegistry.cs` | 飞书声明式外部事件回调入口（验签 + 去重，不属面板控制面） |
+| `WS` | `/ws/execution-nodes` | `PlatformWebhookRegistry.cs` | Phase E 远端执行节点反向认证 WebSocket 隧道（`BOTAGENT_EXECUTION_NODES_ENABLED=1` 时启用，一次性配对口令 + Server Pin 双向校验） |
+| `POST` | `/execution-nodes/v1/callback` | `PlatformWebhookRegistry.cs` | Phase E 远端命令级 32 字节临时 Bearer Token 回调校验入口（严禁混用 ZBA 令牌） |
 
 **断言**：`tests/BotAgent.ArchitectureProbe` 校验 `PanelRoutes.cs` 每条声明路径都在上表、不存在任何 `PanelLegacy*.cs`、且不再绑定任何旧 `/api/*` 控制面路由。
 

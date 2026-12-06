@@ -50,6 +50,51 @@ public static class ScheduledJobValidator
     private static bool HasNonEmptyPrefix(string value, string prefix)
         => value.Length > prefix.Length && value.StartsWith(prefix, StringComparison.Ordinal);
 
+    public static bool ValidateDecoupledTargets(
+        string? originScopeKey,
+        string? executionSessionId,
+        string? deliveryTargetKey,
+        string primaryScopeKey,
+        out string errorCode)
+    {
+        if (!string.IsNullOrWhiteSpace(originScopeKey) && !IsValidScopeKey(originScopeKey.Trim()))
+        {
+            errorCode = "invalid_origin_scope_key";
+            return false;
+        }
+        if (!string.IsNullOrWhiteSpace(deliveryTargetKey))
+        {
+            var trimmedDelivery = deliveryTargetKey.Trim();
+            if (!IsValidScopeKey(trimmedDelivery))
+            {
+                errorCode = "invalid_delivery_target_key";
+                return false;
+            }
+            if (IsQqOfficialScope(trimmedDelivery))
+            {
+                errorCode = "passive_trigger_required";
+                return false;
+            }
+        }
+        var effectiveDelivery = string.IsNullOrWhiteSpace(deliveryTargetKey) ? primaryScopeKey : deliveryTargetKey.Trim();
+        if (IsQqOfficialScope(effectiveDelivery))
+        {
+            errorCode = "passive_trigger_required";
+            return false;
+        }
+        if (!string.IsNullOrWhiteSpace(executionSessionId))
+        {
+            var sid = executionSessionId.Trim();
+            if (sid.Length is < 1 or > 128 || !sid.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-'))
+            {
+                errorCode = "invalid_execution_session_id";
+                return false;
+            }
+        }
+        errorCode = string.Empty;
+        return true;
+    }
+
     internal delegate bool FindTimeZoneDelegate(string id, out TimeZoneInfo tz);
 
     internal static bool TryResolveFallbackTimeZone(string raw, out TimeZoneInfo timeZone, FindTimeZoneDelegate findSystem)

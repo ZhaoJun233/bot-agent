@@ -48,6 +48,8 @@ public interface IScheduledJobStore
 
     void DisableByScope(string scopeKey, long updatedUnix);
 
+    void DisableByExecutionSession(string sessionId, long updatedUnix) { }
+
     bool TryClaimRunSlot(
         string jobId,
         long scheduledFireUnix,

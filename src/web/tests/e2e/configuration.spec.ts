@@ -1,20 +1,19 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
+import { connectToOverview, goToSettingsSection, openSettingsHub, submitToken } from './_helpers/navigation'
 
 const READ_TOKEN = 'synthetic-web-read-token'
 const ADMIN_TOKEN = 'synthetic-web-admin-token'
 const CONFIG_HEADERS = { Authorization: `Bearer ${ADMIN_TOKEN}` }
 
 async function connect(page: Page, token: string): Promise<void> {
-  await page.getByTestId('token-input').fill(token)
-  await page.getByTestId('connect-button').click()
+  await submitToken(page, token)
+  await openSettingsHub(page)
 }
 
 async function openConfiguration(page: Page): Promise<void> {
-  await page.goto('/')
-  await connect(page, ADMIN_TOKEN)
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-configuration').click()
+  await connectToOverview(page, ADMIN_TOKEN)
+  await goToSettingsSection(page, 'configuration')
   await expect(page.getByTestId('configuration')).toBeVisible()
   await expect(page.getByTestId('config-fields')).toBeVisible()
   await page.getByTestId('config-enable-admin').click()
@@ -88,8 +87,7 @@ test('基础配置只显示必要字段；模型与凭据位于能力设置，�
     }
   })
 
-  await page.goto('/')
-  await connect(page, READ_TOKEN)
+  await connectToOverview(page, READ_TOKEN)
   await expect(page.getByTestId('overview')).toBeVisible()
 
   await page.getByTestId('nav-configuration').click()
@@ -126,8 +124,7 @@ test('基础配置只显示必要字段；模型与凭据位于能力设置，�
 })
 
 test('配置页：管理员令牌进入管理员模式后隐藏只读提示', async ({ page }) => {
-  await page.goto('/')
-  await connect(page, ADMIN_TOKEN)
+  await connectToOverview(page, ADMIN_TOKEN)
   await expect(page.getByTestId('overview')).toBeVisible()
 
   await page.getByTestId('nav-configuration').click()

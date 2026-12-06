@@ -113,7 +113,9 @@ internal static partial class CompositionRoot
         Action<Action>? registerWorkspaceNotifier = null,
         Action<string>? onClearWorkspaceDocuments = null,
         ITokenUsageRecorder? usage = null,
-        ZbaOpsDependencies? ops = null)
+        ZbaOpsDependencies? ops = null,
+        IAgentSessionRepository? agentSessions = null,
+        BotAgent.Engine.Agent.AgentSessionCoordinator? sessionCoordinator = null)
     {
         // 提供商发现复用测试通道的受限出网（同一条拒绝私网/禁跳转的策略），不另开 socket。
         var discovery = management.ProviderTransport is { } providerHttp
@@ -143,7 +145,9 @@ internal static partial class CompositionRoot
             registerWorkspaceNotifier: registerWorkspaceNotifier,
             onClearWorkspaceDocuments: onClearWorkspaceDocuments,
             usage: usage,
-            ops: ops);
+            ops: ops,
+            agentSessions: agentSessions,
+            sessionCoordinator: sessionCoordinator);
         web.AttachZba(runtime.Endpoint);
         return runtime;
     }
@@ -326,7 +330,16 @@ internal static partial class CompositionRoot
                     }
                     Environment.Exit(0);
                 },
-                SendAsBot: (key, text) => a.Agent.SendAsBotAsync(key, text)));
+                SendAsBot: (key, text) => a.Agent.SendAsBotAsync(key, text)),
+            agentSessions: a.SessionRepository,
+            sessionCoordinator: a.SessionCoordinator);
+        a.Zba.AttachToolApprovals(a.ToolApprovals, a.SessionCoordinator);
+        a.Zba.AttachAgentSessions(a.SessionRepository, a.SessionCoordinator, a.SubagentOrchestrator, a.SubagentStore, () => a.ModelRegistry.Captured);
+        a.Zba.AttachWakes(a.WakeStore, a.WakeDispatcher);
+        a.Zba.AttachExecutionNodes(a.ExecutionNodeHub, a.ExecutionTargets);
+        a.Web.AttachExecutionNodes(a.ExecutionNodeHub);
+        a.OnToolApprovalWaiting = s => a.Zba.EmitToolApprovalWaiting(s);
+        a.OnAgentSessionEvent = (evtType, sid, state, reason) => a.Zba.EmitAgentSessionEvent(evtType, sid, state, reason);
     }
 
     private static bool ReadDeclaredBool(

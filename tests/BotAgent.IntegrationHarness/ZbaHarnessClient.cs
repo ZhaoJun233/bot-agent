@@ -196,9 +196,48 @@ public static partial class Program
 
     private static JsonArray ReadSyntheticAgentSessions(string dataDir, string sourceKey)
     {
-        var path = Path.Combine(dataDir, "data", "agent-sessions.json");
-        if (!File.Exists(path)) return new JsonArray();
-        var root = JsonNode.Parse(File.ReadAllText(path)) as JsonObject;
-        return (root?["chats"]?[sourceKey]?["sessions"] as JsonArray)?.DeepClone() as JsonArray ?? new JsonArray();
+        var dbPath = Path.Combine(dataDir, "data", "botagent.db");
+        if (!File.Exists(dbPath))
+        {
+            var legacyDb = Path.Combine(dataDir, "data", "qqchat.db");
+            if (File.Exists(legacyDb)) dbPath = legacyDb;
+        }
+        if (!File.Exists(dbPath)) return new JsonArray();
+        try
+        {
+            using var conn = new Microsoft.Data.Sqlite.SqliteConnection(
+                new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+                {
+                    DataSource = dbPath,
+                    Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly,
+                    Pooling = false,
+                }.ToString());
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT session_id, title, auto_named
+                  FROM agent_sessions
+                 WHERE scope_kind = 'chat_agent' AND scope_key = $key AND status = 'active'
+                 ORDER BY last_activity_unix DESC;
+                """;
+            cmd.Parameters.AddWithValue("$key", sourceKey);
+            var arr = new JsonArray();
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                arr.Add(new JsonObject
+                {
+                    ["id"] = reader.GetString(0),
+                    ["name"] = reader.GetString(1),
+                    ["autoNamed"] = reader.GetInt32(2) != 0,
+                    ["backend"] = "server",
+                });
+            }
+            return arr;
+        }
+        catch
+        {
+            return new JsonArray();
+        }
     }
 }

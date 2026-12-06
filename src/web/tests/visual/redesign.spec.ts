@@ -1,18 +1,51 @@
 import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
+import { ADMIN_TOKEN, goToSettingsSection, openSettingsHub } from '../e2e/_helpers/navigation'
 
 const OUT = process.env.VISUAL_OUT ?? path.resolve('test-results/redesign')
-const widths = [1440, 1024, 768, 390, 375, 320]
 
-async function shot(page: Page, name: string): Promise<void> {
+const viewports = [
+  { width: 1440, height: 900 },
+  { width: 1024, height: 768 },
+  { width: 768, height: 1000 },
+  { width: 390, height: 844 },
+  { width: 375, height: 844 },
+  { width: 320, height: 700 },
+] as const
+
+const richViewports = [
+  { width: 1440, height: 900 },
+  { width: 768, height: 1000 },
+  { width: 390, height: 844 },
+] as const
+
+async function shot(page: Page, name: string, fullPageOverride?: boolean): Promise<void> {
   fs.mkdirSync(OUT, { recursive: true })
-  await page.screenshot({ path: path.join(OUT, name + '.png'), fullPage: !name.includes('dialog') && !name.includes('marketplace'), animations: 'disabled' })
+  const isViewportFixed =
+    fullPageOverride === false ||
+    name.includes('dialog') ||
+    name.includes('marketplace') ||
+    name.includes('agent-') ||
+    name.includes('rich-transcript') ||
+    name.includes('rich-attempts-drawer')
+  await page.screenshot({
+    path: path.join(OUT, `${name}.png`),
+    fullPage: fullPageOverride ?? !isViewportFixed,
+    animations: 'disabled',
+  })
 }
+
 async function noOverflow(page: Page): Promise<void> {
-  const dimensions = await page.evaluate(() => ({ width: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }))
-  expect(dimensions.scroll).toBeLessThanOrEqual(dimensions.width + 1)
+  const dimensions = await page.evaluate(() => ({
+    width: document.documentElement.clientWidth,
+    scroll: document.documentElement.scrollWidth,
+  }))
+  expect(dimensions.scroll, `horizontal overflow (${dimensions.scroll} > ${dimensions.width})`).toBeLessThanOrEqual(
+    dimensions.width + 1
+  )
 }
+
 async function dialogFits(page: Page): Promise<void> {
   const dialog = page.getByRole('dialog')
   await expect(dialog).toBeVisible()
@@ -25,132 +58,531 @@ async function dialogFits(page: Page): Promise<void> {
   expect(box!.y + box!.height).toBeLessThanOrEqual(vp.height + 1)
 }
 
-for (const width of widths) {
+async function assertThemeContrast(page: Page): Promise<void> {
+  const contrast = await page.evaluate(() => {
+    const css = getComputedStyle(document.documentElement)
+    function luminance(name: string): number {
+      let hex = css.getPropertyValue(name).trim().slice(1)
+      if (hex.length === 3) hex = [...hex].map((c) => c + c).join('')
+      const rgb = hex
+        .match(/.{2}/g)!
+        .map((c) => parseInt(c, 16) / 255)
+        .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+      return 0.2126 * rgb[0]! + 0.7152 * rgb[1]! + 0.0722 * rgb[2]!
+    }
+    return [
+      ['--text', '--surface'],
+      ['--text-muted', '--surface'],
+      ['--text-soft', '--bg'],
+      ['--on-primary', '--primary'],
+      ['--accent-deep', '--accent-soft'],
+      ['--on-accent', '--accent'],
+      ['--ok-text', '--ok-bg'],
+      ['--warn-text', '--warn-bg'],
+      ['--bad-text', '--bad-bg'],
+    ].map(([fg, bg]) => {
+      const a = luminance(fg!)
+      const b = luminance(bg!)
+      return { fg, bg, ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) }
+    })
+  })
+  for (const pair of contrast) {
+    expect(pair.ratio, `${pair.fg} on ${pair.bg}`).toBeGreaterThanOrEqual(4.5)
+  }
+
+  const controlContrast = await page.evaluate(() => {
+    const ctx = document.createElement('canvas').getContext('2d')!
+    const css = getComputedStyle(document.documentElement)
+    function lum(name: string): number {
+      ctx.fillStyle = css.getPropertyValue(name).trim()
+      const h = ctx.fillStyle.slice(1)
+      const rgb = h
+        .match(/.{2}/g)!
+        .map((c) => parseInt(c, 16) / 255)
+        .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+      return 0.2126 * rgb[0]! + 0.7152 * rgb[1]! + 0.0722 * rgb[2]!
+    }
+    const a = lum('--border-strong')
+    const b = lum('--surface')
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+  })
+  expect(controlContrast).toBeGreaterThanOrEqual(3)
+}
+
+for (const vp of viewports) {
   for (const theme of ['light', 'dark'] as const) {
-    test('appearance ' + width + ' ' + theme, async ({ page }) => {
-      await page.setViewportSize({ width, height: width < 640 ? 844 : 1000 })
+    test(`appearance ${vp.width} ${theme}`, async ({ page }) => {
+      await page.setViewportSize(vp)
       await page.addInitScript((value) => localStorage.setItem('botagent-appearance', value), theme)
       await page.goto('/web/')
       await expect(page.getByTestId('auth-gate')).toBeVisible()
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
-      // Text/status colors are measured from the actual browser token cascade.
-      const contrast = await page.evaluate(() => {
-        const css = getComputedStyle(document.documentElement)
-        function luminance(name: string): number {
-          let hex = css.getPropertyValue(name).trim().slice(1)
-          if (hex.length === 3) hex = [...hex].map(c => c + c).join('')
-          const rgb = hex.match(/.{2}/g)!.map(c => parseInt(c, 16) / 255)
-            .map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4)
-          return .2126 * rgb[0]! + .7152 * rgb[1]! + .0722 * rgb[2]!
-        }
-        return [['--text', '--surface'], ['--text-muted', '--surface'], ['--text-soft', '--bg'],
-          ['--accent-deep', '--accent-soft'], ['--on-accent', '--accent'],
-          ['--ok-text', '--ok-bg'], ['--warn-text', '--warn-bg'], ['--bad-text', '--bad-bg']]
-          .map(([fg, bg]) => { const a = luminance(fg!); const b = luminance(bg!); return { fg, bg, ratio: (Math.max(a, b) + .05) / (Math.min(a, b) + .05) } })
-      })
-      for (const pair of contrast) expect(pair.ratio, pair.fg + ' on ' + pair.bg).toBeGreaterThanOrEqual(4.5)
-      const controlContrast = await page.evaluate(() => {
-        const ctx = document.createElement('canvas').getContext('2d')!
-        const css = getComputedStyle(document.documentElement)
-        function lum(name: string): number {
-          ctx.fillStyle = css.getPropertyValue(name).trim()
-          const h = ctx.fillStyle.slice(1)
-          const rgb = h.match(/.{2}/g)!.map(c => parseInt(c, 16) / 255).map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4)
-          return .2126 * rgb[0]! + .7152 * rgb[1]! + .0722 * rgb[2]!
-        }
-        const a = lum('--border-strong'), b = lum('--surface')
-        return (Math.max(a, b) + .05) / (Math.min(a, b) + .05)
-      })
-      expect(controlContrast).toBeGreaterThanOrEqual(3)
-      await noOverflow(page)
-      await shot(page, width + '-' + theme + '-01-auth')
-      await page.getByTestId('token-input').fill('synthetic-web-admin-token')
-      await page.getByTestId('connect-button').click()
-      await expect(page.getByTestId('overview')).toBeVisible()
-      await page.getByTestId('enable-admin').click()
-      await expect(page.getByTestId('mode-badge')).toHaveText('管理员模式')
-      await noOverflow(page)
-      await shot(page, width + '-' + theme + '-02-overview')
 
-      await page.getByTestId('nav-configuration').click()
+      await assertThemeContrast(page)
+      await noOverflow(page)
+      await shot(page, `${vp.width}-${theme}-01-auth`)
+
+      // Connect -> lands on #/chat in safe read-only mode
+      await page.getByTestId('token-input').fill(ADMIN_TOKEN)
+      await page.getByTestId('connect-button').click()
+      await expect(page.getByTestId('agent-workspace-view')).toBeVisible()
+      await expect(page.getByTestId('agent-readonly-gate')).toBeVisible()
+      await noOverflow(page)
+      await shot(page, `${vp.width}-${theme}-01a-agent-readonly`, false)
+
+      // Unlock admin -> Agent Workspace Draft stage (+ mobile slide-out thread drawer on narrow screens)
+      await page.getByTestId('agent-unlock-admin').click()
+      await expect(page.getByTestId('wc-console')).toBeVisible()
+      if (vp.width <= 900) {
+        await page.getByTestId('agent-mobile-drawer-toggle').click()
+        await expect(page.getByTestId('agent-thread-sidebar')).toHaveClass(/is-mobile-open/)
+        await noOverflow(page)
+        await shot(page, `${vp.width}-${theme}-01d-agent-mobile-sidebar`, false)
+        await page.getByTestId('agent-new-session').click()
+      } else {
+        await page.getByTestId('agent-new-session').click()
+      }
+      await expect(page.getByTestId('agent-draft-bar')).toBeVisible()
+      await noOverflow(page)
+      await shot(page, `${vp.width}-${theme}-01b-agent-chat-draft`, false)
+
+      // Inspector 4-tab drawer overlay
+      await page.getByTestId('agent-open-hub-status').click()
+      await expect(page.getByTestId('agent-inspector-drawer')).toBeVisible()
+      await noOverflow(page)
+      await shot(page, `${vp.width}-${theme}-01c-agent-drawer`, false)
+      await page.keyboard.press('Escape')
+      await expect(page.getByTestId('agent-inspector-drawer')).toHaveCount(0)
+
+      // Open SettingsHub -> Overview
+      await openSettingsHub(page)
+      await expect(page.getByTestId('overview')).toBeVisible()
+      await expect(page.getByTestId('global-admin-toggle')).toHaveAttribute('data-mode', 'admin')
+      await noOverflow(page)
+      await shot(page, `${vp.width}-${theme}-02-overview`)
+
+      // New SettingsHub pages: ExecutionNodes & Personal (Wake)
+      await goToSettingsSection(page, 'execution-nodes')
+      await expect(page.getByTestId('execution-nodes-page')).toBeVisible()
+      await noOverflow(page)
+      await shot(page, `${vp.width}-${theme}-02b-execution-nodes`)
+
+      await goToSettingsSection(page, 'personal')
+      await expect(page.getByTestId('workspace-page')).toBeVisible()
+      await noOverflow(page)
+      await shot(page, `${vp.width}-${theme}-02c-personal`)
+      await page.getByTestId('ap-tab-automation').click()
+      await expect(page.getByTestId('wake-create-form')).toBeVisible()
+      await noOverflow(page)
+      await shot(page, `${vp.width}-${theme}-02d-personal-wake`)
+
+      // Configuration
+      await goToSettingsSection(page, 'configuration')
       await expect(page.getByTestId('config-fields')).toBeVisible()
       await noOverflow(page)
-      await shot(page, width + '-' + theme + '-03-configuration')
+      await shot(page, `${vp.width}-${theme}-03-configuration`)
 
-      await page.getByTestId('nav-providers').click()
+      // Providers + dialogs
+      await goToSettingsSection(page, 'providers')
       await expect(page.getByTestId('providers-grid')).toBeVisible()
       await noOverflow(page)
-      await shot(page, width + '-' + theme + '-04-providers')
+      await shot(page, `${vp.width}-${theme}-04-providers`)
+
       await page.getByTestId('providers-routing-settings').click()
       await expect(page.getByTestId('ability-configuration-dialog').getByTestId('config-field-fastReply')).toBeVisible()
       await expect(page.getByTestId('ability-configuration-dialog').getByTestId('config-secrets')).toHaveCount(0)
       await expect(page.getByTestId('ability-configuration-dialog').getByTestId('config-providers')).toHaveCount(0)
       await dialogFits(page)
       await noOverflow(page)
-      await shot(page, width + '-' + theme + '-04b-providers-routing-dialog')
+      await shot(page, `${vp.width}-${theme}-04b-providers-routing-dialog`)
       await page.getByTestId('ability-configuration-dialog-close').click()
+
       await page.getByTestId('cap-provider-edit-provider:primary').click()
       await expect(page.getByTestId('provider-primary-secret')).toBeVisible()
       await dialogFits(page)
       await noOverflow(page)
-      await shot(page, width + '-' + theme + '-04c-provider-primary-dialog')
+      await shot(page, `${vp.width}-${theme}-04c-provider-primary-dialog`)
       await page.getByTestId('provider-editor-close').click()
+
       await page.getByTestId('cap-add-provider').click()
       await expect(page.getByTestId('provider-name')).toBeVisible()
       await expect(page.getByTestId('provider-credential-secret')).toBeVisible()
       await dialogFits(page)
       await noOverflow(page)
-      await shot(page, width + '-' + theme + '-06-provider-dialog')
+      await shot(page, `${vp.width}-${theme}-06-provider-dialog`)
       await page.getByTestId('provider-save').scrollIntoViewIfNeeded()
       await expect(page.getByTestId('provider-save')).toBeVisible()
       await page.keyboard.press('Escape')
       await expect(page.getByRole('dialog')).toHaveCount(0)
 
-      await page.getByTestId('nav-platforms').click()
+      // Platforms + Feishu policy dialog
+      await goToSettingsSection(page, 'platforms')
       await expect(page.getByTestId('platforms-grid')).toBeVisible()
       await noOverflow(page)
-      await shot(page, width + '-' + theme + '-05a-platforms')
+      await shot(page, `${vp.width}-${theme}-05a-platforms`)
       await page.getByTestId('platform-policy-feishu').click()
       await expect(page.getByTestId('ability-configuration-dialog').getByTestId('config-fields')).toBeVisible()
       await dialogFits(page)
       await noOverflow(page)
-      await shot(page, width + '-' + theme + '-05b-platform-feishu-dialog')
+      await shot(page, `${vp.width}-${theme}-05b-platform-feishu-dialog`)
       await page.getByTestId('ability-configuration-dialog-close').click()
       await expect(page.getByRole('dialog')).toHaveCount(0)
 
-      await page.getByTestId('nav-plugins').click()
+      // Plugins + dialog + synthetic marketplace
+      await goToSettingsSection(page, 'plugins')
       await expect(page.getByTestId('plugins-grid')).toBeVisible()
       await noOverflow(page)
-      await shot(page, width + '-' + theme + '-05-plugins')
-      const settings = page.getByTestId('cap-settings-plugin:preset.feature.music')
-      await settings.click()
+      await shot(page, `${vp.width}-${theme}-05-plugins`)
+      await page.getByTestId('cap-settings-plugin:preset.feature.music').click()
       await expect(page.getByTestId('ability-configuration-dialog').getByTestId('config-fields')).toBeVisible()
       await dialogFits(page)
       await noOverflow(page)
-      await shot(page, width + '-' + theme + '-05-plugin-dialog')
+      await shot(page, `${vp.width}-${theme}-05-plugin-dialog`)
       await page.getByTestId('ability-configuration-dialog-close').click()
       await page.getByTestId('plugins-search').fill('no-synthetic-match-zzz')
       await expect(page.getByText('没有匹配的插件')).toBeVisible()
       await page.getByTestId('plugins-search').fill('')
 
-      // Marketplace responses are synthetic, with no external package downloads.
-      await page.route('**/zba/v1/plugins/catalog', route => route.fulfill({ json: { schemaVersion: 1, plugins: [] } }))
-      await page.route('**/zba/v1/plugins/installed', route => route.fulfill({ json: { plugins: [] } }))
+      await page.route('**/zba/v1/plugins/catalog', (route) => route.fulfill({ json: { schemaVersion: 1, plugins: [] } }))
+      await page.route('**/zba/v1/plugins/installed', (route) => route.fulfill({ json: { plugins: [] } }))
       await page.getByTestId('plugins-tab-import').click()
       await expect(page.getByTestId('marketplace-source-input')).toBeVisible()
       await noOverflow(page)
-      await shot(page, width + '-' + theme + '-07-marketplace')
+      await shot(page, `${vp.width}-${theme}-07-marketplace`)
       await page.getByTestId('plugins-tab-installed').click()
 
-      await page.getByTestId('nav-tasks').click()
+      // Tasks
+      await goToSettingsSection(page, 'tasks')
       await expect(page.getByTestId('task-prompt')).toBeVisible()
       await noOverflow(page)
-      await shot(page, width + '-' + theme + '-08-tasks')
+      await shot(page, `${vp.width}-${theme}-08-tasks`)
+
+      // Theme toggle + Lock wipe check
       await page.getByTestId('theme-toggle').click()
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme === 'light' ? 'dark' : 'light')
       await page.getByTestId('lock').click()
       await expect(page.getByTestId('auth-gate')).toBeVisible()
       await expect(page.getByTestId('token-input')).toHaveValue('')
+    })
+  }
+}
+
+for (const vp of richViewports) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`rich-agent-states ${vp.width} ${theme}`, async ({ page }) => {
+      const now = '2026-12-06T04:30:00Z'
+      const sessionId = 'ws-visual-01'
+      await page.setViewportSize(vp)
+      await page.addInitScript((value) => localStorage.setItem('botagent-appearance', value), theme)
+
+      await page.route('**/zba/v1/agent/sessions**', async (route) => {
+        const pathname = new URL(route.request().url()).pathname
+        if (pathname === '/zba/v1/agent/sessions') {
+          await route.fulfill({
+            json: {
+              items: [
+                {
+                  sessionId,
+                  scopeKind: 'workspace_owner',
+                  scopeKey: 'owner',
+                  title: '排查插件状态与前端视觉审计',
+                  status: 'idle',
+                  isCurrent: true,
+                  activeRunId: 'run-vis-1',
+                  headSeq: 6,
+                  compactionEpoch: 1,
+                  rolloutBytes: 24576,
+                  softLimitWarning: false,
+                  targetId: 'local.container',
+                  updatedAt: now,
+                },
+                {
+                  sessionId: 'ws-visual-02',
+                  scopeKind: 'workspace_owner',
+                  scopeKey: 'owner',
+                  title: '核查通道与 Wake 唤醒路由',
+                  status: 'idle',
+                  isCurrent: false,
+                  activeRunId: null,
+                  headSeq: 4,
+                  compactionEpoch: 0,
+                  rolloutBytes: 8192,
+                  softLimitWarning: false,
+                  targetId: 'remote:edge-synthetic-1',
+                  updatedAt: now,
+                },
+              ],
+              workspaceTotalBytes: 32768,
+              softLimitWarning: false,
+            },
+          })
+          return
+        }
+        if (pathname === `/zba/v1/agent/sessions/${sessionId}`) {
+          await route.fulfill({
+            json: {
+              sessionId,
+              scopeKind: 'workspace_owner',
+              scopeKey: 'owner',
+              title: '排查插件状态与前端视觉审计',
+              status: 'idle',
+              isCurrent: true,
+              activeRunId: 'run-vis-1',
+              headSeq: 6,
+              compactionEpoch: 1,
+              rolloutBytes: 24576,
+              softLimitWarning: false,
+              targetId: 'local.container',
+              updatedAt: now,
+            },
+          })
+          return
+        }
+        if (pathname.endsWith('/rollout')) {
+          await route.fulfill({
+            json: {
+              sessionId,
+              headSeq: 6,
+              compactionEpoch: 1,
+              nextBeforeSeq: null,
+              items: [
+                {
+                  entryId: 'ent-1',
+                  seq: 1,
+                  kind: 'user_input',
+                  role: 'user',
+                  runId: 'run-vis-1',
+                  contentText: '请检查当前工作区前端视觉排版、通道状态与构建门禁结果。',
+                  payloadJson: '{}',
+                  contentBytes: 80,
+                  truncated: false,
+                  compactionEpoch: 0,
+                  sourceSessionId: sessionId,
+                  createdAt: now,
+                },
+                {
+                  entryId: 'ent-2',
+                  seq: 2,
+                  kind: 'tool_call',
+                  role: 'assistant',
+                  runId: 'run-vis-1',
+                  toolCallId: 'tc-1',
+                  toolName: 'read_file',
+                  contentText: 'src/web/src/styles/tokens.css',
+                  payloadJson: '{}',
+                  contentBytes: 40,
+                  truncated: false,
+                  compactionEpoch: 0,
+                  sourceSessionId: sessionId,
+                  createdAt: now,
+                },
+                {
+                  entryId: 'ent-3',
+                  seq: 3,
+                  kind: 'tool_result',
+                  role: 'tool',
+                  runId: 'run-vis-1',
+                  toolCallId: 'tc-1',
+                  toolName: 'read_file',
+                  contentText: 'Ink & Mineral 6-digit hex tokens verified (light + dark)',
+                  payloadJson: '{}',
+                  contentBytes: 64,
+                  truncated: false,
+                  compactionEpoch: 0,
+                  sourceSessionId: sessionId,
+                  createdAt: now,
+                },
+                {
+                  entryId: 'ent-4',
+                  seq: 4,
+                  kind: 'assistant_message',
+                  role: 'assistant',
+                  runId: 'run-vis-1',
+                  contentText: [
+                    '已完成工作区核查，核心摘要如下：',
+                    '',
+                    '## 验证清单',
+                    '',
+                    '- 字体与尺度：2 族字体、3 档正文字号',
+                    '- 颜色对比度：`>= 4.5:1`（正文）/ `>= 3.0:1`（边框）',
+                    '',
+                    '| 模块 | 状态 | 说明 |',
+                    '| --- | --- | --- |',
+                    '| Agent 工作台 | 正常 | 居中 820px 阅读列 |',
+                    '| 设置中心 | 正常 | 4 分组 × 10 子页 |',
+                    '',
+                    '```sh',
+                    'npm run typecheck && npm run build',
+                    '```',
+                  ].join('\n'),
+                  payloadJson: '{}',
+                  contentBytes: 320,
+                  truncated: false,
+                  compactionEpoch: 0,
+                  sourceSessionId: sessionId,
+                  createdAt: now,
+                },
+              ],
+            },
+          })
+          return
+        }
+        if (pathname.endsWith('/inputs')) {
+          await route.fulfill({
+            json: {
+              sessionId,
+              items: [
+                {
+                  inputId: 'inp-vis-1',
+                  sessionId,
+                  kind: 'steer',
+                  state: 'queued',
+                  sortOrder: 1,
+                  text: '顺便复查 320px 窄屏下的待审批确认条排版',
+                  sourceKind: 'web',
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              ],
+            },
+          })
+          return
+        }
+        if (pathname.endsWith('/subagents')) {
+          await route.fulfill({
+            json: {
+              parentSessionId: sessionId,
+              items: [
+                {
+                  childSessionId: 'ws-sub-vis-1',
+                  parentSessionId: sessionId,
+                  title: '风格对比度核查子代理',
+                  state: 'running',
+                  modelProfileId: 'fast',
+                  inheritContext: true,
+                  lastReportSeq: 5,
+                  delegatedTools: ['read_file', 'shell'],
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              ],
+            },
+          })
+          return
+        }
+        if (pathname.endsWith('/attempts')) {
+          await route.fulfill({
+            json: {
+              sessionId,
+              items: [
+                {
+                  attemptId: 'att-vis-1',
+                  runId: 'run-vis-1',
+                  stepIndex: 1,
+                  attemptIndex: 1,
+                  protocolMode: 'openai-responses',
+                  fallbackReason: 'primary_rate_limited',
+                  providerId: 'primary',
+                  modelId: 'synthetic-model-pro',
+                  status: 'failed',
+                  promptTokens: 1240,
+                  completionTokens: 185,
+                  cachedPromptTokens: 640,
+                  durationMs: 420,
+                  errorCode: 'upstream_timeout',
+                  safeErrorSummary: 'synthetic upstream timeout fallback',
+                  createdAt: now,
+                },
+              ],
+            },
+          })
+          return
+        }
+        await route.continue()
+      })
+
+      await page.route('**/zba/v1/approvals**', async (route) => {
+        await route.fulfill({
+          json: [
+            {
+              id: 'apr-vis-1',
+              toolId: 'shell',
+              summary: '合成审批：运行构建校验脚本 npm run typecheck',
+              sessionId,
+              session: sessionId,
+              expiresAt: '2030-01-01T00:00:00Z',
+              policyVersion: 1,
+            },
+          ],
+        })
+      })
+
+      await page.route('**/zba/v1/execution-nodes**', async (route) => {
+        await route.fulfill({
+          json: {
+            enabled: true,
+            serverPinSha256: 'sha256-synthetic-server-pin-01',
+            items: [
+              {
+                nodeId: 'edge-synthetic-1',
+                targetId: 'remote:edge-synthetic-1',
+                connected: true,
+                targetEpoch: 3,
+                apiEnabled: true,
+                os: 'linux',
+                arch: 'x64',
+                shell: 'bash',
+                agentHome: '/home/agent',
+                activeGrants: 2,
+                connectedAt: now,
+                lastActivity: now,
+              },
+              {
+                nodeId: 'edge-synthetic-2',
+                targetId: 'remote:edge-synthetic-2',
+                connected: false,
+                targetEpoch: 1,
+                apiEnabled: false,
+                os: 'windows',
+                arch: 'x64',
+                shell: 'pwsh',
+                agentHome: 'C:\\Agent',
+                activeGrants: 0,
+                connectedAt: now,
+                lastActivity: now,
+              },
+            ],
+          },
+        })
+      })
+
+      await page.goto('/web/')
+      await page.getByTestId('token-input').fill(ADMIN_TOKEN)
+      await page.getByTestId('connect-button').click()
+      await expect(page.getByTestId('agent-workspace-view')).toBeVisible()
+      await page.getByTestId('agent-unlock-admin').click()
+
+      await expect(page.getByTestId('wc-entry-4')).toBeVisible()
+      await expect(page.getByTestId('agent-approval-strip')).toBeVisible()
+      await expect(page.getByTestId('wc-queue-panel')).toBeVisible()
+      // Expand first activity block to audit timeline rendering
+      const activityToggle = page.locator('[data-testid^="wc-activity-toggle-"]').first()
+      await activityToggle.click()
+      await noOverflow(page)
+      await shot(page, `${vp.width}-${theme}-rich-transcript`, false)
+
+      // Open Attempts drawer via 1-line hint
+      await page.getByTestId('agent-attempt-hint-4').click()
+      await expect(page.getByTestId('inspector-attempts-panel')).toBeVisible()
+      await noOverflow(page)
+      await shot(page, `${vp.width}-${theme}-rich-attempts-drawer`, false)
+      await page.keyboard.press('Escape')
+
+      // Visit ExecutionNodesPage populated state
+      await goToSettingsSection(page, 'execution-nodes')
+      await expect(page.getByTestId('en-node-edge-synthetic-1')).toBeVisible()
+      await noOverflow(page)
+      await shot(page, `${vp.width}-${theme}-rich-execution-nodes`)
     })
   }
 }

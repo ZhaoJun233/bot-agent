@@ -52,6 +52,10 @@ public static class TextSnapshotFile
 
     public static void Write(string path, string content) => Write(path, content, temporaryPath: null);
 
+    /// <summary>Same-volume atomic rename of a legacy snapshot without removing source bytes.</summary>
+    public static void Rename(string sourcePath, string destinationPath)
+        => Publish(Path.GetFullPath(sourcePath), Path.GetFullPath(destinationPath));
+
     /// <summary>
     /// 同目录原子写。<paramref name="temporaryPath" /> 只给**合成故障注入**用：确定性临时路径
     /// 才能让测试用“占住这个路径”的方式制造写失败（随机名会让注入失效）。

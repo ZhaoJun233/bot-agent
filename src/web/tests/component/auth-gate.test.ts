@@ -61,4 +61,11 @@ describe('AuthGate', () => {
     expect(notice.text()).toContain('unauthorized')
     expect(notice.text()).toContain('zr-synthetic-1')
   })
+
+  it('采用居中单列结构且不含旧版营销侧栏或 eyebrow 噪音', () => {
+    const wrapper = mountGate()
+    expect(wrapper.find('.auth-story').exists()).toBe(false)
+    expect(wrapper.find('.eyebrow').exists()).toBe(false)
+    expect(wrapper.find('.auth-brand-head .auth-logo .brand-mark').exists()).toBe(true)
+  })
 })

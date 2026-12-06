@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace BotAgent.Domain.Scheduler;
 
 public static class SchedulerLimits
@@ -55,7 +57,18 @@ public sealed record ScheduledJobRecord(
     long? LastFiredUnix,
     int FailureCount,
     long CreatedUnix,
-    long UpdatedUnix);
+    long UpdatedUnix)
+{
+    public string? OriginScopeKey { get; init; }
+    public string? ExecutionSessionId { get; init; }
+    public string? DeliveryTargetKey { get; init; }
+
+    [JsonIgnore]
+    public string EffectiveOriginScopeKey => string.IsNullOrWhiteSpace(OriginScopeKey) ? ScopeKey : OriginScopeKey.Trim();
+
+    [JsonIgnore]
+    public string EffectiveDeliveryTargetKey => string.IsNullOrWhiteSpace(DeliveryTargetKey) ? ScopeKey : DeliveryTargetKey.Trim();
+}
 
 public sealed record ScheduledJobRunRecord(
     string RunKey,

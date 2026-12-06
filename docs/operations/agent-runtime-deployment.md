@@ -10,17 +10,17 @@ Runtime 上线、确认它真的在工作、并在出问题时把它撤掉或回
 
 ## 1. 部署
 
-### 1.1 当前数据库 schema（15，**只前向**）
+### 1.1 当前数据库 schema（16，**只前向**）
 
 | 项 | 值 |
 | --- | --- |
 | 旧版本 | 以本次升级前快照的 `PRAGMA user_version` 为准；历史 #119 的旧版为 11 |
-| 新版本 | `PRAGMA user_version = 15`（#119 为 12、#135 为 13、v1.5.0 起为 15；以 Storage `AppDatabase` 为准） |
-| 新增表 | `agent_tasks`（一行一个任务，**只存形状与计数**，不落提示词/模型输出/结果正文） |
-| 新增索引 | `idx_agent_tasks_updated(updated_at)` |
-| 版本闸 | 当前宿主读 `user_version`：**大于 15 直接拒绝启动**（`database_schema_newer`）；旧候选的闸值须另查 |
+| 新版本 | `PRAGMA user_version = 16`（#119 为 12、#135 为 13、v1.5.0 起为 15、ADR-0012 起为 16；以 Storage `AppDatabase` 为准） |
+| 新增表 | `agent_tasks`（一行一个任务，**只存形状与计数**）及 v16 `agent_sessions` / `agent_rollout_entries` / `agent_input_queue` / `agent_model_attempts` |
+| 新增索引 | `idx_agent_tasks_updated(updated_at)` 与 v16 会话/队列/尝试索引 |
+| 版本闸 | 当前宿主读 `user_version`：**大于 16 直接拒绝启动**（`database_schema_newer`）；旧候选的闸值须另查 |
 
-升级是**自动**的：当前 `AppDatabase` 按已有迁移逐步推进到 15，不需要手工执行 SQL。
+升级是**自动**的：当前 `AppDatabase` 按已有迁移逐步推进到 16，不需要手工执行 SQL。
 但**升级前必须先按 [回滚预案](rollback-playbook.md) 第 1 节备好快照** —— 这一步是回滚的前置条件。
 
 ### 1.2 配置项
@@ -191,7 +191,7 @@ curl -sS -X POST "$BASE/zba/v1/approvals/<requestId>/decide" \
 
 - [ ] 升级前快照已就位（`VACUUM INTO`，可被 `sqlite3` 打开），并记下实际 `user_version`；
 - [ ] 旧二进制 / 旧镜像 tag 已保留（`qqchat-agent:prev` 之类）；
-- [ ] 新版本没有 schema 版本闸报错；当前候选 `PRAGMA user_version` = 15；
+- [ ] 新版本没有 schema 版本闸报错；当前候选 `PRAGMA user_version` = 16；
 - [ ] `agent_tasks` 表存在（`SELECT COUNT(*)` 能跑通）；
 - [ ] `/healthz` 200 且 `version` 正确；`/zba/v1/tasks` 200（或按预期 503）；
 - [ ] 提交一个合成任务并看到 `queued → running → 终态`；`cancel` 在终态后被拒绝；

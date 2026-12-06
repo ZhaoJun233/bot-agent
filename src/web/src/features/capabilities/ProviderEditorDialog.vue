@@ -347,7 +347,6 @@ onBeforeUnmount(() => { discardSecretsOnLeave(); alive = false; ++readSequence }
 <template>
   <ManagementDialog :title="exists ? (isPrimary ? '主模型供应商设置' : '模型供应商设置') : '新增模型供应商'" title-id="provider-editor-title" test-id="provider-editor"
     drawer :active="props.active" :trigger="props.trigger" :fallback="props.fallback" @close="requestClose">
-    <template #eyebrow><span class="eyebrow">{{ isPrimary ? 'PRIMARY MODEL PROVIDER' : 'MODEL PROVIDER' }}</span></template>
     <p class="muted">
       {{ isPrimary
         ? '主供应商（primary）的 API 根地址、默认模型名称与 API Key 会同步作为全局主模型配置生效。凭据不回显，保存与测试均由后端执行。'
@@ -581,7 +580,6 @@ onBeforeUnmount(() => { discardSecretsOnLeave(); alive = false; ++readSequence }
 </template>
 
 <style scoped>
-.eyebrow { color: var(--accent-deep); font-size: 0.75rem; font-weight: 650; letter-spacing: .1em; }
 .muted, .field-hint { color: var(--text-muted); font-size: 0.8125rem; line-height: 1.7; }
 .editor-fields { display: grid; gap: 12px; border: 0; padding: 0; margin: 16px 0; min-width: 0; }
 .editor-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }

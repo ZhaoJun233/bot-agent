@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { connectToOverview } from './_helpers/navigation'
 
 test.skip(process.env.BOTAGENT_WEB_TEST_RECOVERY !== '1', 'Requires the isolated control-only host fixture')
 
@@ -9,10 +10,7 @@ for (const width of [1280, 375]) {
     expect(health.ready).toBe(false)
     const requests: string[] = []
     page.on('request', request => { if (request.method() !== 'GET') requests.push(new URL(request.url()).pathname) })
-    await page.goto('/')
-    await page.getByTestId('token-input').fill('synthetic-web-admin-token')
-    await page.getByTestId('connect-button').click()
-    await expect(page.getByTestId('overview')).toBeVisible()
+    await connectToOverview(page, 'synthetic-web-admin-token')
     const lookup = page.getByTestId('operation-recovery')
     await lookup.locator('summary').click()
     await expect(lookup.getByLabel('插件 ID')).toBeDisabled()

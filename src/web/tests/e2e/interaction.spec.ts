@@ -1,13 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
+import { connectToOverview, goToSettingsSection } from './_helpers/navigation'
 
 const ADMIN = 'synthetic-web-admin-token'
 
 async function openTasks(page: Page): Promise<void> {
-  await page.goto('/')
-  await page.getByTestId('token-input').fill(ADMIN)
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-tasks').click()
+  await connectToOverview(page, ADMIN)
+  await goToSettingsSection(page, 'tasks')
   await expect(page.getByTestId('tasks')).toBeVisible()
   await page.getByTestId('task-enable-admin').click()
   await expect(page.getByTestId('task-mode-badge')).toHaveText('管理员模式')
@@ -194,11 +192,8 @@ test('不可信文本：服务端摘要里的脚本/标签按文本渲染，不�
  * 这里用真实宿主保存（route.fetch），只暂扣响应，不伪造任何业务码。
  */
 test('未保存保护：旧保存迟到返回时不得替新离开框做决定', async ({ page }) => {
-  await page.goto('/')
-  await page.getByTestId('token-input').fill(ADMIN)
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-configuration').click()
+  await connectToOverview(page, ADMIN)
+  await goToSettingsSection(page, 'configuration')
   await expect(page.getByTestId('config-fields')).toBeVisible()
   await page.getByTestId('config-enable-admin').click()
   await expect(page.getByTestId('config-mode-badge')).toHaveText('管理员模式')

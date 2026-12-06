@@ -1,873 +1,429 @@
-using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using BotAgent.Domain.Agent;
 using BotAgent.Domain.Ports;
 
 namespace BotAgent.Adapters.Persistence;
 
 /// <summary>
-/// **Agent 执行会话**：每个聊天（群/好友）下面直接挂一串执行会话。
-///
-/// 管理员 2026-09-17 定的口径（走过一次两层模型，被否了）：
-///   “干脆不给群聊单独会话，直接改为统一 Agent 执行会话” ——
-///   所以这里**只有一层**：会话 = 执行会话（话题/档位/分组都不需要）。
-///   每个会话自己带：名字（自动标题/可改名）、后端（外部设备 / 服务器内置）、
-///   独立上下文（外部 = pi 的 session-id；内置 = 我们存的对话）、执行流水（每次任务的记录）。
-///
-/// 与群聊会话对齐的操作：新建（//new）、切换（//use）、改名（//rename）、删除（//del）、清空（//reset）、
-/// 以及“把 pi 里已有的会话接过来”（//pi 列出来 → //import）。
-///
-/// 存储：`&lt;dataDir&gt;/agent-sessions.json`。上限见常量。并发一把锁，落盘失败只记日志。
+/// 兼容旧 <see cref="IAgentSessionStore" /> 端口与 SQLite v16 会话内核的桥接层：
+/// 所有 <c>server</c> 会话持久化至 <c>agent_sessions</c> / <c>agent_rollout_entries</c>；
+/// 已退役 <c>host</c> 归档从只读快照加载，仅保留只读识别以拦截非法请求。
 /// </summary>
 public class AgentSessionStore : IAgentSessionStore
 {
-    /// <summary>服务器内置后端：单个会话最多留多少轮对话。</summary>
     private const int MaxTurns = 40;
-
-    /// <summary>每个聊天最多几个活跃服务器执行会话（旧 host 归档不计入，也不自动淘汰）。</summary>
     public const int MaxSessionsPerChat = 12;
-
-    /// <summary>单个会话历史最多多少字（超了从头砍）。</summary>
     private const int MaxHistoryChars = 40000;
-
-    /// <summary>每个会话最多留多少条执行流水。</summary>
     private const int MaxRunsPerSession = 20;
 
     private readonly string _path;
     private readonly Action<string> _log;
+    private readonly IAgentSessionRepository? _repo;
     private readonly object _gate = new();
-
-    private readonly Dictionary<string, ChatSessions> _chats = new(StringComparer.Ordinal);
-
-    /// <summary>设备上报的 pi 会话（面板/命令里“从 pi 导入”用；不落盘，重启后现拉）。</summary>
-    private readonly Dictionary<string, List<JsonObject>> _piSessions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, AgentChatSessions> _legacyHostChats = new(StringComparer.Ordinal);
+    private readonly AgentSessionStoreFallback _fallback = new();
 
     public AgentSessionStore(string path, Action<string> log)
+        : this(path, log, AppDatabase.IsReady ? new AgentSessionRepository() : null)
+    {
+    }
+
+    internal AgentSessionStore(string path, Action<string> log, IAgentSessionRepository? repository)
     {
         _path = path;
         _log = log;
-        Load();
+        _repo = repository;
+        LoadLegacySnapshots();
     }
 
-    private sealed class ChatSessions
-    {
-        /// <summary>backend → 当前会话 id（两个后端各自记一个当前）。</summary>
-        public Dictionary<string, string> Current { get; set; } = new(StringComparer.OrdinalIgnoreCase);
-        public List<AgentSession> Sessions { get; set; } = new();
-    }
+    private IAgentSessionRepository? ActiveRepo => _repo ?? (AppDatabase.IsReady ? new AgentSessionRepository() : null);
 
-    // ══════════ 查询 ══════════
-
-    /// <summary>某个聊天的执行会话（新的在前）；host 历史只保留在存储里，不进入正常执行列表。</summary>
     public List<AgentSession> List(string sourceKey)
     {
-        lock (_gate)
-        {
-            return _chats.TryGetValue(sourceKey, out var chat)
-                ? chat.Sessions.Where(IsServer).OrderByDescending(s => s.UpdatedAt).ToList()
-                : new List<AgentSession>();
-        }
+        if (ActiveRepo is not { } repo) { lock (_gate) return _fallback.List(sourceKey); }
+
+        var access = ChatAccess(sourceKey);
+        return repo.ListSessions(access, AgentScopeKind.ChatAgent, sourceKey, includeArchived: false, limit: 50)
+            .Select(r => ProjectSession(repo, access, r))
+            .OrderByDescending(s => s.UpdatedAt)
+            .ToList();
     }
 
-    private static bool IsServer(AgentSession session) => session.Backend == "server";
-
-    /// <summary>当前会话（指定后端；没有就建一个默认的）。</summary>
     public AgentSession EnsureCurrent(string sourceKey, string backend)
     {
         if (backend != "server") throw new InvalidOperationException("host_backend_removed");
-        lock (_gate)
-        {
-            var chat = EnsureChat(sourceKey);
-            if (chat.Current.TryGetValue(backend, out var id) &&
-                chat.Sessions.FirstOrDefault(s => s.Id == id && IsServer(s)) is { } found)
-            {
-                return found;
-            }
+        if (ActiveRepo is not { } repo) { lock (_gate) return _fallback.EnsureCurrent(sourceKey, Clock.Now); }
 
-            var created = CreateLocked(sourceKey, chat, backend, backend == "server" ? "默认（服务器）" : "默认", null);
-            created.AutoNamed = true;   // 占位名字：跑完第一轮后会由模型综结出一个真标题（SummarizeSessionTitleAsync）
-            chat.Current[backend] = created.Id;
-            Save();
-            return created;
+        var access = ChatAccess(sourceKey);
+        var list = repo.ListSessions(access, AgentScopeKind.ChatAgent, sourceKey, includeArchived: false, limit: 50);
+        var current = list.FirstOrDefault(r => r.IsCurrent);
+        if (current is not null) return ProjectSession(repo, access, current);
+
+        if (list.Count > 0)
+        {
+            var latest = list[0];
+            repo.SetCurrentChatSession(access, sourceKey, latest.SessionId, Clock.Now);
+            return ProjectSession(repo, access, latest with { IsCurrent = true });
         }
+
+        return CreateSql(repo, access, sourceKey, "默认（服务器）", autoNamed: true);
     }
 
-    /// <summary>
-    /// 找“用户现在正在看的那个会话”（//rename //runs //reset 这类不带目标位的命令用）。
-    /// 优先“下一句指令会走”那个后端的当前会话；那边没有就退到最近用过的那个。
-    /// **绝不新建** —— 否则一句 //rename 会在另一个后端凭空造出一个空会话并给它改名（
-    /// 实测踩过：管理员改的是“外部设备那个跑过 4 轮的会话”，结果建了个空的服务器会话）。
-    /// </summary>
     public AgentSession? FindCurrent(string sourceKey, string preferBackend)
     {
         if (preferBackend != "server") return null;
-        lock (_gate)
-        {
-            if (!_chats.TryGetValue(sourceKey, out var chat) || chat.Sessions.Count == 0)
-            {
-                return null;
-            }
+        if (ActiveRepo is not { } repo) { lock (_gate) return _fallback.FindCurrent(sourceKey); }
 
-            if (chat.Current.TryGetValue(preferBackend, out var id) &&
-                chat.Sessions.FirstOrDefault(s => s.Id == id && IsServer(s)) is { } preferred)
-            {
-                return preferred;
-            }
-
-            return chat.Sessions.Where(IsServer).OrderByDescending(s => s.UpdatedAt).FirstOrDefault();
-        }
+        var access = ChatAccess(sourceKey);
+        var list = repo.ListSessions(access, AgentScopeKind.ChatAgent, sourceKey, includeArchived: false, limit: 50);
+        var record = list.FirstOrDefault(r => r.IsCurrent) ?? list.FirstOrDefault();
+        return record is null ? null : ProjectSession(repo, access, record);
     }
 
-    /// <summary>按 id / 名字 / 序号找一个会话。</summary>
     public AgentSession? Find(string sourceKey, string idNameOrIndex)
     {
+        var key = (idNameOrIndex ?? string.Empty).Trim();
+        if (key.Length == 0) return null;
+
+        if (ActiveRepo is not { } repo) { lock (_gate) return _fallback.Find(sourceKey, key); }
+
+        var access = ChatAccess(sourceKey);
+        var active = repo.ListSessions(access, AgentScopeKind.ChatAgent, sourceKey, includeArchived: false, limit: 100)
+            .Select(r => ProjectSession(repo, access, r))
+            .OrderByDescending(s => s.UpdatedAt)
+            .ToList();
+        if (AgentSessionStoreFallback.ResolveList(active, key) is { } hit) return hit;
+
         lock (_gate)
         {
-            return _chats.TryGetValue(sourceKey, out var chat) ? Resolve(chat, idNameOrIndex) : null;
+            return _legacyHostChats.TryGetValue(sourceKey, out var legacy)
+                ? AgentSessionStoreFallback.ResolveList(legacy.Sessions, key)
+                : null;
         }
     }
 
-    /// <summary>是不是当前会话。</summary>
     public bool IsCurrent(string sourceKey, AgentSession session)
     {
-        lock (_gate)
-        {
-            return _chats.TryGetValue(sourceKey, out var chat) &&
-                   chat.Current.TryGetValue(session.Backend, out var id) && id == session.Id;
-        }
+        if (session.Backend != "server") return false;
+        if (ActiveRepo is null) { lock (_gate) return _fallback.IsCurrent(sourceKey, session); }
+
+        var current = FindCurrent(sourceKey, "server");
+        return current is not null && string.Equals(current.Id, session.Id, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>某个会话的执行流水（新的在前）。</summary>
     public List<SessionRun> Runs(string sourceKey, string sessionId)
     {
-        lock (_gate)
-        {
-            return FindSession(sourceKey, sessionId)?.Runs.OrderByDescending(r => r.At).ToList()
-                   ?? new List<SessionRun>();
-        }
+        if (ActiveRepo is not { } repo) { lock (_gate) return _fallback.Runs(sourceKey, sessionId); }
+
+        var access = ChatAccess(sourceKey);
+        var record = repo.GetSession(access, sessionId);
+        return record is null ? new List<SessionRun>() : ProjectRuns(repo, access, record);
     }
 
-    /// <summary>服务器内置后端的上下文（喂给模型）。</summary>
     public List<(string Role, string Text)> History(string sourceKey, string sessionId)
     {
-        lock (_gate)
-        {
-            return FindSession(sourceKey, sessionId) is { } s
-                ? s.History.Select(h => (h.Role, h.Text)).ToList()
-                : new List<(string Role, string Text)>();
-        }
+        if (ActiveRepo is not { } repo) { lock (_gate) return _fallback.History(sourceKey, sessionId); }
+
+        var access = ChatAccess(sourceKey);
+        var record = repo.GetSession(access, sessionId);
+        return record is null ? new List<(string Role, string Text)>() : ProjectHistory(repo, access, record);
     }
 
-    /// <summary>外部后端跑任务要用的 pi 会话 id（空就现场分配一个）。</summary>
-    public string PiSessionId(string sourceKey, string sessionId)
-    {
-        lock (_gate)
-        {
-            if (FindSession(sourceKey, sessionId) is { } s)
-            {
-                if (s.PiSessionId.Length == 0)
-                {
-                    s.PiSessionId = new PiSessionNamer(sourceKey, s.Id).Value;
-                    Save();
-                }
-
-                return s.PiSessionId;
-            }
-
-            return new PiSessionNamer(sourceKey, sessionId).Value;
-        }
-    }
-
-    // ══════════ 变更（新建 / 切换 / 改名 / 删除 / 清空）══════════
-
-    public AgentSession Create(string sourceKey, string backend, string? name, string? device = null,
-        string? piSessionId = null, bool piOwned = true)
+    public AgentSession Create(string sourceKey, string backend, string? name)
     {
         if (backend != "server") throw new InvalidOperationException("host_backend_removed");
-        lock (_gate)
-        {
-            var chat = EnsureChat(sourceKey);
-            var storedBackend = "server";
-            var created = CreateLocked(sourceKey, chat, storedBackend, name, device, piSessionId, piOwned);
-            chat.Current[storedBackend] = created.Id;
-            Save();
-            return created;
-        }
+        if (ActiveRepo is not { } repo) { lock (_gate) return _fallback.Create(sourceKey, name, Clock.Now); }
+
+        return CreateSql(repo, ChatAccess(sourceKey), sourceKey, name, autoNamed: name is not { Length: > 0 });
     }
 
     public bool Use(string sourceKey, string idNameOrIndex, out AgentSession? used)
     {
-        lock (_gate)
-        {
-            used = _chats.TryGetValue(sourceKey, out var chat) && chat is not null ? Resolve(chat, idNameOrIndex) : null;
-            if (used is null || chat is null || !IsServer(used))
-            {
-                used = null;
-                return false;
-            }
+        used = null;
+        if (ActiveRepo is not { } repo) { lock (_gate) return _fallback.Use(sourceKey, idNameOrIndex, Clock.Now, out used); }
 
-            chat.Current[used.Backend] = used.Id;
-            used.UpdatedAt = Clock.Now;
-            Save();
-            return true;
-        }
+        var candidate = Find(sourceKey, idNameOrIndex);
+        if (candidate is null || !AgentSessionStoreFallback.IsServer(candidate)) return false;
+
+        if (!repo.SetCurrentChatSession(ChatAccess(sourceKey), sourceKey, candidate.Id, Clock.Now)) return false;
+        used = Find(sourceKey, candidate.Id) ?? candidate;
+        return true;
     }
 
-    /// <summary>删除会话（删的正好是当前的 → 自动补一个干净的）。返回被删的（外部要用它删 pi 文件）。</summary>
     public AgentSession? Delete(string sourceKey, string idNameOrIndex)
     {
-        lock (_gate)
+        if (ActiveRepo is not { } repo) { lock (_gate) return _fallback.Delete(sourceKey, idNameOrIndex, Clock.Now); }
+
+        var candidate = Find(sourceKey, idNameOrIndex);
+        if (candidate is null || !AgentSessionStoreFallback.IsServer(candidate)) return null;
+
+        var access = ChatAccess(sourceKey);
+        var record = repo.GetSession(access, candidate.Id);
+        if (record is null || record.ScopeKind != AgentScopeKind.ChatAgent) return null;
+
+        var wasCurrent = record.IsCurrent;
+        if (!repo.UpdateStatus(access, record.SessionId, AgentSessionStatus.Deleted, Clock.Now)) return null;
+
+        if (wasCurrent)
         {
-            if (!_chats.TryGetValue(sourceKey, out var chat))
-            {
-                return null;
-            }
-
-            var found = Resolve(chat, idNameOrIndex);
-            if (found is null || !IsServer(found))
-            {
-                return null;
-            }
-
-            chat.Sessions.Remove(found);
-            if (chat.Current.TryGetValue(found.Backend, out var cur) && cur == found.Id)
-            {
-                chat.Current.Remove(found.Backend);
-                var fresh = CreateLocked(sourceKey, chat, found.Backend,
-                    found.Backend == "server" ? "默认（服务器）" : "默认", found.Device);
-                fresh.AutoNamed = true;   // 同上
-                chat.Current[found.Backend] = fresh.Id;
-            }
-
-            Save();
-            return found;
+            var remaining = repo.ListSessions(access, AgentScopeKind.ChatAgent, sourceKey, includeArchived: false, limit: 20);
+            if (remaining.Count > 0) repo.SetCurrentChatSession(access, sourceKey, remaining[0].SessionId, Clock.Now);
+            else CreateSql(repo, access, sourceKey, "默认（服务器）", autoNamed: true);
         }
+
+        return candidate;
     }
 
-    /// <summary>清空会话（内置清历史；外部换一个全新的 pi 会话 id，并让设备删掉旧的）。</summary>
     public AgentSession? Reset(string sourceKey, string idNameOrIndex)
     {
-        lock (_gate)
-        {
-            if (!_chats.TryGetValue(sourceKey, out var chat))
-            {
-                return null;
-            }
+        if (ActiveRepo is not { } repo) { lock (_gate) return _fallback.Reset(sourceKey, idNameOrIndex, Clock.Now); }
 
-            var session = Resolve(chat, idNameOrIndex);
-            if (session is null || !IsServer(session))
-            {
-                return null;
-            }
+        var candidate = Find(sourceKey, idNameOrIndex);
+        if (candidate is null || !AgentSessionStoreFallback.IsServer(candidate)) return null;
 
-            session.History.Clear();
-            session.Runs.Clear();
-            session.Turns = 0;
-            if (session.Backend != "server")
-            {
-                session.PiSessionId = new PiSessionNamer(sourceKey, session.Id).Value;
-                session.PiOwned = true;
-            }
+        var record = repo.GetSession(ChatAccess(sourceKey), candidate.Id);
+        if (record is null) return null;
 
-            session.UpdatedAt = Clock.Now;
-            Save();
-            return session;
-        }
+        repo.CommitCompaction(record.SessionId, "reset-" + Guid.NewGuid().ToString("N")[..12],
+            "会话历史已清空（//reset）。", record.CurrentHeadSeq, Clock.Now);
+        return Find(sourceKey, record.SessionId);
     }
 
     public bool Rename(string sourceKey, string idNameOrIndex, string newName)
     {
-        lock (_gate)
-        {
-            var session = Find(sourceKey, idNameOrIndex);
-            var name = (newName ?? string.Empty).Trim();
-            if (session is null || !IsServer(session) || name.Length == 0)
-            {
-                return false;
-            }
+        var name = (newName ?? string.Empty).Trim();
+        if (name.Length == 0) return false;
+        if (name.Length > 24) name = name[..24];
 
-            session.Name = name.Length > 24 ? name[..24] : name;
-            session.AutoNamed = false;
-            session.UpdatedAt = Clock.Now;
-            Save();
-            return true;
-        }
+        if (ActiveRepo is not { } repo) { lock (_gate) return _fallback.Rename(sourceKey, idNameOrIndex, name, Clock.Now); }
+
+        var candidate = Find(sourceKey, idNameOrIndex);
+        if (candidate is null || !AgentSessionStoreFallback.IsServer(candidate)) return false;
+        return repo.UpdateTitle(ChatAccess(sourceKey), candidate.Id, name, autoNamed: false, Clock.Now);
     }
 
-    /// <summary>服务器内置后端跑完一轮：记下对话。</summary>
     public void AppendTurn(string sourceKey, string sessionId, IReadOnlyList<(string Role, string Text)> messages)
     {
-        lock (_gate)
+        if (ActiveRepo is not { } repo) { lock (_gate) { _fallback.AppendTurn(sourceKey, sessionId, messages, Clock.Now); } return; }
+
+        var record = repo.GetSession(ChatAccess(sourceKey), sessionId);
+        if (record is null || record.Status != AgentSessionStatus.Active) return;
+
+        var windowed = AgentSessionSnapshotCodec.WindowMessages(messages, MaxTurns, MaxHistoryChars);
+        if (windowed.Count == 0) return;
+
+        var batchId = Guid.NewGuid().ToString("N")[..12];
+        var now = Clock.Now;
+        for (var i = 0; i < windowed.Count; i++)
         {
-            if (FindSession(sourceKey, sessionId) is not { } session || !IsServer(session))
+            var (roleStr, text) = windowed[i];
+            var role = roleStr == "assistant" ? AgentRolloutRole.Assistant
+                : roleStr == "system" ? AgentRolloutRole.System
+                : AgentRolloutRole.User;
+            var kind = role == AgentRolloutRole.Assistant ? AgentRolloutKind.AssistantMessage
+                : role == AgentRolloutRole.System ? AgentRolloutKind.SystemNotice
+                : AgentRolloutKind.UserInput;
+            var payload = i == 0 ? JsonSerializer.Serialize(new { legacyTurnBatch = batchId }) : "{}";
+            repo.AppendRollout(sessionId, new AgentRolloutEntry
             {
-                return;
-            }
-
-            session.History.Clear();
-            foreach (var (role, text) in messages)
-            {
-                if (text.Length > 0)
-                {
-                    session.History.Add(new HistoryEntry { Role = role, Text = text });
-                }
-            }
-
-            var total = session.History.Sum(h => h.Text.Length);
-            while (session.History.Count > 2 && (total > MaxHistoryChars || session.History.Count > MaxTurns * 2))
-            {
-                total -= session.History[0].Text.Length;
-                session.History.RemoveAt(0);
-            }
-
-            session.Turns = session.History.Count(h => h.Role == "user");
-            session.UpdatedAt = Clock.Now;
-            Save();
+                SessionId = sessionId,
+                EntryId = Guid.NewGuid().ToString("N"),
+                Kind = kind,
+                Role = role,
+                ContentText = text,
+                PayloadJson = payload,
+                CompactionEpoch = record.CompactionEpoch,
+                SourceSessionId = sessionId,
+            }, now);
         }
     }
 
-    /// <summary>开始一次任务（记流水），返回 runId。</summary>
-    public string StartRun(string sourceKey, string sessionId, string prompt, string? device)
+    public string StartRun(string sourceKey, string sessionId, string prompt)
     {
-        lock (_gate)
+        if (ActiveRepo is not { } repo) { lock (_gate) return _fallback.StartRun(sourceKey, sessionId, prompt, Clock.Now); }
+
+        var record = repo.GetSession(ChatAccess(sourceKey), sessionId);
+        if (record is null || record.Status != AgentSessionStatus.Active) return string.Empty;
+
+        var runId = AgentSessionSnapshotCodec.NewId();
+        var now = Clock.Now;
+        var shortPrompt = AgentSessionSnapshotCodec.Shorten(prompt, 80);
+        var payload = JsonSerializer.Serialize(new
         {
-            if (FindSession(sourceKey, sessionId) is not { } session || !IsServer(session))
-            {
-                return string.Empty;
-            }
-
-            var run = new SessionRun
-            {
-                Id = NewId(),
-                Prompt = Shorten(prompt, 80),
-                Device = device ?? session.Device,
-                PiSession = null
-            };
-            session.Runs.Insert(0, run);
-            while (session.Runs.Count > MaxRunsPerSession)
-            {
-                session.Runs.RemoveAt(session.Runs.Count - 1);
-            }
-
-            session.UpdatedAt = Clock.Now;
-            Save();
-            return run.Id;
-        }
+            type = "run_record",
+            runId,
+            prompt = shortPrompt,
+            ok = (bool?)null,
+            durationMs = 0L,
+            toolCalls = 0,
+            result = string.Empty,
+            atUnix = now.ToUnixTimeSeconds(),
+        });
+        repo.AppendRollout(sessionId, new AgentRolloutEntry
+        {
+            SessionId = sessionId,
+            EntryId = Guid.NewGuid().ToString("N"),
+            Kind = AgentRolloutKind.SystemNotice,
+            Role = AgentRolloutRole.System,
+            RunId = runId,
+            ContentText = shortPrompt,
+            PayloadJson = payload,
+            CompactionEpoch = record.CompactionEpoch,
+            SourceSessionId = sessionId,
+        }, now);
+        return runId;
     }
 
-    /// <summary>一次任务收尾：写回结果。</summary>
-    public void FinishRun(string sourceKey, string sessionId, string runId, bool ok, long durationMs,
-        int toolCalls, string result)
+    public void FinishRun(string sourceKey, string sessionId, string runId, bool ok, long durationMs, int toolCalls, string result)
     {
-        lock (_gate)
-        {
-            var session = FindSession(sourceKey, sessionId);
-            var run = session is { } owned && IsServer(owned)
-                ? owned.Runs.FirstOrDefault(r => r.Id == runId)
-                : null;
-            if (run is null)
-            {
-                return;
-            }
+        if (ActiveRepo is not { } repo) { lock (_gate) { _fallback.FinishRun(sourceKey, sessionId, runId, ok, durationMs, toolCalls, result, Clock.Now); } return; }
 
-            run.Ok = ok;
-            run.DurationMs = durationMs;
-            run.ToolCalls = toolCalls;
-            run.Result = Shorten(result, 160);
-            run.At = Clock.Now;
-            Save();
-        }
+        var access = ChatAccess(sourceKey);
+        var record = repo.GetSession(access, sessionId);
+        if (record is null) return;
+
+        var existingRun = ProjectRuns(repo, access, record).FirstOrDefault(r => r.Id == runId);
+        var now = Clock.Now;
+        var shortResult = AgentSessionSnapshotCodec.Shorten(result, 160);
+        var payload = JsonSerializer.Serialize(new
+        {
+            type = "run_record",
+            runId,
+            prompt = existingRun?.Prompt ?? string.Empty,
+            ok = (bool?)ok,
+            durationMs,
+            toolCalls,
+            result = shortResult,
+            atUnix = now.ToUnixTimeSeconds(),
+        });
+        repo.AppendRollout(sessionId, new AgentRolloutEntry
+        {
+            SessionId = sessionId,
+            EntryId = Guid.NewGuid().ToString("N"),
+            Kind = AgentRolloutKind.SystemNotice,
+            Role = AgentRolloutRole.System,
+            RunId = runId,
+            ContentText = shortResult,
+            PayloadJson = payload,
+            CompactionEpoch = record.CompactionEpoch,
+            SourceSessionId = sessionId,
+        }, now);
     }
 
-    /// <summary>
-    /// 用**模型综结的标题**改名（只覆盖自动名）。
-    /// 与旧版 <see cref="TitleFromPrompt"/> 的区别：不再“哪句指令就说哪句”，
-    /// 而是每轮跑完把整段会话的内容综结成一个能认出“这个会话在干什么”的标题。
-    /// 手动改过名（AutoNamed=false）的会话不动。
-    /// </summary>
     public bool SetAutoTitle(string sourceKey, string sessionId, string title)
     {
         var clean = (title ?? string.Empty).Replace('\n', ' ').Replace('\r', ' ').Trim().Trim('"', '“', '”', '\'');
-        if (clean.Length is 0 or > 24)
-        {
-            clean = clean.Length > 24 ? clean[..24] : string.Empty;
-        }
+        if (clean.Length > 24) clean = clean[..24];
+        if (clean.Length == 0) return false;
 
-        if (clean.Length == 0)
-        {
-            return false;
-        }
+        if (ActiveRepo is not { } repo) { lock (_gate) return _fallback.SetAutoTitle(sourceKey, sessionId, clean, Clock.Now); }
 
-        lock (_gate)
-        {
-            if (FindSession(sourceKey, sessionId) is not { } session || !session.AutoNamed)
-            {
-                return false;
-            }
-
-            if (session.Name == clean)
-            {
-                return false;   // 没变就不写盘
-            }
-
-            session.Name = clean;
-            session.UpdatedAt = Clock.Now;
-            Save();
-            return true;
-        }
+        var access = ChatAccess(sourceKey);
+        var record = repo.GetSession(access, sessionId);
+        if (record is null || !record.AutoNamed || record.Title == clean) return false;
+        return repo.UpdateTitle(access, sessionId, clean, autoNamed: true, Clock.Now);
     }
 
-    /// <summary>
-    /// 给“起标题”准备一段会话脉：最近几轮干了什么（用户怎么说、agent 回了什么）。
-    /// 只取内容不取日志流水，长度也有上限 —— 起个名不值得把整段会话都幸上去。
-    /// </summary>
     public string SessionDigest(string sourceKey, string sessionId, int maxRuns = 3)
     {
-        lock (_gate)
-        {
-            if (FindSession(sourceKey, sessionId) is not { } session)
-            {
-                return string.Empty;
-            }
-
-            var runs = session.Runs.Where(r => !string.IsNullOrWhiteSpace(r.Prompt)).ToList();
-            var picked = runs.Count > maxRuns ? runs.Skip(runs.Count - maxRuns).ToList() : runs;
-            var sb = new System.Text.StringBuilder();
-            for (var i = 0; i < picked.Count; i++)
-            {
-                var r = picked[i];
-                sb.Append("第 ").Append(i + 1).Append(" 轮·用户：").Append(Shorten(r.Prompt, 200)).Append('\n');
-                var answer = r.Ok == null ? "（还在跑）" : Shorten(r.Result ?? string.Empty, 200);
-                sb.Append("第 ").Append(i + 1).Append(" 轮·结果：").Append(answer).Append('\n');
-            }
-
-            return sb.ToString().Trim();
-        }
+        var session = Find(sourceKey, sessionId);
+        return session is null ? string.Empty : AgentSessionSnapshotCodec.FormatDigest(session, maxRuns);
     }
 
-    /// <summary>
-    /// 用任务的第一句话当占位标题（面板新建、//import 这类场景）。
-    /// 真正的标题由 agent 跑完后的模型综结来定（见 SetAutoTitle）。
-    /// </summary>
-    public static string AutoTitle(string prompt)
-    {
-        var text = (prompt ?? string.Empty).Replace('\n', ' ').Replace('\r', ' ').Trim();
-        if (text.Length == 0)
-        {
-            return "新会话";
-        }
+    public static string AutoTitle(string prompt) => AgentSessionSnapshotCodec.AutoTitle(prompt);
 
-        var prefixes = new[] { "帮我看看", "帮我看下", "帮我看一下", "看一下", "看看", "看下", "查一下", "查下", "帮我", "帮忙", "麻烦", "给我", "请", "去", "来" };
-        var changed = true;
-        while (changed)
-        {
-            changed = false;
-            foreach (var prefix in prefixes)
-            {
-                if (text.StartsWith(prefix, StringComparison.Ordinal) && text.Length > prefix.Length + 1)
-                {
-                    text = text[prefix.Length..].TrimStart();
-                    changed = true;
-                }
-            }
-        }
-
-        text = System.Text.RegularExpressions.Regex.Replace(text, @"\s+", " ").Trim();
-        return text.Length <= 16 ? text : text[..16] + "…";
-    }
-
-    /// <summary>所有聊天的会话总览（面板与 //sessions all 用）。</summary>
     public List<(string SourceKey, List<AgentSession> Sessions)> AllChats()
     {
-        lock (_gate)
+        if (ActiveRepo is null) { lock (_gate) return _fallback.AllChats(); }
+
+        var result = new List<(string SourceKey, List<AgentSession> Sessions)>();
+        foreach (var key in AgentSessionRepository.ListActiveChatScopeKeys())
         {
-            return _chats
-                .Select(kv => (kv.Key, Sessions: kv.Value.Sessions.Where(IsServer).OrderByDescending(s => s.UpdatedAt).ToList()))
-                .Where(kv => kv.Sessions.Count > 0)
-                .OrderByDescending(x => x.Sessions[0].UpdatedAt)
-                .ToList();
+            var sessions = List(key);
+            if (sessions.Count > 0) result.Add((key, sessions));
         }
+        return result.OrderByDescending(x => x.Sessions[0].UpdatedAt).ToList();
     }
 
-    // ══════════ pi 里的会话（设备上报，供“从 pi 导入”）══════════
-
-    /// <summary>记住某台设备上报的 pi 会话列表。</summary>
-    public void RememberPiSessions(string device, List<JsonObject> list)
+    private AgentSession CreateSql(IAgentSessionRepository repo, AgentAccessContext access, string sourceKey, string? name, bool autoNamed)
     {
-        lock (_gate)
+        var existing = repo.ListSessions(access, AgentScopeKind.ChatAgent, sourceKey, includeArchived: false, limit: 50);
+        if (existing.Count >= MaxSessionsPerChat)
         {
-            _piSessions[device] = list.Select(x => x.DeepClone().AsObject()).ToList();
-        }
-    }
-
-    /// <summary>最近一次设备上报的 pi 会话（可能空/过期）。</summary>
-    public List<JsonObject> LastPiSessions(string? device = null)
-    {
-        lock (_gate)
-        {
-            if (device is { Length: > 0 } && _piSessions.TryGetValue(device, out var one))
-            {
-                return one.Select(x => x.DeepClone().AsObject()).ToList();
-            }
-
-            return _piSessions.Values.SelectMany(v => v).Select(x => x.DeepClone().AsObject()).ToList();
-        }
-    }
-
-    // ══════════ 内部 ══════════
-
-    /// <summary>pi 会话命名规则：`qqchat-&lt;聊天&gt;-&lt;会话id&gt;`（不对外暴露实现细节，统一从这里生成）。</summary>
-    private readonly record struct PiSessionNamer(string SourceKey, string SessionId)
-    {
-        public string Value => $"qqchat-{SourceKey.Replace(":", "-")}-{SessionId}";
-    }
-
-    private static string NewId() => Guid.NewGuid().ToString("N")[..8];
-
-    private static string Shorten(string text, int max)
-    {
-        var one = (text ?? string.Empty).Replace('\n', ' ').Trim();
-        return one.Length <= max ? one : one[..max] + "…";
-    }
-
-    private ChatSessions EnsureChat(string sourceKey)
-    {
-        if (!_chats.TryGetValue(sourceKey, out var chat))
-        {
-            chat = new ChatSessions();
-            _chats[sourceKey] = chat;
+            var victim = existing.Where(s => !s.IsCurrent).OrderBy(s => s.LastActivityUnix).FirstOrDefault()
+                ?? existing.OrderBy(s => s.LastActivityUnix).FirstOrDefault();
+            if (victim is not null) repo.UpdateStatus(access, victim.SessionId, AgentSessionStatus.Deleted, Clock.Now);
         }
 
-        return chat;
+        var title = name is { Length: > 0 } n ? (n.Length > 24 ? n[..24] : n) : $"会话{existing.Count + 1}";
+        var now = Clock.Now;
+        var created = repo.CreateSession(access, new AgentSessionRecord
+        {
+            SessionId = AgentSessionSnapshotCodec.NewId(),
+            ScopeKind = AgentScopeKind.ChatAgent,
+            ScopeKey = sourceKey,
+            Title = title,
+            AutoNamed = autoNamed,
+            Status = AgentSessionStatus.Active,
+            IsCurrent = true,
+            CreatedUnix = now.ToUnixTimeSeconds(),
+            UpdatedUnix = now.ToUnixTimeSeconds(),
+            LastActivityUnix = now.ToUnixTimeSeconds(),
+        }, now);
+        return ProjectSession(repo, access, created);
     }
 
-    private AgentSession? FindSession(string sourceKey, string sessionId)
-        => _chats.TryGetValue(sourceKey, out var chat)
-            ? chat.Sessions.FirstOrDefault(s => s.Id == sessionId)
-            : null;
-
-    private static AgentSession? Resolve(ChatSessions chat, string idNameOrIndex)
+    private static AgentSession ProjectSession(IAgentSessionRepository repo, AgentAccessContext access, AgentSessionRecord record)
     {
-        var key = (idNameOrIndex ?? string.Empty).Trim();
-        if (key.Length == 0)
+        var entries = repo.ReadRolloutPage(access, record.SessionId, record.CompactionEpoch, null, AgentRetentionPolicy.MaxRolloutPageLimit).Items;
+        var history = AgentSessionSnapshotCodec.ProjectHistoryEntries(entries);
+        var runs = AgentSessionSnapshotCodec.ProjectRunEntries(entries, MaxRunsPerSession);
+        return new AgentSession
         {
-            return null;
-        }
-
-        var ordered = chat.Sessions.OrderByDescending(s => s.UpdatedAt).ToList();
-        if (int.TryParse(key, out var index) && index >= 1 && index <= ordered.Count)
-        {
-            return ordered[index - 1];
-        }
-
-        return chat.Sessions.FirstOrDefault(s => string.Equals(s.Id, key, StringComparison.OrdinalIgnoreCase))
-               ?? chat.Sessions.Where(s => string.Equals(s.Name, key, StringComparison.OrdinalIgnoreCase))
-                   .OrderByDescending(s => s.UpdatedAt).FirstOrDefault();
-    }
-
-    private AgentSession CreateLocked(string sourceKey, ChatSessions chat, string backend, string? name, string? device,
-        string? piSessionId = null, bool piOwned = true)
-    {
-        if (backend != "server") throw new InvalidOperationException("host_backend_removed");
-
-        // 旧 host 会话是只读归档，不能计入 server 配额，也不能被自动淘汰。
-        // 上限只约束活跃 server 会话；归档即使超过 12 条也原样保留。
-        var serverSessions = chat.Sessions.Where(IsServer).ToList();
-        if (serverSessions.Count >= MaxSessionsPerChat)
-        {
-            var keep = chat.Current.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var victim = serverSessions.Where(s => !keep.Contains(s.Id)).OrderBy(s => s.UpdatedAt).FirstOrDefault();
-            if (victim is not null)
-            {
-                chat.Sessions.Remove(victim);
-            }
-        }
-
-        var id = NewId();
-        var session = new AgentSession
-        {
-            Id = id,
-            Name = name is { Length: > 0 } n ? (n.Length > 24 ? n[..24] : n) : $"会话{chat.Sessions.Count(IsServer) + 1}",
-            AutoNamed = name is not { Length: > 0 },
-            Backend = backend == "server" ? "server" : "host",
-            Device = device,
-            PiOwned = piOwned,
-            PiSessionId = backend == "server" ? string.Empty : (piSessionId ?? new PiSessionNamer(sourceKey, id).Value),
-
-            // 会话的时间戳由**这里**显式写：Domain 的 AgentSession 默认是 default（Domain 不许读时钟）。
-            CreatedAt = Clock.Now,
-            UpdatedAt = Clock.Now,
+            Id = record.SessionId,
+            Name = record.Title,
+            AutoNamed = record.AutoNamed,
+            Backend = "server",
+            CreatedAt = DateTimeOffset.FromUnixTimeSeconds(record.CreatedUnix),
+            UpdatedAt = DateTimeOffset.FromUnixTimeSeconds(record.UpdatedUnix),
+            Turns = history.Count(h => h.Role == "user"),
+            History = history.Select(h => new HistoryEntry { Role = h.Role, Text = h.Text }).ToList(),
+            Runs = runs,
         };
-
-        chat.Sessions.Add(session);
-        return session;
     }
 
-    private void Load()
+    private static List<(string Role, string Text)> ProjectHistory(IAgentSessionRepository repo, AgentAccessContext access, AgentSessionRecord record)
+        => AgentSessionSnapshotCodec.ProjectHistoryEntries(
+            repo.ReadRolloutPage(access, record.SessionId, record.CompactionEpoch, null, AgentRetentionPolicy.MaxRolloutPageLimit).Items);
+
+    private static List<SessionRun> ProjectRuns(IAgentSessionRepository repo, AgentAccessContext access, AgentSessionRecord record)
+        => AgentSessionSnapshotCodec.ProjectRunEntries(
+            repo.ReadRolloutPage(access, record.SessionId, record.CompactionEpoch, null, AgentRetentionPolicy.MaxRolloutPageLimit).Items,
+            MaxRunsPerSession);
+
+    private void LoadLegacySnapshots()
     {
         try
         {
-            var snapshot = TextSnapshotFile.Read(_path);
-            if (snapshot is null) return;
-            using var doc = JsonDocument.Parse(snapshot);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object ||
-                !doc.RootElement.TryGetProperty("chats", out var chats) ||
-                chats.ValueKind != JsonValueKind.Object)
+            var migrated = TextSnapshotFile.Read(_path + ".migrated");
+            var raw = migrated ?? TextSnapshotFile.Read(_path);
+            if (raw is null) return;
+
+            var parsed = new Dictionary<string, AgentChatSessions>(StringComparer.Ordinal);
+            AgentSessionSnapshotCodec.ReadStore(raw, Clock.Now, parsed);
+            foreach (var (key, chat) in parsed)
             {
-                return;
+                var hostOnly = chat.Sessions.Where(s => !AgentSessionStoreFallback.IsServer(s)).ToList();
+                if (hostOnly.Count > 0) _legacyHostChats[key] = new AgentChatSessions { Sessions = hostOnly };
+                _fallback.SeedChat(key, chat);
             }
-
-            foreach (var entry in chats.EnumerateObject())
-            {
-                var value = entry.Value;
-                if (value.ValueKind != JsonValueKind.Object)
-                {
-                    continue;
-                }
-
-                var chat = new ChatSessions();
-                if (value.TryGetProperty("current", out var current) && current.ValueKind == JsonValueKind.Object)
-                {
-                    foreach (var cur in current.EnumerateObject())
-                    {
-                        if (cur.Value.ValueKind == JsonValueKind.String && cur.Value.GetString() is { Length: > 0 } id)
-                        {
-                            chat.Current[cur.Name] = id;
-                        }
-                    }
-                }
-
-                if (value.TryGetProperty("sessions", out var sessions) && sessions.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var item in sessions.EnumerateArray())
-                    {
-                        if (ReadSession(item) is { } session)
-                        {
-                            chat.Sessions.Add(session);
-                        }
-                    }
-                }
-
-                _chats[entry.Name] = chat;
-            }
-
-            _log($"执行会话已恢复：{_chats.Count} 个聊天 / {_chats.Sum(c => c.Value.Sessions.Count)} 个会话");
         }
         catch (Exception ex)
         {
-            // 文件坏了就当没有（会话丢了能再建，不能因此起不来）
             _log($"执行会话文件读不了，按空的继续：{ex.Message}");
         }
     }
 
-    /// <summary>读一条会话；兼容两种历史格式：① 扁平（现在）② 老的两层（execs[] 里放着真数据）。</summary>
-    private static AgentSession? ReadSession(JsonElement item)
-    {
-        if (item.ValueKind != JsonValueKind.Object)
-        {
-            return null;
-        }
-
-        var id = Str(item, "id");
-        if (string.IsNullOrWhiteSpace(id))
-        {
-            return null;
-        }
-
-        // 老格式：数据在 execs[] 里（一个话题下的小会话）→ 摊平成多个会话（管理员要的就是扁平的）
-        if (item.TryGetProperty("execs", out var execs) && execs.ValueKind == JsonValueKind.Array)
-        {
-            var parentName = Str(item, "name") ?? "会话";
-            var backend = Str(item, "backend") ?? "host";
-            var device = Str(item, "device");
-            var currentExec = Str(item, "currentExecId");
-            var flat = new List<AgentSession>();
-            foreach (var exec in execs.EnumerateArray())
-            {
-                if (exec.ValueKind != JsonValueKind.Object)
-                {
-                    continue;
-                }
-
-                var execId = Str(exec, "id") ?? NewId();
-                flat.Add(new AgentSession
-                {
-                    Id = execId,
-                    Name = Str(exec, "name") ?? parentName,
-                    AutoNamed = !exec.TryGetProperty("autoNamed", out var an) || an.ValueKind != JsonValueKind.False,
-                    Backend = backend == "server" ? "server" : "host",
-                    Device = device,
-                    PiSessionId = Str(exec, "piSession") ?? string.Empty,
-                    PiOwned = !exec.TryGetProperty("piOwned", out var po) || po.ValueKind != JsonValueKind.False,
-                    Turns = Int(exec, "turns"),
-                    CreatedAt = Time(exec, "createdAt") ?? Clock.Now,
-                    UpdatedAt = Time(exec, "updatedAt") ?? Clock.Now,
-                    History = ReadHistory(exec),
-                    Runs = ReadRuns(exec)
-                });
-            }
-
-            if (flat.Count == 0)
-            {
-                return null;
-            }
-
-            // 老的“当前”语义：只保留那个；其他的也留着（用户要的就是能切）
-            var current = flat.FirstOrDefault(f => f.Id == currentExec) ?? flat[0];
-            current.UpdatedAt = Clock.Now;
-            return current;
-        }
-
-        return new AgentSession
-        {
-            Id = id,
-            Name = Str(item, "name") ?? "会话",
-            AutoNamed = !item.TryGetProperty("autoNamed", out var an2) || an2.ValueKind != JsonValueKind.False,
-            Backend = (Str(item, "backend") ?? "host") == "server" ? "server" : "host",
-            Device = Str(item, "device"),
-            PiSessionId = Str(item, "piSession") ?? string.Empty,
-            PiOwned = !item.TryGetProperty("piOwned", out var po2) || po2.ValueKind != JsonValueKind.False,
-            Turns = Int(item, "turns"),
-            CreatedAt = Time(item, "createdAt") ?? Clock.Now,
-            UpdatedAt = Time(item, "updatedAt") ?? Clock.Now,
-            History = ReadHistory(item),
-            Runs = ReadRuns(item)
-        };
-    }
-
-    private static List<HistoryEntry> ReadHistory(JsonElement obj)
-    {
-        var list = new List<HistoryEntry>();
-        if (obj.TryGetProperty("history", out var history) && history.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var h in history.EnumerateArray())
-            {
-                if (h.ValueKind == JsonValueKind.Object)
-                {
-                    list.Add(new HistoryEntry { Role = Str(h, "role") ?? "user", Text = Str(h, "text") ?? string.Empty });
-                }
-            }
-        }
-
-        return list;
-    }
-
-    private static List<SessionRun> ReadRuns(JsonElement obj)
-    {
-        var list = new List<SessionRun>();
-        if (obj.TryGetProperty("runs", out var runs) && runs.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var r in runs.EnumerateArray())
-            {
-                if (r.ValueKind != JsonValueKind.Object)
-                {
-                    continue;
-                }
-
-                list.Add(new SessionRun
-                {
-                    Id = Str(r, "id") ?? NewId(),
-                    Prompt = Str(r, "prompt") ?? string.Empty,
-                    Result = Str(r, "result") ?? string.Empty,
-                    Device = Str(r, "device"),
-                    PiSession = Str(r, "piSession"),
-                    Ok = r.TryGetProperty("ok", out var ok) && ok.ValueKind is JsonValueKind.True or JsonValueKind.False
-                        ? ok.GetBoolean()
-                        : null,
-                    DurationMs = r.TryGetProperty("durationMs", out var dm) && dm.TryGetInt64(out var dmv) ? dmv : 0,
-                    ToolCalls = r.TryGetProperty("toolCalls", out var tc) && tc.TryGetInt32(out var tcv) ? tcv : 0,
-                    At = Time(r, "at") ?? Clock.Now
-                });
-            }
-        }
-
-        return list;
-    }
-
-    private void Save()
-    {
-        try
-        {
-            var chats = new JsonObject();
-            foreach (var (key, chat) in _chats)
-            {
-                var current = new JsonObject();
-                foreach (var (backend, id) in chat.Current)
-                {
-                    current[backend] = id;
-                }
-
-                var sessions = new JsonArray();
-                foreach (var s in chat.Sessions)
-                {
-                    var history = new JsonArray();
-                    foreach (var h in s.History)
-                    {
-                        history.Add(new JsonObject { ["role"] = h.Role, ["text"] = h.Text });
-                    }
-
-                    var runs = new JsonArray();
-                    foreach (var r in s.Runs)
-                    {
-                        runs.Add(new JsonObject
-                        {
-                            ["id"] = r.Id,
-                            ["at"] = r.At.ToString("O"),
-                            ["prompt"] = r.Prompt,
-                            ["ok"] = r.Ok,
-                            ["durationMs"] = r.DurationMs,
-                            ["toolCalls"] = r.ToolCalls,
-                            ["result"] = r.Result,
-                            ["device"] = r.Device,
-                            ["piSession"] = r.PiSession
-                        });
-                    }
-
-                    sessions.Add(new JsonObject
-                    {
-                        ["id"] = s.Id,
-                        ["name"] = s.Name,
-                        ["autoNamed"] = s.AutoNamed,
-                        ["backend"] = s.Backend,
-                        ["device"] = s.Device,
-                        ["piSession"] = s.PiSessionId,
-                        ["piOwned"] = s.PiOwned,
-                        ["turns"] = s.Turns,
-                        ["createdAt"] = s.CreatedAt.ToString("O"),
-                        ["updatedAt"] = s.UpdatedAt.ToString("O"),
-                        ["history"] = history,
-                        ["runs"] = runs
-                    });
-                }
-
-                chats[key] = new JsonObject { ["current"] = current, ["sessions"] = sessions };
-            }
-
-            var payload = new JsonObject { ["chats"] = chats };
-            var dir = Path.GetDirectoryName(_path);
-            if (!string.IsNullOrEmpty(dir))
-            {
-                Directory.CreateDirectory(dir);
-            }
-
-            TextSnapshotFile.Write(_path, payload.ToJsonString());
-        }
-        catch (Exception ex)
-        {
-            _log($"执行会话文件写失败：{ex.Message}");
-        }
-    }
-
-    private static string? Str(JsonElement obj, string key)
-        => obj.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-
-    private static int Int(JsonElement obj, string key)
-        => obj.TryGetProperty(key, out var v) && v.TryGetInt32(out var i) ? i : 0;
-
-    private static DateTimeOffset? Time(JsonElement obj, string key)
-        => obj.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String &&
-           DateTimeOffset.TryParse(v.GetString(), out var parsed)
-            ? parsed
-            : null;
+    private static AgentAccessContext ChatAccess(string sourceKey)
+        => new(AgentScopeKind.ChatAgent, sourceKey, IsOwner: false);
 }

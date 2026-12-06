@@ -27,14 +27,6 @@ public sealed class AgentTask
     /// </summary>
     public string? Instructions { get; init; }
 
-    /// <summary>host 历史字段：这个任务派给哪台设备（服务器路径为空）。</summary>
-    public string? TargetDevice { get; init; }
-
-    /// <summary>host 历史字段：实际执行它的外部设备名（服务器路径为空）。</summary>
-    internal string? ConnectionId { get; set; }
-
-    public string? DeviceName { get; set; }
-
     /// <summary>会话标识（服务器任务目前为空；保留字段兼容旧数据）。</summary>
     public required string Session { get; init; }
 
@@ -52,9 +44,6 @@ public sealed class AgentTask
     public IReadOnlyList<McpToolInfo> PythonToolLeases { get; set; } = [];
 
     public int TimeoutSeconds { get; set; }
-
-    /// <summary>配置里那个模型名在这台设备上不存在时，记下原值（历史字段）。</summary>
-    public string? ModelFallbackFrom { get; set; }
 
     /// <summary>这一轮对应的“小会话”记录 id（跑完回写结果）。</summary>
     public string? RunId { get; set; }

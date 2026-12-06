@@ -165,6 +165,7 @@ public sealed partial class WebUiServer
 
     private void MountPlatformWebhooks()
     {
+        MountExecutionNodeEndpoints();
         if (_platformRegistry is null) return;
         foreach (var adapter in _platformRegistry.Adapters)
         {
@@ -180,6 +181,29 @@ public sealed partial class WebUiServer
                 MaxConcurrency: 16,
                 BodyReadTimeout: TimeSpan.FromSeconds(30)));
         }
+    }
+
+    private void MountExecutionNodeEndpoints()
+    {
+        if (_executionNodeHub is null) return;
+        var hub = _executionNodeHub;
+        _webhooks.RegisterWebSocket(new PlatformWebSocketRegistration(
+            "execution-nodes",
+            "/ws/execution-nodes",
+            hub.HandleWebSocketAsync,
+            IsEnabled: () => hub.IsEnabled,
+            MaxConcurrency: 8));
+        var callback = hub.CreateCallbackWebhookHandler();
+        _webhooks.RegisterWebhook(new PlatformWebhookRegistration(
+            callback.PlatformId,
+            callback.RoutePath,
+            callback,
+            IsEnabled: () => hub.IsEnabled,
+            MaxBodyBytes: 16_384,
+            MaxConcurrency: 16,
+            BodyReadTimeout: TimeSpan.FromSeconds(10),
+            DisabledErrorCode: "execution_nodes_disabled",
+            DisabledReason: "execution_nodes_disabled"));
     }
 
     private bool ResolvePlatformWebhookEnabled(PlatformContext context)

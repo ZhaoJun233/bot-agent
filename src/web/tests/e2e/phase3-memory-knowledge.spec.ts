@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { connectToApp, goToSettingsSection } from './_helpers/navigation'
 
 const ADMIN_TOKEN = 'synthetic-web-admin-token'
 const READ_TOKEN = 'synthetic-web-read-token'
@@ -6,13 +7,7 @@ const adminHeaders = { Authorization: 'Bearer ' + ADMIN_TOKEN }
 const readHeaders = { Authorization: 'Bearer ' + READ_TOKEN }
 
 async function connectAdmin(page: Page): Promise<void> {
-  await page.goto('/')
-  const token = page.getByTestId('token-input')
-  if (await token.isVisible()) {
-    await token.fill(ADMIN_TOKEN)
-    await page.getByTestId('connect-button').click()
-  }
-  await expect(page.getByTestId('overview')).toBeVisible()
+  await connectToApp(page, ADMIN_TOKEN)
 }
 
 async function resetKnowledgeSettings(request: APIRequestContext): Promise<void> {
@@ -40,7 +35,7 @@ test('Phase 3: 20-package knowledge settings, unified-memory governance card, an
     await connectAdmin(page)
 
     // 1. Plugin Center renders 20th bundled package (preset.feature.knowledge) and opens declarative settings dialog
-    await page.getByTestId('nav-plugins').click()
+    await goToSettingsSection(page, 'plugins')
     await expect(page.getByTestId('plugins-page')).toBeVisible()
     const enablePluginsAdmin = page.getByTestId('plugins-enable-admin')
     if (await enablePluginsAdmin.isVisible()) {

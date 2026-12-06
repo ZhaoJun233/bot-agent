@@ -40,6 +40,7 @@ using BotAgent.Services.Settings;
 using BotAgent.Services.Plugins;
 using BotAgent.Services.Evaluation;
 using BotAgent.Services.Mcp;
+using BotAgent.Services.Tools;
 namespace BotAgent.Host;
 
 internal static partial class CompositionRoot
@@ -140,9 +141,8 @@ internal static partial class CompositionRoot
         a.ProfileProvenance = new Services.Profiles.AttestedProfileProvenanceRegistry(
             () => AppDatabase.GetMeta(Services.Profiles.AttestedProfileProvenanceRegistry.MetaKey),
             val => AppDatabase.SetMeta(Services.Profiles.AttestedProfileProvenanceRegistry.MetaKey, val));
-        // agent 命令（//）：会话台账 + 内置/外部两路后端
-        a.Sessions = new AgentSessionStore(
-            Path.Combine(AppPaths.DataDir, "agent-sessions.json"), msg => FileLog.Write("Agent", msg));
+        var localTarget = AssembleExecutionAndSessionKernel(a);
+        a.Sessions = new AgentSessionStore(Path.Combine(AppPaths.DataDir, "agent-sessions.json"), msg => FileLog.Write("Agent", msg));
         var serverAgentHttp = new HttpFetcher(
             TimeSpan.FromSeconds(60),
             msg => FileLog.Write("Net", msg),
@@ -154,7 +154,8 @@ internal static partial class CompositionRoot
             serverAgentHttp,
             msg => FileLog.Write("ServerAgent", msg), a.Mcp.UseCase,
             (sourceKey, toolId, args, token) => ExecuteSameScopeReadPluginToolAsync(a, sourceKey, toolId, args, token),
-            sourceKey => ListSameScopeReadPluginTools(a, sourceKey));
+            sourceKey => ListSameScopeReadPluginTools(a, sourceKey),
+            executionTarget: localTarget);
         a.AgentCmds = new AgentCommandService(a.Box, a.Source, a.Brain, a.Registry, a.Ui, a.Sessions, a.ServerAgent,
             new AgentImageStore(),
             new AgentHooks(
@@ -190,7 +191,27 @@ internal static partial class CompositionRoot
         a.TaskPrepare = taskPrepare;
         a.AgentCmds.BindTaskRuntime(taskRuntime, taskPrepare, a.AccessRoles, () => a.Approvals.Approvers());
         a.Approvals.BindRuntimeTaskApprovals(a.AgentCmds.HasPendingRuntimeApprovalInConversation, a.AgentCmds.TryHandleRuntimeTaskApproval);
-        a.Approvals.BindPeriodicSweep(now => taskRuntime.SweepApprovals(now));
+        long lastAgentPruneUnix = 0;
+        a.Approvals.BindPeriodicSweep(now =>
+        {
+            taskRuntime.SweepApprovals(now);
+            var nowUnix = now.ToUnixTimeSeconds();
+            var prev = Volatile.Read(ref lastAgentPruneUnix);
+            if (nowUnix - prev >= 21600 && Interlocked.CompareExchange(ref lastAgentPruneUnix, nowUnix, prev) == prev)
+            {
+                var (deletedAttempts, deletedRollout, workspaceBytes) = a.SessionRepository!.PruneRetention(now);
+                if (deletedAttempts > 0 || deletedRollout > 0)
+                    FileLog.Write("AgentStorage", $"Q8 留存裁剪：attempts={deletedAttempts}，chat_rollout={deletedRollout}，workspace_bytes={workspaceBytes}");
+                if (BotAgent.Domain.Agent.AgentRetentionPolicy.IsWorkspaceSoftLimitExceeded(workspaceBytes))
+                    FileLog.Warn("AgentStorage", $"workspace:owner 会话存储已达 {workspaceBytes / (1024 * 1024)} MiB，接近或超过 256 MiB 软上限。");
+            }
+            if (a.WakeDispatcher is { } wakeDispatcher)
+            {
+                _ = wakeDispatcher.FlushDueBuffersAsync().AsTask().ContinueWith(
+                    t => FileLog.Write("Wake", $"周期唤醒投递巡检异常: {t.Exception?.GetBaseException().GetType().Name}"),
+                    TaskContinuationOptions.OnlyOnFaulted);
+            }
+        });
 
         a.Background = new BackgroundEvaluatorQueue(new BackgroundEvaluatorOptions
         {
@@ -212,12 +233,64 @@ internal static partial class CompositionRoot
             dispatchTask: (scopeKey, prompt, ct) => DispatchScheduledAgentTask(a, scopeKey, prompt, ct),
             utcNow: () => BotAgent.Adapters.Time.Clock.UtcNow,
             log: a.Ui.EmitLog,
-            pluginGate: a.PluginGate);
+            pluginGate: a.PluginGate,
+            dispatchSessionExecution: (job, schedUnix, prompt, ct) => DispatchScheduledSessionExecutionAsync(a, job, schedUnix, prompt, ct));
         a.ScheduledJobs = new BotAgent.Engine.Scheduler.ScheduledJobRunner(
             a.ScheduledJobStore,
             delivery,
             () => BotAgent.Adapters.Time.Clock.UtcNow,
-            a.Ui.EmitLog);
+            a.Ui.EmitLog,
+            isExecutionSessionArchived: sid => a.SessionRepository?.GetSessionInternal(sid) is not { Status: BotAgent.Domain.Agent.AgentSessionStatus.Active });
+    }
+
+    private static async Task<BotAgent.Domain.Scheduler.ScheduledDeliveryResult> DispatchScheduledSessionExecutionAsync(
+        Assembly a,
+        BotAgent.Domain.Scheduler.ScheduledJobRecord job,
+        long scheduledUnix,
+        string prompt,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!a.Box.Current.EnableAgentBridge)
+            return new(false, BotAgent.Domain.Scheduler.ScheduledDeliveryStatus.Skipped, "agent_bridge_disabled");
+        if (!a.Box.Current.EnableServerAgent)
+            return new(false, BotAgent.Domain.Scheduler.ScheduledDeliveryStatus.Skipped, "server_agent_disabled");
+        if (a.SessionRepository is null || a.SessionCoordinator is null || string.IsNullOrWhiteSpace(job.ExecutionSessionId))
+            return new(false, BotAgent.Domain.Scheduler.ScheduledDeliveryStatus.Failed, "agent_sessions_unavailable");
+
+        var session = a.SessionRepository.GetSessionInternal(job.ExecutionSessionId.Trim());
+        if (session is null)
+            return new(false, BotAgent.Domain.Scheduler.ScheduledDeliveryStatus.Failed, "execution_session_not_found");
+        if (session.ScopeKind == BotAgent.Domain.Agent.AgentScopeKind.Subagent)
+            return new(false, BotAgent.Domain.Scheduler.ScheduledDeliveryStatus.Skipped, "wake_subagent_forbidden");
+        if (session.Status != BotAgent.Domain.Agent.AgentSessionStatus.Active)
+            return new(false, BotAgent.Domain.Scheduler.ScheduledDeliveryStatus.Skipped, "execution_session_archived");
+
+        var idempKey = $"sched:{job.JobId}:{scheduledUnix}";
+        var metadata = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            jobId = job.JobId,
+            originScopeKey = job.EffectiveOriginScopeKey,
+            executionSessionId = session.SessionId,
+            deliveryTargetKey = job.EffectiveDeliveryTargetKey,
+        });
+        var contextText = $"[ScheduledTask:{job.JobId} origin={job.EffectiveOriginScopeKey} delivery={job.EffectiveDeliveryTargetKey}] {prompt}";
+        await a.SessionCoordinator.InjectContextAsync(session.SessionId, "schedule", contextText, metadata, idempKey, ct).ConfigureAwait(false);
+
+        var access = new BotAgent.Domain.Agent.AgentAccessContext(
+            session.ScopeKind,
+            session.ScopeKey,
+            session.ScopeKind == BotAgent.Domain.Agent.AgentScopeKind.WorkspaceOwner,
+            session.SessionId);
+        var fresh = a.SessionRepository.GetSessionInternal(session.SessionId);
+        if (fresh is { Status: BotAgent.Domain.Agent.AgentSessionStatus.Active, ActiveRunId: null })
+        {
+            var cont = await a.SessionCoordinator.ContinueAsync(access, session.SessionId, ct).ConfigureAwait(false);
+            return cont.Accepted
+                ? new(true, BotAgent.Domain.Scheduler.ScheduledDeliveryStatus.Succeeded, $"session_dispatched:{cont.RunId}")
+                : new(false, BotAgent.Domain.Scheduler.ScheduledDeliveryStatus.Failed, cont.ReasonCode);
+        }
+        return new(true, BotAgent.Domain.Scheduler.ScheduledDeliveryStatus.Succeeded, "session_queued");
     }
 
     private static Task<(bool Delivered, string Code)> DispatchScheduledAgentTask(
@@ -383,5 +456,239 @@ internal static partial class CompositionRoot
             }
         }
         return count == 1 ? (match?.InstanceId ?? string.Empty) : string.Empty;
+    }
+
+    private static BotAgent.Headless.Adapters.Execution.LocalContainerExecutionTarget AssembleExecutionAndSessionKernel(Assembly a)
+    {
+        var legacySessionsPath = Path.Combine(AppPaths.DataDir, "agent-sessions.json");
+        StorageModule::BotAgent.Adapters.Persistence.LegacyAgentSessionImporter.ImportIfNeeded(
+            legacySessionsPath, msg => FileLog.Write("Agent", msg));
+        var sessionRepo = new StorageModule::BotAgent.Adapters.Persistence.AgentSessionRepository();
+        var subagentRepo = new StorageModule::BotAgent.Adapters.Persistence.AgentSubagentStore();
+        var suspensionRepo = new StorageModule::BotAgent.Adapters.Persistence.AgentToolSuspensionStore();
+        var envSnapshotRepo = new StorageModule::BotAgent.Adapters.Persistence.AgentEnvSnapshotStore();
+        var skillDiscovery = new BotAgent.Headless.Adapters.Execution.SkillDiscoveryAdapter(() =>
+            a.Plugins.GetContributions<ISkillProviderContribution>()
+                .SelectMany(c => c.GetDeclaredSkills())
+                .ToArray());
+        var localTarget = new BotAgent.Headless.Adapters.Execution.LocalContainerExecutionTarget(
+            () => string.IsNullOrWhiteSpace(a.Box.Current.AgentServerWorkDir) ? "/data" : a.Box.Current.AgentServerWorkDir.Trim(),
+            discovery: skillDiscovery);
+        a.OwnedTransports.Add(localTarget);
+        a.ExecutionTarget = localTarget;
+        var targetRegistry = new BotAgent.Headless.Adapters.Execution.ExecutionTargetRegistry();
+        targetRegistry.Register(localTarget, "local.container", "Local Container");
+        a.ExecutionTargets = targetRegistry;
+        var handleAffinity = new BotAgent.Engine.Agent.ProcessHandleAffinityMap();
+        a.ProcessHandleAffinity = handleAffinity;
+        a.ExecutionNodeHub = BuildExecutionNodeHubIfEnabled(a, targetRegistry, handleAffinity);
+        var envBuilder = new BotAgent.Engine.Agent.EnvironmentSnapshotBuilder(
+            envSnapshotRepo,
+            sessionRepo,
+            () => BotAgent.Adapters.Time.Clock.Now,
+            () =>
+            {
+                var wd = a.Box.Current.AgentServerWorkDir;
+                return string.IsNullOrWhiteSpace(wd) ? [AppPaths.DataDir] : [wd.Trim(), AppPaths.DataDir];
+            });
+        var toolApprovals = new BotAgent.Engine.Agent.ToolApprovalCoordinator(
+            suspensionRepo,
+            sessionRepo,
+            a.Approvals.Store,
+            () => BotAgent.Adapters.Time.Clock.Now,
+            () => a.Approvals.Capabilities.Policy.PolicyVersion,
+            () => a.Approvals.Approvers(),
+            isLeaseValid: scopeKey =>
+            {
+                if (!scopeKey.StartsWith("qq", StringComparison.OrdinalIgnoreCase) && !scopeKey.StartsWith("group:", StringComparison.OrdinalIgnoreCase))
+                    return true;
+                var lease = PlatformSourceExecution.Current;
+                return lease is null || lease.IsCurrent;
+            },
+            onWaiting: s => a.OnToolApprovalWaiting?.Invoke(s));
+        a.ToolApprovals = toolApprovals;
+        var execLoop = new BotAgent.Engine.Agent.AgentExecutionLoop(
+            sessionRepo, a.AgentModel, targetRegistry, envBuilder, toolApprovals,
+            () => BotAgent.Adapters.Time.Clock.Now,
+            () => a.Box.Current.EnableApprovals);
+        a.ExecutionLoop = execLoop;
+        a.SessionRepository = sessionRepo;
+        a.SubagentStore = subagentRepo;
+        BotAgent.Engine.Agent.ISubagentOrchestrator? subagentOrch = null;
+        BotAgent.Engine.Agent.WakeEventDispatcher? wakeDispatcher = null;
+        var dispatcher = new LiveAgentRunDispatcher(a, targetRegistry, handleAffinity, sessionRepo, subagentRepo, () => subagentOrch, execLoop);
+        var coordinator = new BotAgent.Engine.Agent.AgentSessionCoordinator(
+            sessionRepo, () => BotAgent.Adapters.Time.Clock.Now,
+            dispatcher: dispatcher,
+            log: msg => FileLog.Write("AgentCoordinator", msg),
+            toolApprovals: toolApprovals,
+            resumeDispatcher: (sess, resumeRunId, susp, ticket, token) =>
+            {
+                var tools = ComposeSessionTools(a, sess, targetRegistry, handleAffinity, sessionRepo, subagentRepo, subagentOrch);
+                var opts = BuildLoopOptions(a.Box.Current);
+                return execLoop.ResumeAfterApprovalAsync(
+                    sess, resumeRunId, susp, ticket,
+                    SessionSystemPrompt(sess), tools, opts, ct: token);
+            },
+            onEvent: (evtType, sid, state, reason) => a.OnAgentSessionEvent?.Invoke(evtType, sid, state, reason),
+            onRunCompleted: async (sid, rid, ok, susp, err, tok) =>
+            {
+                if (subagentOrch is not null)
+                    await subagentOrch.HandleChildRunOutcomeAsync(sid, rid, ok, susp, err, tok).ConfigureAwait(false);
+                if (!susp && wakeDispatcher is not null)
+                    await wakeDispatcher.FlushDueBuffersAsync(sid, tok).ConfigureAwait(false);
+            });
+        subagentOrch = new BotAgent.Engine.Agent.SubagentOrchestrator(
+            sessionRepo,
+            subagentRepo,
+            coordinator,
+            () => BotAgent.Adapters.Time.Clock.Now,
+            () => ServerToolAccess.Resolve(a.Box.Current, DockerAvailability.IsAvailable).Tools,
+            isModelProfileAllowed: profileId => a.ModelRegistry.Captured.Any(
+                p => p.IsEnabled && string.Equals(p.Id, profileId, StringComparison.Ordinal)),
+            onUpdated: link => a.OnAgentSessionEvent?.Invoke(
+                "agent.subagent.updated",
+                link.ParentSessionId,
+                BotAgent.Domain.Agent.SubagentStateCodec.ToDb(link.State),
+                link.ChildSessionId));
+        a.SubagentOrchestrator = subagentOrch;
+        a.SessionCoordinator = coordinator;
+        a.SessionCoordinator.ReconcileOnStartup();
+        var wakeStore = new StorageModule::BotAgent.Adapters.Persistence.AgentWakeStore();
+        a.WakeStore = wakeStore;
+        wakeDispatcher = new BotAgent.Engine.Agent.WakeEventDispatcher(
+            wakeStore,
+            sessionRepo,
+            coordinator,
+            () => BotAgent.Adapters.Time.Clock.UtcNow,
+            (evtType, sid, state, reason) => a.OnAgentSessionEvent?.Invoke(evtType, sid, state, reason),
+            msg => FileLog.Write("Wake", msg));
+        a.OwnedTransports.Add(wakeDispatcher);
+        a.WakeDispatcher = wakeDispatcher;
+        return localTarget;
+    }
+
+    private static BotAgent.Headless.Adapters.Execution.ExecutionNodeHub? BuildExecutionNodeHubIfEnabled(
+        Assembly a,
+        BotAgent.Headless.Adapters.Execution.ExecutionTargetRegistry targetRegistry,
+        BotAgent.Engine.Agent.ProcessHandleAffinityMap handleAffinity)
+    {
+        var rawEnabled = EnvironmentAliases.Get("BOTAGENT_EXECUTION_NODES_ENABLED", "QQCHAT_EXECUTION_NODES_ENABLED")?.Trim();
+        var enabled = string.Equals(rawEnabled, "1", StringComparison.Ordinal)
+            || string.Equals(rawEnabled, "true", StringComparison.OrdinalIgnoreCase);
+        if (!enabled) return null;
+
+        var configuredPin = EnvironmentAliases.Get("BOTAGENT_EXECUTION_NODE_SERVER_PIN", "QQCHAT_EXECUTION_NODE_SERVER_PIN");
+        return new BotAgent.Headless.Adapters.Execution.ExecutionNodeHub(
+            targetRegistry,
+            handleAffinity,
+            () => BotAgent.Adapters.Time.Clock.UtcNow,
+            isEnabled: true,
+            configuredServerPin: configuredPin,
+            matchesZbaToken: MatchesZbaTokenFromEnv,
+            onEvent: (evtType, nodeId, state, reason) => a.OnAgentSessionEvent?.Invoke(evtType, nodeId, state, reason));
+    }
+
+    private static bool MatchesZbaTokenFromEnv(string candidate)
+    {
+        if (string.IsNullOrWhiteSpace(candidate)) return false;
+        var candBytes = System.Text.Encoding.UTF8.GetBytes(candidate.Trim());
+        var admin = EnvironmentAliases.Get("BOTAGENT_ZBA_TOKEN", "QQCHAT_ZBA_TOKEN")?.Trim();
+        if (!string.IsNullOrEmpty(admin))
+        {
+            var adminBytes = System.Text.Encoding.UTF8.GetBytes(admin);
+            if (candBytes.Length == adminBytes.Length
+                && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(candBytes, adminBytes))
+                return true;
+        }
+        var read = EnvironmentAliases.Get("BOTAGENT_ZBA_READ_TOKEN", "QQCHAT_ZBA_READ_TOKEN")?.Trim();
+        if (!string.IsNullOrEmpty(read))
+        {
+            var readBytes = System.Text.Encoding.UTF8.GetBytes(read);
+            if (candBytes.Length == readBytes.Length
+                && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(candBytes, readBytes))
+                return true;
+        }
+        return false;
+    }
+
+    private sealed class LiveAgentRunDispatcher(
+        Assembly a,
+        IExecutionTargetRegistry targetRegistry,
+        BotAgent.Engine.Agent.ProcessHandleAffinityMap handleAffinity,
+        BotAgent.Domain.Ports.IAgentSessionRepository sessionRepo,
+        BotAgent.Domain.Ports.ISubagentRepository subagentRepo,
+        Func<BotAgent.Engine.Agent.ISubagentOrchestrator?> getSubagents,
+        BotAgent.Engine.Agent.AgentExecutionLoop execLoop) : BotAgent.Engine.Agent.IAgentRunDispatcher
+    {
+        public async ValueTask<BotAgent.Engine.Agent.AgentRunResult> DispatchRunAsync(
+            BotAgent.Engine.Agent.AgentRunContext context,
+            Func<IReadOnlyList<BotAgent.Domain.Agent.AgentInputQueueItem>> drainSteerInputs,
+            CancellationToken ct)
+        {
+            var tools = ComposeSessionTools(a, context.Session, targetRegistry, handleAffinity, sessionRepo, subagentRepo, getSubagents());
+            var opts = BuildLoopOptions(a.Box.Current);
+            var loopRes = await execLoop.RunTurnAsync(
+                context.Session, context.RunId, SessionSystemPrompt(context.Session), tools, opts, drainSteerInputs, ct)
+                .ConfigureAwait(false);
+            return new BotAgent.Engine.Agent.AgentRunResult(
+                loopRes.Ok, loopRes.Cancelled, loopRes.Summary, loopRes.Suspended, loopRes.ErrorCode);
+        }
+    }
+
+    private static BotAgent.Engine.Agent.AgentLoopOptions BuildLoopOptions(AppSettings settings)
+        => new(
+            MaxSteps: Math.Clamp(settings.AgentServerMaxSteps, 1, 30),
+            MaxTokens: settings.AgentServerMaxTokens,
+            ReasoningEffort: settings.AgentReasoningEffort);
+
+    private static string SessionSystemPrompt(BotAgent.Domain.Agent.AgentSessionRecord session) => session.ScopeKind switch
+    {
+        BotAgent.Domain.Agent.AgentScopeKind.Subagent
+            => "你是受控单层异步子代理。仅在授权工具与当前工作区内完成委派任务，禁止嵌套派生或越权访问外部会话。",
+        BotAgent.Domain.Agent.AgentScopeKind.WorkspaceOwner
+            => "你是 BotAgent 个人工作台执行 Agent（workspace:owner），严禁访问或推测任何外部群聊或私聊。",
+        _ => "你是受控服务器执行 Agent。遵循工具策略与审批边界。"
+    };
+
+    private static IReadOnlyList<BotAgent.Engine.Agent.IAgentTool> ComposeSessionTools(
+        Assembly a,
+        BotAgent.Domain.Agent.AgentSessionRecord session,
+        IExecutionTargetRegistry targetRegistry,
+        BotAgent.Engine.Agent.ProcessHandleAffinityMap handleAffinity,
+        BotAgent.Domain.Ports.IAgentSessionRepository sessionRepo,
+        BotAgent.Domain.Ports.ISubagentRepository subagentRepo,
+        BotAgent.Engine.Agent.ISubagentOrchestrator? subagentOrch)
+    {
+        var serverAccess = ServerToolAccess.Resolve(a.Box.Current, DockerAvailability.IsAvailable);
+        IReadOnlySet<string> allowed = serverAccess.Tools;
+        if (session.ScopeKind == BotAgent.Domain.Agent.AgentScopeKind.Subagent)
+        {
+            var link = subagentRepo.GetByChildId(session.SessionId);
+            var delegated = link is not null
+                ? BotAgent.Domain.Agent.SubagentPolicy.ComputeDelegatedTools(allowed, link.Delegation.DelegatedTools)
+                : BotAgent.Domain.Agent.SubagentPolicy.ComputeDelegatedTools(allowed, null);
+            allowed = new HashSet<string>(delegated, StringComparer.Ordinal);
+        }
+
+        var list = BotAgent.Engine.Agent.BuiltinExecutionTools.CreateAll(
+            targetRegistry, allowed, handleAffinity: handleAffinity).ToList();
+        var access = new BotAgent.Domain.Agent.AgentAccessContext(
+            session.ScopeKind,
+            session.ScopeKey,
+            IsOwner: session.ScopeKind == BotAgent.Domain.Agent.AgentScopeKind.WorkspaceOwner,
+            CallerSessionId: session.SessionId);
+        foreach (var extra in BotAgent.Engine.Agent.SubagentAndSearchTools.CreateForSession(
+            session, access, sessionRepo, session.ScopeKind == BotAgent.Domain.Agent.AgentScopeKind.Subagent ? null : subagentOrch))
+        {
+            if (session.ScopeKind != BotAgent.Domain.Agent.AgentScopeKind.Subagent || allowed.Contains(extra.Schema.Name))
+                list.Add(extra);
+        }
+        if (session.ScopeKind == BotAgent.Domain.Agent.AgentScopeKind.WorkspaceOwner && access.IsOwner)
+        {
+            list.Add(new BotAgent.Engine.Agent.SwitchTargetTool(
+                session, access, targetRegistry, sessionRepo, () => BotAgent.Adapters.Time.Clock.Now));
+        }
+        return list;
     }
 }

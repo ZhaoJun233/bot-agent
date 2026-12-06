@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { PluginPackageManifest } from '../../src/features/capabilities/plugin-manifest'
+import { connectToApp, goToSettingsSection } from './_helpers/navigation'
 
 const ADMIN = 'synthetic-web-admin-token'
 const READ = 'synthetic-web-read-token'
@@ -27,11 +28,8 @@ function changes(before: PluginPackageManifest, after: PluginPackageManifest | n
     .sort().map(field => ({ field, before: JSON.stringify(before[field]) ?? null, after: after ? JSON.stringify(after[field]) ?? null : null }))
 }
 async function openMarket(page: Page, admin = true) {
-  await page.goto('/')
-  await page.getByTestId('token-input').fill(admin ? ADMIN : READ)
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-plugins').click()
+  await connectToApp(page, admin ? ADMIN : READ)
+  await goToSettingsSection(page, 'plugins')
   if (admin) await page.getByTestId('plugins-enable-admin').click()
   await page.getByTestId('plugins-tab-catalog').click()
   await expect(page.getByTestId('marketplace-workspace')).toBeVisible()

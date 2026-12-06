@@ -47,6 +47,7 @@ Bot Agent is a headless, modular, pluggable multi-chat-platform Agent daemon bui
 - **Governed Memory & Taint Matrix**: [ADR-0004](docs/decisions/0004-unified-memory-authorization.md) and [ADR-0005](docs/decisions/0005-memory-tool-coexistence-taint-tiers.md) enforce per-fact, per-version, destination-bound authorization and a fail-closed `MemorySensitivityTier` × `ToolEgressClass` matrix, alongside isolated per-scope BM25 knowledge bases.
 - **Plugin SPI 2.0 & Marketplace Split**: The host bundles only **9 `system.*` core & platform packages** (4 drivers + 5 system capabilities) backed by **7 SPI `2.0.0` contract projects** and **`BotAgent.TestKit`**. All **13 `preset.feature.*` plugins** (`scheduler`, `personal-todo`, `knowledge`, `websearch`, `voice`, `stickers`, `token-quota`, etc.) live in the official marketplace [`ZhaoJun233/bot-agent-plugins`](https://github.com/ZhaoJun233/bot-agent-plugins); fresh hosts ship with 0 pre-installed feature plugins and zero automatic startup downloads while preserving hot install/upgrade and legacy compatibility.
 - **Standalone Web Console & Security**: The Vue 3 SPA at `/web/` (`src/web`, 3 groups / 9 views: Overview, Personal Workspace, Model Providers, Message Platforms, Plugin Center, System Config, Agent Tasks, Traces & Cache, Runtime Logs) talks exclusively over ZBA v1 (`/zba/v1/*`; legacy `/api/*` control routes are retired), keeps Bearer tokens memory-only, and renders plugin UIs in `origin === "null"` sandboxed iframes.
+- **Persistent Agent Kernel & Controlled Execution ([ADR-0012](docs/decisions/0012-persistent-agent-session-kernel-and-input-queue.md)–[0016](docs/decisions/0016-remote-nativeaot-execution-node.md))**: SQLite `v16–v19` persistent Agent Session kernel & multi-kind input queue, `IExecutionTarget` with deterministic `EnvironmentSnapshot` and tool-level suspend/resume approvals, single-layer persistent async subagents with unified WorkConsole Transcript UI, scheduler origin/execution/delivery decoupling with default-disabled controlled Wake endpoints, and opt-in `.NET 10 NativeAOT` remote Execution Node support.
 
 ---
 
@@ -130,9 +131,9 @@ Strictly isolated from private QQ (`official:` conversation key prefix and separ
 | :--- | :--- |
 | [Documentation Hub (`/docs`)](docs/index.en.md) | Central index for domain, storage, architecture, ADRs, operations, and glossary |
 | [Core Business Rules](docs/domain/core-business-rules.en.md) | 5-channel trust boundaries, 3-layer config & Profile resolution, pacing, taint matrix & task state machine |
-| [Database Design](docs/storage/database-design.en.md) | SQLite WAL config, Schema v1–v15, ER diagram, 31 tables & isolated `meta` JSON ledgers |
-| [API Surface Map](docs/api-surface.md) | Complete ZBA v1 contract (95 route entries) + 6 host probes/metrics/webhooks |
-| [Engineering Standards & ADR Index](docs/decisions/engineering-standards-and-adr.en.md) | Repo layout, `ArchitectureProbe` ratchets, CI/release workflow, trade-offs & **ADR 0001–0011** |
+| [Database Design](docs/storage/database-design.en.md) | SQLite WAL config, Schema v1–v19, ER diagram, 40 physical tables (`v16–v19` Agent/Wake tables) & isolated `meta` JSON ledgers |
+| [API Surface Map](docs/api-surface.md) | Complete ZBA v1 contract (125 route entries) + 8 non-ZBA host endpoints |
+| [Engineering Standards & ADR Index](docs/decisions/engineering-standards-and-adr.en.md) | Repo layout, `ArchitectureProbe` ratchets, CI/release workflow, trade-offs & **ADR 0001–0016** |
 | [Operations Runbook](docs/operations/runbook.en.md) | Observability metrics, masked log triage (`mask-cjk.py`), troubleshooting table & rollback workflow |
 | [Glossary](docs/glossary.md) | Canonical terms, security invariants, ZBA, SPI 2.0, and `BotAgent.TestKit` |
 | [Contributing](CONTRIBUTING.en.md) · [Security](SECURITY.en.md) · [Changelog](CHANGELOG.md) | PR rules, full probe/harness matrix, threat model, and release history |
@@ -147,13 +148,13 @@ Clear residual env vars before running synthetic tests; for common startup failu
 # 1. Rebuild Headless before running IntegrationHarness after src/ changes
 dotnet build src/BotAgent.Headless/BotAgent.Headless.csproj -c Release -t:Rebuild
 
-# 2. Build solution and run core architecture & safety probes (40 probes/evals total)
+# 2. Build solution and run core architecture & safety probes (41 probes/evals total)
 dotnet build BotAgent.slnx -c Release
 dotnet tests/BotAgent.ArchitectureProbe/bin/Release/net10.0/BotAgent.ArchitectureProbe.dll
 dotnet tests/BotAgent.SafetyProbe/bin/Release/net10.0/BotAgent.SafetyProbe.dll
 dotnet tests/BotAgent.ZbaProbe/bin/Release/net10.0/BotAgent.ZbaProbe.dll
 
-# 3. Run the synthetic integration suite (88 registered scenarios across s1–s166)
+# 3. Run the synthetic integration suite (99 unique registered scenarios / 101 registrations across s1–s178)
 dotnet tests/BotAgent.IntegrationHarness/bin/Release/net10.0/BotAgent.IntegrationHarness.dll
 
 # 4. Run frontend typecheck, unit tests, and Playwright E2E

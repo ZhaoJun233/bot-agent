@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { ADMIN_TOKEN, connectToApp, goToSettingsSection, type SettingsSection } from './_helpers/navigation'
 
 /**
  * PNL-12：错误与状态不只靠颜色表达。
@@ -6,7 +7,6 @@ import { expect, test, type Page } from '@playwright/test'
  * 去掉颜色后仍能看出含义。这里只检查"有文字"这一可测条件，配色是否美观不在范围内。
  */
 
-const ADMIN_TOKEN = 'synthetic-web-admin-token'
 const TONED = '[data-tone], .inline-notice, .error-notice'
 
 async function tonedWithoutText(page: Page): Promise<string[]> {
@@ -22,25 +22,26 @@ async function tonedWithoutText(page: Page): Promise<string[]> {
       .map((node) => (node as HTMLElement).outerHTML.slice(0, 160)))
 }
 
-test('颜色之外：八个页面里所有带语气色的徽标与提示都有可读文字（PNL-12）', async ({ page }) => {
-  await page.goto('/')
-  await page.getByTestId('token-input').fill(ADMIN_TOKEN)
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
+test('颜色之外：Agent 工作台与设置中心十个子页所有带语气色的徽标与提示都有可读文字（PNL-12）', async ({ page }) => {
+  await connectToApp(page, ADMIN_TOKEN)
+  await expect(page.getByTestId('agent-workspace-view')).toBeVisible()
+  let checked = await page.locator(TONED).count()
+  expect(await tonedWithoutText(page), 'agent-workspace-view').toEqual([])
 
-  const pages: Array<[string, string]> = [
-    ['nav-overview', 'overview'],
-    ['nav-providers', 'providers-page'],
-    ['nav-platforms', 'platforms-page'],
-    ['nav-plugins', 'plugins-page'],
-    ['nav-configuration', 'system-configuration'],
-    ['nav-tasks', 'tasks'],
-    ['nav-traces', 'traces'],
-    ['nav-logs', 'runtime-logs-page']
+  const pages: Array<[SettingsSection, string]> = [
+    ['overview', 'overview'],
+    ['platforms', 'platforms-page'],
+    ['providers', 'providers-page'],
+    ['execution-nodes', 'execution-nodes-page'],
+    ['plugins', 'plugins-page'],
+    ['configuration', 'system-configuration'],
+    ['personal', 'workspace-page'],
+    ['tasks', 'tasks'],
+    ['traces', 'traces'],
+    ['logs', 'runtime-logs-page']
   ]
-  let checked = 0
-  for (const [navId, viewId] of pages) {
-    await page.getByTestId(navId).click()
+  for (const [section, viewId] of pages) {
+    await goToSettingsSection(page, section)
     await expect(page.getByTestId(viewId)).toBeVisible()
     await page.waitForLoadState('networkidle')
     checked += await page.locator(TONED).count()

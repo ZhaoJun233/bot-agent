@@ -1,14 +1,12 @@
 import { expect, test } from '@playwright/test'
+import { connectToApp, goToSettingsSection } from './_helpers/navigation'
 
 const ADMIN = 'synthetic-web-admin-token'
 const READ = 'synthetic-web-read-token'
 
 async function connect(page: import('@playwright/test').Page, token: string): Promise<void> {
-  await page.goto('/')
-  await page.getByTestId('token-input').fill(token)
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-platforms').click()
+  await connectToApp(page, token)
+  await goToSettingsSection(page, 'platforms')
   await expect(page.getByTestId('platforms-page')).toBeVisible()
 }
 
@@ -69,11 +67,8 @@ test('能力页：取消二次确认不会发出写请求', async ({ page }) => 
 })
 
 test('能力页：从配置页带草稿切到消息平台会先询问', async ({ page }) => {
-  await page.goto('/')
-  await page.getByTestId('token-input').fill(ADMIN)
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-configuration').click()
+  await connectToApp(page, ADMIN)
+  await goToSettingsSection(page, 'configuration')
   await expect(page.getByTestId('config-fields')).toBeVisible()
   await page.getByTestId('config-enable-admin').click()
   await expect(page.getByTestId('config-mode-badge')).toHaveText('管理员模式')

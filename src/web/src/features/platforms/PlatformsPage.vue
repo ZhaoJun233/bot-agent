@@ -348,7 +348,6 @@ defineExpose({
   <section class="domain-page platforms-page" data-testid="platforms-page">
     <PageHeader
       ref="headerRef"
-      eyebrow="PLATFORM DRIVERS"
       title="消息平台"
       title-id="platforms-title"
       description="按驱动独立管理各消息平台通道的连接启停、接入凭据、白名单与实例访问策略。"
@@ -555,7 +554,6 @@ defineExpose({
       drawer
       @close="closeDetail"
     >
-      <template #eyebrow><span class="eyebrow">PLATFORM DRIVER DETAIL</span></template>
       <dl class="detail-kv">
         <div><dt>平台标识</dt><dd class="mono"><BreakableId :value="detailTarget.platformId" copyable /></dd></div>
         <div><dt>实例范围</dt><dd>{{ formatInstance(detailTarget.accountScope, detailTarget.instanceId) }}</dd></div>

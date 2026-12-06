@@ -271,7 +271,10 @@ public sealed record ZbaApprovalSummary(
     string Summary,
     string Session,
     DateTimeOffset ExpiresAt,
-    int PolicyVersion)
+    int PolicyVersion,
+    string? Granularity = null,
+    string? SessionId = null,
+    string? SuspensionId = null)
 {
     public override string ToString() => "ZbaApprovalSummary";
 }
@@ -526,6 +529,126 @@ public interface IZbaBackend
 
     ValueTask<ZbaProviderModels> ListProviderModelsAsync(
         ConfigurationCaller caller, string providerKey, CancellationToken ct = default);
+
+    ValueTask<ZbaAgentSessionPage> ListAgentSessionsAsync(
+        ConfigurationCaller caller, string? scopeKind, string? scopeKey, bool includeArchived, int limit, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaAgentSessionSummary> CreateAgentSessionAsync(
+        ConfigurationCaller caller, ZbaAgentSessionCreateRequest request, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaAgentActionResult> PromptAgentSessionAsync(
+        ConfigurationCaller caller, string sessionId, ZbaAgentPromptRequest request, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaAgentInputListResponse> ListAgentInputsAsync(
+        ConfigurationCaller caller, string sessionId, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaAgentActionResult> EnqueueAgentInputAsync(
+        ConfigurationCaller caller, string sessionId, ZbaAgentInputRequest request, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaAgentInputListResponse> UpdateAgentInputAsync(
+        ConfigurationCaller caller, string sessionId, string inputId, ZbaAgentInputUpdateRequest request, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaAgentInputListResponse> ReorderAgentInputsAsync(
+        ConfigurationCaller caller, string sessionId, ZbaAgentInputReorderRequest request, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaAgentInputListResponse> DeleteAgentInputAsync(
+        ConfigurationCaller caller, string sessionId, string inputId, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaAgentActionResult> ContinueAgentSessionAsync(
+        ConfigurationCaller caller, string sessionId, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaAgentActionResult> StopAgentSessionAsync(
+        ConfigurationCaller caller, string sessionId, string? reasonCode, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaAgentRolloutEntryView> CompactAgentSessionAsync(
+        ConfigurationCaller caller, string sessionId, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaAgentSessionSummary> ForkAgentSessionAsync(
+        ConfigurationCaller caller, string sessionId, ZbaAgentForkRequest request, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaAgentSessionSummary> ArchiveAgentSessionAsync(
+        ConfigurationCaller caller, string sessionId, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaAgentSessionSummary> RestoreAgentSessionAsync(
+        ConfigurationCaller caller, string sessionId, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaAgentRolloutPage> ReadAgentRolloutAsync(
+        ConfigurationCaller caller, string sessionId, int compactionEpoch, long? beforeSeq, int limit, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaAgentAttemptPage> ListAgentAttemptsAsync(
+        ConfigurationCaller caller, string sessionId, int limit, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaAgentSearchResponse> SearchAgentSessionsAsync(
+        ConfigurationCaller caller, ZbaAgentSearchRequest request, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaSubagentListResponse> ListAgentSubagentsAsync(
+        ConfigurationCaller caller, string sessionId, bool includeArchived, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaSubagentControlResult> ControlAgentSubagentAsync(
+        ConfigurationCaller caller, string sessionId, string childId, ZbaSubagentControlRequest request, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaWakeListResponse> ListWakesAsync(
+        ConfigurationCaller caller, string? targetSessionId, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "wakes_unavailable", "Wake endpoints are unavailable.");
+
+    ValueTask<ZbaWakeCreateResponse> CreateWakeAsync(
+        ConfigurationCaller caller, ZbaWakeCreateRequest request, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "wakes_unavailable", "Wake endpoints are unavailable.");
+
+    ValueTask<ZbaWakeEndpointSummary> UpdateWakeAsync(
+        ConfigurationCaller caller, string endpointId, ZbaWakeUpdateRequest request, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "wakes_unavailable", "Wake endpoints are unavailable.");
+
+    ValueTask<ZbaWakeDeleteResponse> DeleteWakeAsync(
+        ConfigurationCaller caller, string endpointId, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "wakes_unavailable", "Wake endpoints are unavailable.");
+
+    ValueTask<ZbaWakeRotateSecretResponse> RotateWakeSecretAsync(
+        ConfigurationCaller caller, string endpointId, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "wakes_unavailable", "Wake endpoints are unavailable.");
+
+    ValueTask<(int HttpStatus, string Code, string? BatchId)> TriggerWakeAsync(
+        string endpointId, string rawBody, IReadOnlyDictionary<string, string> headers, CancellationToken ct = default)
+        => ValueTask.FromResult((503, "wakes_unavailable", (string?)null));
+
+    ValueTask<ZbaExecutionNodeListResponse> ListExecutionNodesAsync(
+        ConfigurationCaller caller, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "execution_nodes_unavailable", "Remote execution nodes are unavailable.");
+
+    ValueTask<ZbaExecutionNodePairingResponse> CreateExecutionNodePairingAsync(
+        ConfigurationCaller caller, ZbaExecutionNodePairingRequest request, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "execution_nodes_unavailable", "Remote execution nodes are unavailable.");
+
+    ValueTask<ZbaExecutionNodeSummary> UpdateExecutionNodeAsync(
+        ConfigurationCaller caller, string nodeId, ZbaExecutionNodePatchRequest request, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "execution_nodes_unavailable", "Remote execution nodes are unavailable.");
+
+    ValueTask<ZbaExecutionNodeKillResponse> KillExecutionNodeAsync(
+        ConfigurationCaller caller, string nodeId, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "execution_nodes_unavailable", "Remote execution nodes are unavailable.");
+
+    ValueTask<ZbaExecutionNodeKillResponse> KillAllExecutionNodesAsync(
+        ConfigurationCaller caller, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "execution_nodes_unavailable", "Remote execution nodes are unavailable.");
 
 }
 

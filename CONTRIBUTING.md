@@ -23,10 +23,11 @@
 dotnet build BotAgent.slnx -c Release
 dotnet build src/BotAgent.Headless/BotAgent.Headless.csproj -c Release -t:Rebuild
 
-# 2. 架构棘轮与核心探针（按改动面增跑其余白盒探针；全量探针矩阵见 .github/workflows/ci.yml）
+# 2. 架构棘轮与核心探针（按改动面增跑其余白盒探针；.github/workflows/ci.yml 共 41 个 verify 探针单元：4 个独跑 + 37 个并行）
 dotnet tests/BotAgent.ArchitectureProbe/bin/Release/net10.0/BotAgent.ArchitectureProbe.dll
 dotnet tests/BotAgent.ArchitectureProbe/bin/Release/net10.0/BotAgent.ArchitectureProbe.dll --versions
 dotnet tests/BotAgent.EngineProbe/bin/Release/net10.0/BotAgent.EngineProbe.dll
+dotnet tests/BotAgent.ExecutionNodeProbe/bin/Release/net10.0/BotAgent.ExecutionNodeProbe.dll
 dotnet tests/BotAgent.SafetyProbe/bin/Release/net10.0/BotAgent.SafetyProbe.dll
 dotnet tests/BotAgent.ZbaProbe/bin/Release/net10.0/BotAgent.ZbaProbe.dll
 dotnet tests/BotAgent.McpProbe/bin/Release/net10.0/BotAgent.McpProbe.dll
@@ -48,14 +49,14 @@ python tests/BotAgent.ServerFilesProbe/test_conversation_key_migration.py
 (cd src/web && npm run typecheck && npm run test:unit)
 (cd src/web && npm run test:e2e -- --project=chromium)
 
-# 5. 进程级集成测试（88 个已注册合成场景 S1–S166）
+# 5. 进程级集成测试（99 个独立场景标签 / 101 项注册，S1–S178）
 dotnet tests/BotAgent.IntegrationHarness/bin/Release/net10.0/BotAgent.IntegrationHarness.dll
 ```
 
 ### 验证纪律与覆盖边界
 
 - **重建 Headless 后再跑 Harness**：`BotAgent.IntegrationHarness` 会拉起真实宿主子进程；只编 Harness 不会重编宿主。在 `pwsh` 中可设 `BOTAGENT_IT_ONLY`（兼容 `QQCHAT_IT_ONLY`，如 `s1,s36,s54`）与 `QQCHAT_BOT_DLL`（指向本工作树刚重编的 `BotAgent.Headless.dll`）进行定向回归，且必须核验退出码为 `0` **及**实际执行的断言数大于 `0`。
-- **88 个集成场景与 CI 矩阵**：合成套件覆盖 `S1–S166` 中的 **88 个已注册场景**（含 `S42` 官方通道回环 mock、`S52` 平台策略、`S53` MCP、`S54/S55` ZBA 控制面与事件恢复、`S56–S64` 不变量、`S153–S166` 记忆/SPI 2.0/Kestrel/插件兼容等）。在 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 中，**`verify`（架构与 35 个探针单元）与 `integration`（3 组并行切片：`Core & Chat` / `Media & Tools` / `Governance & Multi-Platform`）并行执行**，全工作流共 **13 个执行 Job**（`cd.yml` `verify-ci-gate` 校验其中 **10 项汇总门禁**）。
+- **99 个独立集成场景与 CI 矩阵**：合成套件覆盖 `S1–S178` 中的 **99 个独立场景标签（101 项注册）**（含 `S42` 官方通道回环 mock、`S52` 平台策略、`S53` MCP、`S54/S55` ZBA 控制面与事件恢复、`S56–S64` 不变量、`S153–S166` 记忆/SPI 2.0/Kestrel/插件兼容，以及 `S167–S178` Phase A–E Agent 会话内核/工具审批/子代理/Wake/远端执行节点回归）。在 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 中，**`verify`（41 个探针单元：4 个独跑 + 37 个并行）与 `integration`（3 组并行切片：`Core & Chat` / `Media & Tools` / `Governance & Multi-Platform`）并行执行**，全工作流共 **13 个执行 Job**（`cd.yml` `verify-ci-gate` 校验其中 **10 项汇总门禁**）。
 - **本地合成不等于真实环境全绿**：本地定向跑不能代替远程 CI 矩阵；所有集成/探针（包含 `ZbaProbe`、官方通道、`TestKit` 与 Web E2E）均基于合成夹具与本地 mock，不证明真实开放平台凭据、公网 Caddy/Cloudflare 反代或线上机器环境互通。
 - **传递性 NuGet 审计门**：[`Directory.Build.props`](Directory.Build.props) 为全仓开启 `<NuGetAudit>true</NuGetAudit>` / `<NuGetAuditMode>all</NuGetAuditMode>` / `<NuGetAuditLevel>high</NuGetAuditLevel>`，将 `NU1903` / `NU1904` 视作编译错误。
 
@@ -63,7 +64,7 @@ dotnet tests/BotAgent.IntegrationHarness/bin/Release/net10.0/BotAgent.Integratio
 
 ## ZBA 控制面、Kestrel 与 `BotAgent.TestKit`
 
-- **精简 Kestrel 与 ZBA v1**：`BotAgent.Headless` 使用精简 Kestrel（`KestrelInboundHttpServer`，零 MVC/Razor）承载探针（`/healthz`、`/readyz`、`/status`、`/metrics`）、声明式 Webhook（`/api/webhooks/feishu`）与 `src/BotAgent.Panel` 提供的 ZBA v1 契约（95 条路由，运行时 OpenAPI 真源位于 `GET /zba/v1/openapi.json`）。旧 `/api/*` 控制面及 `wwwroot/` 内嵌前端均已彻底移除；Bearer 令牌（`BOTAGENT_ZBA_TOKEN` / `BOTAGENT_ZBA_READ_TOKEN`）缺失时所有管理端点 Fail-Closed 返回 `503`（仅 `/zba/v1/health` 保持匿名可读）。
+- **精简 Kestrel 与 ZBA v1**：`BotAgent.Headless` 使用精简 Kestrel（`KestrelInboundHttpServer`，零 MVC/Razor）承载 8 条非 ZBA 宿主端点（`/favicon.ico`、`/healthz`、`/readyz`、`/status`、`/metrics`、声明式 `/api/webhooks/feishu` 及启用时的远端执行节点入口 `/ws/execution-nodes`、`/execution-nodes/v1/callback`）与 `src/BotAgent.Panel` 提供的 ZBA v1 契约（125 条路由，运行时 OpenAPI 真源位于 `GET /zba/v1/openapi.json`）。旧 `/api/*` 控制面及 `wwwroot/` 内嵌前端均已彻底移除；Bearer 令牌（`BOTAGENT_ZBA_TOKEN` / `BOTAGENT_ZBA_READ_TOKEN`）缺失时所有管理端点 Fail-Closed 返回 `503`（仅 `/zba/v1/health` 保持匿名可读）。
 - **只读 CLI**：无需浏览器或启动本地数据库，可直接验证宿主只读视图：
   ```sh
   BOTAGENT_ZBA_URL=http://127.0.0.1:18245/zba/v1 BOTAGENT_ZBA_READ_TOKEN=... \

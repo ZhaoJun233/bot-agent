@@ -47,6 +47,7 @@ Bot Agent 是面向 Linux 构建的无界面、模块化、可插拔多聊天平
 - **分层记忆与安全矩阵**：按 [ADR-0004](docs/decisions/0004-unified-memory-authorization.md) 与 [ADR-0005](docs/decisions/0005-memory-tool-coexistence-taint-tiers.md) 执行本人逐事实、逐版本、逐目标会话授权与敏感度 × 工具流出面 Fail-Closed 裁决；内置每作用域 BM25 轻量知识库。
 - **插件 SPI 2.0 与生态解耦**：宿主仅内置 **9 个 `system.*` 核心与平台驱动包**（4 平台驱动 + 5 系统能力），基于 **7 个 SPI `2.0.0` 契约工程**与 **`BotAgent.TestKit`** 运行。全部 **13 个 `preset.feature.*` 对话功能插件**（定时任务、待办、知识库、搜索、语音、表情包、配额等）托管于官方市场 [`ZhaoJun233/bot-agent-plugins`](https://github.com/ZhaoJun233/bot-agent-plugins)，新实例默认 0 预装且启动零自动联网，支持按需热装、升级与旧版兼容。
 - **Web 控制台与控制面安全**：独立静态 SPA 挂载于 `/web/`（`src/web`，3 组 9 项导航：概览、个人工作台、模型供应商、消息平台、插件中心、系统配置、Agent 任务、轨迹与缓存、运行日志），仅通过 ZBA v1（`/zba/v1/*`）通信（旧 `/api/*` 控制面已彻底退役）；Bearer 令牌仅驻留浏览器内存，支持 `origin === "null"` 沙箱插件界面。
+- **持久 Agent 内核与受控执行（[ADR-0012](docs/decisions/0012-persistent-agent-session-kernel-and-input-queue.md)–[0016](docs/decisions/0016-remote-nativeaot-execution-node.md)）**：基于 SQLite `v16–v19` 的持久 Agent Session 与多类型输入队列、`IExecutionTarget` 与确定性 `EnvironmentSnapshot` 加上工具级挂起/恢复审批、1 层持久异步子代理与 WorkConsole 统一对话面板、定时任务三元解耦与默认关闭的独立鉴权 Wake 端点，以及默认关闭的 `.NET 10 NativeAOT` 远端执行节点支持。
 
 ---
 
@@ -130,9 +131,9 @@ Bot Agent 采用**三层配置所有权模型**（详尽 200+ 变量说明见 [`
 | :--- | :--- |
 | [文档总目录（`/docs`）](docs/index.md) | 全仓文档中心入口（领域、存储、架构、ADR、运维与术语表） |
 | [核心业务规则](docs/domain/core-business-rules.md) | 5 通道信任边界、三层配置与 Profile 裁决、回复节奏、记忆敏感度矩阵与任务状态机 |
-| [数据库设计](docs/storage/database-design.md) | SQLite WAL、Schema v1–v15、ER 图、31 张物理表与隔离 `meta` JSON 账本 |
-| [接口地图](docs/api-surface.md) | ZBA v1 全部路由（95 条目）及宿主保留的 6 条探针/指标/Webhook（已同步校验） |
-| [工程规范与 ADR 索引](docs/decisions/engineering-standards-and-adr.md) | 仓结构、`ArchitectureProbe` 棘轮门禁、发版流、技术选型与 **ADR 0001–0011** |
+| [数据库设计](docs/storage/database-design.md) | SQLite WAL、Schema v1–v19、ER 图、40 张物理表（含 v16–v19 Agent/Wake 表）与隔离 `meta` JSON 账本 |
+| [接口地图](docs/api-surface.md) | ZBA v1 全部路由（125 条目）及宿主保留的 8 条非 ZBA 端点（已同步校验） |
+| [工程规范与 ADR 索引](docs/decisions/engineering-standards-and-adr.md) | 仓结构、`ArchitectureProbe` 棘轮门禁、发版流、技术选型与 **ADR 0001–0016** |
 | [运维排障手册](docs/operations/runbook.md) | 监控指标、隐私安全查日志规范（`mask-cjk.py`）、常见报错速查表与应急回滚流 |
 | [核心术语表](docs/glossary.md) | 领域模型、安全不变量、ZBA、SPI 2.0 与 `BotAgent.TestKit` 术语定义 |
 | [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [变更日志](CHANGELOG.md) | 分支/PR 规范、完整探针与 Harness 清单、威胁模型及版本变更记录 |
@@ -147,13 +148,13 @@ Bot Agent 采用**三层配置所有权模型**（详尽 200+ 变量说明见 [`
 # 1. 重建 Headless 宿主（修改 src/ 后运行集成套件前必须执行）
 dotnet build src/BotAgent.Headless/BotAgent.Headless.csproj -c Release -t:Rebuild
 
-# 2. 构建并运行架构与核心安全探针（全仓 40 个探针/评测详见 CONTRIBUTING.md）
+# 2. 构建并运行架构与核心安全探针（全仓 41 个探针/评测详见 CONTRIBUTING.md）
 dotnet build BotAgent.slnx -c Release
 dotnet tests/BotAgent.ArchitectureProbe/bin/Release/net10.0/BotAgent.ArchitectureProbe.dll
 dotnet tests/BotAgent.SafetyProbe/bin/Release/net10.0/BotAgent.SafetyProbe.dll
 dotnet tests/BotAgent.ZbaProbe/bin/Release/net10.0/BotAgent.ZbaProbe.dll
 
-# 3. 运行集成测试套件（支持 88 个已注册合成场景 s1–s166）
+# 3. 运行集成测试套件（支持 99 个独立合成场景，101 项注册，s1–s178）
 dotnet tests/BotAgent.IntegrationHarness/bin/Release/net10.0/BotAgent.IntegrationHarness.dll
 
 # 4. 运行前端类型检查、单元测试与 Playwright E2E

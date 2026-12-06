@@ -1,19 +1,19 @@
 import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
+import { ADMIN_TOKEN, connectToApp, goToSettingsSection, openSettingsHub } from '../e2e/_helpers/navigation'
 
 // S5 视觉采集：只截图，不断言外观。合成宿主、合成令牌；输出目录由 VISUAL_OUT 指定。
 const OUT = process.env.VISUAL_OUT ?? path.resolve('test-results/visual')
-const ADMIN_TOKEN = 'synthetic-web-admin-token'
 const VIEWPORTS = [
   { name: 'desktop', width: 1440, height: 900 },
   { name: 'mobile', width: 390, height: 844 }
 ]
 
-async function shot(page: Page, name: string): Promise<void> {
+async function shot(page: Page, name: string, fullPage = true): Promise<void> {
   fs.mkdirSync(OUT, { recursive: true })
   await page.waitForTimeout(400)
-  await page.screenshot({ path: path.join(OUT, name + '.png'), fullPage: true })
+  await page.screenshot({ path: path.join(OUT, name + '.png'), fullPage })
 }
 
 for (const vp of VIEWPORTS) {
@@ -23,23 +23,30 @@ for (const vp of VIEWPORTS) {
     await expect(page.getByTestId('auth-gate')).toBeVisible()
     await shot(page, vp.name + '-01-auth')
 
-    await page.getByTestId('token-input').fill(ADMIN_TOKEN)
-    await page.getByTestId('connect-button').click()
+    await connectToApp(page, ADMIN_TOKEN)
+    await expect(page.getByTestId('agent-readonly-gate')).toBeVisible()
+    await shot(page, vp.name + '-01a-agent-readonly', false)
+    await page.getByTestId('agent-unlock-admin').click()
+    await expect(page.getByTestId('wc-console')).toBeVisible()
+    await shot(page, vp.name + '-01b-agent-chat', false)
+
+    await openSettingsHub(page)
     await expect(page.getByTestId('overview')).toBeVisible()
-    await page.getByTestId('enable-admin').click()
-    await expect(page.getByTestId('mode-badge')).toHaveText('管理员模式')
+    await expect(page.getByTestId('global-admin-toggle')).toHaveAttribute('data-mode', 'admin')
     await shot(page, vp.name + '-02-overview')
 
-    for (const [id, label] of [
-      ['nav-providers', '03-providers'],
-      ['nav-platforms', '04-platforms'],
-      ['nav-plugins', '05-plugins'],
-      ['nav-configuration', '06-configuration'],
-      ['nav-tasks', '07-tasks'],
-      ['nav-traces', '08-traces'],
-      ['nav-logs', '09-logs']
+    for (const [section, label] of [
+      ['providers', '03-providers'],
+      ['platforms', '04-platforms'],
+      ['execution-nodes', '04b-execution-nodes'],
+      ['plugins', '05-plugins'],
+      ['configuration', '06-configuration'],
+      ['personal', '06b-personal'],
+      ['tasks', '07-tasks'],
+      ['traces', '08-traces'],
+      ['logs', '09-logs']
     ] as const) {
-      await page.getByTestId(id).click()
+      await goToSettingsSection(page, section)
       await page.waitForLoadState('networkidle')
       await shot(page, vp.name + '-' + label)
     }

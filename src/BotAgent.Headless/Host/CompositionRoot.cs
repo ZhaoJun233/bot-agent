@@ -78,6 +78,9 @@ internal sealed record AppGraph(
     internal IReadOnlyList<IDisposable> OwnedTransports { get; init; } = Array.Empty<IDisposable>();
     internal ConversationRegistry? Registry { get; init; }
     internal TurnTraceStore? Traces { get; init; }
+    internal StorageModule.BotAgent.Adapters.Persistence.AgentSessionRepository? SessionRepository { get; init; }
+    internal BotAgent.Engine.Agent.AgentSessionCoordinator? SessionCoordinator { get; init; }
+    internal BotAgent.Headless.Adapters.Execution.ExecutionNodeHub? ExecutionNodeHub { get; init; }
     private readonly object _disposeGate = new();
     private Task? _disposeTask;
     public ValueTask DisposeAsync()
@@ -96,6 +99,8 @@ internal sealed record AppGraph(
         yield return DelegateHostedComponent.Async("background-evaluator", HostedShutdownOrder.BackgroundWorkers, _ => Background.StopAsync());
         if (ScheduledJobs is not null)
             yield return new DelegateHostedComponent("scheduled-jobs", HostedShutdownOrder.BackgroundWorkers, _ => ScheduledJobs.DisposeAsync());
+        if (ExecutionNodeHub is not null)
+            yield return new DelegateHostedComponent("execution-node-hub", HostedShutdownOrder.BackgroundWorkers, _ => ExecutionNodeHub.DisposeAsync());
         if (Zba is not null)
             yield return new DelegateHostedComponent("zba-runtime", HostedShutdownOrder.BackgroundWorkers, _ => Zba.DisposeAsync());
         if (TaskRuntime is not null)
@@ -250,6 +255,7 @@ internal static partial class CompositionRoot
         public ToolCircuitBreaker SttBreaker { get; set; } = null!;
         public ToolCircuitBreaker SearchBreaker { get; set; } = null!;
         public OpenAiClient Brain { get; set; } = null!;
+        public IAgentModelClient AgentModel { get; set; } = null!;
         public ConversationStore Store { get; set; } = null!;
         public MemberProfileStore Profiles { get; set; } = null!;
         public IUnifiedMemory UnifiedMemory { get; set; } = null!;
@@ -305,6 +311,20 @@ internal static partial class CompositionRoot
         public Action? NotifyWorkspaceAppended { get; set; }
         public Services.Memory.ScopedCommunityMemoryService CommunityMemory { get; set; } = null!;
         public Services.Profiles.AttestedProfileProvenanceRegistry ProfileProvenance { get; set; } = null!;
+        public StorageModule.BotAgent.Adapters.Persistence.AgentSessionRepository? SessionRepository { get; set; }
+        public StorageModule.BotAgent.Adapters.Persistence.AgentSubagentStore? SubagentStore { get; set; }
+        public StorageModule.BotAgent.Adapters.Persistence.AgentWakeStore? WakeStore { get; set; }
+        public BotAgent.Engine.Agent.WakeEventDispatcher? WakeDispatcher { get; set; }
+        public BotAgent.Headless.Adapters.Execution.LocalContainerExecutionTarget? ExecutionTarget { get; set; }
+        public BotAgent.Headless.Adapters.Execution.ExecutionTargetRegistry? ExecutionTargets { get; set; }
+        public BotAgent.Engine.Agent.ProcessHandleAffinityMap? ProcessHandleAffinity { get; set; }
+        public BotAgent.Headless.Adapters.Execution.ExecutionNodeHub? ExecutionNodeHub { get; set; }
+        public BotAgent.Engine.Agent.ToolApprovalCoordinator? ToolApprovals { get; set; }
+        public BotAgent.Engine.Agent.AgentExecutionLoop? ExecutionLoop { get; set; }
+        public Action<BotAgent.Domain.Agent.ToolSuspensionState>? OnToolApprovalWaiting { get; set; }
+        public Action<string, string, string?, string?>? OnAgentSessionEvent { get; set; }
+        public BotAgent.Engine.Agent.AgentSessionCoordinator? SessionCoordinator { get; set; }
+        public BotAgent.Engine.Agent.ISubagentOrchestrator? SubagentOrchestrator { get; set; }
         public AgentSessionStore Sessions { get; set; } = null!;
         public ServerAgentRunner ServerAgent { get; set; } = null!;
         public AgentCommandService AgentCmds { get; set; } = null!;
@@ -404,7 +424,10 @@ internal static partial class CompositionRoot
             {
                 OwnedTransports = OwnedTransports.ToArray(),
                 Registry = Registry,
-                Traces = Traces
+                Traces = Traces,
+                SessionRepository = SessionRepository,
+                SessionCoordinator = SessionCoordinator,
+                ExecutionNodeHub = ExecutionNodeHub
             };
         }
 

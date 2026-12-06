@@ -17,7 +17,10 @@ public sealed record ZbaScheduledJobView(
     bool Enabled,
     long NextFireUnix,
     long? LastFiredUnix,
-    int FailureCount);
+    int FailureCount,
+    string? OriginScopeKey = null,
+    string? ExecutionSessionId = null,
+    string? DeliveryTargetKey = null);
 
 public sealed record ZbaScheduledJobRunView(
     string RunKey,
@@ -43,7 +46,10 @@ public sealed record ZbaSchedulerSaveRequest(
     [property: JsonRequired] string Text,
     string? MissedPolicy = MissedFirePolicy.SkipAndNotify,
     bool Enabled = true,
-    long NextFireUnix = 0);
+    long NextFireUnix = 0,
+    string? OriginScopeKey = null,
+    string? ExecutionSessionId = null,
+    string? DeliveryTargetKey = null);
 
 public sealed record ZbaSchedulerDeleteRequest(
     [property: JsonRequired] long ExpectedRevision,
@@ -96,7 +102,8 @@ public static class SchedulerHttpContract
             ("jobId", String()), ("scopeKey", String()), ("maskedScope", String()),
             ("kind", String()), ("cronExpr", NullableString()), ("timezoneIana", String()),
             ("text", String()), ("missedPolicy", String()), ("enabled", Boolean()),
-            ("nextFireUnix", Integer()), ("lastFiredUnix", NullableInteger()), ("failureCount", Integer())),
+            ("nextFireUnix", Integer()), ("lastFiredUnix", NullableInteger()), ("failureCount", Integer()),
+            ("originScopeKey", NullableString()), ("executionSessionId", NullableString()), ("deliveryTargetKey", NullableString())),
         ["ZbaScheduledJobRunView"] = Object(
             ("runKey", String()), ("jobId", String()), ("scheduledUnix", Integer()),
             ("startedUnix", Integer()), ("finishedUnix", NullableInteger()),
@@ -109,7 +116,8 @@ public static class SchedulerHttpContract
             ("expectedRevision", Integer()), ("idempotencyKey", String()), ("jobId", NullableString()),
             ("scopeKey", String()), ("kind", String()), ("cronExpr", NullableString()),
             ("timezoneIana", NullableString()), ("text", String()), ("missedPolicy", NullableString()),
-            ("enabled", Boolean()), ("nextFireUnix", Integer())),
+            ("enabled", Boolean()), ("nextFireUnix", Integer()),
+            ("originScopeKey", NullableString()), ("executionSessionId", NullableString()), ("deliveryTargetKey", NullableString())),
         ["ZbaSchedulerDeleteRequest"] = RequiredObject(
             new[] { "expectedRevision", "idempotencyKey", "jobId" },
             ("expectedRevision", Integer()), ("idempotencyKey", String()), ("jobId", String())),

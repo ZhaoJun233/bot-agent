@@ -49,25 +49,10 @@ internal sealed class PanelDto
             sourceKey is null ? null : _registry.KnownNames(sourceKey));
 
     /// <summary>
-    /// 只按开关遮一段名字，不查"这个会话里出现过哪些名字"（设备上报的会话标题就是这种）。
+    /// 只按开关遮一段名字，不查"这个会话里出现过哪些名字"。
     /// 与 <see cref="Mask" /> 的差别只有这一点，语义完全一致。
     /// </summary>
     public string MaskName(string name) => _settings.AgentMaskSensitive ? AgentMask.Text(name) : name;
-
-    /// <summary>
-    /// 设备上报的 pi 会话条目：**只遮 title**（id / cwd 是机器字段，面板还要拿它们去"接用"）。
-    /// 返回的是深拷贝 —— 上游那份是桥的缓存，改了会把桥也弄脏。
-    /// </summary>
-    public JsonObject PiSession(JsonObject raw)
-    {
-        var node = (JsonObject)raw.DeepClone();
-        if (_settings.AgentMaskSensitive && node["title"] is JsonNode t && t.GetValueKind() == JsonValueKind.String)
-        {
-            node["title"] = MaskName(t.GetValue<string>());
-        }
-
-        return node;
-    }
 
     // ══════════════ 领域对象 → 面板 JSON ══════════════
 

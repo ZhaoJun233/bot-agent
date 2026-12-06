@@ -201,8 +201,16 @@ internal static class Baseline
     /// v13 轨迹归档缓存用量（#135）：141 → 145（trace_archive DDL 从 CreateSchema 抽成独立方法 + 三条 ALTER 补列）。
     /// 功能插件迁出：TokenQuota 包外迁后全 src 实测 SQL 字面量从 141 降至 140。
     /// Stage 4 Batch 4C 收紧：全 src 实测 SQL 字面量已降至 139，同步下调基线（只降不升）。
+    /// Phase A / ADR-0012（v16）：agent_sessions / agent_rollout_entries / agent_input_queue / agent_model_attempts
+    /// 增量表迁移（host.agent.15-16.up.sql = 1）与三份精确登记仓储（合计 37），全 src 实测 SQL 字面量合计 177。
+    /// Phase B / ADR-0013（v17）：agent_tool_suspensions / agent_env_snapshots 增量表迁移（host.agent.16-17.up.sql = 1）
+    /// 与两份精确登记仓储（AgentToolSuspensionStore=8、AgentEnvSnapshotStore=3），全 src 实测 SQL 字面量合计 189。
+    /// Phase C / ADR-0014（v18）：agent_subagents 增量表迁移（host.agent.17-18.up.sql = 1）
+    /// 与 AgentSubagentStore=8，全 src 实测 SQL 字面量合计 198。
+    /// Phase D / ADR-0015（v19）：agent_wake_endpoints / agent_wake_batches 增量表迁移（host.agent.18-19.up.sql = 1）
+    /// 与 AgentWakeStore=13，全 src 实测 SQL 字面量合计 212。
     /// </summary>
-    public const int SqlLiteralTotal = 139;
+    public const int SqlLiteralTotal = 212;
 
     // ── R3：直接文件 IO 只允许出现在 Adapters/** 与下列具名例外 ──
     public const string FileIoAllowedPrefix = "src/BotAgent.Headless/Adapters/";
@@ -216,7 +224,6 @@ internal static class Baseline
         ["src/BotAgent.Headless/Services/FileLog.cs"] = "日志本体：它就是「写文件」这件事，没有别的持有者",
         ["src/BotAgent.Headless/Services/AppPaths.cs"] = "发现运行根目录（要试着写一下才知道有没有权限）",
         ["src/BotAgent.Headless/Adapters/Panel/PanelDeploy.cs"] = "部署产物的状态文件（部署自己的事，见 §3.4 R3）",
-        ["src/BotAgent.Headless/Services/Agent/ServerAgentRunner.cs"] = "服务器 agent 的文件工具：按用户指令读写任意路径，不是数据存取",
     };
 
     /// <summary>
@@ -227,8 +234,9 @@ internal static class Baseline
     /// W5-G1：事件序号高水位持久化（读、临时写、move）净 +3 → 61；只存一个整数，不存事件内容。
     /// HEAD 的 62 是未含 Wave1–4 迁移的基线，不能与工作树 61 当成同一 diff。
     /// S6：删除旧面板静态资源（wwwroot + PanelAssets 的 File.ReadAllBytes）→ 61 降为 60。
+    /// Phase B / ADR-0013：ServerAgentRunner 文件 IO 迁入 LocalContainerExecutionTarget 后移除例外并收紧至 55。
     /// </summary>
-    public const int FileIoTotal = 56;
+    public const int FileIoTotal = 55;
 
     // 逐文件迁移角色映射，不是新工程目录白名单。旧副本仍扫描、仍计入全局总数。
     // 持久层项原位于 Headless/Adapters/Persistence；已退役配额实现不再占用迁移例外。
@@ -272,6 +280,18 @@ internal static class Baseline
         ["src/BotAgent.Storage/TokenUsageStore.cs"] = "Independent UTC token metering, available without quota state",
     };
 
+    // Phase A (v16), Phase B (v17), Phase C (v18) & Phase D (v19): persistent SQLite repositories in Storage.
+    public static readonly IReadOnlyDictionary<string, string> AgentSessionSqlPaths = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["src/BotAgent.Storage/AgentSessionRepository.cs"] = "v16 persistent agent_sessions repository",
+        ["src/BotAgent.Storage/AgentRolloutRepository.cs"] = "v16 persistent agent_rollout_entries, compaction, fork and search",
+        ["src/BotAgent.Storage/AgentInputQueueRepository.cs"] = "v16 persistent agent_input_queue and agent_model_attempts",
+        ["src/BotAgent.Storage/AgentToolSuspensionStore.cs"] = "v17 persistent agent_tool_suspensions repository",
+        ["src/BotAgent.Storage/AgentEnvSnapshotStore.cs"] = "v17 persistent agent_env_snapshots repository",
+        ["src/BotAgent.Storage/AgentSubagentStore.cs"] = "v18 persistent agent_subagents repository",
+        ["src/BotAgent.Storage/AgentWakeStore.cs"] = "v19 persistent agent_wake_endpoints and agent_wake_batches repository",
+    };
+
     // Exact SQL inputs, scanned once at their source owner even when retained by Storage.
     public static readonly IReadOnlyDictionary<string, string> SchemaSqlOwners = new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -279,6 +299,10 @@ internal static class Baseline
         ["src/BotAgent.Storage/Schema/host.token-usage.14-15.down.sql"] = "src/BotAgent.Storage/BotAgent.Storage.csproj",
         ["src/BotAgent.Storage/Schema/preset.token-quota.14-15.up.sql"] = "src/BotAgent.Storage/BotAgent.Storage.csproj",
         ["src/BotAgent.Storage/Schema/preset.token-quota.14-15.down.sql"] = "src/BotAgent.Storage/BotAgent.Storage.csproj",
+        ["src/BotAgent.Storage/Schema/host.agent.15-16.up.sql"] = "src/BotAgent.Storage/BotAgent.Storage.csproj",
+        ["src/BotAgent.Storage/Schema/host.agent.16-17.up.sql"] = "src/BotAgent.Storage/BotAgent.Storage.csproj",
+        ["src/BotAgent.Storage/Schema/host.agent.17-18.up.sql"] = "src/BotAgent.Storage/BotAgent.Storage.csproj",
+        ["src/BotAgent.Storage/Schema/host.agent.18-19.up.sql"] = "src/BotAgent.Storage/BotAgent.Storage.csproj",
     };
 
     public const string AgentProject = "packages/agent/backend/BotAgent.Package.Agent.csproj";
@@ -319,6 +343,7 @@ internal static class Baseline
     public static bool AllowsSql(string path) => path.StartsWith(SqlAllowedPrefix, StringComparison.OrdinalIgnoreCase)
         || ConfigurationSqlPaths.ContainsKey(path)
         || TokenUsageSqlPaths.ContainsKey(path)
+        || AgentSessionSqlPaths.ContainsKey(path)
         || SchemaSqlOwners.ContainsKey(path)
         || (MigratedPersistencePaths.TryGetValue(path, out var old) && old.StartsWith(SqlAllowedPrefix, StringComparison.OrdinalIgnoreCase));
 

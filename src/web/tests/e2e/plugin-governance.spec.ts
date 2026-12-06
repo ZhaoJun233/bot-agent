@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { PluginGovernance, PluginGovernanceSource } from '../../src/api/plugin-governance'
+import { connectToApp, goToSettingsSection } from './_helpers/navigation'
 const syntheticManifest = { id: 'example.plugin', version: '1.0.0', entryAssembly: 'Example.Plugin.dll', entryType: 'Example.Plugin', sha256: 'a'.repeat(64), downloadUrl: 'https://example.com/fixture.zip', apiVersion: 1, targetFramework: 'net10.0', permissions: ['network'], settings: [], dependencies: [] }
 
 const revoked: PluginGovernance = { status: 'revoked', reason: '合成撤销公告：此固定制品不再允许获取。', updatedAt: '2026-11-06T00:00:00Z', blocked: true, match: 'sha256' }
@@ -19,11 +20,8 @@ async function mockGovernance(page: Page, offline = false): Promise<string[]> {
   return writes
 }
 async function openMarket(page: Page): Promise<void> {
-  await page.goto('/web/')
-  await page.getByTestId('token-input').fill('synthetic-web-admin-token')
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-  await page.getByTestId('nav-plugins').click()
+  await connectToApp(page, 'synthetic-web-admin-token', '/web/')
+  await goToSettingsSection(page, 'plugins')
   await page.getByTestId('plugins-enable-admin').click()
   await page.getByTestId('plugins-tab-catalog').click()
   await expect(page.getByTestId('marketplace-workspace')).toBeVisible()

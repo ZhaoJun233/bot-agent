@@ -1,14 +1,14 @@
 import { expect, test, type Page } from '@playwright/test'
-
-const READ_TOKEN = 'synthetic-web-read-token'
-const ADMIN_TOKEN = 'synthetic-web-admin-token'
-
-async function connect(page: Page, token: string): Promise<void> {
-  await page.goto('/')
-  await page.getByTestId('token-input').fill(token)
-  await page.getByTestId('connect-button').click()
-  await expect(page.getByTestId('overview')).toBeVisible()
-}
+import {
+  ADMIN_TOKEN,
+  backToAgentWorkspace,
+  connectToApp,
+  connectToOverview,
+  goToSettingsSection,
+  openSettingsHub,
+  READ_TOKEN,
+  type SettingsSection,
+} from './_helpers/navigation'
 
 /**
  * 量"横向溢出"用几何而不是截图：
@@ -32,10 +32,29 @@ async function pageOverflow(page: Page): Promise<{ client: number; scroll: numbe
   }))
 }
 
+const ALL_SECTIONS: ReadonlyArray<[SettingsSection, string]> = [
+  ['platforms', 'platforms-page'],
+  ['providers', 'providers-page'],
+  ['execution-nodes', 'execution-nodes-page'],
+  ['plugins', 'plugins-page'],
+  ['configuration', 'system-configuration'],
+  ['personal', 'workspace-page'],
+  ['tasks', 'tasks'],
+  ['traces', 'traces'],
+  ['logs', 'runtime-logs-page'],
+  ['overview', 'overview'],
+]
+
 for (const width of [390, 360]) {
   test(`响应式 ${width}：整页无横向溢出，组件表不靠内部横滚（F8 收敛）`, async ({ page }) => {
     await page.setViewportSize({ width, height: 780 })
-    await connect(page, READ_TOKEN)
+    await connectToApp(page, READ_TOKEN)
+
+    const chatDoc = await pageOverflow(page)
+    expect(chatDoc.scroll).toBeLessThanOrEqual(chatDoc.client + 1)
+
+    await goToSettingsSection(page, 'overview')
+    await expect(page.getByTestId('overview')).toBeVisible()
 
     const doc = await pageOverflow(page)
     expect(doc.scroll).toBeLessThanOrEqual(doc.client + 1)
@@ -46,38 +65,45 @@ for (const width of [390, 360]) {
     expect(table.scroll).toBeLessThanOrEqual(table.client + 1)
   })
 
-  test(`响应式 ${width}：侧栏折叠为顶栏，八个入口仍可点`, async ({ page }) => {
+  test(`响应式 ${width}：窄屏侧栏转为滑出抽屉，设置中心十个入口收敛为单行分组下拉`, async ({ page }) => {
     await page.setViewportSize({ width, height: 780 })
-    await connect(page, READ_TOKEN)
+    await connectToApp(page, READ_TOKEN)
 
-    for (const id of ['nav-overview', 'nav-providers', 'nav-platforms', 'nav-plugins', 'nav-configuration', 'nav-tasks', 'nav-traces', 'nav-logs']) {
+    await page.getByTestId('agent-mobile-drawer-toggle').click()
+    await expect(page.getByTestId('agent-thread-sidebar')).toHaveClass(/is-mobile-open/)
+    await expect(page.getByTestId('open-settings-hub')).toBeVisible()
+    await page.getByTestId('agent-mobile-drawer-close').click()
+    await expect(page.getByTestId('agent-thread-sidebar')).not.toHaveClass(/is-mobile-open/)
+
+    await openSettingsHub(page)
+    for (const id of ['settings-back-to-agent-mobile', 'settings-mobile-select']) {
       const box = await page.getByTestId(id).boundingBox()
       expect(box, id).not.toBeNull()
       expect(box!.width, id).toBeGreaterThan(40)
     }
 
-    const sidebar = await page.evaluate(() => {
-      const el = document.querySelector('.sidebar')
-      return el ? getComputedStyle(el).position : 'missing'
+    const selectShape = await page.getByTestId('settings-mobile-select').evaluate((el) => ({
+      groups: el.querySelectorAll('optgroup').length,
+      options: el.querySelectorAll('option').length,
+    }))
+    expect(selectShape).toEqual({ groups: 4, options: 10 })
+
+    const sidebarDisplay = await page.evaluate(() => {
+      const el = document.querySelector('.settings-sidebar')
+      return el ? getComputedStyle(el).display : 'missing'
     })
-    expect(sidebar).toBe('static')
+    expect(sidebarDisplay).toBe('none')
+
+    await backToAgentWorkspace(page)
+    await expect(page.getByTestId('agent-workspace-view')).toBeVisible()
   })
 
-  test(`响应式 ${width}：八个页面都能打开，且整页都不横向溢出`, async ({ page }) => {
+  test(`响应式 ${width}：十个设置子页都能打开，且整页都不横向溢出`, async ({ page }) => {
     await page.setViewportSize({ width, height: 780 })
-    await connect(page, READ_TOKEN)
+    await connectToOverview(page, READ_TOKEN)
 
-    for (const [nav, pageId] of [
-      ['nav-providers', 'providers-page'],
-      ['nav-platforms', 'platforms-page'],
-      ['nav-plugins', 'plugins-page'],
-      ['nav-configuration', 'system-configuration'],
-      ['nav-tasks', 'tasks'],
-      ['nav-traces', 'traces'],
-      ['nav-logs', 'runtime-logs-page'],
-      ['nav-overview', 'overview']
-    ] as const) {
-      await page.getByTestId(nav).click()
+    for (const [section, pageId] of ALL_SECTIONS) {
+      await goToSettingsSection(page, section)
       await expect(page.getByTestId(pageId)).toBeVisible()
       const doc = await pageOverflow(page)
       expect(doc.scroll, pageId).toBeLessThanOrEqual(doc.client + 1)
@@ -86,8 +112,8 @@ for (const width of [390, 360]) {
 
   test(`响应式 ${width}：移动端焦点不被遮挡，按钮点得到（软键盘/安全区）`, async ({ page }) => {
     await page.setViewportSize({ width, height: 640 })
-    await connect(page, READ_TOKEN)
-    await page.getByTestId('nav-tasks').click()
+    await connectToApp(page, READ_TOKEN)
+    await goToSettingsSection(page, 'tasks')
     await expect(page.getByTestId('tasks')).toBeVisible()
 
     // 关键操作（提交入口）必须真的在视口内可点，不被固定的保存条/顶栏盖住。
@@ -119,8 +145,8 @@ for (const width of [390, 360]) {
 for (const width of [390, 360]) {
   test(`响应式 ${width}：管理员在移动视口能填表并真的提交`, async ({ page }) => {
     await page.setViewportSize({ width, height: 780 })
-    await connect(page, ADMIN_TOKEN)
-    await page.getByTestId('nav-tasks').click()
+    await connectToApp(page, ADMIN_TOKEN)
+    await goToSettingsSection(page, 'tasks')
     await expect(page.getByTestId('tasks')).toBeVisible()
     await page.getByTestId('task-enable-admin').click()
     await expect(page.getByTestId('task-mode-badge')).toHaveText('管理员模式')

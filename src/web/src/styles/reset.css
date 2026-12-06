@@ -5,13 +5,14 @@
 html {
   background: var(--bg);
   color: var(--text);
-  font-family: var(--font-body);
+  font-family: var(--font-sans);
   font-size: 100%;
-  line-height: 1.55;
+  line-height: 1.6;
   scroll-padding: 80px 0 100px;
 }
 body {
-  font-size: var(--text-base);
+  font-size: var(--text-body);
+  line-height: 1.6;
   margin: 0;
   min-width: 0;
   -webkit-font-smoothing: antialiased;
@@ -43,8 +44,7 @@ button {
   line-height: 1.4;
   transition: background-color var(--duration-fast) var(--ease),
     border-color var(--duration-fast) var(--ease),
-    color var(--duration-fast) var(--ease),
-    box-shadow var(--duration-fast) var(--ease);
+    color var(--duration-fast) var(--ease);
 }
 button:hover:not(:disabled) {
   background: var(--surface-muted);
@@ -110,7 +110,7 @@ button.danger:hover:not(:disabled) {
   border-color: var(--bad-text);
 }
 :focus-visible {
-  outline: 3px solid var(--accent-deep);
+  outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
 input,
@@ -123,7 +123,7 @@ select {
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--text);
-  transition: border-color var(--duration-fast) var(--ease), box-shadow var(--duration-fast) var(--ease);
+  transition: border-color var(--duration-fast) var(--ease);
 }
 input::placeholder,
 textarea::placeholder {
@@ -156,7 +156,7 @@ a {
   color: var(--accent-deep);
 }
 code {
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--neutral-bg);
   color: var(--text);
   padding: 2px 6px;
@@ -165,6 +165,9 @@ code {
 }
 .mono {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 .muted {

@@ -58,6 +58,64 @@ import {
 } from './zba-workspace'
 export * from './zba-scheduler'
 export * from './zba-workspace'
+import {
+  isAgentActionResult,
+  isAgentAttemptPage,
+  isAgentInputListResponse,
+  isAgentRolloutEntryView,
+  isAgentRolloutPage,
+  isAgentSearchResponse,
+  isAgentSessionPage,
+  isAgentSessionSummary,
+  isSubagentControlResult,
+  isSubagentListResponse,
+  type ZbaAgentActionResult,
+  type ZbaAgentAttemptPage,
+  type ZbaAgentForkRequest,
+  type ZbaAgentInputListResponse,
+  type ZbaAgentInputRequest,
+  type ZbaAgentInputUpdateRequest,
+  type ZbaAgentRolloutEntryView,
+  type ZbaAgentRolloutPage,
+  type ZbaAgentSearchRequest,
+  type ZbaAgentSearchResponse,
+  type ZbaAgentSessionCreateRequest,
+  type ZbaAgentSessionPage,
+  type ZbaAgentSessionSummary,
+  type ZbaSubagentControlRequest,
+  type ZbaSubagentControlResult,
+  type ZbaSubagentListResponse
+} from './zba-agent-sessions'
+export * from './zba-agent-sessions'
+import {
+  isExecutionNodeKillResponse,
+  isExecutionNodeListResponse,
+  isExecutionNodePairingResponse,
+  isExecutionNodeSummary,
+  type ZbaExecutionNodeKillResponse,
+  type ZbaExecutionNodeListResponse,
+  type ZbaExecutionNodePairingRequest,
+  type ZbaExecutionNodePairingResponse,
+  type ZbaExecutionNodePatchRequest,
+  type ZbaExecutionNodeSummary,
+} from './zba-execution-nodes'
+export * from './zba-execution-nodes'
+import {
+  isWakeCreateResponse,
+  isWakeDeleteResponse,
+  isWakeEndpointSummary,
+  isWakeListResponse,
+  isWakeRotateSecretResponse,
+  type ZbaWakeCreateRequest,
+  type ZbaWakeCreateResponse,
+  type ZbaWakeDeleteResponse,
+  type ZbaWakeEndpointSummary,
+  type ZbaWakeListResponse,
+  type ZbaWakeRotateSecretResponse,
+  type ZbaWakeUpdateRequest,
+} from './zba-wakes'
+export * from './zba-wakes'
+import { newNonce } from '../shared/nonce'
 import { isPluginInstallPreview, isPluginSourceDiscovery, type PluginInstallPreview, type PluginPreviewRequest, type PluginSourceDiscovery } from './plugin-import'
 import { TaskObservation, type TaskObservationSnapshot } from './task-observation'
 import { isMessagingSnapshot, type MessagingCapabilitySnapshot } from './messaging-capabilities'
@@ -316,6 +374,9 @@ export interface ZbaApprovalSummary {
   session: string
   expiresAt: string
   policyVersion: number
+  granularity?: string | null
+  sessionId?: string | null
+  suspensionId?: string | null
 }
 
 export interface ZbaApprovalDecisionResult {
@@ -1739,6 +1800,276 @@ export class ZbaClient {
     return this.request('/workspace/identity/toggle', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req)
     }, 'required', isWorkspaceIdentityResponse)
+  }
+
+  // ── Phase C：WorkConsole 持久 Agent Session、Queue、Rollout、Search 与 Subagent ──
+
+  listAgentSessions(opts: { scopeKind?: string; scopeKey?: string; includeArchived?: boolean; limit?: number } = {}): Promise<ZbaAgentSessionPage> {
+    const params = new URLSearchParams()
+    if (opts.scopeKind !== undefined) params.set('scopeKind', opts.scopeKind)
+    if (opts.scopeKey !== undefined) params.set('scopeKey', opts.scopeKey)
+    if (opts.includeArchived !== undefined) params.set('includeArchived', String(opts.includeArchived))
+    if (opts.limit !== undefined) params.set('limit', String(opts.limit))
+    const suffix = params.size > 0 ? `?${params.toString()}` : ''
+    return this.request(`/agent/sessions${suffix}`, { method: 'GET' }, 'required', isAgentSessionPage)
+  }
+
+  createAgentSession(req: ZbaAgentSessionCreateRequest = {}, idempotencyKey = `ag-${newNonce()}`): Promise<ZbaAgentSessionSummary> {
+    return this.request('/agent/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(req),
+    }, 'required', isAgentSessionSummary)
+  }
+
+  searchAgentSessions(req: ZbaAgentSearchRequest): Promise<ZbaAgentSearchResponse> {
+    return this.request('/agent/sessions/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+    }, 'required', isAgentSearchResponse)
+  }
+
+  promptAgentSession(sessionId: string, text: string, idempotencyKey = `ag-${newNonce()}`): Promise<ZbaAgentActionResult> {
+    return this.request(`/agent/sessions/${encodeURIComponent(sessionId)}/prompt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({ text }),
+    }, 'required', isAgentActionResult, 90_000)
+  }
+
+  listAgentInputs(sessionId: string): Promise<ZbaAgentInputListResponse> {
+    return this.request(`/agent/sessions/${encodeURIComponent(sessionId)}/inputs`, { method: 'GET' }, 'required', isAgentInputListResponse)
+  }
+
+  enqueueAgentInput(sessionId: string, req: ZbaAgentInputRequest, idempotencyKey = `ag-${newNonce()}`): Promise<ZbaAgentActionResult> {
+    return this.request(`/agent/sessions/${encodeURIComponent(sessionId)}/inputs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(req),
+    }, 'required', isAgentActionResult, 90_000)
+  }
+
+  updateAgentInput(
+    sessionId: string,
+    inputId: string,
+    req: ZbaAgentInputUpdateRequest,
+    idempotencyKey = `ag-${newNonce()}`
+  ): Promise<ZbaAgentInputListResponse> {
+    return this.request(`/agent/sessions/${encodeURIComponent(sessionId)}/inputs/${encodeURIComponent(inputId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(req),
+    }, 'required', isAgentInputListResponse)
+  }
+
+  reorderAgentInputs(
+    sessionId: string,
+    orderedInputIds: string[],
+    idempotencyKey = `ag-${newNonce()}`
+  ): Promise<ZbaAgentInputListResponse> {
+    return this.request(`/agent/sessions/${encodeURIComponent(sessionId)}/inputs/reorder`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({ orderedInputIds }),
+    }, 'required', isAgentInputListResponse)
+  }
+
+  deleteAgentInput(sessionId: string, inputId: string, idempotencyKey = `ag-${newNonce()}`): Promise<ZbaAgentInputListResponse> {
+    return this.request(`/agent/sessions/${encodeURIComponent(sessionId)}/inputs/${encodeURIComponent(inputId)}`, {
+      method: 'DELETE',
+      headers: { 'Idempotency-Key': idempotencyKey },
+    }, 'required', isAgentInputListResponse)
+  }
+
+  continueAgentSession(sessionId: string, idempotencyKey = `ag-${newNonce()}`): Promise<ZbaAgentActionResult> {
+    return this.request(`/agent/sessions/${encodeURIComponent(sessionId)}/continue`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
+    }, 'required', isAgentActionResult, 90_000)
+  }
+
+  stopAgentSession(sessionId: string, reasonCode?: string, idempotencyKey = `ag-${newNonce()}`): Promise<ZbaAgentActionResult> {
+    const hasReason = typeof reasonCode === 'string' && reasonCode.length > 0
+    return this.request(`/agent/sessions/${encodeURIComponent(sessionId)}/stop`, {
+      method: 'POST',
+      headers: hasReason
+        ? { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey }
+        : { 'Idempotency-Key': idempotencyKey },
+      ...(hasReason ? { body: JSON.stringify({ reasonCode }) } : {}),
+    }, 'required', isAgentActionResult)
+  }
+
+  compactAgentSession(sessionId: string, idempotencyKey = `ag-${newNonce()}`): Promise<ZbaAgentRolloutEntryView> {
+    return this.request(`/agent/sessions/${encodeURIComponent(sessionId)}/compact`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
+    }, 'required', isAgentRolloutEntryView)
+  }
+
+  forkAgentSession(
+    sessionId: string,
+    req: ZbaAgentForkRequest = {},
+    idempotencyKey = `ag-${newNonce()}`
+  ): Promise<ZbaAgentSessionSummary> {
+    return this.request(`/agent/sessions/${encodeURIComponent(sessionId)}/fork`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(req),
+    }, 'required', isAgentSessionSummary)
+  }
+
+  archiveAgentSession(sessionId: string, idempotencyKey = `ag-${newNonce()}`): Promise<ZbaAgentSessionSummary> {
+    return this.request(`/agent/sessions/${encodeURIComponent(sessionId)}/archive`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
+    }, 'required', isAgentSessionSummary)
+  }
+
+  restoreAgentSession(sessionId: string, idempotencyKey = `ag-${newNonce()}`): Promise<ZbaAgentSessionSummary> {
+    return this.request(`/agent/sessions/${encodeURIComponent(sessionId)}/restore`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
+    }, 'required', isAgentSessionSummary)
+  }
+
+  readAgentRollout(
+    sessionId: string,
+    opts: { epoch?: number; beforeSeq?: number; limit?: number } = {}
+  ): Promise<ZbaAgentRolloutPage> {
+    const params = new URLSearchParams()
+    if (opts.epoch !== undefined) params.set('epoch', String(opts.epoch))
+    if (opts.beforeSeq !== undefined) params.set('beforeSeq', String(opts.beforeSeq))
+    if (opts.limit !== undefined) params.set('limit', String(opts.limit))
+    const suffix = params.size > 0 ? `?${params.toString()}` : ''
+    return this.request(`/agent/sessions/${encodeURIComponent(sessionId)}/rollout${suffix}`, { method: 'GET' }, 'required', isAgentRolloutPage)
+  }
+
+  listAgentAttempts(sessionId: string, limit = 50): Promise<ZbaAgentAttemptPage> {
+    const params = new URLSearchParams({ limit: String(limit) })
+    return this.request(`/agent/sessions/${encodeURIComponent(sessionId)}/attempts?${params.toString()}`, { method: 'GET' }, 'required', isAgentAttemptPage)
+  }
+
+  listAgentSubagents(sessionId: string, includeArchived = false): Promise<ZbaSubagentListResponse> {
+    const params = new URLSearchParams({ includeArchived: String(includeArchived) })
+    return this.request(`/agent/sessions/${encodeURIComponent(sessionId)}/subagents?${params.toString()}`, { method: 'GET' }, 'required', isSubagentListResponse)
+  }
+
+  controlAgentSubagent(
+    sessionId: string,
+    childId: string,
+    req: ZbaSubagentControlRequest,
+    idempotencyKey = `ag-${newNonce()}`
+  ): Promise<ZbaSubagentControlResult> {
+    return this.request(`/agent/sessions/${encodeURIComponent(sessionId)}/subagents/${encodeURIComponent(childId)}/control`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(req),
+    }, 'required', isSubagentControlResult)
+  }
+
+  /** ZbaScope.Read：只读态也可安全获取总特性开关与节点在线摘要。 */
+  listExecutionNodes(): Promise<ZbaExecutionNodeListResponse> {
+    return this.request('/execution-nodes', { method: 'GET' }, 'required', isExecutionNodeListResponse)
+  }
+
+  createExecutionNodePairing(
+    req: ZbaExecutionNodePairingRequest,
+    idempotencyKey = `en-${newNonce()}`
+  ): Promise<ZbaExecutionNodePairingResponse> {
+    return this.request('/execution-nodes/pairings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({ ...req, idempotencyKey: req.idempotencyKey ?? idempotencyKey }),
+    }, 'required', isExecutionNodePairingResponse)
+  }
+
+  updateExecutionNode(
+    nodeId: string,
+    req: ZbaExecutionNodePatchRequest,
+    idempotencyKey = `en-${newNonce()}`
+  ): Promise<ZbaExecutionNodeSummary> {
+    return this.request(`/execution-nodes/${encodeURIComponent(nodeId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({ ...req, idempotencyKey: req.idempotencyKey ?? idempotencyKey }),
+    }, 'required', isExecutionNodeSummary)
+  }
+
+  killExecutionNode(
+    nodeId: string,
+    reasonCode?: string,
+    idempotencyKey = `en-${newNonce()}`
+  ): Promise<ZbaExecutionNodeKillResponse> {
+    const hasReason = typeof reasonCode === 'string' && reasonCode.length > 0
+    return this.request(`/execution-nodes/${encodeURIComponent(nodeId)}/kill`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(hasReason ? { reasonCode, idempotencyKey } : { idempotencyKey }),
+    }, 'required', isExecutionNodeKillResponse)
+  }
+
+  killAllExecutionNodes(
+    reasonCode?: string,
+    idempotencyKey = `en-${newNonce()}`
+  ): Promise<ZbaExecutionNodeKillResponse> {
+    const hasReason = typeof reasonCode === 'string' && reasonCode.length > 0
+    return this.request('/execution-nodes/kill-all', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(hasReason ? { reasonCode, idempotencyKey } : { idempotencyKey }),
+    }, 'required', isExecutionNodeKillResponse)
+  }
+
+  /** ZbaScope.Admin：只读态严禁调用，以免触发 403 并污染错误处理流程。 */
+  listWakes(targetSessionId?: string): Promise<ZbaWakeListResponse> {
+    const trimmed = typeof targetSessionId === 'string' ? targetSessionId.trim() : ''
+    const suffix = trimmed.length > 0 ? `?${new URLSearchParams({ targetSessionId: trimmed }).toString()}` : ''
+    return this.request(`/wakes${suffix}`, { method: 'GET' }, 'required', isWakeListResponse)
+  }
+
+  createWake(
+    req: ZbaWakeCreateRequest,
+    idempotencyKey = `wk-${newNonce()}`
+  ): Promise<ZbaWakeCreateResponse> {
+    return this.request('/wakes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({ ...req, idempotencyKey: req.idempotencyKey ?? idempotencyKey }),
+    }, 'required', isWakeCreateResponse)
+  }
+
+  updateWake(
+    endpointId: string,
+    req: ZbaWakeUpdateRequest,
+    idempotencyKey = `wk-${newNonce()}`
+  ): Promise<ZbaWakeEndpointSummary> {
+    return this.request(`/wakes/${encodeURIComponent(endpointId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({ ...req, idempotencyKey: req.idempotencyKey ?? idempotencyKey }),
+    }, 'required', isWakeEndpointSummary)
+  }
+
+  deleteWake(
+    endpointId: string,
+    idempotencyKey = `wk-${newNonce()}`
+  ): Promise<ZbaWakeDeleteResponse> {
+    return this.request(`/wakes/${encodeURIComponent(endpointId)}`, {
+      method: 'DELETE',
+      headers: { 'Idempotency-Key': idempotencyKey },
+    }, 'required', isWakeDeleteResponse)
+  }
+
+  rotateWakeSecret(
+    endpointId: string,
+    idempotencyKey = `wk-${newNonce()}`
+  ): Promise<ZbaWakeRotateSecretResponse> {
+    return this.request(`/wakes/${encodeURIComponent(endpointId)}/rotate-secret`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({ idempotencyKey }),
+    }, 'required', isWakeRotateSecretResponse)
   }
 
   /**

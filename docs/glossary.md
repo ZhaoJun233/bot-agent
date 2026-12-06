@@ -1,6 +1,6 @@
 # 核心领域术语表（Glossary）
 
-本词汇表定义 Bot Agent 全仓在架构决策（ADR 0001–0011）、控制面协议与插件 SPI 中使用的规范术语与安全不变量。
+本词汇表定义 Bot Agent 全仓在架构决策（ADR 0001–0016）、控制面协议与插件 SPI 中使用的规范术语与安全不变量。
 
 ---
 
@@ -41,7 +41,7 @@
 
 | 规范术语 | 定义 | 边界与易混淆概念 |
 | :--- | :--- | :--- |
-| **ZBA v1（`/zba/v1/*`）** | 唯一的宿主控制面 HTTP 契约（95 条路由，运行时真源为 `GET /zba/v1/openapi.json`） | 旧 `/api/*` 控制面已于 Stage 6B 彻底退役（仅保留 `/api/webhooks/feishu` 外部回调） |
+| **ZBA v1（`/zba/v1/*`）** | 唯一的宿主控制面 HTTP 契约（125 条路由，运行时真源为 `GET /zba/v1/openapi.json`） | 旧 `/api/*` 控制面已于 Stage 6B 彻底退役（仅保留 `/api/webhooks/feishu` 外部回调与 Phase E 执行节点端点） |
 | **CAS + `IdempotencyKey`** | 写操作使用的乐观锁期望版本与幂等操作键组合 | 网络超时或返回模糊状态时进入未知态并锁定草稿，必须用原键对账（`/operations/find` 等），禁止换键盲重发 |
 | **Fail-Closed（默认失败关闭）** | 未知状态、缺失令牌、权限不足或签名失败时默认拒绝执行 | 例如未配 ZBA 令牌时管理端点返回 `503`、未知 `FeatureKey` / 冲突归属拒绝加载 |
 | **`AgentTaskRuntime`** | 统一管理后台与面板 Agent 任务的 9 状态机与 `agent_tasks` 台账（[ADR-0002](decisions/0002-agent-task-runtime.md)、[ADR-0003](decisions/0003-agent-task-persistence.md)） | 台账仅存形状与计数，绝不存提示词与回答正文；重启后在途任务收口为 `Unknown`，**严禁自动重放** |
@@ -56,3 +56,15 @@
 | **`preset.feature.*` 官方市场插件（13 个）** | 迁出宿主并在 `ZhaoJun233/bot-agent-plugins` 独立发行的对话功能插件（SPI `2.0.0`） | 全新实例默认 0 预装且启动零自动下载；按需安装并受 `OfficialPresetPolicy` 收口 |
 | **SPI `2.0.0`（7 契约工程）** | Stage 6C 收敛后的 7 个 `contracts/*` 契约程序集（`Plugin`、`Quota`、`Media`、`Profiles`、`Agent`、`Conversation`、`Platforms`） | 插件支持 `ITurnContextContributor`、`ITurnDeliveryContributor`、命令桥与事件分发，同时兼容历史 `1.x` 插件加载桥接 |
 | **`BotAgent.TestKit`** | 随宿主 Release `plugin-sdk.tar.gz` 分发的离线插件测试工具包（`TestKitHarness`、`FakeClock`、`FakePlatformEventBus` 等） | 供官方与社区插件在脱离宿主与 SQLite 环境下执行确定性单测 |
+
+---
+
+## 5. 持久 Agent Session 内核、子代理与远端执行节点（ADR-0012–0016）
+
+| 规范术语 | 定义 | 边界与易混淆概念 |
+| :--- | :--- | :--- |
+| **`AgentSession` / `Rollout` / `InputQueue`** | 按作用域硬隔离的 SQLite v16 持久 Agent 会话内核、逻辑轨迹条目与 5 类输入驱动队列（`prompt`/`steer`/`followup`/`context` 等） | 非破坏性 Compact/Fork；模型尝试指标与 Rollout 严格分表（[ADR-0012](decisions/0012-persistent-agent-session-kernel-and-input-queue.md)） |
+| **`IExecutionTarget` / `EnvironmentSnapshot` / `ToolSuspension`** | 统一本地与远端执行的抽象目标端口、按变更追加的确定性环境快照，以及 SQLite v17 工具级挂起/恢复审批绑定 | 零落盘 HMAC 密钥；重启将 `waiting` 挂起收口为 `lost_on_restart`（[ADR-0013](decisions/0013-execution-target-env-snapshot-native-tools-and-tool-approval.md)） |
+| **1 层异步子代理（`agent_subagents`）** | 仅允许由 `workspace:owner` 根会话派生的严格 1 层持久异步子代理，默认只读并暴露于 WorkConsole Transcript UI | 数据库触发器禁止嵌套套娃；永久剥离 IM `send_message`，且禁止子代理再次分叉（[ADR-0014](decisions/0014-single-layer-subagents-authorized-search-and-workconsole-transcript.md)） |
+| **`WakeEndpoint`（`agent_wake_endpoints`）** | 外部事件受控唤醒端点，搭配定时任务来源/执行/投递三元解耦（Schema v19） | 默认关闭，独立高熵 Bearer/HMAC 鉴权并严禁混用 ZBA 令牌；禁止绑定子代理（[ADR-0015](decisions/0015-scheduler-decoupling-and-controlled-wake-endpoints.md)） |
+| **`ExecutionNode`（`.NET 10 NativeAOT`）** | 独立单文件零反射 NativeAOT 远端工作进程，经出站 WS + Server Pin + 一次性配对口令接入宿主 | 默认关闭；每命令 32 字节临时内存 Bearer Token 即时吊销，并强制 `WorkRoot` 符号链接防逃逸 containment（[ADR-0016](decisions/0016-remote-nativeaot-execution-node.md)） |

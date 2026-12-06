@@ -23,10 +23,11 @@ Requires **.NET 10 SDK**, **Node.js `22.22.2+` (or `24.15.0+` / `26+`)**, and **
 dotnet build BotAgent.slnx -c Release
 dotnet build src/BotAgent.Headless/BotAgent.Headless.csproj -c Release -t:Rebuild
 
-# 2. Architecture ratchets and core probes (see .github/workflows/ci.yml for all 35 probe units)
+# 2. Architecture ratchets and core probes (see .github/workflows/ci.yml for all 41 verify probe units: 4 solo + 37 parallel)
 dotnet tests/BotAgent.ArchitectureProbe/bin/Release/net10.0/BotAgent.ArchitectureProbe.dll
 dotnet tests/BotAgent.ArchitectureProbe/bin/Release/net10.0/BotAgent.ArchitectureProbe.dll --versions
 dotnet tests/BotAgent.EngineProbe/bin/Release/net10.0/BotAgent.EngineProbe.dll
+dotnet tests/BotAgent.ExecutionNodeProbe/bin/Release/net10.0/BotAgent.ExecutionNodeProbe.dll
 dotnet tests/BotAgent.SafetyProbe/bin/Release/net10.0/BotAgent.SafetyProbe.dll
 dotnet tests/BotAgent.ZbaProbe/bin/Release/net10.0/BotAgent.ZbaProbe.dll
 dotnet tests/BotAgent.McpProbe/bin/Release/net10.0/BotAgent.McpProbe.dll
@@ -48,14 +49,14 @@ python tests/BotAgent.ServerFilesProbe/test_conversation_key_migration.py
 (cd src/web && npm run typecheck && npm run test:unit)
 (cd src/web && npm run test:e2e -- --project=chromium)
 
-# 5. Process-level synthetic integration suite (88 registered scenarios across S1–S166)
+# 5. Process-level synthetic integration suite (99 unique scenario tags / 101 registrations across S1–S178)
 dotnet tests/BotAgent.IntegrationHarness/bin/Release/net10.0/BotAgent.IntegrationHarness.dll
 ```
 
 ### Verification Discipline & Scope Boundaries
 
 - **Always Rebuild Headless Before Harness Runs**: `BotAgent.IntegrationHarness` launches `BotAgent.Headless` as a child process; building the harness alone leaves stale host binaries. In `pwsh`, set `BOTAGENT_IT_ONLY` (or legacy `QQCHAT_IT_ONLY`, e.g. `s1,s36,s54`) and `QQCHAT_BOT_DLL` to this checkout's rebuilt Release `BotAgent.Headless.dll`, and verify both exit code `0` and nonzero executed assertions.
-- **88 Scenarios & Parallel CI Matrix**: The integration harness executes **88 registered scenarios** (`S1–S166`, including `S42` official channel loopback mocks, `S52` platform policies, `S53` MCP allowlist, `S54/S55` ZBA & event resync, `S56–S64` reply invariants, and `S153–S166` memory/SPI 2.0/Kestrel/compat regressions). In [`.github/workflows/ci.yml`](.github/workflows/ci.yml), **`verify` and the 3 `integration` matrix slices (`Core & Chat`, `Media & Tools`, `Governance & Multi-Platform`) run in parallel** across **13 execution jobs** (checked against **10 summary gates** by `cd.yml`).
+- **99 Unique Scenarios & Parallel CI Matrix**: The integration harness executes **99 unique registered scenario tags (101 registrations)** (`S1–S178`, including `S42` official channel loopback mocks, `S52` platform policies, `S53` MCP allowlist, `S54/S55` ZBA & event resync, `S56–S64` reply invariants, `S153–S166` memory/SPI 2.0/Kestrel/compat regressions, and `S167–S178` Phase A–E Agent kernel/tool-approval/subagent/Wake/execution-node regressions). In [`.github/workflows/ci.yml`](.github/workflows/ci.yml), **`verify` (41 probe units: 4 solo + 37 parallel) and the 3 `integration` matrix slices (`Core & Chat`, `Media & Tools`, `Governance & Multi-Platform`) run in parallel** across **13 execution jobs** (checked against **10 summary gates** by `cd.yml`).
 - **Synthetic Coverage Limits**: Local directed runs do not replace the full GitHub CI matrix, and green synthetic tests (including `ZbaProbe`, fake gateways, `TestKit`, and E2E) do not prove real Open Platform credentials, Caddy/Cloudflare public proxies, or live production interoperability.
 - **Repo-Wide NuGet Audit Gate**: [`Directory.Build.props`](Directory.Build.props) enables `<NuGetAudit>true</NuGetAudit>`, `<NuGetAuditMode>all</NuGetAuditMode>`, and `<NuGetAuditLevel>high</NuGetAuditLevel>`, treating `NU1903`/`NU1904` as build errors across all projects.
 
@@ -63,7 +64,7 @@ dotnet tests/BotAgent.IntegrationHarness/bin/Release/net10.0/BotAgent.Integratio
 
 ## ZBA Control Plane, Kestrel & `BotAgent.TestKit`
 
-- **Minimal Kestrel & ZBA v1**: `BotAgent.Headless` runs minimal Kestrel (`KestrelInboundHttpServer`, zero MVC/Razor) serving host probes (`/healthz`, `/readyz`, `/status`, `/metrics`), declarative webhooks (`/api/webhooks/feishu`), and the 95-route ZBA v1 surface from `src/BotAgent.Panel` (`GET /zba/v1/openapi.json`). All legacy `/api/*` control endpoints and embedded `wwwroot/` pages are removed; when `BOTAGENT_ZBA_TOKEN` / `BOTAGENT_ZBA_READ_TOKEN` are unset, all management endpoints fail closed (`503`) except anonymous `/zba/v1/health`.
+- **Minimal Kestrel & ZBA v1**: `BotAgent.Headless` runs minimal Kestrel (`KestrelInboundHttpServer`, zero MVC/Razor) serving 8 non-ZBA host endpoints (`/favicon.ico`, `/healthz`, `/readyz`, `/status`, `/metrics`, declarative `/api/webhooks/feishu`, and opt-in execution-node endpoints `/ws/execution-nodes`, `/execution-nodes/v1/callback`) plus the 125-route ZBA v1 surface from `src/BotAgent.Panel` (`GET /zba/v1/openapi.json`). All legacy `/api/*` control endpoints and embedded `wwwroot/` pages are removed; when `BOTAGENT_ZBA_TOKEN` / `BOTAGENT_ZBA_READ_TOKEN` are unset, all management endpoints fail closed (`503`) except anonymous `/zba/v1/health`.
 - **Read-Only CLI**: Inspect safe server projections without starting a host or opening SQLite:
   ```sh
   BOTAGENT_ZBA_URL=http://127.0.0.1:18245/zba/v1 BOTAGENT_ZBA_READ_TOKEN=... \

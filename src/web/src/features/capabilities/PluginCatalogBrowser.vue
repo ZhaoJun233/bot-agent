@@ -56,7 +56,7 @@ function rollback(): void {
 
 <template>
   <section class="plugin-catalog" data-testid="plugin-catalog">
-    <header class="catalog-heading"><div><p class="catalog-eyebrow">能力目录</p><h2>发现适合机器人的能力</h2></div><span class="catalog-count">{{ entries.length }} / {{ props.entries.length }} 项</span></header>
+    <header class="catalog-heading"><div><h2>发现适合机器人的能力</h2></div><span class="catalog-count">{{ entries.length }} / {{ props.entries.length }} 项</span></header>
     <p class="catalog-scope">内置能力随宿主提供，只需管理配置；扩展包需单独下载，并由你确认来源与权限风险。</p>
     <div class="catalog-filters">
       <label class="catalog-search">搜索插件<input v-model="search" type="search" placeholder="中文名、功能、标签或插件 ID" data-testid="marketplace-search"></label>
@@ -125,7 +125,6 @@ function rollback(): void {
 .plugin-catalog { display: grid; gap: 1rem; color: var(--text); }
 .catalog-heading { display: flex; align-items: end; justify-content: space-between; gap: 1rem; }
 .catalog-heading h2 { margin: .2rem 0 0; font-size: 1.3rem; }
-.catalog-eyebrow { margin: 0; font-size: .75rem; letter-spacing: .12em; color: var(--accent-deep); }
 .catalog-count, .catalog-scope { color: var(--text-muted); font-size: .85rem; }
 .catalog-count { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .catalog-scope { margin: 0; line-height: 1.7; }

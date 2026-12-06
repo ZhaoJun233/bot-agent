@@ -69,7 +69,7 @@ internal static class TokenUsagePersistenceChecks
     private static void VerifyMigration(string path)
     {
         Database.Initialize(path);
-        Ensure(Database.Scalar<long>("PRAGMA user_version") == 15, "migration version");
+        Ensure(Database.Scalar<long>("PRAGMA user_version") == 19, "migration version");
         Ensure(Database.Query("PRAGMA table_info(tenant_quotas)", row => row.GetString(1))
             .SequenceEqual(new[] { "tenant_id", "daily_token_limit", "updated_at" }), "old counters are removed");
         Ensure(Database.GetMeta("synthetic:unrelated") == "preserved", "unrelated state preserved");

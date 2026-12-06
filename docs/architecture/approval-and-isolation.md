@@ -11,9 +11,9 @@
 | 聊天轮里的「模型点名工具」 | 走审批（覆盖 `demo.echo` 与已纳入 `realApprovableIds` 的写工具，如 `knowledge` 写工具） | 见 [ADR-0007](../decisions/0007-write-tool-approval-and-plugin-capability-policy.md)：建单前冻结参数校验、抑制伪造 `reply` 确认 |
 | 普通 `//` 命令（旧 `POST /api/agent` 已随 Stage 6B 退役） | **不**走任务级前置审批；仍由 `ServerToolGate` 的 `ToolPolicy` 管 | `HighRiskExceptions` 是显式放行通道，不能把它描述成人工审批 |
 | ZBA / 面板提交的**任务**（`POST /zba/v1/tasks`） | 审批开关开启且**有效工具作用域**含 bash / write / docker 时，走任务级前置审批 | `TaskApprovalGate` 按与执行器一致的配置白名单交集判定；省略或空 `toolScope` 是继承，不是无工具。批准之前执行器一次都不会被调用，批准后从同一张单继续 |
+| 新统一执行循环（`AgentExecutionLoop`，[ADR-0013](../decisions/0013-execution-target-env-snapshot-native-tools-and-tool-approval.md)） | `ApprovalGranularity == ToolLevel` 时命中高危工具挂起；`TaskPreGate` 保留兼容开关 | 挂起后冻结参数摘要与 `ExecutionBinding` 并写入 Schema `v17` `agent_tool_suspensions`（等待期**零执行**）；ZBA `/zba/v1/approvals` 增量投影可选 `granularity`、`sessionId`、`suspensionId`；批准并核验 HMAC 票据与 `PlatformSourceLease` 后沿原绑定恢复；重启将 `waiting` 收口为 `lost_on_restart` |
 
-> **#137 落地的是任务级、不是工具级**：粒度是粗的 —— 任务的**有效工具作用域只要包含**高风险工具，整条任务都要先批（哪怕最后一步都没用上 bash）。
-> 这是刻意的 fail-closed 取舍：工具级挂起要把 `ServerAgentRunner` 循环里的消息、步数、当前调用与租约都变成可持久化状态并跨重启恢复，成本远超本轮；任务级闸门天然可持久化（任务只有一行台账），且「批准前零副作用」是结构性的，不依赖执行器内部写对没写对。取舍见 `docs/architecture/agent-task-runtime.md` §7。
+> **#137 任务级与 Phase B 工具级并存说明**：`ApprovalGranularity = ToolLevel | TaskPreGate` 过渡开关允许旧版任务前置闸门平滑兼容。工具级挂起状态持久落盘，而 HMAC 签发密钥仍只驻留进程内存，重启后待批单统一进入 `lost_on_restart`，**绝不越过重启自动重放高危调用**。
 
 ## 2. 判定顺序（唯一入口）
 

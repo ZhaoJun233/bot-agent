@@ -52,7 +52,37 @@ internal static class ZbaRoutes
         new("GET", "/zba/v1/plugins/{id}/ui/{sha256}/{ticket}/{*asset}", ZbaScope.Read, true, "plugins.ui.asset", "Serve a hash-verified read-only packaged UI asset with strict CSP", null, "ZbaPluginUiAsset"),
         new("POST", "/zba/v1/plugins/bundle/preview", ZbaScope.Admin, false, "plugins.bundle.preview", "Preview an atomic multi-package dependency combo transition", "ZbaPluginBundlePreviewRequest", "ZbaPluginBundlePreview"),
         new("POST", "/zba/v1/plugins/bundle/apply", ZbaScope.Admin, false, "plugins.bundle.apply", "Stage and apply a preview-bound multi-package dependency combo", "ZbaPluginBundleApplyRequest", "ZbaPluginOperationResult"),
-        new("GET", "/zba/v1/providers/{key}/models", ZbaScope.Read, false, "providers.models", "Discover upstream models for a saved provider route", null, "ZbaProviderModels")
+        new("GET", "/zba/v1/providers/{key}/models", ZbaScope.Read, false, "providers.models", "Discover upstream models for a saved provider route", null, "ZbaProviderModels"),
+        new("GET", "/zba/v1/agent/sessions", ZbaScope.Read, false, "agent.sessions.list", "List workspace:owner persistent agent sessions", null, "ZbaAgentSessionPage"),
+        new("POST", "/zba/v1/agent/sessions", ZbaScope.Admin, false, "agent.sessions.create", "Create a new workspace:owner persistent agent session", "ZbaAgentSessionCreateRequest", "ZbaAgentSessionSummary"),
+        new("POST", "/zba/v1/agent/sessions/search", ZbaScope.Read, false, "agent.sessions.search", "Search authorized workspace:owner rollout history", "ZbaAgentSearchRequest", "ZbaAgentSearchResponse"),
+        new("POST", "/zba/v1/agent/sessions/{id}/prompt", ZbaScope.Admin, false, "agent.sessions.prompt", "Start an execution run on an idle workspace agent session", "ZbaAgentPromptRequest", "ZbaAgentActionResult"),
+        new("GET", "/zba/v1/agent/sessions/{id}/inputs", ZbaScope.Read, false, "agent.sessions.inputs.list", "List pending driver inputs queued for a session", null, "ZbaAgentInputListResponse"),
+        new("POST", "/zba/v1/agent/sessions/{id}/inputs", ZbaScope.Admin, false, "agent.sessions.inputs.enqueue", "Enqueue steer or followup input for a session", "ZbaAgentInputRequest", "ZbaAgentActionResult"),
+        new("POST", "/zba/v1/agent/sessions/{id}/inputs/reorder", ZbaScope.Admin, false, "agent.sessions.inputs.reorder", "Reorder pending driver inputs in a session queue", "ZbaAgentInputReorderRequest", "ZbaAgentInputListResponse"),
+        new("PATCH", "/zba/v1/agent/sessions/{id}/inputs/{inputId}", ZbaScope.Admin, false, "agent.sessions.inputs.update", "Edit text or promote a pending input to steer", "ZbaAgentInputUpdateRequest", "ZbaAgentInputListResponse"),
+        new("DELETE", "/zba/v1/agent/sessions/{id}/inputs/{inputId}", ZbaScope.Admin, false, "agent.sessions.inputs.delete", "Cancel and remove a pending queued input", null, "ZbaAgentInputListResponse"),
+        new("POST", "/zba/v1/agent/sessions/{id}/continue", ZbaScope.Admin, false, "agent.sessions.continue", "Continue an idle session consuming queued inputs", "ZbaAgentOptionalActionRequest", "ZbaAgentActionResult"),
+        new("POST", "/zba/v1/agent/sessions/{id}/stop", ZbaScope.Admin, false, "agent.sessions.stop", "Stop the active run of an agent session", "ZbaAgentOptionalActionRequest", "ZbaAgentActionResult"),
+        new("POST", "/zba/v1/agent/sessions/{id}/compact", ZbaScope.Admin, false, "agent.sessions.compact", "Create a lossless compaction checkpoint on an idle session", "ZbaAgentOptionalActionRequest", "ZbaAgentRolloutEntryView"),
+        new("POST", "/zba/v1/agent/sessions/{id}/fork", ZbaScope.Admin, false, "agent.sessions.fork", "Fork an isolated detached copy of a session", "ZbaAgentForkRequest", "ZbaAgentSessionSummary"),
+        new("POST", "/zba/v1/agent/sessions/{id}/archive", ZbaScope.Admin, false, "agent.sessions.archive", "Archive an agent session", "ZbaAgentOptionalActionRequest", "ZbaAgentSessionSummary"),
+        new("POST", "/zba/v1/agent/sessions/{id}/restore", ZbaScope.Admin, false, "agent.sessions.restore", "Restore an archived agent session", "ZbaAgentOptionalActionRequest", "ZbaAgentSessionSummary"),
+        new("GET", "/zba/v1/agent/sessions/{id}/rollout", ZbaScope.Read, false, "agent.sessions.rollout", "Paginate rollout history entries for an authorized session", null, "ZbaAgentRolloutPage"),
+        new("GET", "/zba/v1/agent/sessions/{id}/attempts", ZbaScope.Read, false, "agent.sessions.attempts", "List bounded model attempts recorded for a session", null, "ZbaAgentAttemptPage"),
+        new("GET", "/zba/v1/agent/sessions/{id}/subagents", ZbaScope.Read, false, "agent.sessions.subagents.list", "List direct 1-layer subagents under a root session", null, "ZbaSubagentListResponse"),
+        new("POST", "/zba/v1/agent/sessions/{id}/subagents/{childId}/control", ZbaScope.Admin, false, "agent.sessions.subagents.control", "Send input, steer, stop, or archive a child subagent", "ZbaSubagentControlRequest", "ZbaSubagentControlResult"),
+        new("GET", "/zba/v1/wakes", ZbaScope.Admin, false, "wakes.list", "List registered wake endpoints without exposing plaintext secrets", null, "ZbaWakeListResponse"),
+        new("POST", "/zba/v1/wakes", ZbaScope.Admin, false, "wakes.create", "Register a controlled wake endpoint (disabled by default)", "ZbaWakeCreateRequest", "ZbaWakeCreateResponse"),
+        new("PATCH", "/zba/v1/wakes/{id}", ZbaScope.Admin, false, "wakes.update", "Update wake endpoint configuration or enable toggle", "ZbaWakeUpdateRequest", "ZbaWakeEndpointSummary"),
+        new("DELETE", "/zba/v1/wakes/{id}", ZbaScope.Admin, false, "wakes.delete", "Delete a wake endpoint and revoke its secret", null, "ZbaWakeDeleteResponse"),
+        new("POST", "/zba/v1/wakes/{id}/rotate-secret", ZbaScope.Admin, false, "wakes.rotateSecret", "Rotate endpoint secret and return the new secret once", "ZbaAgentOptionalActionRequest", "ZbaWakeRotateSecretResponse"),
+        new("POST", "/zba/v1/wakes/{id}/trigger", ZbaScope.Read, true, "wakes.trigger", "Trigger a controlled wake endpoint using its independent endpoint secret", null, "ZbaWakeTriggerResponse"),
+        new("GET", "/zba/v1/execution-nodes", ZbaScope.Read, false, "executionNodes.list", "List registered and connected remote execution nodes", null, "ZbaExecutionNodeListResponse"),
+        new("POST", "/zba/v1/execution-nodes/pairings", ZbaScope.Admin, false, "executionNodes.pairing.create", "Issue a single-use expiring pairing secret and Server Pin for a remote execution node", "ZbaExecutionNodePairingRequest", "ZbaExecutionNodePairingResponse"),
+        new("PATCH", "/zba/v1/execution-nodes/{nodeId}", ZbaScope.Admin, false, "executionNodes.update", "Toggle per-node API token issuance on a remote execution node", "ZbaExecutionNodePatchRequest", "ZbaExecutionNodeSummary"),
+        new("POST", "/zba/v1/execution-nodes/{nodeId}/kill", ZbaScope.Admin, false, "executionNodes.kill", "Disconnect a remote execution node and revoke all its grants immediately", "ZbaAgentOptionalActionRequest", "ZbaExecutionNodeKillResponse"),
+        new("POST", "/zba/v1/execution-nodes/kill-all", ZbaScope.Admin, false, "executionNodes.killAll", "Fail-Closed kill switch disconnecting all remote execution nodes and invalidating all grants and pairings", "ZbaAgentOptionalActionRequest", "ZbaExecutionNodeKillResponse")
     };
 
     internal static IReadOnlyList<ZbaRouteInfo> All => RouteTable;
@@ -67,6 +97,11 @@ internal static class ZbaRoutes
         "logs.list" => new[] { "limit" },
         "logs.feed" => new[] { "cursor" },
         "plugins.catalog" => new[] { "q", "category" },
+        "agent.sessions.list" => new[] { "scopeKind", "scopeKey", "includeArchived", "limit" },
+        "agent.sessions.rollout" => new[] { "epoch", "beforeSeq", "limit" },
+        "agent.sessions.attempts" => new[] { "limit" },
+        "agent.sessions.subagents.list" => new[] { "includeArchived" },
+        "wakes.list" => new[] { "targetSessionId" },
         _ => Array.Empty<string>()
     };
 
