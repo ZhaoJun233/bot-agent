@@ -228,7 +228,8 @@ public sealed record ZbaSubagentSummary(
     bool InheritContext,
     long LastReportSeq,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt)
+    DateTimeOffset UpdatedAt,
+    string ApprovalMode = "tool_level")
 {
     public override string ToString() => "ZbaSubagentSummary";
 }

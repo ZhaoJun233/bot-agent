@@ -414,6 +414,65 @@ internal static class PhaseBExecutionLoopTests
         var chatRes = await chatLoop.RunTurnAsync(chatSession, "r-chat-guard", "sys", tools, new AgentLoopOptions());
         Require(chatRes.Suspended && target.WriteCallCount == 1,
             "Phase 1 Fail-Closed: chat_agent never bypasses approval even if flagged FullAccess");
+
+        // Subagent dynamic parent granularity & cascade checks:
+        // 1. Subagent spawned while parent is FullAccess auto-approves while parent remains FullAccess,
+        //    then MUST suspend as soon as parent reverts to ToolLevel (even if child snapshot were stale).
+        var faParent = repo.CreateSession(owner, new AgentSessionRecord
+        {
+            SessionId = "s-parent-dyn", ScopeKind = AgentScopeKind.WorkspaceOwner, ScopeKey = "workspace:owner",
+            TargetId = "local.container", Cwd = "/tmp/ws", ApprovalGranularity = ApprovalGranularity.FullAccess,
+        }, now);
+        var faChild = repo.CreateSession(owner, new AgentSessionRecord
+        {
+            SessionId = "sub-dyn-1", ScopeKind = AgentScopeKind.Subagent, ScopeKey = "workspace:owner",
+            ParentSessionId = faParent.SessionId, TargetId = "local.container", Cwd = "/tmp/ws",
+            ApprovalGranularity = ApprovalGranularity.FullAccess,
+        }, now);
+
+        var subLoopModel = new ScriptedAgentModel(
+        [
+            new AgentModelResponse(true, ToolProtocolMode.NativeTools, "", null,
+                [new AgentToolCall("call-sub-1", "bash", "{\"command\":\"echo 1\"}")], 10, 5, null, null, null, null),
+            new AgentModelResponse(true, ToolProtocolMode.NativeTools, "", "sub-1-done", [], 10, 5, null, null, null, null),
+            new AgentModelResponse(true, ToolProtocolMode.NativeTools, "", null,
+                [new AgentToolCall("call-sub-2", "write", "{\"path\":\"b.txt\",\"content\":\"2\"}")], 10, 5, null, null, null, null),
+        ]);
+        var subLoop = new AgentExecutionLoop(repo, subLoopModel, registry, envBuilder, toolApprovals, () => now, () => true);
+        var subRun1 = await subLoop.RunTurnAsync(faChild, "r-sub-1", "sys", tools, new AgentLoopOptions());
+        Require(subRun1.Ok && target.BashCallCount == 2,
+            "Round1 fix: subagent auto-approves high-risk tool while parent workspace session is FullAccess");
+
+        // Revert parent to ToolLevel -> cascades to child AND dynamic check blocks next subagent turn
+        var reverted = repo.UpdateApprovalGranularity(owner, faParent.SessionId, ApprovalGranularity.ToolLevel, now);
+        Require(reverted && repo.GetSessionInternal(faChild.SessionId)?.ApprovalGranularity == ApprovalGranularity.ToolLevel,
+            "Round1 fix: reverting parent to ToolLevel cascades to child subagent record");
+
+        var subRun2 = await subLoop.RunTurnAsync(faChild, "r-sub-2", "sys", tools, new AgentLoopOptions());
+        Require(subRun2.Suspended && target.WriteCallCount == 1,
+            "Round1 fix: subagent suspends on high-risk tool after parent reverts to ToolLevel");
+
+        // Also test forward toggle: existing ToolLevel subagent inherits FullAccess when parent turns FullAccess on
+        var forwardChild = repo.CreateSession(owner, new AgentSessionRecord
+        {
+            SessionId = "sub-dyn-2", ScopeKind = AgentScopeKind.Subagent, ScopeKey = "workspace:owner",
+            ParentSessionId = faParent.SessionId, TargetId = "local.container", Cwd = "/tmp/ws",
+            ApprovalGranularity = ApprovalGranularity.ToolLevel,
+        }, now);
+        repo.UpdateApprovalGranularity(owner, faParent.SessionId, ApprovalGranularity.FullAccess, now);
+        Require(repo.GetSessionInternal(forwardChild.SessionId)?.ApprovalGranularity == ApprovalGranularity.FullAccess,
+            "Round1 fix: enabling FullAccess on parent cascades forward to existing child subagents");
+
+        var fwdModel = new ScriptedAgentModel(
+        [
+            new AgentModelResponse(true, ToolProtocolMode.NativeTools, "", null,
+                [new AgentToolCall("call-fwd-1", "bash", "{\"command\":\"echo fwd\"}")], 10, 5, null, null, null, null),
+            new AgentModelResponse(true, ToolProtocolMode.NativeTools, "", "fwd-done", [], 10, 5, null, null, null, null),
+        ]);
+        var fwdLoop = new AgentExecutionLoop(repo, fwdModel, registry, envBuilder, toolApprovals, () => now, () => true);
+        var fwdRun = await fwdLoop.RunTurnAsync(forwardChild, "r-fwd-1", "sys", tools, new AgentLoopOptions());
+        Require(fwdRun.Ok && target.BashCallCount == 3,
+            "Round1 fix: previously spawned subagent auto-approves after parent turns FullAccess on");
     }
 
     private sealed class ScriptedAgentModel(IEnumerable<AgentModelResponse> replies) : IAgentModelClient

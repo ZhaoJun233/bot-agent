@@ -82,6 +82,24 @@ export function deriveSessionTitleFromText(text: string, maxChars = 48): string 
   return `${normalized.slice(0, Math.max(1, maxChars - 1))}…`
 }
 
+export function isApprovalForSession(
+  item: ZbaApprovalSummary,
+  sessionId: string,
+  childSessionIds?: ReadonlySet<string>
+): boolean {
+  if (!sessionId) return false
+  if (item.parentSessionId === sessionId || item.sessionId === sessionId) return true
+  if (item.sessionId && childSessionIds?.has(item.sessionId)) return true
+  const rawSession = item.session
+  if (!rawSession) return false
+  if (rawSession === sessionId || rawSession === `session:${sessionId}`) return true
+  if (rawSession.startsWith('session:')) {
+    const targetId = rawSession.slice('session:'.length)
+    return Boolean(childSessionIds?.has(targetId))
+  }
+  return Boolean(childSessionIds?.has(rawSession))
+}
+
 function hasAgentClientSupport(client: ZbaClient): boolean {
   return typeof client.listAgentSessions === 'function'
 }
@@ -142,7 +160,8 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
   const sessionApprovals = computed(() => {
     const sid = selectedSession.value?.sessionId
     if (!sid) return []
-    return pendingApprovals.value.filter((item) => item.sessionId === sid || item.session === sid)
+    const childIds = new Set(subagents.value.map((sub) => sub.childSessionId))
+    return pendingApprovals.value.filter((item) => isApprovalForSession(item, sid, childIds))
   })
 
   const hasDraft = computed(() => Boolean(
@@ -391,6 +410,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     ++mutationSeq
     isDraftMode.value = true
     selectedSessionId.value = null
+    draftConfig.approvalMode = null
     composerKind.value = 'prompt'
     clearSessionDetailState()
   }

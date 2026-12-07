@@ -35,7 +35,10 @@ const savedMode = ref<ZbaWorkspaceApprovalMode>('tool_level')
 const draftMode = ref<ZbaWorkspaceApprovalMode>('tool_level')
 const fullAccessAck = ref(false)
 
-let seq = 0
+let loadSeq = 0
+let saveSeq = 0
+let saveVersion = 0
+let sessionEpoch = 0
 let unmounted = false
 
 const isDirty = computed(() => loaded.value && draftMode.value !== savedMode.value)
@@ -79,21 +82,36 @@ function discardDraftsOnLeave(): void {
 }
 
 function endSession(): void {
-  ++seq
+  ++sessionEpoch
+  ++loadSeq
+  ++saveSeq
+  ++saveVersion
   resetState()
 }
 
 async function reload(): Promise<void> {
-  if (!props.active || !writable.value || typeof props.client.listAgentSessions !== 'function') {
+  if (!props.active || !writable.value || saving.value || typeof props.client.listAgentSessions !== 'function') {
     return
   }
-  const currentSeq = ++seq
+  const myEpoch = sessionEpoch
+  const myLoadSeq = ++loadSeq
+  const startedSaveVersion = saveVersion
   const client = props.client
   loading.value = true
   error.value = null
   try {
     const page = await client.listAgentSessions({ includeArchived: false, limit: 1 })
-    if (unmounted || currentSeq !== seq || client !== props.client || !writable.value) return
+    if (
+      unmounted
+      || myEpoch !== sessionEpoch
+      || myLoadSeq !== loadSeq
+      || saveVersion !== startedSaveVersion
+      || saving.value
+      || client !== props.client
+      || !writable.value
+    ) {
+      return
+    }
     const nextSaved = normalizeWorkspaceMode(page.defaultApprovalMode)
     const preserveDraft = loaded.value && draftMode.value !== savedMode.value
     savedMode.value = nextSaved
@@ -103,10 +121,20 @@ async function reload(): Promise<void> {
     }
     loaded.value = true
   } catch (err) {
-    if (unmounted || currentSeq !== seq || client !== props.client || !writable.value) return
+    if (
+      unmounted
+      || myEpoch !== sessionEpoch
+      || myLoadSeq !== loadSeq
+      || saveVersion !== startedSaveVersion
+      || saving.value
+      || client !== props.client
+      || !writable.value
+    ) {
+      return
+    }
     handleFailure(err)
   } finally {
-    if (!unmounted && currentSeq === seq) {
+    if (!unmounted && myEpoch === sessionEpoch && myLoadSeq === loadSeq) {
       loading.value = false
     }
   }
@@ -115,14 +143,17 @@ async function reload(): Promise<void> {
 async function save(): Promise<void> {
   if (!canSave.value || typeof props.client.updateWorkspaceDefaultApprovalMode !== 'function') return
   const targetMode = draftMode.value
-  const currentSeq = ++seq
+  const myEpoch = sessionEpoch
+  const mySaveSeq = ++saveSeq
+  ++saveVersion
   const client = props.client
   saving.value = true
   error.value = null
   notice.value = null
   try {
     const res = await client.updateWorkspaceDefaultApprovalMode(targetMode)
-    if (unmounted || currentSeq !== seq || client !== props.client || !writable.value) return
+    if (unmounted || myEpoch !== sessionEpoch || mySaveSeq !== saveSeq || client !== props.client || !writable.value) return
+    ++saveVersion
     const persisted = normalizeWorkspaceMode(res.defaultApprovalMode)
     savedMode.value = persisted
     draftMode.value = persisted
@@ -132,10 +163,10 @@ async function save(): Promise<void> {
       ? '已保存：返回 Agent 工作台点击「+ 新建会话」时将默认选中「完全权限 · 免审批」。'
       : '已保存：返回 Agent 工作台点击「+ 新建会话」时将默认选中「审批受控」。'
   } catch (err) {
-    if (unmounted || currentSeq !== seq || client !== props.client || !writable.value) return
+    if (unmounted || myEpoch !== sessionEpoch || mySaveSeq !== saveSeq || client !== props.client || !writable.value) return
     handleFailure(err)
   } finally {
-    if (!unmounted && currentSeq === seq) {
+    if (!unmounted && myEpoch === sessionEpoch && mySaveSeq === saveSeq) {
       saving.value = false
     }
   }
@@ -152,7 +183,10 @@ watch(draftMode, (next) => {
 
 watch([writable, () => props.active, () => props.client], ([canWrite, isActive]) => {
   if (!canWrite) {
-    ++seq
+    ++sessionEpoch
+    ++loadSeq
+    ++saveSeq
+    ++saveVersion
     resetState()
     return
   }
@@ -169,7 +203,10 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   unmounted = true
-  ++seq
+  ++sessionEpoch
+  ++loadSeq
+  ++saveSeq
+  ++saveVersion
 })
 
 defineExpose({

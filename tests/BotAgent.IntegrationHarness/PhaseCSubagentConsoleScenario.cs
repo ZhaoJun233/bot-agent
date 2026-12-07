@@ -263,7 +263,7 @@ public static partial class Program
             using var http = new HttpClient();
 
             var create = await ZbaAsync(http, "POST", root + "/agent/sessions", adminToken,
-                """{"title":"S175 Root","idempotencyKey":"s175-create-01"}""");
+                """{"title":"S175 Root","approvalMode":"full_access","idempotencyKey":"s175-create-01"}""");
             rootId = JsonDocument.Parse(create.Body).RootElement.GetProperty("sessionId").GetString()!;
 
             var p = await ZbaAsync(http, "POST", root + $"/agent/sessions/{rootId}/prompt", adminToken,
@@ -275,10 +275,39 @@ public static partial class Program
                 TimeSpan.FromSeconds(25));
 
             var subs = await ZbaAsync(http, "GET", root + $"/agent/sessions/{rootId}/subagents", adminToken);
-            Check("★ GET /subagents 返回已完成 1 层子代理记录",
-                subs.Status == 200 && subs.Body.Contains("S175 SubWorker", StringComparison.Ordinal));
+            var subItem = JsonDocument.Parse(subs.Body).RootElement.GetProperty("items")[0];
+            var childId = subItem.GetProperty("childSessionId").GetString()!;
+            Check("★ GET /subagents 返回已完成 1 层子代理记录且准确报告 full_access 权限模式",
+                subs.Status == 200
+                && subs.Body.Contains("S175 SubWorker", StringComparison.Ordinal)
+                && subItem.GetProperty("approvalMode").GetString() == "full_access");
 
-            var childId = JsonDocument.Parse(subs.Body).RootElement.GetProperty("items")[0].GetProperty("childSessionId").GetString()!;
+            // Round1 P1-2: direct PATCH on subagent MUST return 403 scope_not_allowed (never 500 or 200)
+            var subPatchFa = await ZbaAsync(http, "PATCH", root + $"/agent/sessions/{childId}/approval-mode", adminToken,
+                """{"approvalMode":"full_access","idempotencyKey":"s175-sub-patch-fa"}""");
+            var subPatchTl = await ZbaAsync(http, "PATCH", root + $"/agent/sessions/{childId}/approval-mode", adminToken,
+                """{"approvalMode":"tool_level","idempotencyKey":"s175-sub-patch-tl"}""");
+            Check("★ 真宿主 PATCH /agent/sessions/{subId}/approval-mode 严格返回 403 scope_not_allowed",
+                subPatchFa.Status == 403 && subPatchFa.Body.Contains("scope_not_allowed", StringComparison.Ordinal)
+                && subPatchTl.Status == 403 && subPatchTl.Body.Contains("scope_not_allowed", StringComparison.Ordinal),
+                $"fa={subPatchFa.Status}:{subPatchFa.Body} tl={subPatchTl.Status}:{subPatchTl.Body}");
+
+            // Round1 P1-1 & P2-1: reverting parent to tool_level cascades to child AND enforces 409 idempotency fingerprint
+            var revertParent = await ZbaAsync(http, "PATCH", root + $"/agent/sessions/{rootId}/approval-mode", adminToken,
+                """{"approvalMode":"tool_level","idempotencyKey":"s175-parent-revert"}""");
+            var subsAfterRevert = await ZbaAsync(http, "GET", root + $"/agent/sessions/{rootId}/subagents", adminToken);
+            var subModeAfterRevert = JsonDocument.Parse(subsAfterRevert.Body).RootElement.GetProperty("items")[0]
+                .GetProperty("approvalMode").GetString();
+            var conflictIdemp = await ZbaAsync(http, "PATCH", root + $"/agent/sessions/{rootId}/approval-mode", adminToken,
+                """{"approvalMode":"full_access","idempotencyKey":"s175-parent-revert"}""");
+            Check("★ 真宿主父会话切回 tool_level 级联收回子代理权限，且幂等键参数冲突返回 409 idempotency_conflict",
+                revertParent.Status == 200
+                && subsAfterRevert.Status == 200
+                && subModeAfterRevert == "tool_level"
+                && conflictIdemp.Status == 409
+                && conflictIdemp.Body.Contains("idempotency_conflict", StringComparison.Ordinal),
+                $"revert={revertParent.Status} subMode={subModeAfterRevert} conflict={conflictIdemp.Status}:{conflictIdemp.Body}");
+
             var arcChild = await ZbaAsync(http, "POST", root + $"/agent/sessions/{rootId}/subagents/{childId}/control", adminToken,
                 """{"action":"archive","idempotencyKey":"s175-sub-arc"}""");
             Check("★ POST /subagents/{childId}/control archive 成功", arcChild.Status == 200);

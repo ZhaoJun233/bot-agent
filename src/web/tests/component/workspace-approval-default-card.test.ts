@@ -103,4 +103,77 @@ describe('WorkspaceApprovalDefaultCard (Q6)', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="wad-readonly"]').exists()).toBe(true)
   })
+
+  it('prevents reload() overlap from deadlocking saving=true or loading=true or clobbering savedMode across both race orders', async () => {
+    let resolveSave!: (value: { defaultApprovalMode: 'tool_level' | 'full_access' }) => void
+    let resolveStaleReload!: (value: { items: []; workspaceTotalBytes: number; softLimitWarning: false; defaultApprovalMode: 'tool_level' }) => void
+    let listCalls = 0
+    const client = makeClient({
+      listAgentSessions: vi.fn(() => {
+        listCalls += 1
+        if (listCalls === 1) {
+          return Promise.resolve({
+            items: [],
+            workspaceTotalBytes: 0,
+            softLimitWarning: false,
+            defaultApprovalMode: 'tool_level',
+          })
+        }
+        return new Promise((resolve) => {
+          resolveStaleReload = resolve
+        })
+      }),
+      updateWorkspaceDefaultApprovalMode: vi.fn(
+        () => new Promise<{ defaultApprovalMode: 'tool_level' | 'full_access' }>((resolve) => {
+          resolveSave = resolve
+        })
+      ),
+    })
+
+    const wrapper = mount(WorkspaceApprovalDefaultCard, {
+      props: { client, mode: 'admin', writesEnabled: true, active: true },
+    })
+    mounted.push(wrapper)
+    await flushPromises()
+
+    // Case (a): reload() called while save() is already in flight returns immediately without locking saving
+    await wrapper.get('[data-testid="wad-option-full-access"] input[type="radio"]').setValue(true)
+    await wrapper.get('[data-testid="wad-full-access-ack"]').setValue(true)
+    await wrapper.get('[data-testid="wad-save"]').trigger('click')
+    await (wrapper.vm as { reload: () => Promise<void> }).reload()
+    expect(listCalls).toBe(1)
+
+    resolveSave({ defaultApprovalMode: 'full_access' })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="wad-status-badge"]').text()).toContain('完全权限 · 免审批')
+
+    // Return saved baseline to tool_level before Case (b)
+    await wrapper.get('[data-testid="wad-option-tool-level"] input[type="radio"]').setValue(true)
+    await wrapper.get('[data-testid="wad-save"]').trigger('click')
+    resolveSave({ defaultApprovalMode: 'tool_level' })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="wad-status-badge"]').text()).toContain('审批受控')
+
+    // Case (b): reload() started BEFORE save(), then save() commits full_access, then stale reload() finishes later with tool_level
+    await wrapper.get('[data-testid="wad-option-full-access"] input[type="radio"]').setValue(true)
+    await wrapper.get('[data-testid="wad-full-access-ack"]').setValue(true)
+    const staleReloadPromise = (wrapper.vm as { reload: () => Promise<void> }).reload()
+    expect(listCalls).toBe(2)
+
+    await wrapper.get('[data-testid="wad-save"]').trigger('click')
+    resolveSave({ defaultApprovalMode: 'full_access' })
+    await flushPromises()
+
+    resolveStaleReload({ items: [], workspaceTotalBytes: 0, softLimitWarning: false, defaultApprovalMode: 'tool_level' })
+    await staleReloadPromise
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="wad-status-badge"]').text()).toContain('完全权限 · 免审批')
+    const fullRadioEl = wrapper.get('[data-testid="wad-option-full-access"] input[type="radio"]').element as HTMLInputElement
+    const controlledRadioEl = wrapper.get('[data-testid="wad-option-tool-level"] input[type="radio"]').element as HTMLInputElement
+    const reloadBtnEl = wrapper.get('[data-testid="wad-reload"]').element as HTMLButtonElement
+    expect(fullRadioEl.disabled).toBe(false)
+    expect(controlledRadioEl.disabled).toBe(false)
+    expect(reloadBtnEl.disabled).toBe(false)
+  })
 })

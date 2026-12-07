@@ -23,9 +23,11 @@ internal sealed partial class ZbaHostBackend
     private readonly BoundedReceiptCache<ZbaAgentSessionSummary> _sessionCreateReceipts = new();
     private readonly BoundedReceiptCache<ZbaAgentRolloutEntryView> _compactReceipts = new();
     private readonly BoundedReceiptCache<ZbaAgentSessionSummary> _forkReceipts = new();
-    private readonly BoundedReceiptCache<ZbaAgentSessionSummary> _approvalModeReceipts = new();
-    private readonly BoundedReceiptCache<ZbaWorkspaceApprovalDefaultResponse> _defaultApprovalReceipts = new();
+    private readonly BoundedReceiptCache<FingerprintedReceipt<ZbaAgentSessionSummary>> _approvalModeReceipts = new();
+    private readonly BoundedReceiptCache<FingerprintedReceipt<ZbaWorkspaceApprovalDefaultResponse>> _defaultApprovalReceipts = new();
     private readonly BoundedReceiptCache<ZbaSubagentControlResult> _subagentControlReceipts = new();
+
+    private readonly record struct FingerprintedReceipt<T>(string Fingerprint, T Value);
 
     internal void AttachAgentSessions(
         IAgentSessionRepository? agentSessions,
@@ -374,20 +376,35 @@ internal sealed partial class ZbaHostBackend
     {
         ct.ThrowIfCancellationRequested();
         var repo = RequireAgentSessionRepo();
-        if (_approvalModeReceipts.TryGetValue(idempotencyKey, out var cached))
-            return ValueTask.FromResult(cached);
-
         var nextMode = ParseWorkspaceApprovalMode(request.ApprovalMode);
         var session = RequireAccessibleSession(sessionId, requireActive: true);
-        if (session.ApprovalGranularity != nextMode
-            && !repo.UpdateApprovalGranularity(WorkspaceOwnerAccess(), sessionId, nextMode, _now()))
+        if (session.ScopeKind != AgentScopeKind.WorkspaceOwner)
+            throw new ZbaBackendException(403, "scope_not_allowed", "仅允许修改 workspace:owner 根会话的权限模式。");
+
+        var fingerprint = $"{sessionId}:{AgentSessionCodecs.ToDbValue(nextMode)}";
+        if (_approvalModeReceipts.TryGetValue(idempotencyKey, out var cached))
         {
-            throw new ZbaBackendException(404, "session_not_found", "Agent 会话不存在。");
+            if (!string.Equals(cached.Fingerprint, fingerprint, StringComparison.Ordinal))
+                throw new ZbaBackendException(409, "idempotency_conflict", "同一幂等键已用于不同的会话或权限模式请求。");
+            return ValueTask.FromResult(cached.Value);
+        }
+
+        try
+        {
+            if (session.ApprovalGranularity != nextMode
+                && !repo.UpdateApprovalGranularity(WorkspaceOwnerAccess(), sessionId, nextMode, _now()))
+            {
+                throw new ZbaBackendException(404, "session_not_found", "Agent 会话不存在。");
+            }
+        }
+        catch (UnauthorizedAccessException)
+        {
+            throw new ZbaBackendException(403, "scope_not_allowed", "仅允许修改 workspace:owner 根会话的权限模式。");
         }
 
         var updated = repo.GetSession(WorkspaceOwnerAccess(), sessionId) ?? session with { ApprovalGranularity = nextMode };
         var summary = ToSummary(updated, false);
-        _approvalModeReceipts[idempotencyKey] = summary;
+        _approvalModeReceipts[idempotencyKey] = new FingerprintedReceipt<ZbaAgentSessionSummary>(fingerprint, summary);
         EmitAgentSessionEvent(
             "agent.session.updated",
             sessionId,
@@ -404,13 +421,18 @@ internal sealed partial class ZbaHostBackend
     {
         ct.ThrowIfCancellationRequested();
         var repo = RequireAgentSessionRepo();
-        if (_defaultApprovalReceipts.TryGetValue(idempotencyKey, out var cached))
-            return ValueTask.FromResult(cached);
-
         var nextDefault = ParseWorkspaceApprovalMode(request.ApprovalMode);
+        var fingerprint = AgentSessionCodecs.ToDbValue(nextDefault);
+        if (_defaultApprovalReceipts.TryGetValue(idempotencyKey, out var cached))
+        {
+            if (!string.Equals(cached.Fingerprint, fingerprint, StringComparison.Ordinal))
+                throw new ZbaBackendException(409, "idempotency_conflict", "同一幂等键已用于不同的默认权限模式请求。");
+            return ValueTask.FromResult(cached.Value);
+        }
+
         var saved = repo.SetWorkspaceDefaultApprovalGranularity(nextDefault, _now());
         var result = new ZbaWorkspaceApprovalDefaultResponse(AgentSessionCodecs.ToDbValue(saved));
-        _defaultApprovalReceipts[idempotencyKey] = result;
+        _defaultApprovalReceipts[idempotencyKey] = new FingerprintedReceipt<ZbaWorkspaceApprovalDefaultResponse>(fingerprint, result);
         EmitAgentSessionEvent("agent.workspace.default_approval", SchedulerLimits.WorkspaceOwnerScopeKey, result.DefaultApprovalMode, null);
         return ValueTask.FromResult(result);
     }
@@ -482,10 +504,13 @@ internal sealed partial class ZbaHostBackend
         ct.ThrowIfCancellationRequested();
         if (_subagentOrchestrator is null)
             throw new ZbaBackendException(503, "subagents_unavailable", "子代理编排器不可用。");
-        RequireAccessibleSession(sessionId, requireActive: false);
+        var repo = RequireAgentSessionRepo();
+        var parent = RequireAccessibleSession(sessionId, requireActive: false);
 
         var items = _subagentOrchestrator.ListByParent(WorkspaceOwnerAccess(), sessionId, includeArchived);
-        var views = items.Select(ToSubagentSummary).ToArray();
+        var views = items
+            .Select(link => ToSubagentSummary(link, ResolveSubagentApprovalMode(repo, parent, link.ChildSessionId)))
+            .ToArray();
         return ValueTask.FromResult(new ZbaSubagentListResponse(sessionId, views));
     }
 
@@ -638,11 +663,35 @@ internal sealed partial class ZbaHostBackend
             e.ContentBytes, e.Truncated, e.CompactionEpoch, e.SourceSessionId,
             DateTimeOffset.FromUnixTimeSeconds(Math.Max(e.CreatedUnix, 0)));
 
-    private static ZbaSubagentSummary ToSubagentSummary(SubagentLink link)
+    private static string ResolveSubagentApprovalMode(
+        IAgentSessionRepository repo, AgentSessionRecord parent, string childSessionId)
+    {
+        if (parent is not
+            {
+                ScopeKind: AgentScopeKind.WorkspaceOwner,
+                Status: AgentSessionStatus.Active,
+                ApprovalGranularity: ApprovalGranularity.FullAccess,
+            })
+        {
+            return "tool_level";
+        }
+
+        var child = repo.GetSessionInternal(childSessionId);
+        return child is
+        {
+            ScopeKind: AgentScopeKind.Subagent,
+            ApprovalGranularity: ApprovalGranularity.FullAccess,
+        }
+            ? "full_access"
+            : "tool_level";
+    }
+
+    private static ZbaSubagentSummary ToSubagentSummary(SubagentLink link, string approvalMode)
         => new(
             link.ChildSessionId, link.ParentSessionId, link.Title, SubagentStateCodec.ToDb(link.State),
             link.Delegation.DelegatedTools, link.Delegation.ModelProfileId, link.Delegation.InheritContext,
             link.Progress.LastReportSeq,
             DateTimeOffset.FromUnixTimeSeconds(Math.Max(link.Progress.CreatedUnix, 0)),
-            DateTimeOffset.FromUnixTimeSeconds(Math.Max(link.Progress.UpdatedUnix, 0)));
+            DateTimeOffset.FromUnixTimeSeconds(Math.Max(link.Progress.UpdatedUnix, 0)),
+            approvalMode);
 }

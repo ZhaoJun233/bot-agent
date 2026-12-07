@@ -181,6 +181,7 @@ export interface ZbaSubagentSummary {
   lastReportSeq: number
   createdAt: string
   updatedAt: string
+  approvalMode?: ZbaWorkspaceApprovalMode | string
 }
 
 export interface ZbaSubagentListResponse {
@@ -366,6 +367,7 @@ export function isSubagentSummary(value: unknown): value is ZbaSubagentSummary {
     && isInt(value.lastReportSeq) && value.lastReportSeq >= 0
     && typeof value.createdAt === 'string'
     && typeof value.updatedAt === 'string'
+    && (value.approvalMode === undefined || typeof value.approvalMode === 'string')
 }
 
 export function isSubagentListResponse(value: unknown): value is ZbaSubagentListResponse {

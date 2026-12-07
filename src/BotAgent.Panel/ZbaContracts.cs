@@ -274,7 +274,8 @@ public sealed record ZbaApprovalSummary(
     int PolicyVersion,
     string? Granularity = null,
     string? SessionId = null,
-    string? SuspensionId = null)
+    string? SuspensionId = null,
+    string? ParentSessionId = null)
 {
     public override string ToString() => "ZbaApprovalSummary";
 }

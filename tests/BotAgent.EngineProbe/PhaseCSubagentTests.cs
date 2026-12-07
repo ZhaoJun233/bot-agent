@@ -218,6 +218,23 @@ internal static class PhaseCSubagentTests
         Require(okFull && childFullRecord?.ApprovalGranularity == ApprovalGranularity.FullAccess,
             "Phase 1: workspace_owner FullAccess parent passes FullAccess to spawned child subagent");
 
+        // Direct update on subagent MUST be denied
+        var directSubDenied = false;
+        try
+        {
+            repo.UpdateApprovalGranularity(owner, childFull.ChildSessionId, ApprovalGranularity.ToolLevel, now);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            directSubDenied = true;
+        }
+        Require(directSubDenied, "Round1 fix: direct UpdateApprovalGranularity on subagent throws UnauthorizedAccessException");
+
+        // Parent revert cascades to child; parent enable cascades forward to child
+        repo.UpdateApprovalGranularity(owner, fullParent.SessionId, ApprovalGranularity.ToolLevel, now);
+        Require(repo.GetSessionInternal(childFull.ChildSessionId)?.ApprovalGranularity == ApprovalGranularity.ToolLevel,
+            "Round1 fix: parent revert cascades ToolLevel to existing child subagent");
+
         var controlledParent = repo.CreateSession(owner, new AgentSessionRecord
         {
             SessionId = "p-tl-1", ScopeKind = AgentScopeKind.WorkspaceOwner, ScopeKey = "workspace:owner",
@@ -227,6 +244,10 @@ internal static class PhaseCSubagentTests
         var childTlRecord = repo.GetSessionInternal(childTl!.ChildSessionId);
         Require(okTl && childTlRecord?.ApprovalGranularity == ApprovalGranularity.ToolLevel,
             "Phase 1: workspace_owner ToolLevel parent keeps child subagent at ToolLevel");
+
+        repo.UpdateApprovalGranularity(owner, controlledParent.SessionId, ApprovalGranularity.FullAccess, now);
+        Require(repo.GetSessionInternal(childTl.ChildSessionId)?.ApprovalGranularity == ApprovalGranularity.FullAccess,
+            "Round1 fix: parent FullAccess toggle cascades forward to existing child subagent");
 
         var chatOwner = new AgentAccessContext(AgentScopeKind.ChatAgent, "group:10002", IsOwner: true);
         var chatParent = repo.CreateSession(chatOwner, new AgentSessionRecord

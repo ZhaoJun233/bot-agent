@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { ZbaAgentSessionSummary, ZbaApprovalSummary } from '../../api/zba'
-import { stateName } from '../../shared/friendly'
+import { sessionStateName } from '../../shared/friendly'
 import AppIcon from '../../shared/ui/AppIcon.vue'
 import BrandMark from '../../shared/ui/BrandMark.vue'
 import ThemeToggle from '../../shared/ui/ThemeToggle.vue'
@@ -21,8 +21,10 @@ const props = withDefaults(defineProps<{
   alertCount: number
   alertLabel: string | null
   active?: boolean
+  subagentParentMap?: Readonly<Record<string, string>>
 }>(), {
   active: true,
+  subagentParentMap: undefined,
 })
 
 const emit = defineEmits<{
@@ -50,9 +52,26 @@ const archivedSessions = computed(() =>
 
 const approvalSessionIds = computed(() => {
   const ids = new Set<string>()
+  const parentMap = props.subagentParentMap ?? {}
   for (const apr of props.pendingApprovals) {
-    if (apr.sessionId) ids.add(apr.sessionId)
-    if (apr.session) ids.add(apr.session)
+    if (apr.parentSessionId) ids.add(apr.parentSessionId)
+    if (apr.sessionId) {
+      ids.add(apr.sessionId)
+      const mapped = parentMap[apr.sessionId]
+      if (mapped) ids.add(mapped)
+    }
+    if (apr.session) {
+      ids.add(apr.session)
+      if (apr.session.startsWith('session:')) {
+        const stripped = apr.session.slice('session:'.length)
+        ids.add(stripped)
+        const mapped = parentMap[stripped]
+        if (mapped) ids.add(mapped)
+      } else {
+        const mapped = parentMap[apr.session]
+        if (mapped) ids.add(mapped)
+      }
+    }
   }
   return ids
 })
@@ -173,7 +192,7 @@ function handleOpenSearch(event: MouseEvent): void {
           >
             <span class="agw-thread-title">{{ session.title }}</span>
             <span class="agw-thread-meta">
-              <span>{{ session.activeRunId ? '运行中' : stateName(session.status) }}</span>
+              <span>{{ sessionStateName(session.status, session.activeRunId) }}</span>
               <span class="agw-mono">第 {{ session.headSeq }} 步</span>
               <span
                 v-if="approvalSessionIds.has(session.sessionId) && session.approvalMode === 'full_access'"
@@ -568,11 +587,18 @@ function handleOpenSearch(event: MouseEvent): void {
   gap: 2px;
 }
 
-.agw-thread-main:hover:not(:disabled),
 .agw-thread-main:active:not(:disabled) {
   background: transparent;
   border-color: transparent;
   transform: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .agw-thread-main:hover:not(:disabled) {
+    background: transparent;
+    border-color: transparent;
+    transform: none;
+  }
 }
 
 .agw-thread-title {
@@ -618,9 +644,20 @@ function handleOpenSearch(event: MouseEvent): void {
   transition: opacity var(--duration-fast) var(--ease-out);
 }
 
-.agw-thread-row:hover .agw-thread-actions,
 .agw-thread-row:focus-within .agw-thread-actions {
   opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .agw-thread-row:hover .agw-thread-actions {
+    opacity: 1;
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .agw-thread-actions {
+    opacity: 1;
+  }
 }
 
 .agw-thread-act {

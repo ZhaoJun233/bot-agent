@@ -7,7 +7,7 @@ import type {
   ZbaStatus,
   ZbaSubagentAction,
 } from '../../api/zba'
-import { errorName, remainingTime, stateName } from '../../shared/friendly'
+import { errorName, remainingTime, sessionStateName } from '../../shared/friendly'
 import type { SettingsSectionId } from '../../shared/router/hash-route'
 import AppIcon from '../../shared/ui/AppIcon.vue'
 import ErrorNotice from '../../shared/ui/ErrorNotice.vue'
@@ -24,7 +24,7 @@ import AgentSearchModal from './AgentSearchModal.vue'
 import AgentThreadSidebar from './AgentThreadSidebar.vue'
 import AgentTranscriptFeed from './AgentTranscriptFeed.vue'
 import { formatBytes } from './transcript-groups'
-import { useAgentSessionStore } from './use-agent-session-store'
+import { isApprovalForSession, useAgentSessionStore } from './use-agent-session-store'
 
 const props = withDefaults(defineProps<{
   client: ZbaClient
@@ -103,19 +103,30 @@ const effectiveApprovals = computed<readonly ZbaApprovalSummary[]>(() =>
   props.approvals !== undefined ? props.approvals : store.pendingApprovals.value
 )
 
-const sessionApprovals = computed<readonly ZbaApprovalSummary[]>(() => {
-  const sid = store.selectedSession.value?.sessionId
-  if (!sid) return []
-  return effectiveApprovals.value.filter((item) => item.sessionId === sid || item.session === sid)
+const selectedSubagentIds = computed(() =>
+  new Set(store.subagents.value.map((sub) => sub.childSessionId))
+)
+
+const subagentParentMap = computed<Record<string, string>>(() => {
+  const map: Record<string, string> = {}
+  for (const sub of store.subagents.value) {
+    map[sub.childSessionId] = sub.parentSessionId
+  }
+  return map
 })
 
-const visibleApprovals = computed<readonly ZbaApprovalSummary[]>(() =>
-  sessionApprovals.value.length > 0 ? sessionApprovals.value : effectiveApprovals.value
-)
+const sessionApprovals = computed<readonly ZbaApprovalSummary[]>(() => {
+  if (store.isDraftMode.value) return []
+  const sid = store.selectedSession.value?.sessionId
+  if (!sid) return []
+  return effectiveApprovals.value.filter((item) =>
+    isApprovalForSession(item, sid, selectedSubagentIds.value)
+  )
+})
 
 const hasAttachedTray = computed(
   () =>
-    visibleApprovals.value.length > 0
+    sessionApprovals.value.length > 0
     || store.pendingInputs.value.length > 0
     || (!store.isDraftMode.value
       && Boolean(store.selectedSession.value)
@@ -136,7 +147,7 @@ const agentSignalStops = computed<SignalLineStop[]>(() => {
   if (store.isDraftMode.value || !store.selectedSession.value) return []
   const session = store.selectedSession.value
   const isFullAccess = store.effectiveApprovalMode.value === 'full_access'
-  const pendingCount = visibleApprovals.value.length
+  const pendingCount = sessionApprovals.value.length
   const running = store.isRunning.value
 
   const ingressStop: SignalLineStop = {
@@ -172,7 +183,7 @@ const agentSignalStops = computed<SignalLineStop[]>(() => {
       tone: 'bad',
     }
   } else if (pendingCount > 0) {
-    const expiry = visibleApprovals.value[0]?.expiresAt
+    const expiry = sessionApprovals.value[0]?.expiresAt
     approvalStop = {
       id: 'approval-gate',
       label: '审批闸口挂起',
@@ -218,7 +229,7 @@ const headerStateLabel = computed(() => {
   if (store.isDraftMode.value) return '草稿未创建'
   const session = store.selectedSession.value
   if (!session) return ''
-  return session.activeRunId ? '运行中' : stateName(session.status)
+  return sessionStateName(session.status, session.activeRunId)
 })
 
 function syncUltrawide(): void {
@@ -549,6 +560,7 @@ defineExpose({
       :mobile-open="mobileSidebarOpen"
       :busy="store.busy.value"
       :pending-approvals="effectiveApprovals"
+      :subagent-parent-map="subagentParentMap"
       :settings-draft-count="props.totalSettingsDraftCount"
       :alert-count="alertSummary.count"
       :alert-label="alertSummary.label"
@@ -837,7 +849,7 @@ defineExpose({
               <div class="agw-dock-capsule">
                 <div v-if="hasAttachedTray" class="agw-attached-tray">
                   <AgentApprovalStrip
-                    :approvals="visibleApprovals"
+                    :approvals="sessionApprovals"
                     :busy="store.busy.value"
                     :full-access="store.effectiveApprovalMode.value === 'full_access'"
                     :show-full-access-banner="!store.isDraftMode.value && Boolean(store.selectedSession.value)"
@@ -936,7 +948,7 @@ defineExpose({
 
     <AgentFullAccessModal
       :open="fullAccessConfirmOpen"
-      :has-pending-approvals="visibleApprovals.length > 0"
+      :has-pending-approvals="sessionApprovals.length > 0"
       :busy="store.busy.value"
       :is-draft-mode="store.isDraftMode.value || !store.selectedSessionId.value"
       @cancel="closeFullAccessModal"

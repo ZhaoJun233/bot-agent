@@ -66,6 +66,10 @@ const remoteTargetsSummary = computed(() => {
   return { total: remotes.length, online }
 })
 
+function subagentApprovalMode(sub: DeepReadonly<ZbaSubagentSummary>): ZbaWorkspaceApprovalMode {
+  return (sub.approvalMode ?? props.sessionApprovalMode) === 'full_access' ? 'full_access' : 'tool_level'
+}
+
 function invokeSubagent(childId: string, action: ZbaSubagentAction): void {
   const text = (subagentDrafts[childId] ?? '').trim()
   if ((action === 'send' || action === 'followup' || action === 'steer') && !text) return
@@ -231,9 +235,10 @@ defineExpose({ clearDrafts })
             </div>
             <div class="agw-item-meta">
               <span
-                :class="props.sessionApprovalMode === 'full_access' ? 'agw-perm-inherit-full' : ''"
+                :class="subagentApprovalMode(sub) === 'full_access' ? 'agw-perm-inherit-full' : ''"
+                :data-testid="`wc-sub-approval-${sub.childSessionId}`"
               >
-                权限继承：{{ props.sessionApprovalMode === 'full_access' ? '完全权限 · 免审批' : '审批受控' }}
+                权限继承：{{ subagentApprovalMode(sub) === 'full_access' ? '完全权限 · 免审批' : '审批受控' }}
               </span>
             </div>
             <div class="agw-item-tools">

@@ -523,6 +523,7 @@ internal sealed partial class ZbaHostBackend : IZbaBackend, IZbaHttpContribution
 
         foreach (var suspension in toolWaiting)
         {
+            var parentSessionId = _agentSessions?.GetSessionInternal(suspension.SessionId)?.ParentSessionId;
             items.Add(new ZbaApprovalSummary(
                 suspension.ApprovalRequestId,
                 suspension.ToolId,
@@ -532,7 +533,8 @@ internal sealed partial class ZbaHostBackend : IZbaBackend, IZbaHttpContribution
                 suspension.PolicyVersion,
                 Granularity: "tool_level",
                 SessionId: suspension.SessionId,
-                SuspensionId: suspension.SuspensionId));
+                SuspensionId: suspension.SuspensionId,
+                ParentSessionId: parentSessionId));
         }
 
         return ValueTask.FromResult<IReadOnlyList<ZbaApprovalSummary>>(items);

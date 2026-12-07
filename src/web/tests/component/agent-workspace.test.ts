@@ -920,4 +920,141 @@ describe('AgentWorkspaceView Phase 2 UI', () => {
       Object.defineProperty(window, 'innerWidth', { value: origWidth, writable: true, configurable: true })
     }
   })
+
+  it('isolates foreign approvals, attributes subagent approvals, shows 空闲 vs 运行中, localizes attempt 成功, and displays real sub.approvalMode', async () => {
+    const client = makeWorkspaceClient({
+      listAgentSessions: vi.fn(async () => ({
+        items: [
+          {
+            sessionId: 'ws-main',
+            scopeKind: 'workspace_owner',
+            scopeKey: 'workspace:owner',
+            title: '主工作台会话',
+            status: 'active',
+            isCurrent: true,
+            activeRunId: null,
+            headSeq: 7,
+            compactionEpoch: 0,
+            rolloutBytes: 512,
+            softLimitWarning: false,
+            targetId: 'local.container',
+            updatedAt: '2026-12-05T08:00:00Z',
+            approvalMode: 'full_access',
+          },
+          {
+            sessionId: 'ws-second',
+            scopeKind: 'workspace_owner',
+            scopeKey: 'workspace:owner',
+            title: '诊断排查会话',
+            status: 'active',
+            isCurrent: false,
+            activeRunId: 'run-active',
+            headSeq: 3,
+            compactionEpoch: 1,
+            rolloutBytes: 1024,
+            softLimitWarning: false,
+            targetId: 'node:node-alpha',
+            updatedAt: '2026-12-05T07:00:00Z',
+            approvalMode: 'tool_level',
+          },
+        ],
+        workspaceTotalBytes: 1536,
+        softLimitWarning: false,
+        defaultApprovalMode: 'tool_level',
+      })),
+      listApprovals: vi.fn(async (): Promise<ZbaApprovalSummary[]> => [
+        {
+          id: 'apr-foreign-group',
+          toolId: 'shell',
+          summary: '外来群聊审批，不能串台到 ws-main',
+          session: 'group:10001',
+          expiresAt: '2030-01-01T00:00:00Z',
+          policyVersion: 1,
+        },
+        {
+          id: 'apr-other-session',
+          toolId: 'write',
+          summary: '另一工作台会话的审批',
+          session: 'session:ws-second',
+          sessionId: 'ws-second',
+          expiresAt: '2030-01-01T00:00:00Z',
+          policyVersion: 1,
+        },
+      ]),
+      listAgentSubagents: vi.fn(async (): Promise<{ parentSessionId: string; items: ZbaSubagentSummary[] }> => ({
+        parentSessionId: 'ws-main',
+        items: [
+          {
+            childSessionId: 'sub-real-1',
+            parentSessionId: 'ws-main',
+            title: '实态权限子代理',
+            state: 'completed',
+            delegatedTools: ['read'],
+            modelProfileId: 'fast',
+            inheritContext: true,
+            lastReportSeq: 2,
+            createdAt: '2026-12-05T08:00:00Z',
+            updatedAt: '2026-12-05T08:01:00Z',
+            approvalMode: 'tool_level',
+          },
+        ],
+      })),
+    })
+
+    const wrapper = mount(AgentWorkspaceView, {
+      props: {
+        client,
+        mode: 'admin',
+        writesEnabled: true,
+        active: true,
+        status: makeStatus(),
+      },
+    })
+    mounted.push(wrapper)
+    await flushPromises()
+
+    // Idle active session renders 空闲 (never 运行中) while ws-second with activeRunId renders 运行中
+    expect(wrapper.get('[data-testid="agent-session-header"]').text()).toContain('空闲')
+    expect(wrapper.get('[data-testid="agent-thread-item-ws-main"]').text()).toContain('空闲')
+    expect(wrapper.get('[data-testid="agent-thread-item-ws-second"]').text()).toContain('运行中')
+
+    // Foreign approvals (group:10001 & ws-second) do NOT populate ws-main approval strip or block full-access banner
+    expect(wrapper.find('[data-testid="agent-approval-strip"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="agent-full-access-banner"]').exists()).toBe(true)
+
+    // Real sub.approvalMode overrides parent sessionApprovalMode inside drawer
+    await wrapper.get('[data-testid="wc-subagents-toggle"]').trigger('click')
+    expect(wrapper.get('[data-testid="wc-sub-approval-sub-real-1"]').text()).toContain('审批受控')
+
+    // Attempts status 'succeeded' is localized cleanly to '成功'
+    await wrapper.get('[data-testid="agent-open-attempts"]').trigger('click')
+    expect(wrapper.get('[data-testid="inspector-attempt-att-fb"]').text()).toContain('成功')
+    expect(wrapper.get('[data-testid="inspector-attempt-att-fb"]').text()).not.toContain('succeeded')
+
+    // Draft mode does NOT treat foreign approvals as in-flight approvals on modal
+    await wrapper.get('[data-testid="agent-new-session"]').trigger('click')
+    await wrapper.get('[data-testid="agent-approval-mode-switch"]').trigger('click')
+    expect(wrapper.get('[data-testid="agent-full-access-confirm"]').text()).not.toContain('当前已经在途挂起的审批仍保留')
+    await wrapper.get('[data-testid="agent-full-access-cancel"]').trigger('click')
+
+    // Subagent approval (parentSessionId = 'ws-main') DOES attribute cleanly to ws-main strip & sidebar
+    await wrapper.setProps({
+      approvals: [
+        {
+          id: 'apr-sub-1',
+          toolId: 'bash',
+          summary: '子代理待审批调用',
+          session: 'session:sub-real-1',
+          sessionId: 'sub-real-1',
+          parentSessionId: 'ws-main',
+          expiresAt: '2030-01-01T00:00:00Z',
+          policyVersion: 1,
+        },
+      ],
+    })
+    await wrapper.get('[data-testid="agent-thread-item-ws-main"] .agw-thread-main').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="agent-approval-strip"]').text()).toContain('子代理待审批调用')
+    expect(wrapper.get('[data-testid="agent-thread-item-ws-main"]').text()).toContain('待确认 · 免审批')
+  })
 })

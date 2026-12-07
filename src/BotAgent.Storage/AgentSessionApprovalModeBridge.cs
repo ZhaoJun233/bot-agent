@@ -37,6 +37,15 @@ internal static class AgentSessionApprovalModeBridge
         }
 
         if (string.IsNullOrWhiteSpace(sessionId)) return;
+        SyncFullAccessFlagsInTx(conn, [sessionId], granularity);
+    }
+
+    internal static void SyncFullAccessFlagsInTx(
+        SqliteConnection conn,
+        IReadOnlyList<string> sessionIds,
+        ApprovalGranularity granularity)
+    {
+        if (sessionIds.Count == 0) return;
 
         var raw = AppDatabase.GetMetaInTransaction(conn, FullAccessMetaKey);
         var ordered = ParseOrderedIds(raw);
@@ -45,20 +54,27 @@ internal static class AgentSessionApprovalModeBridge
 
         if (granularity == ApprovalGranularity.FullAccess)
         {
-            if (!set.Contains(sessionId))
+            foreach (var sessionId in sessionIds)
             {
+                if (string.IsNullOrWhiteSpace(sessionId) || !set.Add(sessionId)) continue;
                 ordered.Add(sessionId);
-                if (ordered.Count > MaxTrackedFullAccessSessions)
-                {
-                    ordered.RemoveRange(0, ordered.Count - MaxTrackedFullAccessSessions);
-                }
+                changed = true;
+            }
+            if (ordered.Count > MaxTrackedFullAccessSessions)
+            {
+                ordered.RemoveRange(0, ordered.Count - MaxTrackedFullAccessSessions);
                 changed = true;
             }
         }
-        else if (set.Contains(sessionId))
+        else
         {
-            ordered.RemoveAll(id => string.Equals(id, sessionId, StringComparison.Ordinal));
-            changed = true;
+            var targets = new HashSet<string>(
+                sessionIds.Where(id => !string.IsNullOrWhiteSpace(id)),
+                StringComparer.Ordinal);
+            if (targets.Count > 0 && ordered.RemoveAll(targets.Contains) > 0)
+            {
+                changed = true;
+            }
         }
 
         if (!changed) return;

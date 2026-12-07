@@ -141,15 +141,15 @@ onBeforeUnmount(() => {
 .agw-fa-submit {
   background: var(--signal-red);
   border-color: var(--signal-red);
-  color: #FFFFFF;
+  color: var(--on-signal-red);
   font-weight: 600;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .agw-fa-submit:hover:not(:disabled) {
-    background: var(--signal-red-text);
-    border-color: var(--signal-red-text);
-    color: #FFFFFF;
+    background: var(--signal-red-hover);
+    border-color: var(--signal-red-hover);
+    color: var(--on-signal-red);
   }
 }
 </style>

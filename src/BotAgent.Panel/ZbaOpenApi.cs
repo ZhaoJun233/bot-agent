@@ -275,7 +275,9 @@ internal static partial class ZbaOpenApi
             ("task", Ref("ZbaTaskSummary")), ("taskId", NullableString()), ("acceptedAt", NullableString())),
         ["ZbaTaskCancelResult"] = Object(("state", Integer()), ("cancellationRequested", Boolean()), ("outcome", String())),
         ["ZbaApprovalSummary"] = Object(("id", String()), ("toolId", String()), ("summary", String()),
-            ("session", String()), ("expiresAt", String()), ("policyVersion", Integer())),
+            ("session", String()), ("expiresAt", String()), ("policyVersion", Integer()),
+            ("granularity", NullableString()), ("sessionId", NullableString()),
+            ("suspensionId", NullableString()), ("parentSessionId", NullableString())),
         ["ZbaApprovalSummaryList"] = new JsonObject
         {
             ["type"] = "array",

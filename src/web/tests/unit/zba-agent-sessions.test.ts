@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ZbaClient, ZbaRequestError } from '../../src/api/zba'
-import { errorName, stateName } from '../../src/shared/friendly'
+import { errorName, sessionStateName, stateName } from '../../src/shared/friendly'
 
 interface FetchCall {
   url: string
@@ -207,8 +207,18 @@ describe('ZbaClient Agent Sessions API & decoders', () => {
     expect(errorName('invalid_limit')).toContain('200')
     expect(errorName('subagent_archived')).toContain('归档')
     expect(errorName('model_profile_not_allowed')).toContain('白名单')
+    expect(stateName('active')).toBe('运行中')
     expect(stateName('idle')).toBe('空闲')
+    expect(stateName('started')).toBe('已开始')
+    expect(stateName('succeeded')).toBe('成功')
+    expect(stateName('cancelled')).toBe('已取消')
+    expect(stateName('retrying')).toBe('重试中')
     expect(stateName('waiting_approval')).toBe('等待审批')
     expect(stateName('archived')).toBe('已归档')
+    expect(stateName('deleted')).toBe('已删除')
+    expect(sessionStateName('active', null)).toBe('空闲')
+    expect(sessionStateName('active', 'run-1')).toBe('运行中')
+    expect(sessionStateName('idle', null)).toBe('空闲')
+    expect(sessionStateName('archived', null)).toBe('已归档')
   })
 })

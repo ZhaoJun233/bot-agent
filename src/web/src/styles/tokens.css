@@ -40,6 +40,8 @@
 
   /* Signal & Semantic Status Pairs */
   --signal-red: #D4382C;
+  --signal-red-hover: #B3261C;
+  --on-signal-red: #FFFFFF;
   --signal-red-bg: #FDF0EE;
   --signal-red-text: #A52218;
   --ok-bg: #E6F4EC;
@@ -171,6 +173,8 @@
 
   /* Signal & Semantic Status Pairs */
   --signal-red: #EF5348;
+  --signal-red-hover: #F57369;
+  --on-signal-red: #120908;
   --signal-red-bg: #361B19;
   --signal-red-text: #FFA7A0;
   --ok-bg: #132A1E;

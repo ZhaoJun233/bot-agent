@@ -282,9 +282,24 @@ internal static class PhaseAAgentSessionTests
         {
             var s = GetSession(access, sessionId);
             if (s is null) return false;
-            if (nextGranularity == ApprovalGranularity.FullAccess && s.ScopeKind != AgentScopeKind.WorkspaceOwner)
+            if (s.ScopeKind != AgentScopeKind.WorkspaceOwner)
                 throw new UnauthorizedAccessException("full_access_workspace_only");
-            lock (_gate) { _sessions[sessionId] = s with { ApprovalGranularity = nextGranularity, UpdatedUnix = now.ToUnixTimeSeconds() }; return true; }
+            lock (_gate)
+            {
+                var unix = now.ToUnixTimeSeconds();
+                _sessions[sessionId] = s with { ApprovalGranularity = nextGranularity, UpdatedUnix = unix };
+                var childIds = _sessions.Values
+                    .Where(c => c.ScopeKind == AgentScopeKind.Subagent
+                                && c.Status != AgentSessionStatus.Deleted
+                                && string.Equals(c.ParentSessionId, sessionId, StringComparison.Ordinal))
+                    .Select(c => c.SessionId)
+                    .ToArray();
+                foreach (var childId in childIds)
+                {
+                    _sessions[childId] = _sessions[childId] with { ApprovalGranularity = nextGranularity, UpdatedUnix = unix };
+                }
+                return true;
+            }
         }
         public ApprovalGranularity GetWorkspaceDefaultApprovalGranularity() { lock (_gate) return _workspaceDefault; }
         public ApprovalGranularity SetWorkspaceDefaultApprovalGranularity(ApprovalGranularity nextDefault, DateTimeOffset now)

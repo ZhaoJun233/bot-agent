@@ -77,7 +77,8 @@ internal static partial class ZbaOpenApi
             ("childSessionId", String()), ("parentSessionId", String()), ("title", String()),
             ("state", String()), ("delegatedTools", Array(String())), ("modelProfileId", String()),
             ("inheritContext", Boolean()), ("lastReportSeq", Integer()),
-            ("createdAt", DateTimeString()), ("updatedAt", DateTimeString()));
+            ("createdAt", DateTimeString()), ("updatedAt", DateTimeString()),
+            ("approvalMode", String()));
         schemas["ZbaSubagentListResponse"] = Object(
             ("parentSessionId", String()), ("items", Array(Ref("ZbaSubagentSummary"))));
         schemas["ZbaSubagentControlRequest"] = RequiredObject(["action"],

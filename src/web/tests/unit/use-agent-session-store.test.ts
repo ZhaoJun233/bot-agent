@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   deriveSessionTitleFromText,
+  isApprovalForSession,
   useAgentSessionStore,
 } from '../../src/features/agent-chat/use-agent-session-store'
 import type {
@@ -822,5 +823,40 @@ describe('useAgentSessionStore deep module', () => {
     expect(mock.updateAgentSessionApprovalMode).toHaveBeenCalledWith('ws-001', 'full_access')
     expect(store.pendingApprovals.value).toHaveLength(1)
     expect(notices.at(-1)).toContain('完全权限免审批')
+
+    // Abandoned draft override resets on next enterDraftSession()
+    store.enterDraftSession()
+    store.draftConfig.approvalMode = 'full_access'
+    await store.selectSession('ws-001')
+    store.enterDraftSession()
+    expect(store.draftConfig.approvalMode).toBeNull()
+    expect(store.effectiveApprovalMode.value).toBe('tool_level')
+
+    // Strict approval scope matching for workspace session + subagents vs foreign scopes
+    const children = new Set(['sub-1'])
+    expect(isApprovalForSession({
+      id: 'a1', toolId: 'bash', summary: 'own', session: 'session:ws-001',
+      sessionId: 'ws-001', expiresAt: '2026-12-06T00:00:00Z', policyVersion: 1,
+    }, 'ws-001', children)).toBe(true)
+    expect(isApprovalForSession({
+      id: 'a2', toolId: 'bash', summary: 'child via parentSessionId', session: 'session:sub-2',
+      sessionId: 'sub-2', parentSessionId: 'ws-001', expiresAt: '2026-12-06T00:00:00Z', policyVersion: 1,
+    }, 'ws-001', children)).toBe(true)
+    expect(isApprovalForSession({
+      id: 'a3', toolId: 'bash', summary: 'child via subagent set', session: 'session:sub-1',
+      sessionId: 'sub-1', expiresAt: '2026-12-06T00:00:00Z', policyVersion: 1,
+    }, 'ws-001', children)).toBe(true)
+    expect(isApprovalForSession({
+      id: 'a4', toolId: 'bash', summary: 'foreign group', session: 'group:10001',
+      expiresAt: '2026-12-06T00:00:00Z', policyVersion: 1,
+    }, 'ws-001', children)).toBe(false)
+    expect(isApprovalForSession({
+      id: 'a5', toolId: 'bash', summary: 'foreign task', session: 'task:task-9',
+      expiresAt: '2026-12-06T00:00:00Z', policyVersion: 1,
+    }, 'ws-001', children)).toBe(false)
+    expect(isApprovalForSession({
+      id: 'a6', toolId: 'bash', summary: 'other session', session: 'session:ws-002',
+      sessionId: 'ws-002', expiresAt: '2026-12-06T00:00:00Z', policyVersion: 1,
+    }, 'ws-001', children)).toBe(false)
   })
 })

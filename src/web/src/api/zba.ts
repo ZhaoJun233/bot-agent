@@ -381,6 +381,7 @@ export interface ZbaApprovalSummary {
   granularity?: string | null
   sessionId?: string | null
   suspensionId?: string | null
+  parentSessionId?: string | null
 }
 
 export interface ZbaApprovalDecisionResult {
@@ -2518,6 +2519,7 @@ function isApprovalSummary(value: unknown): value is ZbaApprovalSummary {
     && typeof value.session === 'string'
     && typeof value.expiresAt === 'string'
     && typeof value.policyVersion === 'number'
+    && (value.parentSessionId === undefined || value.parentSessionId === null || typeof value.parentSessionId === 'string')
 }
 
 /**

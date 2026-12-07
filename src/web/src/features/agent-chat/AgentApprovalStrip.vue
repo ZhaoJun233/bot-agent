@@ -234,7 +234,8 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
   }
   .agw-banner-revert:hover:not(:disabled) {
     background: var(--signal-red);
-    color: #FFFFFF;
+    border-color: var(--signal-red);
+    color: var(--on-signal-red);
   }
 }
 

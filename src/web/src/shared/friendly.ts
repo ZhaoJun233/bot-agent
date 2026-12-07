@@ -147,8 +147,15 @@ const stateNames: Record<string, string> = {
   faulted: '出现故障',
   disconnected: '已断开',
   idle: '空闲',
+  started: '已开始',
+  succeeded: '成功',
+  cancelled: '已取消',
+  canceled: '已取消',
+  retrying: '重试中',
+  queued: '排队中',
   completed: '已完成',
   archived: '已归档',
+  deleted: '已删除',
   waitingapproval: '等待审批',
   unknown: '未知'
 }
@@ -372,6 +379,16 @@ function normalize(state: string): string {
 export function stateName(state: string | undefined | null): string {
   if (!state) return '未知'
   return stateNames[normalize(state)] ?? state
+}
+
+export function sessionStateName(
+  status: string | undefined | null,
+  activeRunId?: string | null
+): string {
+  if (activeRunId) return '运行中'
+  const normalized = status ? normalize(status) : ''
+  if (normalized === 'active' || normalized === 'idle') return '空闲'
+  return stateName(status)
 }
 
 export function errorName(code: string | undefined | null): string | null {

@@ -72,8 +72,15 @@ public sealed class AgentSubagentStore : ISubagentRepository
     public IReadOnlyList<SubagentLink> ListByParent(string parentSessionId, bool includeArchived = false)
     {
         if (string.IsNullOrWhiteSpace(parentSessionId)) return Array.Empty<SubagentLink>();
-        var items = new List<SubagentLink>();
         using var conn = AppDatabase.Open();
+        return ListByParentInTx(conn, parentSessionId, includeArchived);
+    }
+
+    internal static List<SubagentLink> ListByParentInTx(
+        SqliteConnection conn, string parentSessionId, bool includeArchived = false)
+    {
+        if (string.IsNullOrWhiteSpace(parentSessionId)) return [];
+        var items = new List<SubagentLink>();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT child_session_id, parent_session_id, root_scope_kind, root_scope_key, title,

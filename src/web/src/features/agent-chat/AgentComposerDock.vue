@@ -289,7 +289,7 @@ function handleSubmit(): void {
 .agw-perm-btn--full {
   background: var(--signal-red);
   border-color: var(--signal-red);
-  color: #FFFFFF;
+  color: var(--on-signal-red);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -299,9 +299,14 @@ function handleSubmit(): void {
     color: var(--accent-deep);
   }
   .agw-perm-btn--full:hover:not(:disabled) {
-    background: var(--signal-red-text);
-    border-color: var(--signal-red-text);
-    color: #FFFFFF;
+    background: var(--signal-red-hover);
+    border-color: var(--signal-red-hover);
+    color: var(--on-signal-red);
+  }
+  .agw-composer-submit.is-full-access:hover:not(:disabled) {
+    background: var(--signal-red-hover);
+    border-color: var(--signal-red-hover);
+    color: var(--on-signal-red);
   }
 }
 
@@ -314,7 +319,7 @@ function handleSubmit(): void {
 .agw-composer-submit.is-full-access {
   background: var(--signal-red);
   border-color: var(--signal-red);
-  color: #FFFFFF;
+  color: var(--on-signal-red);
 }
 
 .agw-running-tip {

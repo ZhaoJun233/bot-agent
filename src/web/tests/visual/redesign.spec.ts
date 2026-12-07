@@ -84,6 +84,14 @@ async function assertThemeContrast(page: Page): Promise<void> {
       ['--ok-text', '--ok-bg'],
       ['--warn-text', '--warn-bg'],
       ['--bad-text', '--bad-bg'],
+      ['--on-signal-red', '--signal-red'],
+      ['--on-signal-red', '--signal-red-hover'],
+      ['--signal-red-text', '--signal-red-bg'],
+      ['--rail-text', '--rail-bg'],
+      ['--rail-muted', '--rail-bg'],
+      ['--rail-muted', '--rail-surface'],
+      ['--rail-warn', '--rail-bg'],
+      ['--rail-danger', '--rail-bg'],
     ].map(([fg, bg]) => {
       const a = luminance(fg!)
       const b = luminance(bg!)
@@ -652,6 +660,174 @@ for (const vp of richViewports) {
     })
   }
 }
+
+test('appearance 1440 dark full_access live contrast & screenshot verification', async ({ page }) => {
+  const vp = { width: 1440, height: 900 }
+  await page.setViewportSize(vp)
+  await page.addInitScript(() => localStorage.setItem('botagent-appearance', 'dark'))
+
+  let approvalMode: 'tool_level' | 'full_access' = 'tool_level'
+  const sessionId = 'ws-dark-contrast-1'
+  const now = '2026-12-07T08:00:00Z'
+
+  await page.route('**/zba/v1/approvals**', async (route) => {
+    await route.fulfill({ json: [] })
+  })
+
+  await page.route('**/zba/v1/agent/sessions**', async (route) => {
+    const req = route.request()
+    const pathname = new URL(req.url()).pathname
+    if (pathname === '/zba/v1/agent/sessions' && req.method() === 'GET') {
+      await route.fulfill({
+        json: {
+          items: [
+            {
+              sessionId,
+              scopeKind: 'workspace_owner',
+              scopeKey: 'workspace:owner',
+              title: 'Dark 全权限对比度核查',
+              status: 'active',
+              isCurrent: true,
+              activeRunId: null,
+              headSeq: 2,
+              compactionEpoch: 0,
+              rolloutBytes: 256,
+              softLimitWarning: false,
+              targetId: 'local.container',
+              updatedAt: now,
+              approvalMode,
+            },
+          ],
+          workspaceTotalBytes: 256,
+          softLimitWarning: false,
+          defaultApprovalMode: 'tool_level',
+        },
+      })
+      return
+    }
+    if (pathname.endsWith('/approval-mode') && req.method() === 'PATCH') {
+      approvalMode = 'full_access'
+      await route.fulfill({
+        json: {
+          sessionId,
+          scopeKind: 'workspace_owner',
+          scopeKey: 'workspace:owner',
+          title: 'Dark 全权限对比度核查',
+          status: 'active',
+          isCurrent: true,
+          activeRunId: null,
+          headSeq: 2,
+          compactionEpoch: 0,
+          rolloutBytes: 256,
+          softLimitWarning: false,
+          targetId: 'local.container',
+          updatedAt: now,
+          approvalMode,
+        },
+      })
+      return
+    }
+    if (pathname.endsWith('/rollout')) {
+      await route.fulfill({
+        json: {
+          sessionId,
+          headSeq: 2,
+          compactionEpoch: 0,
+          nextBeforeSeq: null,
+          items: [
+            {
+              entryId: 'ent-dc-1',
+              seq: 1,
+              kind: 'user_input',
+              role: 'user',
+              runId: 'run-dc-1',
+              contentText: '核验 Dark 模式完全权限按钮与横幅对比度',
+              payloadJson: '{}',
+              contentBytes: 42,
+              truncated: false,
+              compactionEpoch: 0,
+              sourceSessionId: sessionId,
+              createdAt: now,
+            },
+          ],
+        },
+      })
+      return
+    }
+    if (pathname.endsWith('/inputs') || pathname.endsWith('/subagents') || pathname.endsWith('/attempts')) {
+      await route.fulfill({ json: { sessionId, parentSessionId: sessionId, items: [] } })
+      return
+    }
+    await route.continue()
+  })
+
+  await page.goto('/web/')
+  await page.getByTestId('token-input').fill(ADMIN_TOKEN)
+  await page.getByTestId('connect-button').click()
+  await page.getByTestId('agent-unlock-admin').click()
+  await expect(page.getByTestId('agent-session-header')).toContainText('空闲')
+
+  async function measureElementContrast(selector: string): Promise<number> {
+    return page.evaluate((sel) => {
+      const el = document.querySelector(sel) as HTMLElement | null
+      if (!el) return 0
+      const cs = getComputedStyle(el)
+      const parseRgb = (raw: string): [number, number, number] => {
+        const m = raw.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/)
+        if (!m) return [0, 0, 0]
+        return [Number(m[1]), Number(m[2]), Number(m[3])]
+      }
+      const lum = ([r, g, b]: [number, number, number]) => {
+        const c = [r, g, b].map((v) => {
+          const n = v / 255
+          return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4
+        })
+        return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!
+      }
+      const l1 = lum(parseRgb(cs.color))
+      const l2 = lum(parseRgb(cs.backgroundColor))
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+    }, selector)
+  }
+
+  // 1. Open confirmation modal and assert >= 4.5:1 AA contrast on submit CTA (normal + hover)
+  await page.getByTestId('agent-approval-mode-switch').click()
+  await expect(page.getByTestId('agent-full-access-confirm')).toBeVisible()
+  expect(await measureElementContrast('[data-testid="agent-full-access-submit"]'), '.agw-fa-submit contrast >= 4.5').toBeGreaterThanOrEqual(4.5)
+  await page.getByTestId('agent-full-access-submit').hover()
+  expect(await measureElementContrast('[data-testid="agent-full-access-submit"]'), '.agw-fa-submit:hover contrast >= 4.5').toBeGreaterThanOrEqual(4.5)
+  await shot(page, '1440-dark-full-access-modal', false)
+
+  // 2. Confirm full_access and verify switch, send button, and banner revert AA contrast (normal + hover)
+  await page.getByTestId('agent-full-access-submit').click()
+  await expect(page.getByTestId('agent-full-access-banner')).toBeVisible()
+  await expect(page.getByTestId('agent-approval-mode-switch')).toBeEnabled()
+  await page.getByTestId('wc-input-text').fill('验证免审批发送按钮对比度')
+  // Wait for 150ms CSS button color/background transitions to settle before measuring final state contrast
+  await expect.poll(() => measureElementContrast('[data-testid="agent-approval-mode-switch"]'), {
+    message: '.agw-perm-btn--full contrast >= 4.5',
+    timeout: 2_000,
+  }).toBeGreaterThanOrEqual(4.5)
+  expect(await measureElementContrast('[data-testid="wc-input-submit"]'), '.agw-composer-submit.is-full-access contrast >= 4.5').toBeGreaterThanOrEqual(4.5)
+  expect(await measureElementContrast('[data-testid="agent-full-access-revert"]'), '.agw-banner-revert contrast >= 4.5').toBeGreaterThanOrEqual(4.5)
+  await page.getByTestId('agent-approval-mode-switch').hover()
+  await expect.poll(() => measureElementContrast('[data-testid="agent-approval-mode-switch"]'), {
+    message: '.agw-perm-btn--full:hover contrast >= 4.5',
+    timeout: 2_000,
+  }).toBeGreaterThanOrEqual(4.5)
+  await page.getByTestId('wc-input-submit').hover()
+  await expect.poll(() => measureElementContrast('[data-testid="wc-input-submit"]'), {
+    message: '.agw-composer-submit.is-full-access:hover contrast >= 4.5',
+    timeout: 2_000,
+  }).toBeGreaterThanOrEqual(4.5)
+  await page.getByTestId('agent-full-access-revert').hover()
+  await expect.poll(() => measureElementContrast('[data-testid="agent-full-access-revert"]'), {
+    message: '.agw-banner-revert:hover contrast >= 4.5',
+    timeout: 2_000,
+  }).toBeGreaterThanOrEqual(4.5)
+  await noOverflow(page)
+  await shot(page, '1440-dark-full-access-active', false)
+})
 
 const pluginUiViewports = [
   { width: 1440, height: 900 },

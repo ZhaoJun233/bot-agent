@@ -403,11 +403,16 @@ defineExpose({ resetExpanded, scrollToBottom })
   transition: color var(--duration-fast) var(--ease);
 }
 
-.agw-user-turn:hover .agw-turn-meta strong,
 .agw-user-turn:focus-within .agw-turn-meta strong,
-.agw-assistant-turn:hover .agw-turn-meta strong,
 .agw-assistant-turn:focus-within .agw-turn-meta strong {
   color: var(--text);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .agw-user-turn:hover .agw-turn-meta strong,
+  .agw-assistant-turn:hover .agw-turn-meta strong {
+    color: var(--text);
+  }
 }
 
 .agw-mono {

@@ -278,11 +278,7 @@ public sealed class AgentExecutionLoop
         {
             AppendToolCall(session.SessionId, runId, call);
             var liveSession = _sessions.GetSessionInternal(session.SessionId) ?? session;
-            var effectiveGranularity = liveSession.ScopeKind is AgentScopeKind.WorkspaceOwner or AgentScopeKind.Subagent
-                ? liveSession.ApprovalGranularity
-                : (liveSession.ApprovalGranularity == ApprovalGranularity.FullAccess
-                    ? ApprovalGranularity.ToolLevel
-                    : liveSession.ApprovalGranularity);
+            var effectiveGranularity = ResolveEffectiveGranularity(liveSession);
             var requiresGate = tool.IsHighRisk
                                && options.RequireApprovalForHighRisk
                                && _approvalsEnabled();
@@ -308,6 +304,31 @@ public sealed class AgentExecutionLoop
         }
 
         return null;
+    }
+
+    private ApprovalGranularity ResolveEffectiveGranularity(AgentSessionRecord liveSession)
+    {
+        if (liveSession.ScopeKind == AgentScopeKind.WorkspaceOwner)
+            return liveSession.ApprovalGranularity;
+
+        if (liveSession.ScopeKind == AgentScopeKind.Subagent)
+        {
+            if (string.IsNullOrWhiteSpace(liveSession.ParentSessionId))
+                return ApprovalGranularity.ToolLevel;
+            var parent = _sessions.GetSessionInternal(liveSession.ParentSessionId);
+            return parent is
+            {
+                ScopeKind: AgentScopeKind.WorkspaceOwner,
+                Status: AgentSessionStatus.Active,
+                ApprovalGranularity: ApprovalGranularity.FullAccess,
+            }
+                ? ApprovalGranularity.FullAccess
+                : ApprovalGranularity.ToolLevel;
+        }
+
+        return liveSession.ApprovalGranularity == ApprovalGranularity.FullAccess
+            ? ApprovalGranularity.ToolLevel
+            : liveSession.ApprovalGranularity;
     }
 
     private IReadOnlyList<AgentRolloutEntry> ReadCurrentEpochMessages(AgentSessionRecord session)
