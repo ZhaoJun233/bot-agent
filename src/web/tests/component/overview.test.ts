@@ -135,4 +135,19 @@ describe('OverviewPage', () => {
     })
     expect(healthy.find('[data-testid="backup-stale-banner"]').exists()).toBe(false)
   })
+
+  it('在紧凑状态行中保留权限模式与拓扑轨线节点', () => {
+    const wrapper = mountPage({ mode: 'admin' })
+    const row = wrapper.get('[data-testid="overview-status-row"]')
+    expect(row.get('[data-testid="mode-badge"]').text()).toBe('管理员模式')
+    expect(row.find('[data-testid="disable-admin"]').exists()).toBe(true)
+    expect(row.find('[data-testid="refresh"]').exists()).toBe(true)
+
+    const line = wrapper.get('[data-testid="overview-signal-line"]')
+    expect(line.text()).toContain('控制中枢')
+    expect(line.text()).toContain('已就绪')
+    expect(line.text()).toContain('消息通道')
+    expect(line.text()).toContain('数据库热备')
+    expect(line.text()).toContain('插件与模型')
+  })
 })

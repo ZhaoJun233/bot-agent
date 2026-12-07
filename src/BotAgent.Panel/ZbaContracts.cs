@@ -586,6 +586,14 @@ public interface IZbaBackend
         ConfigurationCaller caller, string sessionId, string idempotencyKey, CancellationToken ct = default)
         => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
 
+    ValueTask<ZbaAgentSessionSummary> UpdateAgentSessionApprovalModeAsync(
+        ConfigurationCaller caller, string sessionId, ZbaAgentApprovalModeRequest request, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaWorkspaceApprovalDefaultResponse> UpdateWorkspaceDefaultApprovalModeAsync(
+        ConfigurationCaller caller, ZbaAgentApprovalModeRequest request, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
     ValueTask<ZbaAgentRolloutPage> ReadAgentRolloutAsync(
         ConfigurationCaller caller, string sessionId, int compactionEpoch, long? beforeSeq, int limit, CancellationToken ct = default)
         => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");

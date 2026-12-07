@@ -1,18 +1,31 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import type { ZbaWorkspaceApprovalMode } from '../../api/zba'
 import type { AgentDraftConfig, ExecutionTargetOption } from './use-agent-session-store'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   draftConfig: AgentDraftConfig
   executionTargets: readonly ExecutionTargetOption[]
   busy: boolean
-}>()
+  workspaceDefaultApprovalMode?: ZbaWorkspaceApprovalMode
+}>(), {
+  workspaceDefaultApprovalMode: 'tool_level',
+})
 
 const emit = defineEmits<{
   'create-empty': []
 }>()
 
 const extraOpen = ref(false)
+
+const selectedApprovalMode = computed<ZbaWorkspaceApprovalMode>(
+  () => props.draftConfig.approvalMode ?? props.workspaceDefaultApprovalMode
+)
+
+function handleApprovalChange(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  props.draftConfig.approvalMode = value === 'full_access' ? 'full_access' : 'tool_level'
+}
 
 function targetOptionText(target: ExecutionTargetOption): string {
   if (target.kind === 'local') return target.label
@@ -40,6 +53,19 @@ function targetOptionText(target: ExecutionTargetOption): string {
         >
           {{ targetOptionText(target) }}
         </option>
+      </select>
+
+      <select
+        :value="selectedApprovalMode"
+        aria-label="新建会话审批模式"
+        title="新建会话审批模式"
+        :disabled="props.busy"
+        class="agw-draft-control agw-draft-approval"
+        data-testid="agent-draft-approval-mode"
+        @change="handleApprovalChange"
+      >
+        <option value="tool_level">审批受控</option>
+        <option value="full_access">完全权限 · 免审批</option>
       </select>
 
       <input
@@ -126,8 +152,10 @@ function targetOptionText(target: ExecutionTargetOption): string {
   transition: border-color var(--duration-fast) var(--ease), background-color var(--duration-fast) var(--ease);
 }
 
-.agw-draft-control:hover:not(:disabled) {
-  border-color: var(--border);
+@media (hover: hover) and (pointer: fine) {
+  .agw-draft-control:hover:not(:disabled) {
+    border-color: var(--border);
+  }
 }
 
 .agw-draft-control:focus {
@@ -137,11 +165,15 @@ function targetOptionText(target: ExecutionTargetOption): string {
 }
 
 .agw-draft-target {
-  flex: 0 1 210px;
+  flex: 0 1 190px;
+}
+
+.agw-draft-approval {
+  flex: 0 1 142px;
 }
 
 .agw-draft-title {
-  flex: 1.1 1 120px;
+  flex: 1.1 1 110px;
 }
 
 .agw-draft-extra {
@@ -169,9 +201,11 @@ function targetOptionText(target: ExecutionTargetOption): string {
   transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
 }
 
-.agw-draft-ghost:hover:not(:disabled) {
-  background: var(--surface-muted);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .agw-draft-ghost:hover:not(:disabled) {
+    background: var(--surface-muted);
+    color: var(--text);
+  }
 }
 
 .agw-draft-more-btn {
@@ -188,8 +222,12 @@ function targetOptionText(target: ExecutionTargetOption): string {
     flex: 1 1 44%;
   }
 
+  .agw-draft-approval {
+    flex: 1 1 44%;
+  }
+
   .agw-draft-title {
-    flex: 1 1 48%;
+    flex: 1 1 100%;
   }
 
   .agw-draft-more-btn {

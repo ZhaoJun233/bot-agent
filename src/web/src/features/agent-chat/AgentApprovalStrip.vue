@@ -2,15 +2,22 @@
 import { computed } from 'vue'
 import type { ZbaApprovalSummary } from '../../api/zba'
 import { remainingTime } from '../../shared/friendly'
+import AppIcon from '../../shared/ui/AppIcon.vue'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   approvals: readonly ZbaApprovalSummary[]
   busy: boolean
-}>()
+  fullAccess?: boolean
+  showFullAccessBanner?: boolean
+}>(), {
+  fullAccess: false,
+  showFullAccessBanner: false,
+})
 
 const emit = defineEmits<{
   decide: [approvalId: string, approve: boolean]
   'open-drawer': []
+  'revert-controlled': []
 }>()
 
 const firstApproval = computed(() => props.approvals[0] ?? null)
@@ -34,6 +41,13 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
         </span>
       </div>
       <p class="agw-approval-summary">{{ firstApproval.summary }}</p>
+      <p
+        v-if="props.fullAccess"
+        class="agw-approval-subnote"
+        data-testid="agent-approval-full-access-note"
+      >
+        已切入免审批模式：后续新工具将自动直通，请先结束当前在途待审批项。
+      </p>
     </div>
 
     <div class="agw-approval-actions">
@@ -44,7 +58,7 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
         :data-testid="`agent-approval-approve-${firstApproval.id}`"
         @click="emit('decide', firstApproval.id, true)"
       >
-        同意
+        同意放行
       </button>
       <button
         type="button"
@@ -62,9 +76,32 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
         data-testid="agent-approval-detail"
         @click="emit('open-drawer')"
       >
-        抽屉详情
+        检视详情
       </button>
     </div>
+  </section>
+
+  <section
+    v-else-if="props.fullAccess && props.showFullAccessBanner"
+    class="agw-full-access-banner"
+    role="status"
+    data-testid="agent-full-access-banner"
+  >
+    <div class="agw-banner-copy">
+      <AppIcon name="bolt" :size="14" />
+      <span>
+        <strong>完全权限免审批生效中</strong> · 本会话及子代理后续工具将自动放行并记录审计
+      </span>
+    </div>
+    <button
+      type="button"
+      class="agw-banner-revert"
+      :disabled="props.busy"
+      data-testid="agent-full-access-revert"
+      @click="emit('revert-controlled')"
+    >
+      切回审批受控
+    </button>
   </section>
 </template>
 
@@ -77,7 +114,7 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
   gap: 4px 10px;
   padding: 6px 12px;
   border: 0;
-  border-left: 2px solid var(--warn-text);
+  border-left: 3px solid var(--signal-red);
   border-radius: 0;
   background: var(--warn-bg);
   color: var(--text);
@@ -125,6 +162,48 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
   overflow-wrap: anywhere;
 }
 
+.agw-approval-subnote {
+  margin: 2px 0 0;
+  font-size: var(--text-sm);
+  color: var(--signal-red-text);
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.agw-full-access-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 6px 12px;
+  border-left: 3px solid var(--signal-red);
+  background: var(--signal-red-bg);
+  color: var(--signal-red-text);
+  font-size: var(--text-sm);
+  min-width: 0;
+}
+
+.agw-banner-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.agw-banner-revert {
+  min-height: 26px;
+  padding: 2px 10px;
+  border: 1px solid var(--signal-red);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--signal-red-text);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .agw-approval-actions {
   display: flex;
   flex-wrap: wrap;
@@ -145,12 +224,18 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
   background: transparent;
   color: var(--text-muted);
   font-size: var(--text-sm);
-  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 
-.agw-approval-detail-btn:hover:not(:disabled) {
-  background: var(--surface);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .agw-approval-detail-btn:hover:not(:disabled) {
+    background: var(--surface);
+    color: var(--text);
+  }
+  .agw-banner-revert:hover:not(:disabled) {
+    background: var(--signal-red);
+    color: #FFFFFF;
+  }
 }
 
 @media (max-width: 640px) {

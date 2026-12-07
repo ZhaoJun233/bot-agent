@@ -95,10 +95,10 @@ export function rolloutKindLabel(kind: string): string {
 
 export function inputKindLabel(kind: string): string {
   switch (kind) {
-    case 'prompt': return 'Prompt'
-    case 'steer': return 'Steer（优先插队）'
-    case 'followup': return 'FollowUp（收尾续跑）'
-    case 'context': return 'Context'
+    case 'prompt': return '直接发送'
+    case 'steer': return '优先插队 (Steer)'
+    case 'followup': return '顺延排队'
+    case 'context': return '上下文补充'
     default: return kind
   }
 }

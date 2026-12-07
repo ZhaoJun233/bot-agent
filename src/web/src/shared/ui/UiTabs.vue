@@ -90,11 +90,14 @@ function onKeydown(event: KeyboardEvent, index: number): void {
   color: var(--text-muted);
   font-size: var(--text-sm);
   font-weight: 500;
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
 }
-.ui-tab:hover:not(:disabled) {
-  color: var(--text);
-  background: var(--surface);
-  border-color: transparent;
+@media (hover: hover) and (pointer: fine) {
+  .ui-tab:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--surface);
+    border-color: transparent;
+  }
 }
 .ui-tabs--segmented .ui-tab.active {
   background: var(--surface);
@@ -124,6 +127,7 @@ function onKeydown(event: KeyboardEvent, index: number): void {
   background: var(--neutral-bg);
   color: var(--text-muted);
   font: 600 var(--text-xs)/1.5 var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 .ui-tab.active .ui-tab-count {
   background: var(--accent-soft);

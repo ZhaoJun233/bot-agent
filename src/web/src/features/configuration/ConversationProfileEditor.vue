@@ -557,10 +557,13 @@ function setFeature(row: DisplayRow, featureId: number, value: string): void {
   color: var(--text);
   font-size: var(--text-xs);
   cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
-.preset-btn:hover:not(:disabled) {
-  border-color: var(--accent-brand);
-  color: var(--accent-deep);
+@media (hover: hover) and (pointer: fine) {
+  .preset-btn:hover:not(:disabled) {
+    border-color: var(--accent-brand);
+    color: var(--accent-deep);
+  }
 }
 .danger-link {
   border: none;

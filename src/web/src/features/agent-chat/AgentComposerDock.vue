@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import type { ZbaAgentInputKind } from '../../api/zba'
+import type { ZbaAgentInputKind, ZbaWorkspaceApprovalMode } from '../../api/zba'
+import AppIcon from '../../shared/ui/AppIcon.vue'
 
 const props = withDefaults(defineProps<{
   modelValue: string
@@ -10,13 +11,18 @@ const props = withDefaults(defineProps<{
   disabled: boolean
   archived: boolean
   attachedTop?: boolean
+  approvalMode?: ZbaWorkspaceApprovalMode
+  canToggleApprovalMode?: boolean
 }>(), {
   attachedTop: false,
+  approvalMode: 'tool_level',
+  canToggleApprovalMode: true,
 })
 
 const emit = defineEmits<{
   'update:modelValue': [text: string]
   'update:kind': [kind: ZbaAgentInputKind]
+  'toggle-approval-mode': []
   submit: []
 }>()
 
@@ -40,8 +46,10 @@ const canSubmit = computed(() =>
 
 const submitLabel = computed(() => {
   if (props.isDraftMode || effectiveKind.value === 'prompt') return '发送'
-  return '加入队列'
+  return effectiveKind.value === 'steer' ? '优先插队' : '顺延排队'
 })
+
+const isFullAccess = computed(() => props.approvalMode === 'full_access')
 
 watch(
   () => props.isRunning,
@@ -106,7 +114,7 @@ function handleSubmit(): void {
       :value="props.modelValue"
       rows="1"
       class="agw-composer-input"
-      placeholder="输入指令、追问或运行中 Steer 引导（Enter 发送，Shift+Enter 换行）"
+      placeholder="输入指令、追问或运行中优先插队引导（Enter 发送，Shift+Enter 换行）"
       :disabled="props.disabled"
       data-testid="wc-input-text"
       @input="handleInput"
@@ -118,7 +126,7 @@ function handleSubmit(): void {
         <div
           class="segmented-control"
           role="group"
-          aria-label="提交模式"
+          aria-label="发送模式"
           data-testid="agent-composer-mode"
         >
           <button
@@ -129,7 +137,7 @@ function handleSubmit(): void {
             data-testid="agent-mode-prompt"
             @click="selectKind('prompt')"
           >
-            Prompt
+            直接发送
           </button>
           <button
             type="button"
@@ -139,7 +147,7 @@ function handleSubmit(): void {
             data-testid="agent-mode-steer"
             @click="selectKind('steer')"
           >
-            Steer
+            优先插队
           </button>
           <button
             type="button"
@@ -149,18 +157,34 @@ function handleSubmit(): void {
             data-testid="agent-mode-followup"
             @click="selectKind('followup')"
           >
-            FollowUp
+            顺延排队
           </button>
         </div>
 
+        <button
+          type="button"
+          class="agw-perm-btn"
+          :class="isFullAccess ? 'agw-perm-btn--full' : 'agw-perm-btn--controlled'"
+          :data-approval-mode="props.approvalMode"
+          :aria-pressed="isFullAccess"
+          :disabled="props.disabled || props.archived || !props.canToggleApprovalMode"
+          :title="isFullAccess ? '当前为完全权限免审批，点击一键退回审批受控' : '点击切换为完全权限免审批模式'"
+          data-testid="agent-approval-mode-switch"
+          @click="emit('toggle-approval-mode')"
+        >
+          <AppIcon :name="isFullAccess ? 'bolt' : 'shield'" :size="14" />
+          <span>{{ isFullAccess ? '免审批 · 退回受控' : '审批受控' }}</span>
+        </button>
+
         <span v-if="props.isRunning && !props.isDraftMode" class="agw-running-tip">
-          运行中建议 Steer 优先插队
+          运行中已切至优先插队
         </span>
       </div>
 
       <button
         type="submit"
         class="btn primary agw-composer-submit"
+        :class="{ 'is-full-access': isFullAccess }"
         :disabled="!canSubmit"
         data-testid="wc-input-submit"
       >
@@ -188,9 +212,10 @@ function handleSubmit(): void {
   gap: 2px;
   padding: 6px 12px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  background: var(--surface-muted);
-  transition: border-color var(--duration-fast) var(--ease), background-color var(--duration-fast) var(--ease);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+  transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
   min-width: 0;
 }
 
@@ -239,8 +264,45 @@ function handleSubmit(): void {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   min-width: 0;
+}
+
+.agw-perm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 2px 10px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.agw-perm-btn--controlled {
+  background: var(--surface-muted);
+  border-color: var(--border);
+  color: var(--text-muted);
+}
+
+.agw-perm-btn--full {
+  background: var(--signal-red);
+  border-color: var(--signal-red);
+  color: #FFFFFF;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .agw-perm-btn--controlled:hover:not(:disabled) {
+    background: var(--accent);
+    border-color: var(--primary);
+    color: var(--accent-deep);
+  }
+  .agw-perm-btn--full:hover:not(:disabled) {
+    background: var(--signal-red-text);
+    border-color: var(--signal-red-text);
+    color: #FFFFFF;
+  }
 }
 
 .agw-composer-submit {
@@ -249,9 +311,21 @@ function handleSubmit(): void {
   font-size: var(--text-sm);
 }
 
+.agw-composer-submit.is-full-access {
+  background: var(--signal-red);
+  border-color: var(--signal-red);
+  color: #FFFFFF;
+}
+
 .agw-running-tip {
   font-size: var(--text-sm);
   color: var(--warn-text);
+}
+
+@media (max-width: 1160px) {
+  .agw-running-tip {
+    display: none;
+  }
 }
 
 @media (max-width: 640px) {

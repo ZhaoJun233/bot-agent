@@ -5,6 +5,7 @@ import type { ZbaClient, ZbaComponent, ZbaHealth, ZbaMeta, ZbaStatus } from '../
 import OperationRecoveryLookup from './OperationRecoveryLookup.vue'
 import AppIcon, { type AppIconName } from '../../shared/ui/AppIcon.vue'
 import PageHeader from '../../shared/ui/PageHeader.vue'
+import SignalLineTrack, { type SignalLineStop } from '../../shared/ui/SignalLineTrack.vue'
 import StatusBadge from '../../shared/ui/StatusBadge.vue'
 import BreakableId from '../../shared/ui/BreakableId.vue'
 import ErrorNotice from '../../shared/ui/ErrorNotice.vue'
@@ -78,6 +79,46 @@ const componentsTone = computed(() => {
   return attentionCount.value === 0 ? 'ok' : 'warn'
 })
 
+const topologyStops = computed<SignalLineStop[]>(() => {
+  const channelComponents = components.value.filter(
+    (item) => item.kind === 'driver' || item.kind === 'platform'
+  )
+  const channelOnline = channelComponents.filter((item) => item.available).length
+
+  const extensionComponents = components.value.filter(
+    (item) => item.kind === 'plugin' || item.kind === 'provider' || item.kind === 'model'
+  )
+  const extensionOnline = extensionComponents.filter((item) => item.available).length
+
+  const backup = backupComponent.value
+  return [
+    {
+      id: 'hub',
+      label: '控制中枢',
+      meta: props.status.ready ? '已就绪' : '准备中',
+      tone: props.status.ready ? 'ok' : 'bad',
+    },
+    {
+      id: 'channels',
+      label: '消息通道',
+      meta: channelComponents.length > 0 ? `${channelOnline}/${channelComponents.length}` : '未登记',
+      tone: channelComponents.length === 0 ? 'neutral' : channelOnline === channelComponents.length ? 'ok' : 'warn',
+    },
+    {
+      id: 'backup',
+      label: '数据库热备',
+      meta: !backup ? '未上报' : backup.available ? '热备正常' : '热备异常',
+      tone: !backup ? 'neutral' : backup.available ? 'ok' : 'bad',
+    },
+    {
+      id: 'extensions',
+      label: '插件与模型',
+      meta: extensionComponents.length > 0 ? `${extensionOnline}/${extensionComponents.length}` : '未登记',
+      tone: extensionComponents.length === 0 ? 'neutral' : extensionOnline === extensionComponents.length ? 'ok' : 'warn',
+    },
+  ]
+})
+
 const formatter = new Intl.DateTimeFormat('zh-CN', {
   dateStyle: 'medium',
   timeStyle: 'medium',
@@ -135,21 +176,23 @@ function openComponent(component: ZbaComponent, event: MouseEvent): void {
 
 <template>
   <section class="overview" data-testid="overview" aria-labelledby="overview-title">
-    <PageHeader title="系统概览" title-id="overview-title" description="掌握系统运行健康度，点击任意异常组件或错误直达排查。">
-      <template #metadata>
-        <p class="ov-sub">
-          <span v-if="uptimeLabel">已连续运行 <strong>{{ uptimeLabel }}</strong></span>
-          <span v-if="uptimeLabel" class="ov-sub-sep" aria-hidden="true">·</span>
-          最后一次成功读取：<strong data-testid="last-success">{{ lastSuccessLabel }}</strong>
-          <span class="ov-sub-sep" aria-hidden="true">·</span>
-          契约 {{ props.meta.contractVersion }}
-        </p>
-      </template>
-      <div class="ov-head-actions">
+    <PageHeader title="系统概览" title-id="overview-title" description="掌握系统运行健康度，点击任意异常组件或错误直达排查。" />
+
+    <div class="ov-status-row" data-testid="overview-status-row">
+      <div class="ov-status-meta">
         <span class="ov-pill" :data-tone="props.mode === 'admin' ? 'accent' : 'neutral'" data-testid="mode-badge">
           <span class="ov-pill-dot" aria-hidden="true" />
           {{ props.mode === 'admin' ? '管理员模式' : '标准模式' }}
         </span>
+        <template v-if="uptimeLabel">
+          <span>已连续运行 <strong>{{ uptimeLabel }}</strong></span>
+          <span class="ov-sub-sep" aria-hidden="true">·</span>
+        </template>
+        <span>最后同步：<strong data-testid="last-success">{{ lastSuccessLabel }}</strong></span>
+        <span class="ov-sub-sep" aria-hidden="true">·</span>
+        <span>契约 <span class="mono">{{ props.meta.contractVersion }}</span></span>
+      </div>
+      <div class="ov-status-actions">
         <button
           v-if="props.mode === 'read'"
           type="button"
@@ -170,7 +213,9 @@ function openComponent(component: ZbaComponent, event: MouseEvent): void {
           {{ props.busy ? '刷新中…' : '刷新' }}
         </button>
       </div>
-    </PageHeader>
+    </div>
+
+    <SignalLineTrack :stops="topologyStops" aria-label="系统运行拓扑轨线" data-testid="overview-signal-line" />
 
     <div class="ov-health-line" :data-tone="heroTone" role="status">
       <div class="ov-health-main">

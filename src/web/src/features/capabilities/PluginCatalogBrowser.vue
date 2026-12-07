@@ -134,9 +134,11 @@ function rollback(): void {
 .catalog-filters input, .catalog-filters select { width: 100%; min-width: 0; min-height: 2.65rem; padding: .5rem; border: 1px solid var(--border-input); border-radius: var(--radius-sm); color: var(--text); background: var(--surface); }
 .catalog-layout { display: grid; grid-template-columns: minmax(230px, .85fr) minmax(0, 1.6fr); gap: 1rem; align-items: start; }
 .catalog-list { display: grid; gap: .55rem; }
-.catalog-entry { display: grid; gap: .35rem; width: 100%; min-width: 0; text-align: left; padding: 1rem; border: 1px solid var(--border); border-left: 3px solid transparent; border-radius: var(--radius-sm); background: var(--surface); color: var(--text); cursor: pointer; }
+.catalog-entry { display: grid; gap: .35rem; width: 100%; min-width: 0; text-align: left; padding: 1rem; border: 1px solid var(--border); border-left: 3px solid transparent; border-radius: var(--radius-sm); background: var(--surface); color: var(--text); cursor: pointer; transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out); }
 .catalog-entry.selected { border-color: var(--accent-deep); background: var(--accent-soft); }
-.catalog-entry:hover { background: var(--accent-soft); }
+@media (hover: hover) and (pointer: fine) {
+  .catalog-entry:hover { background: var(--accent-soft); }
+}
 .catalog-entry code, .plugin-id { font-size: var(--text-xs); color: var(--text-muted); overflow-wrap: anywhere; }
 .entry-title { font-weight: 650; font-size: var(--text-md); }
 .entry-kicker { color: var(--text-muted); font-size: var(--text-xs); }

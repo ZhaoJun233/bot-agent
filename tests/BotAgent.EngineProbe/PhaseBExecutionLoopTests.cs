@@ -16,6 +16,7 @@ internal static class PhaseBExecutionLoopTests
         await VerifyMultiHighRiskBatchZeroOrphanToolCallAsync();
         await VerifyResumeSlotCapAndStopCancellationAsync();
         await VerifyBindingNonDriftGuardAsync();
+        await VerifyFullAccessAutoApproveAndInFlightSuspensionPreservationAsync();
     }
 
     private static async Task VerifyNativeParallelVsExclusiveAndFallbackAsync()
@@ -337,6 +338,82 @@ internal static class PhaseBExecutionLoopTests
             session, "r-drift-2", dec.Suspension!, dec.Ticket!.Value, "sys", tools, new AgentLoopOptions());
         Require(!driftRes.Ok && driftRes.ErrorCode == "execution_binding_drifted" && target.WriteCallCount == 0,
             "ExecutionBinding non-drift rejects resume if target epoch changed");
+    }
+
+    private static async Task VerifyFullAccessAutoApproveAndInFlightSuspensionPreservationAsync()
+    {
+        var now = new DateTimeOffset(2026, 12, 7, 13, 20, 0, TimeSpan.Zero);
+        var repo = new PhaseAAgentSessionTests.InMemoryAgentSessionRepository();
+        var envRepo = new InMemoryEnvRepo();
+        var suspRepo = new InMemorySuspensionRepo();
+        var approvals = new ApprovalStore();
+        var owner = new AgentAccessContext(AgentScopeKind.WorkspaceOwner, "workspace:owner", IsOwner: true);
+        var session = repo.CreateSession(owner, new AgentSessionRecord
+        {
+            SessionId = "s-b-fullaccess", ScopeKind = AgentScopeKind.WorkspaceOwner, ScopeKey = "workspace:owner",
+            TargetId = "local.container", Cwd = "/tmp/ws", ApprovalGranularity = ApprovalGranularity.ToolLevel,
+        }, now);
+
+        var target = new FakeExecutionTarget();
+        var registry = new InMemoryTargetRegistry(target);
+        var envBuilder = new EnvironmentSnapshotBuilder(envRepo, repo, () => now, () => ["/tmp/ws"]);
+        var toolApprovals = new ToolApprovalCoordinator(
+            suspRepo, repo, approvals, () => now, () => 1,
+            () => new HashSet<string>(["admin"], StringComparer.Ordinal));
+        var model = new ScriptedAgentModel(
+        [
+            // Step 1: high-risk write suspends while ToolLevel
+            new AgentModelResponse(true, ToolProtocolMode.NativeTools, "", null,
+                [new AgentToolCall("call-fa-1", "write", "{\"path\":\"first.txt\",\"content\":\"1\"}")], 10, 5, null, null, null, null),
+            // Step 2: after approving first write and switching session to FullAccess, next bash auto-approves
+            new AgentModelResponse(true, ToolProtocolMode.NativeTools, "", null,
+                [new AgentToolCall("call-fa-2", "bash", "{\"command\":\"echo ok\"}")], 10, 5, null, null, null, null),
+            new AgentModelResponse(true, ToolProtocolMode.NativeTools, "", "all-done", [], 10, 5, null, null, null, null),
+        ]);
+
+        var loop = new AgentExecutionLoop(repo, model, registry, envBuilder, toolApprovals, () => now, () => true);
+        var tools = BuiltinExecutionTools.CreateAll(target, new HashSet<string>(["write", "bash"], StringComparer.Ordinal));
+        var coordinator = new AgentSessionCoordinator(
+            repo, () => now,
+            toolApprovals: toolApprovals,
+            resumeDispatcher: (sess, runId, susp, ticket, ct) =>
+                loop.ResumeAfterApprovalAsync(sess, runId, susp, ticket, "sys", tools, new AgentLoopOptions(), ct: ct));
+
+        var suspRes = await loop.RunTurnAsync(session, "r-fa-1", "sys", tools, new AgentLoopOptions());
+        Require(suspRes.Suspended && suspRes.SuspensionId is not null && target.WriteCallCount == 0,
+            "Phase 1: initial ToolLevel high-risk call suspends cleanly");
+
+        // Toggle session to FullAccess while waiting suspension is in flight
+        var toggled = repo.UpdateApprovalGranularity(owner, session.SessionId, ApprovalGranularity.FullAccess, now);
+        var inFlightWaiting = toolApprovals.Find(suspRes.SuspensionId!);
+        Require(toggled && inFlightWaiting is { State: ToolSuspensionStatus.Waiting },
+            "Phase 1: switching to FullAccess preserves existing in-flight WaitingApproval suspension");
+
+        // Approve the preserved in-flight suspension; resumed step checks live FullAccess and auto-approves bash
+        var resumed = await coordinator.DecideAndResumeToolSuspensionAsync(
+            suspRes.SuspensionId!, approved: true, approver: "admin", approverRole: "owner", isLiveApprover: true);
+        var rollout = repo.ReadRolloutPage(owner, session.SessionId, 0, null, 100).Items;
+        var autoResult = rollout.FirstOrDefault(e => e.Kind == AgentRolloutKind.ToolResult && e.ToolCallId == "call-fa-2");
+        Require(resumed.Ok && target.WriteCallCount == 1 && target.BashCallCount == 1
+            && autoResult is not null && autoResult.PayloadJson.Contains("\"auto_approved\":true", StringComparison.Ordinal),
+            "Phase 1: post-toggle high-risk tool auto-approves and audits auto_approved=true");
+
+        // Fail-Closed defense: ChatAgent session cannot bypass approval even if record says FullAccess
+        var chatAccess = new AgentAccessContext(AgentScopeKind.ChatAgent, "group:10001", IsOwner: false);
+        var chatSession = repo.CreateSession(chatAccess, new AgentSessionRecord
+        {
+            SessionId = "s-chat-guard", ScopeKind = AgentScopeKind.ChatAgent, ScopeKey = "group:10001",
+            TargetId = "local.container", Cwd = "/tmp/ws", ApprovalGranularity = ApprovalGranularity.FullAccess,
+        }, now);
+        var chatModel = new ScriptedAgentModel(
+        [
+            new AgentModelResponse(true, ToolProtocolMode.NativeTools, "", null,
+                [new AgentToolCall("call-chat-1", "write", "{\"path\":\"c.txt\",\"content\":\"x\"}")], 10, 5, null, null, null, null),
+        ]);
+        var chatLoop = new AgentExecutionLoop(repo, chatModel, registry, envBuilder, toolApprovals, () => now, () => true);
+        var chatRes = await chatLoop.RunTurnAsync(chatSession, "r-chat-guard", "sys", tools, new AgentLoopOptions());
+        Require(chatRes.Suspended && target.WriteCallCount == 1,
+            "Phase 1 Fail-Closed: chat_agent never bypasses approval even if flagged FullAccess");
     }
 
     private sealed class ScriptedAgentModel(IEnumerable<AgentModelResponse> replies) : IAgentModelClient

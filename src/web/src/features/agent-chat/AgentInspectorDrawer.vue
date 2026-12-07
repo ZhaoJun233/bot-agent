@@ -6,6 +6,7 @@ import type {
   ZbaStatus,
   ZbaSubagentAction,
   ZbaSubagentSummary,
+  ZbaWorkspaceApprovalMode,
 } from '../../api/zba'
 import { remainingTime, stateName } from '../../shared/friendly'
 import type { SettingsSectionId } from '../../shared/router/hash-route'
@@ -15,7 +16,7 @@ import type { ExecutionTargetOption } from './use-agent-session-store'
 
 export type InspectorTab = 'subagents' | 'approvals' | 'attempts' | 'hub'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   open: boolean
   activeTab: InspectorTab
   subagents: readonly DeepReadonly<ZbaSubagentSummary>[]
@@ -28,7 +29,12 @@ const props = defineProps<{
   executionTargets: readonly ExecutionTargetOption[]
   canWrite: boolean
   disabled: boolean
-}>()
+  docked?: boolean
+  sessionApprovalMode?: ZbaWorkspaceApprovalMode
+}>(), {
+  docked: false,
+  sessionApprovalMode: 'tool_level',
+})
 
 const emit = defineEmits<{
   close: []
@@ -44,7 +50,7 @@ const emit = defineEmits<{
 const drawerRef = ref<HTMLElement | null>(null)
 const subagentDrafts = reactive<Record<string, string>>({})
 
-useModalIsolation(drawerRef, () => props.open)
+useModalIsolation(drawerRef, () => props.open && !props.docked)
 
 const channelSummary = computed(() => {
   const components = props.status?.components ?? []
@@ -76,7 +82,7 @@ function clearDrafts(): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  if (props.open && event.key === 'Escape') {
+  if (props.open && !props.docked && event.key === 'Escape') {
     event.preventDefault()
     emit('close')
   }
@@ -104,7 +110,7 @@ defineExpose({ clearDrafts })
 
 <template>
   <div
-    v-if="props.open"
+    v-if="props.open && !props.docked"
     class="agw-drawer-backdrop"
     aria-hidden="true"
     @click="emit('close')"
@@ -114,21 +120,23 @@ defineExpose({ clearDrafts })
     v-if="props.open"
     ref="drawerRef"
     class="agw-inspector-drawer"
-    role="dialog"
-    aria-modal="true"
-    aria-label="上下文检视抽屉"
-    data-testid="agent-inspector-drawer"
+    :class="{ 'is-docked': props.docked }"
+    :role="props.docked ? 'complementary' : 'dialog'"
+    :aria-modal="props.docked ? undefined : 'true'"
+    :aria-label="props.docked ? '实时检视伴随栏' : '上下文检视抽屉'"
+    :data-testid="props.docked ? 'agent-companion-dock' : 'agent-inspector-drawer'"
   >
     <div class="agw-drawer-top">
-      <h2>上下文检视</h2>
+      <h2>{{ props.docked ? '实时检视伴随栏' : '上下文检视' }}</h2>
       <button
         type="button"
-        class="agw-drawer-close"
-        data-testid="wc-sub-close"
-        aria-label="关闭检视抽屉"
+        :class="props.docked ? 'agw-companion-collapse' : 'agw-drawer-close'"
+        :data-testid="props.docked ? 'agent-companion-collapse' : 'wc-sub-close'"
+        :aria-label="props.docked ? '收起伴随栏' : '关闭检视抽屉'"
         @click="emit('close')"
       >
-        <AppIcon name="close" :size="16" />
+        <span v-if="props.docked">收起</span>
+        <AppIcon name="close" :size="props.docked ? 14 : 16" />
       </button>
     </div>
 
@@ -218,8 +226,15 @@ defineExpose({ clearDrafts })
             <div class="agw-item-meta">
               <span class="agw-mono">{{ sub.childSessionId }}</span>
               <span v-if="sub.modelProfileId"> · 模型 {{ sub.modelProfileId }}</span>
-              <span> · {{ sub.inheritContext ? '已继承' : '隔离' }}</span>
-              <span class="agw-mono"> · seq={{ sub.lastReportSeq }}</span>
+              <span> · {{ sub.inheritContext ? '继承上下文' : '隔离上下文' }}</span>
+              <span class="agw-mono"> · 第 {{ sub.lastReportSeq }} 步</span>
+            </div>
+            <div class="agw-item-meta">
+              <span
+                :class="props.sessionApprovalMode === 'full_access' ? 'agw-perm-inherit-full' : ''"
+              >
+                权限继承：{{ props.sessionApprovalMode === 'full_access' ? '完全权限 · 免审批' : '审批受控' }}
+              </span>
             </div>
             <div class="agw-item-tools">
               <span>授权工具：</span>
@@ -230,7 +245,7 @@ defineExpose({ clearDrafts })
               <input
                 v-model="subagentDrafts[sub.childSessionId]"
                 type="text"
-                placeholder="给子代理发送指令或 Steer…"
+                placeholder="给子代理发送指令或优先插队…"
                 :disabled="props.disabled || sub.state === 'archived'"
                 :data-testid="`wc-sub-input-${sub.childSessionId}`"
               />
@@ -277,7 +292,7 @@ defineExpose({ clearDrafts })
         </ul>
 
         <p v-else class="agw-empty-copy">
-          当前根会话尚未派生 1 层异步子代理。
+          当前会话尚未派生 1 层异步子代理。
         </p>
       </section>
 
@@ -306,7 +321,7 @@ defineExpose({ clearDrafts })
                 :data-testid="`inspector-approve-${item.id}`"
                 @click="emit('decide-approval', item.id, true)"
               >
-                同意
+                同意放行
               </button>
               <button
                 type="button"
@@ -339,7 +354,7 @@ defineExpose({ clearDrafts })
         data-testid="inspector-attempts-panel"
       >
         <div class="agw-panel-bar">
-          <span class="agw-panel-note">模型调用明细（Attempts）</span>
+          <span class="agw-panel-note">模型调用诊断明细</span>
           <button
             type="button"
             class="agw-drawer-ghost"
@@ -361,19 +376,19 @@ defineExpose({ clearDrafts })
           >
             <div class="agw-item-head">
               <strong class="agw-mono">{{ attempt.modelId }}</strong>
-              <span class="agw-state-tag">{{ attempt.status }}</span>
+              <span class="agw-state-tag">{{ stateName(attempt.status) }}</span>
             </div>
             <div class="agw-item-meta">
-              <span class="agw-mono">step {{ attempt.stepIndex }}.{{ attempt.attemptIndex }}</span>
+              <span class="agw-mono">第 {{ attempt.stepIndex }}.{{ attempt.attemptIndex }} 步</span>
               <span> · {{ attempt.protocolMode }}</span>
-              <span class="agw-mono"> · {{ attempt.durationMs }} ms</span>
+              <span class="agw-mono"> · {{ attempt.durationMs }} 毫秒</span>
             </div>
             <div class="agw-item-meta agw-mono">
-              <span>in {{ attempt.promptTokens }}</span>
+              <span>输入 {{ attempt.promptTokens }}</span>
               <span v-if="attempt.cachedPromptTokens !== undefined && attempt.cachedPromptTokens !== null">
-                · cached {{ attempt.cachedPromptTokens }}
+                · 缓存 {{ attempt.cachedPromptTokens }}
               </span>
-              <span> · out {{ attempt.completionTokens }}</span>
+              <span> · 输出 {{ attempt.completionTokens }}</span>
             </div>
             <p v-if="attempt.fallbackReason" class="agw-warn-copy">
               回退原因：{{ attempt.fallbackReason }}
@@ -395,6 +410,12 @@ defineExpose({ clearDrafts })
         data-testid="inspector-hub-panel"
       >
         <div class="agw-hub-summary">
+          <div v-if="props.selectedSessionId" class="agw-hub-row">
+            <span>当前会话权限</span>
+            <strong :class="props.sessionApprovalMode === 'full_access' ? 'agw-perm-inherit-full' : ''">
+              {{ props.sessionApprovalMode === 'full_access' ? '完全权限 · 免审批' : '审批受控' }}
+            </strong>
+          </div>
           <div class="agw-hub-row">
             <span>宿主运行状态</span>
             <strong>{{ stateName(props.status?.state ?? 'unknown') }}</strong>
@@ -475,23 +496,46 @@ defineExpose({ clearDrafts })
   display: flex;
   flex-direction: column;
   background: var(--surface);
-  border-left: 1px solid var(--border-subtle);
+  border-left: 1px solid var(--border);
   box-shadow: var(--shadow-2);
   box-sizing: border-box;
   min-width: 0;
+  animation: drawer-slide-in var(--duration) var(--ease-drawer);
+}
+
+.agw-inspector-drawer.is-docked {
+  position: static;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  z-index: auto;
+  width: var(--companion-w);
+  flex: 0 0 var(--companion-w);
+  height: 100%;
+  background: var(--bg-soft);
+  border-left: 1px solid var(--border);
+  box-shadow: none;
+  animation: none;
+}
+
+@keyframes drawer-slide-in {
+  from { opacity: 0.85; clip-path: inset(0 0 0 20px); }
+  to { opacity: 1; clip-path: inset(0 0 0 0); }
 }
 
 .agw-drawer-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px 6px;
+  min-height: 44px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--border);
 }
 
 .agw-drawer-top h2 {
   margin: 0;
-  font-size: var(--text-heading);
-  font-weight: 600;
+  font-size: var(--text-sm);
+  font-weight: 700;
 }
 
 .agw-drawer-close {
@@ -506,19 +550,42 @@ defineExpose({ clearDrafts })
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
-  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 
-.agw-drawer-close:hover:not(:disabled) {
-  background: var(--surface-muted);
-  color: var(--text);
+.agw-companion-collapse {
+  min-height: 28px;
+  padding: 2px 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .agw-drawer-close:hover:not(:disabled),
+  .agw-companion-collapse:hover:not(:disabled) {
+    background: var(--surface-muted);
+    color: var(--text);
+  }
+}
+
+.agw-perm-inherit-full {
+  color: var(--signal-red-text);
+  font-weight: 600;
 }
 
 .agw-drawer-tabs {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  border-bottom: 1px solid var(--border-subtle);
-  background: transparent;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
 }
 
 .agw-drawer-tab {
@@ -644,12 +711,14 @@ defineExpose({ clearDrafts })
   background: transparent;
   color: var(--text-muted);
   font-size: var(--text-sm);
-  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 
-.agw-drawer-ghost:hover:not(:disabled) {
-  background: var(--surface-muted);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .agw-drawer-ghost:hover:not(:disabled) {
+    background: var(--surface-muted);
+    color: var(--text);
+  }
 }
 
 .agw-item-summary,
@@ -741,12 +810,14 @@ defineExpose({ clearDrafts })
   font-size: var(--text-sm);
   font-weight: 500;
   text-align: center;
-  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 
-.agw-hub-link-btn:hover:not(:disabled) {
-  background: var(--accent-soft);
-  color: var(--accent-deep);
+@media (hover: hover) and (pointer: fine) {
+  .agw-hub-link-btn:hover:not(:disabled) {
+    background: var(--accent-soft);
+    color: var(--accent-deep);
+  }
 }
 
 .agw-link-btn {

@@ -576,7 +576,7 @@ function reconcileRecoveredSubmission(key: string, task: ZbaTaskSummary): void {
 async function findSubmission(record: SubmissionRecord): Promise<void> {
   if (record.busy) return
   if (!canWrite.value) {
-    record.findProblem = '核对是 admin 路由：请先进入管理员模式再核对。'
+    record.findProblem = '核对需要管理员权限：请先进入管理员模式再核对。'
     return
   }
   record.busy = true
@@ -881,7 +881,7 @@ defineExpose({
     <header class="page-heading">
       <div>
         <h1 id="tasks-title">Agent 任务与审批</h1>
-        <p class="subtitle">
+        <p class="subtitle tabular-nums">
           进行中 <strong>{{ activeTasks.length }}</strong> · 待审批 <strong>{{ approvalView.pendingCount }}</strong>
           <template v-if="lastLoadedAt"> · 读取于 {{ formatTime(lastLoadedAt) }}</template>
         </p>
@@ -1248,7 +1248,9 @@ defineExpose({
             </p>
             <p v-else-if="selectedTaskId" class="task-result-id">任务 {{ selectedTaskId }}</p>
           </div>
-          <button type="button" class="icon-close" aria-label="关闭结果抽屉" @click="closeDetail">×</button>
+          <button type="button" class="icon-close" aria-label="关闭结果抽屉" @click="closeDetail">
+            <AppIcon name="close" :size="16" />
+          </button>
         </div>
 
         <div class="task-drawer-body">
@@ -1290,7 +1292,9 @@ defineExpose({
             <h2>正在读取任务结果…</h2>
             <p v-if="selectedTaskId" class="task-result-id">任务 {{ selectedTaskId }}</p>
           </div>
-          <button type="button" class="icon-close" aria-label="取消查看结果" @click="closeDetail">×</button>
+          <button type="button" class="icon-close" aria-label="取消查看结果" @click="closeDetail">
+            <AppIcon name="close" :size="16" />
+          </button>
         </div>
         <div class="task-drawer-body">
           <p class="inline-notice">正在读取任务结果，请稍候…</p>
@@ -1358,10 +1362,10 @@ defineExpose({
 .tasks .cap-meta .cap-error-code { color: var(--bad-text); font-family: var(--font-mono); }
 .task-item > .dialog-actions { align-self: end; justify-content: flex-end; }
 .task-history .cap-more { margin: 18px 0 0; padding-top: 16px; border-top: 1px solid var(--border-subtle); text-align: center; }
-.task-tools-grid { display: grid; gap: 12px; }
+.task-tools-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 12px; }
 /* Right slide-over drawer kept inside component DOM for seamless focus and test queries */
-.task-drawer-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; justify-content: flex-end; background: rgba(11, 20, 30, 0.48); animation: backdrop-in var(--duration) var(--ease); }
-.tasks .task-drawer { display: flex; flex-direction: column; width: min(620px, 100vw); height: 100dvh; max-height: 100dvh; padding: 0; border-radius: 18px 0 0 18px; border-right: 0; box-shadow: var(--shadow-2); animation: drawer-in var(--duration) var(--ease); }
+.task-drawer-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; justify-content: flex-end; background: rgba(11, 20, 30, 0.48); animation: backdrop-in var(--duration) var(--ease-out); }
+.tasks .task-drawer { display: flex; flex-direction: column; width: min(620px, 100vw); height: 100dvh; max-height: 100dvh; padding: 0; border-radius: var(--radius-lg) 0 0 var(--radius-lg); border-right: 0; box-shadow: var(--shadow-2); animation: drawer-slide-in var(--duration-slow) var(--ease-drawer); }
 .task-drawer-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 20px 24px 14px; border-bottom: 1px solid var(--border-subtle); }
 .task-drawer-head .icon-close { width: 36px; min-width: 36px; height: 36px; min-height: 36px; padding: 0; font-size: 1.375rem; line-height: 1; }
 .task-drawer-body { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 24px; display: grid; align-content: start; gap: 16px; }

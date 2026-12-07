@@ -23,6 +23,8 @@ internal sealed partial class ZbaHostBackend
     private readonly BoundedReceiptCache<ZbaAgentSessionSummary> _sessionCreateReceipts = new();
     private readonly BoundedReceiptCache<ZbaAgentRolloutEntryView> _compactReceipts = new();
     private readonly BoundedReceiptCache<ZbaAgentSessionSummary> _forkReceipts = new();
+    private readonly BoundedReceiptCache<ZbaAgentSessionSummary> _approvalModeReceipts = new();
+    private readonly BoundedReceiptCache<ZbaWorkspaceApprovalDefaultResponse> _defaultApprovalReceipts = new();
     private readonly BoundedReceiptCache<ZbaSubagentControlResult> _subagentControlReceipts = new();
 
     internal void AttachAgentSessions(
@@ -61,7 +63,8 @@ internal sealed partial class ZbaHostBackend
             .Sum(s => s.RolloutBytes);
         var softWarning = totalBytes >= AgentRetentionPolicy.WorkspaceSoftLimitBytes;
         var views = items.Select(s => ToSummary(s, softWarning)).ToArray();
-        return ValueTask.FromResult(new ZbaAgentSessionPage(views, totalBytes, softWarning));
+        var defaultMode = AgentSessionCodecs.ToDbValue(repo.GetWorkspaceDefaultApprovalGranularity());
+        return ValueTask.FromResult(new ZbaAgentSessionPage(views, totalBytes, softWarning, defaultMode));
     }
 
     public ValueTask<ZbaAgentSessionSummary> CreateAgentSessionAsync(
@@ -90,6 +93,10 @@ internal sealed partial class ZbaHostBackend
             throw new ZbaBackendException(400, "execution_target_not_found", "指定的执行目标不存在或未连接。");
         }
 
+        var granularity = string.IsNullOrWhiteSpace(request.ApprovalMode)
+            ? repo.GetWorkspaceDefaultApprovalGranularity()
+            : ParseWorkspaceApprovalMode(request.ApprovalMode);
+
         var created = repo.CreateSession(WorkspaceOwnerAccess(), new AgentSessionRecord
         {
             SessionId = "ws-" + Guid.NewGuid().ToString("N")[..10],
@@ -101,6 +108,7 @@ internal sealed partial class ZbaHostBackend
             TargetId = targetId,
             Cwd = (request.Cwd ?? string.Empty).Trim(),
             ModelProfileId = profileId,
+            ApprovalGranularity = granularity,
         }, _now());
 
         var summary = ToSummary(created, false);
@@ -357,6 +365,56 @@ internal sealed partial class ZbaHostBackend
         }
     }
 
+    public ValueTask<ZbaAgentSessionSummary> UpdateAgentSessionApprovalModeAsync(
+        ConfigurationCaller caller,
+        string sessionId,
+        ZbaAgentApprovalModeRequest request,
+        string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var repo = RequireAgentSessionRepo();
+        if (_approvalModeReceipts.TryGetValue(idempotencyKey, out var cached))
+            return ValueTask.FromResult(cached);
+
+        var nextMode = ParseWorkspaceApprovalMode(request.ApprovalMode);
+        var session = RequireAccessibleSession(sessionId, requireActive: true);
+        if (session.ApprovalGranularity != nextMode
+            && !repo.UpdateApprovalGranularity(WorkspaceOwnerAccess(), sessionId, nextMode, _now()))
+        {
+            throw new ZbaBackendException(404, "session_not_found", "Agent 会话不存在。");
+        }
+
+        var updated = repo.GetSession(WorkspaceOwnerAccess(), sessionId) ?? session with { ApprovalGranularity = nextMode };
+        var summary = ToSummary(updated, false);
+        _approvalModeReceipts[idempotencyKey] = summary;
+        EmitAgentSessionEvent(
+            "agent.session.updated",
+            sessionId,
+            AgentSessionCodecs.ToDbValue(updated.Status),
+            "approval_mode:" + AgentSessionCodecs.ToDbValue(updated.ApprovalGranularity));
+        return ValueTask.FromResult(summary);
+    }
+
+    public ValueTask<ZbaWorkspaceApprovalDefaultResponse> UpdateWorkspaceDefaultApprovalModeAsync(
+        ConfigurationCaller caller,
+        ZbaAgentApprovalModeRequest request,
+        string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var repo = RequireAgentSessionRepo();
+        if (_defaultApprovalReceipts.TryGetValue(idempotencyKey, out var cached))
+            return ValueTask.FromResult(cached);
+
+        var nextDefault = ParseWorkspaceApprovalMode(request.ApprovalMode);
+        var saved = repo.SetWorkspaceDefaultApprovalGranularity(nextDefault, _now());
+        var result = new ZbaWorkspaceApprovalDefaultResponse(AgentSessionCodecs.ToDbValue(saved));
+        _defaultApprovalReceipts[idempotencyKey] = result;
+        EmitAgentSessionEvent("agent.workspace.default_approval", SchedulerLimits.WorkspaceOwnerScopeKey, result.DefaultApprovalMode, null);
+        return ValueTask.FromResult(result);
+    }
+
     public ValueTask<ZbaAgentRolloutPage> ReadAgentRolloutAsync(
         ConfigurationCaller caller, string sessionId, int compactionEpoch, long? beforeSeq, int limit, CancellationToken ct = default)
     {
@@ -555,12 +613,23 @@ internal sealed partial class ZbaHostBackend
         catch { return payloadJson; }
     }
 
+    private static ApprovalGranularity ParseWorkspaceApprovalMode(string? raw)
+    {
+        if (!AgentSessionCodecs.TryParseGranularity(raw, out var parsed)
+            || parsed is not (ApprovalGranularity.ToolLevel or ApprovalGranularity.FullAccess))
+        {
+            throw new ZbaBackendException(400, "invalid_approval_mode", "不支持的权限模式，仅允许 tool_level 或 full_access。");
+        }
+        return parsed;
+    }
+
     private static ZbaAgentSessionSummary ToSummary(AgentSessionRecord s, bool softLimitWarning)
         => new(
             s.SessionId, AgentScopeCodec.ToDbValue(s.ScopeKind), s.ScopeKey, s.Title,
             AgentSessionCodecs.ToDbValue(s.Status), s.IsCurrent, s.ActiveRunId, s.CurrentHeadSeq,
             s.CompactionEpoch, s.RolloutBytes, softLimitWarning, s.TargetId,
-            DateTimeOffset.FromUnixTimeSeconds(Math.Max(s.UpdatedUnix, 0)));
+            DateTimeOffset.FromUnixTimeSeconds(Math.Max(s.UpdatedUnix, 0)),
+            AgentSessionCodecs.ToDbValue(s.ApprovalGranularity));
 
     private static ZbaAgentRolloutEntryView ToRolloutView(AgentRolloutEntry e)
         => new(

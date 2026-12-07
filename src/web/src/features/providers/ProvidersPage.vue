@@ -328,11 +328,11 @@ defineExpose({
       description="按模型供应商独立管理 API 根地址、默认模型、API Key 与连接测试；右侧可统一调整全局路由与采样参数。"
     >
       <template #metadata>
-        <span>共 <strong>{{ providers.length }}</strong> 个模型供应商 · 已启用 <strong>{{ enabledCount }}</strong></span>
+        <span class="tabular-nums">共 <strong>{{ providers.length }}</strong> 个模型供应商 · 已启用 <strong>{{ enabledCount }}</strong></span>
         <span v-if="modelEngine" class="engine-pill" data-testid="model-engine-badge">
           <AppIcon name="cpu" :size="14" />
           <span>路由引擎</span>
-          <code v-if="modelEngine.version">v{{ modelEngine.version }}</code>
+          <code v-if="modelEngine.version" class="tabular-nums">v{{ modelEngine.version }}</code>
           <StatusBadge
             :tone="modelEngine.restartRequired ? 'warn' : runtimeTone(modelEngine.runtimeState)"
             :label="modelEngine.restartRequired ? '需重启' : runtimeLabel(modelEngine.runtimeState)"
@@ -603,11 +603,14 @@ defineExpose({
   gap: 6px;
   margin-left: 12px;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   background: var(--surface-muted);
   border: 1px solid var(--border-subtle);
   font-size: var(--text-xs);
   color: var(--text-muted);
+}
+.provider-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
 }
 .domain-toolbar {
   display: flex;

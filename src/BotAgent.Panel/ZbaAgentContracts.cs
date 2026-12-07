@@ -15,7 +15,8 @@ public sealed record ZbaAgentSessionSummary(
     long RolloutBytes,
     bool SoftLimitWarning,
     string TargetId,
-    DateTimeOffset UpdatedAt)
+    DateTimeOffset UpdatedAt,
+    string ApprovalMode = "tool_level")
 {
     public override string ToString() => "ZbaAgentSessionSummary";
 }
@@ -23,7 +24,8 @@ public sealed record ZbaAgentSessionSummary(
 public sealed record ZbaAgentSessionPage(
     IReadOnlyList<ZbaAgentSessionSummary> Items,
     long WorkspaceTotalBytes,
-    bool SoftLimitWarning)
+    bool SoftLimitWarning,
+    string DefaultApprovalMode = "tool_level")
 {
     public override string ToString() => "ZbaAgentSessionPage";
 }
@@ -33,9 +35,22 @@ public sealed record ZbaAgentSessionCreateRequest(
     string? ModelProfileId = null,
     string? TargetId = null,
     string? Cwd = null,
-    string? IdempotencyKey = null)
+    string? IdempotencyKey = null,
+    string? ApprovalMode = null)
 {
     public override string ToString() => "ZbaAgentSessionCreateRequest";
+}
+
+public sealed record ZbaAgentApprovalModeRequest(
+    [property: JsonRequired] string ApprovalMode,
+    string? IdempotencyKey = null)
+{
+    public override string ToString() => "ZbaAgentApprovalModeRequest";
+}
+
+public sealed record ZbaWorkspaceApprovalDefaultResponse(string DefaultApprovalMode)
+{
+    public override string ToString() => "ZbaWorkspaceApprovalDefaultResponse";
 }
 
 public sealed record ZbaAgentPromptRequest(

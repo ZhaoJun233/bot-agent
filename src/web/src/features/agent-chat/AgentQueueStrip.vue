@@ -58,6 +58,14 @@ function moveItem(index: number, delta: -1 | 1): void {
   emit('reorder', ordered)
 }
 
+function sourceKindLabel(source: string): string {
+  switch (source) {
+    case 'web': return '工作台'
+    case 'wake': return '外部唤醒'
+    default: return source
+  }
+}
+
 function resetEditing(): void {
   cancelEdit()
 }
@@ -87,7 +95,7 @@ defineExpose({ resetEditing })
         <div class="agw-queue-row">
           <div class="agw-queue-meta">
             <span class="agw-queue-kind" :data-kind="item.kind">{{ inputKindLabel(item.kind) }}</span>
-            <span class="agw-queue-seq">#{{ item.sortOrder }} · {{ item.sourceKind }}</span>
+            <span class="agw-queue-seq">#{{ item.sortOrder }} · {{ sourceKindLabel(item.sourceKind) }}</span>
           </div>
 
           <div v-if="editingId === item.inputId" class="agw-queue-edit">
@@ -140,7 +148,7 @@ defineExpose({ resetEditing })
             :data-testid="`wc-queue-promote-${item.inputId}`"
             @click="emit('promote', item.inputId)"
           >
-            升为 Steer
+            升为优先插队
           </button>
           <button
             type="button"
@@ -324,17 +332,15 @@ defineExpose({ resetEditing })
   transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
 }
 
-.agw-queue-actions .agw-queue-act:hover:not(:disabled) {
-  background: var(--surface);
-  color: var(--text);
-}
+@media (hover: hover) and (pointer: fine) {
+  .agw-queue-actions .agw-queue-act:hover:not(:disabled) {
+    background: var(--surface);
+    color: var(--text);
+  }
 
-.agw-queue-actions .agw-queue-act--danger {
-  color: var(--bad-text);
-}
-
-.agw-queue-actions .agw-queue-act--danger:hover:not(:disabled) {
-  background: var(--bad-bg);
-  color: var(--bad-text);
+  .agw-queue-actions .agw-queue-act--danger:hover:not(:disabled) {
+    background: var(--bad-bg);
+    color: var(--bad-text);
+  }
 }
 </style>

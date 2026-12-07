@@ -100,6 +100,18 @@ public sealed partial class ZbaEndpoint
                 var key = ResolveIdempotencyKey(request, body?.IdempotencyKey);
                 return Json(await _backend.RestoreAgentSessionAsync(caller, match.Values["id"], key, ct).ConfigureAwait(false), requestId);
             }
+            case "agent.sessions.approvalMode.update":
+            {
+                var body = Body<ZbaAgentApprovalModeRequest>(request);
+                var key = ResolveIdempotencyKey(request, body.IdempotencyKey);
+                return Json(await _backend.UpdateAgentSessionApprovalModeAsync(caller, match.Values["id"], body, key, ct).ConfigureAwait(false), requestId);
+            }
+            case "agent.sessions.defaultApprovalMode.update":
+            {
+                var body = Body<ZbaAgentApprovalModeRequest>(request);
+                var key = ResolveIdempotencyKey(request, body.IdempotencyKey);
+                return Json(await _backend.UpdateWorkspaceDefaultApprovalModeAsync(caller, body, key, ct).ConfigureAwait(false), requestId);
+            }
             case "agent.sessions.rollout":
             {
                 var epoch = ReadIntQuery(query, "epoch", -1);

@@ -214,6 +214,7 @@ internal static class PhaseAAgentSessionTests
         private readonly Dictionary<string, List<AgentRolloutEntry>> _rollouts = new(StringComparer.Ordinal);
         private readonly Dictionary<string, List<AgentInputQueueItem>> _inputs = new(StringComparer.Ordinal);
         private readonly Dictionary<string, List<AgentModelAttempt>> _attempts = new(StringComparer.Ordinal);
+        private ApprovalGranularity _workspaceDefault = ApprovalGranularity.ToolLevel;
 
         public AgentSessionRecord? GetSession(AgentAccessContext access, string sessionId)
         {
@@ -276,6 +277,19 @@ internal static class PhaseAAgentSessionTests
             var s = GetSession(access, sessionId);
             if (s is null) return false;
             lock (_gate) { _sessions[sessionId] = s with { TargetId = targetId, Cwd = cwd, UpdatedUnix = now.ToUnixTimeSeconds() }; return true; }
+        }
+        public bool UpdateApprovalGranularity(AgentAccessContext access, string sessionId, ApprovalGranularity nextGranularity, DateTimeOffset now)
+        {
+            var s = GetSession(access, sessionId);
+            if (s is null) return false;
+            if (nextGranularity == ApprovalGranularity.FullAccess && s.ScopeKind != AgentScopeKind.WorkspaceOwner)
+                throw new UnauthorizedAccessException("full_access_workspace_only");
+            lock (_gate) { _sessions[sessionId] = s with { ApprovalGranularity = nextGranularity, UpdatedUnix = now.ToUnixTimeSeconds() }; return true; }
+        }
+        public ApprovalGranularity GetWorkspaceDefaultApprovalGranularity() { lock (_gate) return _workspaceDefault; }
+        public ApprovalGranularity SetWorkspaceDefaultApprovalGranularity(ApprovalGranularity nextDefault, DateTimeOffset now)
+        {
+            lock (_gate) { _workspaceDefault = nextDefault; return _workspaceDefault; }
         }
         public bool SetCurrentChatSession(AgentAccessContext access, string scopeKey, string sessionId, DateTimeOffset now) => false;
 

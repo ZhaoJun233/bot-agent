@@ -227,8 +227,15 @@ internal sealed class AgentRolloutRepository
                 ("$target", source.TargetId),
                 ("$cwd", source.Cwd),
                 ("$model", source.ModelProfileId),
-                ("$gran", AgentSessionCodecs.ToDbValue(source.ApprovalGranularity)),
+                ("$gran", AgentSessionApprovalModeBridge.ToPersistedColumnValue(source.ApprovalGranularity)),
                 ("$now", nowUnix));
+
+            if (source.ApprovalGranularity == ApprovalGranularity.FullAccess
+                && source.ScopeKind == AgentScopeKind.WorkspaceOwner)
+            {
+                AgentSessionApprovalModeBridge.SyncFullAccessFlagInTx(
+                    conn, newSessionId, source.ScopeKind, ApprovalGranularity.FullAccess);
+            }
 
             if (clampedThrough > 0)
             {

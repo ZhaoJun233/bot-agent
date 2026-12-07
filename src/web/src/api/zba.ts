@@ -69,7 +69,9 @@ import {
   isAgentSessionSummary,
   isSubagentControlResult,
   isSubagentListResponse,
+  isWorkspaceApprovalDefaultResponse,
   type ZbaAgentActionResult,
+  type ZbaAgentApprovalModeRequest,
   type ZbaAgentAttemptPage,
   type ZbaAgentForkRequest,
   type ZbaAgentInputListResponse,
@@ -82,6 +84,8 @@ import {
   type ZbaAgentSessionCreateRequest,
   type ZbaAgentSessionPage,
   type ZbaAgentSessionSummary,
+  type ZbaWorkspaceApprovalDefaultResponse,
+  type ZbaWorkspaceApprovalMode,
   type ZbaSubagentControlRequest,
   type ZbaSubagentControlResult,
   type ZbaSubagentListResponse
@@ -1931,6 +1935,31 @@ export class ZbaClient {
       method: 'POST',
       headers: { 'Idempotency-Key': idempotencyKey },
     }, 'required', isAgentSessionSummary)
+  }
+
+  updateAgentSessionApprovalMode(
+    sessionId: string,
+    approvalMode: ZbaWorkspaceApprovalMode | string,
+    idempotencyKey = `ag-${newNonce()}`
+  ): Promise<ZbaAgentSessionSummary> {
+    const body: ZbaAgentApprovalModeRequest = { approvalMode }
+    return this.request(`/agent/sessions/${encodeURIComponent(sessionId)}/approval-mode`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(body),
+    }, 'required', isAgentSessionSummary)
+  }
+
+  updateWorkspaceDefaultApprovalMode(
+    approvalMode: ZbaWorkspaceApprovalMode | string,
+    idempotencyKey = `ag-${newNonce()}`
+  ): Promise<ZbaWorkspaceApprovalDefaultResponse> {
+    const body: ZbaAgentApprovalModeRequest = { approvalMode }
+    return this.request('/agent/sessions/default-approval-mode', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(body),
+    }, 'required', isWorkspaceApprovalDefaultResponse)
   }
 
   readAgentRollout(

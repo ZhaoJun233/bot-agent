@@ -120,6 +120,7 @@
 | `GET` | `/zba/v1/agent/sessions` | Read · 需令牌 | `agent.sessions.list` | 列出 `workspace:owner` 持久 Agent 会话与软上限告警状态 |
 | `POST` | `/zba/v1/agent/sessions` | Admin · 需令牌 | `agent.sessions.create` | 新建 `workspace:owner` 持久 Agent 会话（需幂等键） |
 | `POST` | `/zba/v1/agent/sessions/search` | Read · 需令牌 | `agent.sessions.search` | 仅限 `workspace:owner` 的受权字面子串检索（`limit <= 200`；查 `chat_agent` 返回 `403`） |
+| `PATCH` | `/zba/v1/agent/sessions/default-approval-mode` | Admin · 需令牌 | `agent.sessions.defaultApprovalMode.update` | 设置新建 `workspace:owner` 会话的全局默认权限模式（`tool_level` / `full_access`） |
 | `POST` | `/zba/v1/agent/sessions/{id}/prompt` | Admin · 需令牌 | `agent.sessions.prompt` | 启动空闲 WorkConsole 会话执行轮次（运行中返回 `409 session_busy`） |
 | `GET` | `/zba/v1/agent/sessions/{id}/inputs` | Read · 需令牌 | `agent.sessions.inputs.list` | 读取会话待消费驱动输入队列 |
 | `POST` | `/zba/v1/agent/sessions/{id}/inputs` | Admin · 需令牌 | `agent.sessions.inputs.enqueue` | 向队列追加 `steer`、`followup` 或 `prompt` 输入 |
@@ -132,6 +133,7 @@
 | `POST` | `/zba/v1/agent/sessions/{id}/fork` | Admin · 需令牌 | `agent.sessions.fork` | 基于指定序号分叉出独立无 IM 绑定的会话副本 |
 | `POST` | `/zba/v1/agent/sessions/{id}/archive` | Admin · 需令牌 | `agent.sessions.archive` | 归档指定 WorkConsole 会话 |
 | `POST` | `/zba/v1/agent/sessions/{id}/restore` | Admin · 需令牌 | `agent.sessions.restore` | 恢复已归档的 WorkConsole 会话 |
+| `PATCH` | `/zba/v1/agent/sessions/{id}/approval-mode` | Admin · 需令牌 | `agent.sessions.approvalMode.update` | 切换 `workspace:owner` 会话权限模式（`tool_level` / `full_access`，仅对后续新工具生效并由子代理继承） |
 | `GET` | `/zba/v1/agent/sessions/{id}/rollout` | Read · 需令牌 | `agent.sessions.rollout` | 按 Compaction 纪元与游标分页读取 Rollout 轨迹（`limit <= 200`） |
 | `GET` | `/zba/v1/agent/sessions/{id}/attempts` | Read · 需令牌 | `agent.sessions.attempts` | 读取模型调用尝试与协议回退诊断列表（`limit <= 200`） |
 | `GET` | `/zba/v1/agent/sessions/{id}/subagents` | Read · 需令牌 | `agent.sessions.subagents.list` | 列出当前根会话直属 1 层异步子代理列表 |

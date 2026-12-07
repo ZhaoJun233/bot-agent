@@ -212,6 +212,9 @@ function makeMockClient() {
     decision: 'approved',
     reasonCode: 'ok',
   }))
+  const updateAgentSessionApprovalMode = vi.fn(async (sessionId: string, approvalMode: string) =>
+    makeSession({ sessionId, approvalMode })
+  )
 
   const client = {
     listAgentSessions,
@@ -229,6 +232,7 @@ function makeMockClient() {
     listExecutionNodes,
     listApprovals,
     decideApproval,
+    updateAgentSessionApprovalMode,
     listEvents: vi.fn(),
   } as unknown as ZbaClient
 
@@ -248,6 +252,7 @@ function makeMockClient() {
     listExecutionNodes,
     listApprovals,
     decideApproval,
+    updateAgentSessionApprovalMode,
   }
 }
 
@@ -771,5 +776,51 @@ describe('useAgentSessionStore deep module', () => {
     expect(mock.listApprovals).not.toHaveBeenCalled()
 
     disconnect()
+  })
+
+  it('tracks workspaceDefaultApprovalMode, draft approvalMode overrides, and setSessionApprovalMode while keeping pending approvals', async () => {
+    const mock = makeMockClient()
+    mock.listAgentSessions.mockResolvedValue({
+      items: [makeSession({ sessionId: 'ws-001', approvalMode: 'tool_level' })],
+      workspaceTotalBytes: 256,
+      softLimitWarning: false,
+      defaultApprovalMode: 'full_access',
+    })
+
+    const notices: string[] = []
+    const store = useAgentSessionStore({
+      getClient: () => mock.client,
+      canWrite: () => true,
+      onNotice: (msg) => notices.push(msg),
+    })
+
+    await store.refresh()
+    await store.loadApprovals()
+    expect(store.workspaceDefaultApprovalMode.value).toBe('full_access')
+    expect(store.effectiveApprovalMode.value).toBe('tool_level')
+
+    // Draft inherits workspaceDefaultApprovalMode until explicitly overridden
+    store.enterDraftSession()
+    expect(store.effectiveApprovalMode.value).toBe('full_access')
+    store.draftConfig.approvalMode = 'tool_level'
+    expect(store.effectiveApprovalMode.value).toBe('tool_level')
+    await store.createSession('受控新会话')
+    expect(mock.createAgentSession).toHaveBeenCalledWith({
+      title: '受控新会话',
+      targetId: 'local.container',
+      approvalMode: 'tool_level',
+    })
+
+    // Switching selected session to full_access persists via PATCH and preserves in-flight pendingApprovals
+    mock.listAgentSessions.mockResolvedValue({
+      items: [makeSession({ sessionId: 'ws-001', approvalMode: 'full_access' })],
+      workspaceTotalBytes: 256,
+      softLimitWarning: false,
+      defaultApprovalMode: 'tool_level',
+    })
+    await expect(store.setSessionApprovalMode('full_access', 'ws-001')).resolves.toBe(true)
+    expect(mock.updateAgentSessionApprovalMode).toHaveBeenCalledWith('ws-001', 'full_access')
+    expect(store.pendingApprovals.value).toHaveLength(1)
+    expect(notices.at(-1)).toContain('完全权限免审批')
   })
 })

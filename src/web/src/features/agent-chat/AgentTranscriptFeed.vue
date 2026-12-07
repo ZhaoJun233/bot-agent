@@ -20,14 +20,17 @@ const STARTER_PROMPTS = [
   },
 ] as const
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   blocks: readonly TranscriptBlock[]
   attempts: readonly ZbaAgentAttemptView[]
   isDraftMode: boolean
   hasSession: boolean
   nextBeforeSeq: number | null
   busy: boolean
-}>()
+  expandedReading?: boolean
+}>(), {
+  expandedReading: false,
+})
 
 const emit = defineEmits<{
   'load-older': []
@@ -164,7 +167,12 @@ defineExpose({ resetExpanded, scrollToBottom })
       data-testid="wc-transcript"
       @scroll="handleScroll"
     >
-      <div class="agw-reading-col">
+      <div
+        class="agw-reading-col"
+        :class="{ 'is-expanded-reading': props.expandedReading }"
+      >
+        <slot name="header" />
+
         <div v-if="props.nextBeforeSeq !== null" class="agw-load-older-row">
           <button
             type="button"
@@ -173,7 +181,7 @@ defineExpose({ resetExpanded, scrollToBottom })
             data-testid="wc-load-older"
             @click="emit('load-older')"
           >
-            加载更早记录（seq &lt; {{ props.nextBeforeSeq }}）
+            加载更早记录（第 {{ props.nextBeforeSeq }} 步之前）
           </button>
         </div>
 
@@ -193,7 +201,7 @@ defineExpose({ resetExpanded, scrollToBottom })
             <div class="agw-user-bubble">
               <div class="agw-turn-meta">
                 <strong>本人</strong>
-                <span class="agw-mono">#{{ block.entry.seq }}</span>
+                <span class="agw-mono">第 {{ block.entry.seq }} 步</span>
               </div>
               <p class="agw-user-text">{{ block.entry.contentText }}</p>
             </div>
@@ -206,7 +214,7 @@ defineExpose({ resetExpanded, scrollToBottom })
           >
             <div class="agw-turn-meta">
               <strong>BotAgent</strong>
-              <span class="agw-mono">#{{ block.entry.seq }}</span>
+              <span class="agw-mono">第 {{ block.entry.seq }} 步</span>
               <span v-if="block.entry.truncated" class="agw-trunc-note">已截断</span>
             </div>
             <SafeMarkdown :text="block.entry.contentText" />
@@ -234,7 +242,7 @@ defineExpose({ resetExpanded, scrollToBottom })
                 :aria-expanded="Boolean(expandedCompactionIds[block.entry.entryId])"
                 @click="toggleCompaction(block.entry.entryId)"
               >
-                上下文压缩摘要 · epoch {{ block.entry.compactionEpoch }} (#{{ block.entry.seq }})
+                上下文压缩摘要 · 第 {{ block.entry.compactionEpoch }} 轮次（第 {{ block.entry.seq }} 步）
                 {{ expandedCompactionIds[block.entry.entryId] ? '收起' : '展开' }}
               </button>
               <span class="agw-compaction-line" aria-hidden="true" />
@@ -254,7 +262,7 @@ defineExpose({ resetExpanded, scrollToBottom })
           >
             <div class="agw-turn-meta">
               <strong>{{ rolloutKindLabel(block.entry.kind) }}</strong>
-              <span class="agw-mono">#{{ block.entry.seq }}</span>
+              <span class="agw-mono">第 {{ block.entry.seq }} 步</span>
               <span v-if="block.entry.truncated" class="agw-trunc-note">已截断</span>
             </div>
             <SafeMarkdown :text="block.entry.contentText" />
@@ -267,7 +275,7 @@ defineExpose({ resetExpanded, scrollToBottom })
           >
             <div class="agw-turn-meta">
               <strong>{{ rolloutKindLabel(block.entry.kind) }}</strong>
-              <span class="agw-mono">#{{ block.entry.seq }}</span>
+              <span class="agw-mono">第 {{ block.entry.seq }} 步</span>
               <span v-if="block.entry.truncated" class="agw-trunc-note">已截断</span>
             </div>
             <p class="agw-system-text">{{ block.entry.contentText }}</p>
@@ -333,17 +341,28 @@ defineExpose({ resetExpanded, scrollToBottom })
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 20px 20px 24px;
+  padding: 20px 28px 20px;
 }
 
 .agw-reading-col {
   width: 100%;
-  max-width: var(--reading-max);
+  max-width: clamp(760px, 62vw, var(--reading-max));
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 20px;
   min-width: 0;
+  transition: max-width var(--duration) var(--ease-out);
+}
+
+.agw-reading-col.is-expanded-reading {
+  max-width: var(--reading-expanded);
+}
+
+@media (max-width: 1479px) {
+  .agw-reading-col {
+    max-width: var(--reading-max);
+  }
 }
 
 .agw-load-older-row {
@@ -362,8 +381,10 @@ defineExpose({ resetExpanded, scrollToBottom })
   transition: color var(--duration-fast) var(--ease);
 }
 
-.agw-load-older-btn:hover:not(:disabled) {
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .agw-load-older-btn:hover:not(:disabled) {
+    color: var(--text);
+  }
 }
 
 .agw-turn-meta {
@@ -424,11 +445,16 @@ defineExpose({ resetExpanded, scrollToBottom })
 }
 
 .agw-assistant-turn {
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   min-width: 0;
-  padding: 4px 0;
+  padding: 16px 20px;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  box-sizing: border-box;
 }
 
 .agw-attempt-hint {
@@ -446,8 +472,18 @@ defineExpose({ resetExpanded, scrollToBottom })
   transition: opacity var(--duration-fast) var(--ease);
 }
 
-.agw-attempt-hint:hover:not(:disabled) {
-  opacity: 0.9;
+@media (hover: hover) and (pointer: fine) {
+  .agw-attempt-hint:hover:not(:disabled) {
+    opacity: 0.9;
+  }
+  .agw-compaction-toggle:hover:not(:disabled) {
+    background: var(--surface-muted);
+    color: var(--text);
+  }
+  .agw-starter-btn:hover:not(:disabled) {
+    border-left-color: var(--primary);
+    background: var(--accent-tint);
+  }
 }
 
 .agw-compaction-card {
@@ -477,12 +513,7 @@ defineExpose({ resetExpanded, scrollToBottom })
   background: transparent;
   color: var(--text-muted);
   font-size: var(--text-sm);
-  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
-}
-
-.agw-compaction-toggle:hover:not(:disabled) {
-  background: var(--surface-muted);
-  color: var(--text);
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 
 .agw-compaction-body {
@@ -560,12 +591,7 @@ defineExpose({ resetExpanded, scrollToBottom })
   background: var(--surface-muted);
   color: var(--text);
   text-align: left;
-  transition: border-color var(--duration-fast) var(--ease), background-color var(--duration-fast) var(--ease);
-}
-
-.agw-starter-btn:hover:not(:disabled) {
-  border-left-color: var(--primary);
-  background: var(--accent-tint);
+  transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
 }
 
 .agw-starter-btn strong {

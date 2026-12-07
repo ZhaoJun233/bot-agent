@@ -68,7 +68,7 @@ onBeforeUnmount(() => {
 <template>
   <div
     v-if="props.open"
-    class="dialog-backdrop"
+    class="dialog-backdrop agw-search-backdrop"
     data-testid="agent-search-backdrop"
     @click.self="emit('close')"
   >
@@ -81,7 +81,7 @@ onBeforeUnmount(() => {
       data-testid="agent-search-modal"
     >
       <div class="agw-search-head">
-        <h2>检索历史会话（workspace:owner）</h2>
+        <h2>检索历史会话</h2>
         <button
           type="button"
           class="agw-search-close"
@@ -98,7 +98,7 @@ onBeforeUnmount(() => {
           ref="inputRef"
           :value="props.query"
           type="search"
-          placeholder="输入关键词检索 Rollout…"
+          placeholder="输入关键词检索工作台会话记录…"
           :disabled="props.disabled || props.searching"
           data-testid="wc-search-input"
           @input="handleInput"
@@ -137,14 +137,14 @@ onBeforeUnmount(() => {
               :data-testid="`wc-search-hit-${hit.entryId}`"
               @click="emit('select-hit', hit)"
             >
-              <strong class="agw-mono">{{ hit.sessionId }} · #{{ hit.seq }} ({{ rolloutKindLabel(hit.kind) }})</strong>
+              <strong class="agw-mono">{{ hit.sessionId }} · 第 {{ hit.seq }} 步（{{ rolloutKindLabel(hit.kind) }}）</strong>
               <span class="agw-hit-snippet">{{ hit.snippet }}</span>
             </button>
           </li>
         </ul>
 
         <p v-else class="agw-empty-hint">
-          未找到匹配的 workspace:owner 历史条目。
+          未找到匹配的工作台历史记录。
         </p>
       </div>
     </div>
@@ -152,9 +152,15 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* Ctrl+K 检索弹窗要求零迟滞、即按即出 */
+.agw-search-backdrop,
+.agw-search-dialog {
+  animation: none;
+}
+
 .agw-search-dialog {
   width: min(620px, 100%);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-lg);
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -242,12 +248,14 @@ onBeforeUnmount(() => {
   background: var(--surface);
   color: var(--text);
   text-align: left;
-  transition: border-color var(--duration-fast) var(--ease), background-color var(--duration-fast) var(--ease);
+  transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
 }
 
-.agw-hit-btn:hover:not(:disabled) {
-  border-color: var(--primary);
-  background: var(--accent-tint);
+@media (hover: hover) and (pointer: fine) {
+  .agw-hit-btn:hover:not(:disabled) {
+    border-color: var(--primary);
+    background: var(--accent-tint);
+  }
 }
 
 .agw-mono {

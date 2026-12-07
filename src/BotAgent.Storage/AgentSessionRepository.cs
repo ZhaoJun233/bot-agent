@@ -29,6 +29,7 @@ public sealed class AgentSessionRepository : IAgentSessionRepository
         var clamped = Math.Clamp(limit <= 0 ? 50 : limit, 1, AgentRetentionPolicy.MaxRolloutPageLimit);
         var list = new List<AgentSessionRecord>();
         using var conn = AppDatabase.Open();
+        var fullAccessIds = AgentSessionApprovalModeBridge.LoadFullAccessIds(conn);
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT session_id, scope_kind, scope_key, title, auto_named, status, is_current, active_run_id,
@@ -48,7 +49,7 @@ public sealed class AgentSessionRepository : IAgentSessionRepository
         cmd.Parameters.AddWithValue("$incArch", includeArchived ? 1 : 0);
         cmd.Parameters.AddWithValue("$limit", clamped);
         using var reader = cmd.ExecuteReader();
-        while (reader.Read()) list.Add(ReadSession(reader));
+        while (reader.Read()) list.Add(ReadSession(reader, fullAccessIds));
         return list;
     }
 
@@ -63,6 +64,11 @@ public sealed class AgentSessionRepository : IAgentSessionRepository
 
     internal static void CreateSessionInTx(SqliteConnection conn, AgentSessionRecord record)
     {
+        if (record.ApprovalGranularity == ApprovalGranularity.FullAccess && record.ScopeKind == AgentScopeKind.ChatAgent)
+        {
+            throw new UnauthorizedAccessException("full_access_workspace_only");
+        }
+
         if (record.IsCurrent && record.ScopeKind == AgentScopeKind.ChatAgent && record.Status == AgentSessionStatus.Active)
         {
             AppDatabase.Exec(conn, """
@@ -100,12 +106,18 @@ public sealed class AgentSessionRepository : IAgentSessionRepository
             ("$target", record.TargetId),
             ("$cwd", record.Cwd),
             ("$model", record.ModelProfileId),
-            ("$gran", AgentSessionCodecs.ToDbValue(record.ApprovalGranularity)),
+            ("$gran", AgentSessionApprovalModeBridge.ToPersistedColumnValue(record.ApprovalGranularity)),
             ("$bytes", record.RolloutBytes),
             ("$turns", record.TurnCount),
             ("$created", record.CreatedUnix),
             ("$updated", record.UpdatedUnix),
             ("$activity", record.LastActivityUnix));
+
+        if (record.ApprovalGranularity == ApprovalGranularity.FullAccess)
+        {
+            AgentSessionApprovalModeBridge.SyncFullAccessFlagInTx(
+                conn, record.SessionId, record.ScopeKind, ApprovalGranularity.FullAccess);
+        }
     }
 
     public bool TrySetActiveRun(string sessionId, string? expectedRunId, string? nextRunId, DateTimeOffset now)
@@ -128,22 +140,55 @@ public sealed class AgentSessionRepository : IAgentSessionRepository
         if (existing is null) return false;
         AgentSessionTransitions.RequireTransition(existing.Status, nextStatus);
         var updated = 0;
-        AppDatabase.Write(conn => updated = AppDatabase.ExecCount(conn, """
-            UPDATE agent_sessions
-               SET status = $status,
-                   is_current = CASE WHEN $status = 'active' THEN is_current ELSE 0 END,
-                   updated_unix = $now
-             WHERE session_id = $sid;
-            """,
-            ("$status", AgentSessionCodecs.ToDbValue(nextStatus)), ("$now", now.ToUnixTimeSeconds()), ("$sid", sessionId)));
+        AppDatabase.Write(conn =>
+        {
+            updated = AppDatabase.ExecCount(conn, """
+                UPDATE agent_sessions
+                   SET status = $status,
+                       is_current = CASE WHEN $status = 'active' THEN is_current ELSE 0 END,
+                       updated_unix = $now
+                 WHERE session_id = $sid;
+                """,
+                ("$status", AgentSessionCodecs.ToDbValue(nextStatus)), ("$now", now.ToUnixTimeSeconds()), ("$sid", sessionId));
+            if (updated == 1 && nextStatus == AgentSessionStatus.Deleted)
+            {
+                AgentSessionApprovalModeBridge.SyncFullAccessFlagInTx(
+                    conn, sessionId, existing.ScopeKind, ApprovalGranularity.ToolLevel);
+            }
+        });
         return updated == 1;
     }
 
     public bool UpdateTitle(AgentAccessContext access, string sessionId, string title, bool autoNamed, DateTimeOffset now)
-        => UpdateSessionMetadata(access, sessionId, title, autoNamed, targetId: null, cwd: null, now);
+        => UpdateSessionMetadata(access, sessionId, title, autoNamed, targetId: null, cwd: null, persistedGranularity: null, inTx: null, now);
 
     public bool UpdateTarget(AgentAccessContext access, string sessionId, string targetId, string cwd, DateTimeOffset now)
-        => UpdateSessionMetadata(access, sessionId, title: null, autoNamed: null, targetId, cwd, now);
+        => UpdateSessionMetadata(access, sessionId, title: null, autoNamed: null, targetId, cwd, persistedGranularity: null, inTx: null, now);
+
+    public bool UpdateApprovalGranularity(AgentAccessContext access, string sessionId, ApprovalGranularity nextGranularity, DateTimeOffset now)
+    {
+        var existing = GetSession(access, sessionId);
+        if (existing is null) return false;
+        if (nextGranularity == ApprovalGranularity.FullAccess && existing.ScopeKind != AgentScopeKind.WorkspaceOwner)
+            throw new UnauthorizedAccessException("full_access_workspace_only");
+
+        return UpdateSessionMetadata(
+            access,
+            sessionId,
+            title: null,
+            autoNamed: null,
+            targetId: null,
+            cwd: null,
+            persistedGranularity: AgentSessionApprovalModeBridge.ToPersistedColumnValue(nextGranularity),
+            inTx: conn => AgentSessionApprovalModeBridge.SyncFullAccessFlagInTx(conn, sessionId, existing.ScopeKind, nextGranularity),
+            now);
+    }
+
+    public ApprovalGranularity GetWorkspaceDefaultApprovalGranularity()
+        => AgentSessionApprovalModeBridge.GetWorkspaceDefault();
+
+    public ApprovalGranularity SetWorkspaceDefaultApprovalGranularity(ApprovalGranularity nextDefault, DateTimeOffset now)
+        => AgentSessionApprovalModeBridge.SetWorkspaceDefault(nextDefault);
 
     private bool UpdateSessionMetadata(
         AgentAccessContext access,
@@ -152,26 +197,34 @@ public sealed class AgentSessionRepository : IAgentSessionRepository
         bool? autoNamed,
         string? targetId,
         string? cwd,
+        string? persistedGranularity,
+        Action<SqliteConnection>? inTx,
         DateTimeOffset now)
     {
         var existing = GetSession(access, sessionId);
         if (existing is null) return false;
         var updated = 0;
-        AppDatabase.Write(conn => updated = AppDatabase.ExecCount(conn, """
-            UPDATE agent_sessions
-               SET title = COALESCE($title, title),
-                   auto_named = COALESCE($auto, auto_named),
-                   target_id = COALESCE($target, target_id),
-                   cwd = COALESCE($cwd, cwd),
-                   updated_unix = $now
-             WHERE session_id = $sid;
-            """,
-            ("$title", title),
-            ("$auto", autoNamed.HasValue ? (autoNamed.Value ? 1 : 0) : null),
-            ("$target", targetId),
-            ("$cwd", cwd),
-            ("$now", now.ToUnixTimeSeconds()),
-            ("$sid", sessionId)));
+        AppDatabase.Write(conn =>
+        {
+            updated = AppDatabase.ExecCount(conn, """
+                UPDATE agent_sessions
+                   SET title = COALESCE($title, title),
+                       auto_named = COALESCE($auto, auto_named),
+                       target_id = COALESCE($target, target_id),
+                       cwd = COALESCE($cwd, cwd),
+                       approval_granularity = COALESCE($gran, approval_granularity),
+                       updated_unix = $now
+                 WHERE session_id = $sid;
+                """,
+                ("$title", title),
+                ("$auto", autoNamed.HasValue ? (autoNamed.Value ? 1 : 0) : null),
+                ("$target", targetId),
+                ("$cwd", cwd),
+                ("$gran", persistedGranularity),
+                ("$now", now.ToUnixTimeSeconds()),
+                ("$sid", sessionId));
+            if (updated == 1) inTx?.Invoke(conn);
+        });
         return updated == 1;
     }
 
@@ -322,6 +375,7 @@ public sealed class AgentSessionRepository : IAgentSessionRepository
     internal static AgentSessionRecord? GetSessionInternalInTxOrOpen(string sessionId)
     {
         using var conn = AppDatabase.Open();
+        var fullAccessIds = AgentSessionApprovalModeBridge.LoadFullAccessIds(conn);
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT session_id, scope_kind, scope_key, title, auto_named, status, is_current, active_run_id,
@@ -333,7 +387,7 @@ public sealed class AgentSessionRepository : IAgentSessionRepository
             """;
         cmd.Parameters.AddWithValue("$sid", sessionId);
         using var reader = cmd.ExecuteReader();
-        return reader.Read() ? ReadSession(reader) : null;
+        return reader.Read() ? ReadSession(reader, fullAccessIds) : null;
     }
 
     private static AgentSessionRecord NormalizeForCreate(AgentSessionRecord initial, DateTimeOffset now)
@@ -349,30 +403,37 @@ public sealed class AgentSessionRepository : IAgentSessionRepository
         };
     }
 
-    private static AgentSessionRecord ReadSession(SqliteDataReader r) => new()
+    private static AgentSessionRecord ReadSession(SqliteDataReader r, IReadOnlySet<string> fullAccessIds)
     {
-        SessionId = r.GetString(0),
-        ScopeKind = AgentScopeCodec.ParseDbValue(r.GetString(1)),
-        ScopeKey = r.GetString(2),
-        Title = r.GetString(3),
-        AutoNamed = r.GetInt32(4) != 0,
-        Status = AgentSessionCodecs.ParseStatus(r.GetString(5)),
-        IsCurrent = r.GetInt32(6) != 0,
-        ActiveRunId = r.IsDBNull(7) ? null : r.GetString(7),
-        CurrentHeadSeq = r.GetInt64(8),
-        ActiveCompactionId = r.IsDBNull(9) ? null : r.GetString(9),
-        CompactionEpoch = r.GetInt32(10),
-        ParentSessionId = r.IsDBNull(11) ? null : r.GetString(11),
-        ForkedFromSessionId = r.IsDBNull(12) ? null : r.GetString(12),
-        ForkedAtSeq = r.IsDBNull(13) ? null : r.GetInt64(13),
-        TargetId = r.GetString(14),
-        Cwd = r.GetString(15),
-        ModelProfileId = r.GetString(16),
-        ApprovalGranularity = AgentSessionCodecs.ParseGranularity(r.GetString(17)),
-        RolloutBytes = r.GetInt64(18),
-        TurnCount = r.GetInt32(19),
-        CreatedUnix = r.GetInt64(20),
-        UpdatedUnix = r.GetInt64(21),
-        LastActivityUnix = r.GetInt64(22),
-    };
+        var sessionId = r.GetString(0);
+        var scopeKind = AgentScopeCodec.ParseDbValue(r.GetString(1));
+        var columnGranularity = AgentSessionCodecs.ParseGranularity(r.GetString(17));
+        return new()
+        {
+            SessionId = sessionId,
+            ScopeKind = scopeKind,
+            ScopeKey = r.GetString(2),
+            Title = r.GetString(3),
+            AutoNamed = r.GetInt32(4) != 0,
+            Status = AgentSessionCodecs.ParseStatus(r.GetString(5)),
+            IsCurrent = r.GetInt32(6) != 0,
+            ActiveRunId = r.IsDBNull(7) ? null : r.GetString(7),
+            CurrentHeadSeq = r.GetInt64(8),
+            ActiveCompactionId = r.IsDBNull(9) ? null : r.GetString(9),
+            CompactionEpoch = r.GetInt32(10),
+            ParentSessionId = r.IsDBNull(11) ? null : r.GetString(11),
+            ForkedFromSessionId = r.IsDBNull(12) ? null : r.GetString(12),
+            ForkedAtSeq = r.IsDBNull(13) ? null : r.GetInt64(13),
+            TargetId = r.GetString(14),
+            Cwd = r.GetString(15),
+            ModelProfileId = r.GetString(16),
+            ApprovalGranularity = AgentSessionApprovalModeBridge.ResolveGranularity(
+                scopeKind, sessionId, columnGranularity, fullAccessIds),
+            RolloutBytes = r.GetInt64(18),
+            TurnCount = r.GetInt32(19),
+            CreatedUnix = r.GetInt64(20),
+            UpdatedUnix = r.GetInt64(21),
+            LastActivityUnix = r.GetInt64(22),
+        };
+    }
 }

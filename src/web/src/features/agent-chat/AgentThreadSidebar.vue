@@ -174,8 +174,22 @@ function handleOpenSearch(event: MouseEvent): void {
             <span class="agw-thread-title">{{ session.title }}</span>
             <span class="agw-thread-meta">
               <span>{{ session.activeRunId ? '运行中' : stateName(session.status) }}</span>
-              <span class="agw-mono">seq {{ session.headSeq }}</span>
-              <span v-if="approvalSessionIds.has(session.sessionId)" class="agw-thread-warn">待审批</span>
+              <span class="agw-mono">第 {{ session.headSeq }} 步</span>
+              <span
+                v-if="approvalSessionIds.has(session.sessionId) && session.approvalMode === 'full_access'"
+                class="agw-thread-warn"
+                data-testid="agent-thread-perm-badge"
+              >
+                待确认 · 免审批
+              </span>
+              <span v-else-if="approvalSessionIds.has(session.sessionId)" class="agw-thread-warn">待审批</span>
+              <span
+                v-else-if="session.approvalMode === 'full_access'"
+                class="agw-thread-bypass"
+                data-testid="agent-thread-bypass-badge"
+              >
+                免审批
+              </span>
               <span v-else-if="session.softLimitWarning" class="agw-thread-warn">容量预警</span>
             </span>
           </button>
@@ -233,7 +247,13 @@ function handleOpenSearch(event: MouseEvent): void {
             <span class="agw-thread-title">{{ session.title }}</span>
             <span class="agw-thread-meta">
               <span>已归档</span>
-              <span class="agw-mono">seq {{ session.headSeq }}</span>
+              <span class="agw-mono">第 {{ session.headSeq }} 步</span>
+              <span
+                v-if="session.approvalMode === 'full_access'"
+                class="agw-thread-bypass"
+              >
+                免审批
+              </span>
             </span>
           </button>
 
@@ -314,12 +334,13 @@ function handleOpenSearch(event: MouseEvent): void {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 12px;
-  border-right: 1px solid var(--border-subtle);
-  background: var(--bg);
+  padding: 14px 12px;
+  border-right: 1px solid var(--rail-border);
+  background: var(--rail-bg);
+  color: var(--rail-text);
   box-sizing: border-box;
   min-width: 0;
-  transition: width var(--duration) var(--ease);
+  transition: width var(--duration) var(--ease-out);
 }
 
 @media (min-width: 901px) {
@@ -365,14 +386,15 @@ function handleOpenSearch(event: MouseEvent): void {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-bottom: 2px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--rail-border);
   width: 100%;
 }
 
 .agw-brand {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   min-width: 0;
 }
 
@@ -382,16 +404,16 @@ function handleOpenSearch(event: MouseEvent): void {
   display: inline-grid;
   place-items: center;
   border-radius: var(--radius-sm);
-  background: var(--accent-soft);
-  color: var(--accent-deep);
+  background: var(--primary);
+  color: var(--on-primary);
   flex: none;
 }
 
 .agw-brand-name {
   font-size: var(--text-heading);
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: -0.02em;
-  color: var(--text);
+  color: var(--rail-text);
 }
 
 .agw-head-btns {
@@ -411,12 +433,22 @@ function handleOpenSearch(event: MouseEvent): void {
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--text-muted);
+  color: var(--rail-muted);
 }
 
-.agw-icon-btn:hover:not(:disabled) {
-  background: var(--surface-muted);
-  color: var(--text);
+.agw-sidebar-foot :deep(.theme-toggle) {
+  color: var(--rail-muted);
+  border-color: transparent;
+  background: transparent;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .agw-icon-btn:hover:not(:disabled),
+  .agw-sidebar-foot :deep(.theme-toggle:hover:not(:disabled)) {
+    background: var(--rail-surface);
+    color: var(--rail-text);
+    border-color: transparent;
+  }
 }
 
 .agw-mobile-close {
@@ -444,21 +476,25 @@ function handleOpenSearch(event: MouseEvent): void {
   gap: 6px;
   min-height: var(--control-h);
   padding-inline: 10px;
-  border: 0;
+  border: 1px solid var(--rail-border);
   border-radius: var(--radius-sm);
-  background: var(--surface-muted);
-  color: var(--text-muted);
-  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+  background: var(--rail-surface);
+  color: var(--rail-muted);
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
 }
 
-.agw-action-search:hover:not(:disabled) {
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .agw-action-search:hover:not(:disabled) {
+    color: var(--rail-text);
+    background: var(--rail-hover);
+    border-color: var(--rail-border);
+  }
 }
 
 .agw-kbd {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
-  color: var(--text-soft);
+  color: var(--rail-muted);
 }
 
 .agw-thread-scroll {
@@ -479,7 +515,7 @@ function handleOpenSearch(event: MouseEvent): void {
   padding: 2px 4px;
   font-size: var(--text-sm);
   font-weight: 600;
-  color: var(--text-muted);
+  color: var(--rail-muted);
 }
 
 .agw-mono {
@@ -493,7 +529,7 @@ function handleOpenSearch(event: MouseEvent): void {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
 .agw-thread-row {
@@ -501,20 +537,22 @@ function handleOpenSearch(event: MouseEvent): void {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 6px 8px;
+  padding: 7px 8px;
   border-left: 2px solid transparent;
   border-radius: var(--radius-sm);
-  transition: background-color var(--duration-fast) var(--ease), border-color var(--duration-fast) var(--ease);
+  transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
   min-width: 0;
 }
 
-.agw-thread-row:hover {
-  background: var(--surface-muted);
+@media (hover: hover) and (pointer: fine) {
+  .agw-thread-row:hover {
+    background: var(--rail-hover);
+  }
 }
 
 .agw-thread-row.is-active {
-  border-left-color: var(--primary);
-  background: var(--accent-soft);
+  border-left-color: var(--rail-active-bar);
+  background: var(--rail-surface);
 }
 
 .agw-thread-main {
@@ -523,16 +561,18 @@ function handleOpenSearch(event: MouseEvent): void {
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--text);
+  color: var(--rail-text);
   text-align: left;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-.agw-thread-main:hover:not(:disabled) {
+.agw-thread-main:hover:not(:disabled),
+.agw-thread-main:active:not(:disabled) {
   background: transparent;
   border-color: transparent;
+  transform: none;
 }
 
 .agw-thread-title {
@@ -543,12 +583,12 @@ function handleOpenSearch(event: MouseEvent): void {
   white-space: nowrap;
   font-size: var(--text-sm);
   font-weight: 500;
-  color: var(--text);
+  color: var(--rail-text);
 }
 
 .agw-thread-row.is-active .agw-thread-title {
   font-weight: 600;
-  color: var(--accent-deep);
+  color: var(--rail-text);
 }
 
 .agw-thread-meta {
@@ -556,11 +596,16 @@ function handleOpenSearch(event: MouseEvent): void {
   flex-wrap: wrap;
   gap: 6px;
   font-size: var(--text-sm);
-  color: var(--text-soft);
+  color: var(--rail-muted);
 }
 
 .agw-thread-warn {
-  color: var(--warn-text);
+  color: var(--rail-warn);
+  font-weight: 600;
+}
+
+.agw-thread-bypass {
+  color: var(--rail-danger);
   font-weight: 600;
 }
 
@@ -570,7 +615,7 @@ function handleOpenSearch(event: MouseEvent): void {
   align-items: center;
   gap: 4px;
   opacity: 0;
-  transition: opacity var(--duration-fast) var(--ease);
+  transition: opacity var(--duration-fast) var(--ease-out);
 }
 
 .agw-thread-row:hover .agw-thread-actions,
@@ -584,21 +629,23 @@ function handleOpenSearch(event: MouseEvent): void {
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--text-muted);
+  color: var(--rail-muted);
   font-size: var(--text-sm);
-  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 
-.agw-thread-act:hover:not(:disabled) {
-  background: var(--surface);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .agw-thread-act:hover:not(:disabled) {
+    background: var(--rail-surface);
+    color: var(--rail-text);
+  }
 }
 
 .agw-thread-empty {
   margin: 4px;
   font-size: var(--text-sm);
   line-height: 1.55;
-  color: var(--text-muted);
+  color: var(--rail-muted);
 }
 
 .agw-archived-toggle {
@@ -608,7 +655,7 @@ function handleOpenSearch(event: MouseEvent): void {
   margin-top: 6px;
   padding: 4px;
   font-size: var(--text-sm);
-  color: var(--text-muted);
+  color: var(--rail-muted);
   cursor: pointer;
 }
 
@@ -618,14 +665,15 @@ function handleOpenSearch(event: MouseEvent): void {
   min-width: 16px;
   min-height: 16px;
   margin: 0;
-  accent-color: var(--primary);
+  accent-color: var(--rail-active-bar);
   flex: none;
 }
 
 .agw-sidebar-foot {
   margin-top: auto;
   width: 100%;
-  padding-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rail-border);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -638,16 +686,19 @@ function handleOpenSearch(event: MouseEvent): void {
   gap: 8px;
   padding: 8px 10px;
   min-height: var(--control-h);
-  border: 0;
+  border: 1px solid var(--rail-border);
   border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text);
+  background: var(--rail-surface);
+  color: var(--rail-text);
   text-align: left;
-  transition: background-color var(--duration-fast) var(--ease);
+  transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
 }
 
-.agw-settings-btn:hover:not(:disabled) {
-  background: var(--surface-muted);
+@media (hover: hover) and (pointer: fine) {
+  .agw-settings-btn:hover:not(:disabled) {
+    background: var(--rail-hover);
+    border-color: var(--rail-active-bar);
+  }
 }
 
 .agw-settings-copy {
@@ -661,12 +712,12 @@ function handleOpenSearch(event: MouseEvent): void {
 .agw-settings-copy strong {
   font-size: var(--text-sm);
   font-weight: 600;
-  color: var(--text);
+  color: var(--rail-text);
 }
 
 .agw-settings-alert {
   font-size: var(--text-sm);
-  color: var(--warn-text);
+  color: var(--rail-warn);
   overflow-wrap: anywhere;
 }
 
@@ -681,24 +732,27 @@ function handleOpenSearch(event: MouseEvent): void {
   flex: 1 1 auto;
   min-height: 32px;
   padding: 4px 8px;
-  border: 0;
+  border: 1px solid var(--rail-border);
   border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
+  background: var(--rail-surface);
+  color: var(--rail-muted);
   font-size: var(--text-sm);
   font-weight: 500;
   text-align: center;
-  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
 }
 
-.agw-mode-pill:hover:not(:disabled) {
-  background: var(--surface-muted);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .agw-mode-pill:hover:not(:disabled) {
+    background: var(--rail-hover);
+    color: var(--rail-text);
+  }
 }
 
 .agw-mode-pill[data-mode="admin"] {
-  background: var(--accent-soft);
-  color: var(--accent-deep);
+  background: var(--rail-surface);
+  border-color: var(--rail-active-bar);
+  color: var(--rail-text);
   font-weight: 600;
 }
 

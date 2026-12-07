@@ -1930,7 +1930,9 @@ defineExpose({
 .cap-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .cap-card { display: flex; flex-direction: column; min-width: 0; gap: 14px; border: 1px solid var(--border); border-radius: 8px; padding: 18px; background: var(--surface); box-shadow: none; transform: none; }
 .cap-card::before { display: none; }
-.cap-card:hover { border-color: var(--border-strong); box-shadow: none; transform: none; }
+@media (hover: hover) and (pointer: fine) {
+  .cap-card:hover { border-color: var(--border-strong); box-shadow: none; transform: none; }
+}
 .cap-card-head { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
 .cap-avatar { display: grid; place-items: center; flex: 0 0 36px; width: 36px; height: 36px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-muted); color: var(--text-muted); font-size: 0.9375rem; font-weight: 650; box-shadow: none; }
 .cap-title { flex: 1; min-width: 0; }

@@ -1,5 +1,7 @@
 export type ZbaAgentInputKind = 'prompt' | 'steer' | 'followup'
 export type ZbaSubagentAction = 'send' | 'followup' | 'steer' | 'stop' | 'archive'
+export type ZbaAgentApprovalMode = 'tool_level' | 'task_pre_gate' | 'full_access'
+export type ZbaWorkspaceApprovalMode = 'tool_level' | 'full_access'
 
 export interface ZbaAgentSessionSummary {
   sessionId: string
@@ -15,12 +17,14 @@ export interface ZbaAgentSessionSummary {
   softLimitWarning: boolean
   targetId: string
   updatedAt: string
+  approvalMode?: ZbaAgentApprovalMode | string
 }
 
 export interface ZbaAgentSessionPage {
   items: ZbaAgentSessionSummary[]
   workspaceTotalBytes: number
   softLimitWarning: boolean
+  defaultApprovalMode?: ZbaWorkspaceApprovalMode | string
 }
 
 export interface ZbaAgentSessionCreateRequest {
@@ -28,6 +32,15 @@ export interface ZbaAgentSessionCreateRequest {
   modelProfileId?: string | null
   targetId?: string | null
   cwd?: string | null
+  approvalMode?: ZbaWorkspaceApprovalMode | null
+}
+
+export interface ZbaAgentApprovalModeRequest {
+  approvalMode: ZbaWorkspaceApprovalMode | string
+}
+
+export interface ZbaWorkspaceApprovalDefaultResponse {
+  defaultApprovalMode: ZbaWorkspaceApprovalMode | string
 }
 
 export interface ZbaAgentPromptRequest {
@@ -223,6 +236,7 @@ export function isAgentSessionSummary(value: unknown): value is ZbaAgentSessionS
     && typeof value.softLimitWarning === 'boolean'
     && typeof value.targetId === 'string'
     && typeof value.updatedAt === 'string'
+    && isOptNullStr(value.approvalMode)
 }
 
 export function isAgentSessionPage(value: unknown): value is ZbaAgentSessionPage {
@@ -230,6 +244,12 @@ export function isAgentSessionPage(value: unknown): value is ZbaAgentSessionPage
     && Array.isArray(value.items) && value.items.every(isAgentSessionSummary)
     && isInt(value.workspaceTotalBytes) && value.workspaceTotalBytes >= 0
     && typeof value.softLimitWarning === 'boolean'
+    && isOptNullStr(value.defaultApprovalMode)
+}
+
+export function isWorkspaceApprovalDefaultResponse(value: unknown): value is ZbaWorkspaceApprovalDefaultResponse {
+  return isObj(value)
+    && (value.defaultApprovalMode === 'tool_level' || value.defaultApprovalMode === 'full_access')
 }
 
 export function isAgentInputView(value: unknown): value is ZbaAgentInputView {

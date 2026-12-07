@@ -83,7 +83,9 @@ public sealed class ToolApprovalCoordinator
             ArgsJson = normalizedArgsJson,
             ExecutionBindingJson = binding.ToJson(),
             PolicyVersion = pver,
-            Granularity = session.ApprovalGranularity,
+            Granularity = session.ApprovalGranularity == ApprovalGranularity.FullAccess
+                ? ApprovalGranularity.ToolLevel
+                : session.ApprovalGranularity,
             State = ToolSuspensionStatus.Waiting,
             ExpiresUnix = approval.ExpiresAt.ToUnixTimeSeconds(),
             CreatedUnix = now.ToUnixTimeSeconds(),

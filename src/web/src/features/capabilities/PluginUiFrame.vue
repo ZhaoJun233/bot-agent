@@ -399,7 +399,7 @@ defineExpose({
   border-radius: 0;
   background: var(--surface);
   opacity: 1;
-  transition: opacity var(--duration-fast) var(--ease);
+  transition: opacity var(--duration-fast) var(--ease-out);
 }
 .plugin-ui-iframe.is-pending {
   opacity: 0;

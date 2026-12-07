@@ -175,6 +175,31 @@ describe('ZbaClient Agent Sessions API & decoders', () => {
     await expect(client.listAgentSessions()).rejects.toMatchObject({ code: 'invalid_json' } satisfies Partial<ZbaRequestError>)
   })
 
+  it('supports approvalMode contracts and PATCH approval-mode endpoints fail-closed', async () => {
+    const responses: Array<() => Response> = [
+      () => jsonRes({ ...SESSION, approvalMode: 'full_access' }),
+      () => jsonRes({ defaultApprovalMode: 'full_access' }),
+      () => jsonRes({ defaultApprovalMode: 'unknown_mode' }),
+    ]
+    let idx = 0
+    const { fetchImpl, calls } = makeFakeFetch(() => responses[idx++]!())
+    const client = new ZbaClient({ baseUrl: '/zba/v1', token: 'synthetic-mem-token', fetchImpl })
+
+    const updated = await client.updateAgentSessionApprovalMode('ws-001', 'full_access')
+    expect(updated.approvalMode).toBe('full_access')
+    expect(calls[0]?.method).toBe('PATCH')
+    expect(calls[0]?.url).toBe('/zba/v1/agent/sessions/ws-001/approval-mode')
+    expect(calls[0]?.bodyText).toBe('{"approvalMode":"full_access"}')
+    expect((calls[0]?.headers.get('Idempotency-Key') ?? '').length).toBeGreaterThanOrEqual(8)
+
+    const defRes = await client.updateWorkspaceDefaultApprovalMode('full_access')
+    expect(defRes.defaultApprovalMode).toBe('full_access')
+    expect(calls[1]?.method).toBe('PATCH')
+    expect(calls[1]?.url).toBe('/zba/v1/agent/sessions/default-approval-mode')
+
+    await expect(client.updateWorkspaceDefaultApprovalMode('tool_level')).rejects.toMatchObject({ code: 'invalid_json' } satisfies Partial<ZbaRequestError>)
+  })
+
   it('maps Phase C error codes and subagent states to Chinese copy', () => {
     expect(errorName('scope_not_allowed')).toContain('workspace:owner')
     expect(errorName('session_busy')).toContain('Steer')

@@ -22,7 +22,7 @@ const emit = defineEmits<{
     >
       <span class="agw-activity-caret" aria-hidden="true">{{ props.expanded ? '▾' : '▸' }}</span>
       <span class="agw-activity-summary">
-        <span>活动轨迹 · {{ props.block.entries.length }} 项（seq {{ props.block.seqStart }}–{{ props.block.seqEnd }}）</span>
+        <span>活动轨迹 · {{ props.block.entries.length }} 项（第 {{ props.block.seqStart }}–{{ props.block.seqEnd }} 步）</span>
         <span v-if="props.block.toolNames.length > 0" class="agw-activity-tools">
           · {{ props.block.toolNames.join(', ') }}
         </span>
@@ -47,7 +47,7 @@ const emit = defineEmits<{
           <strong>{{ rolloutKindLabel(item.kind) }}</strong>
           <span v-if="item.toolName"> · {{ item.toolName }}</span>
           <span v-if="item.toolCallId" class="agw-mono"> · {{ item.toolCallId }}</span>
-          <span class="agw-mono agw-muted"> · #{{ item.seq }}</span>
+          <span class="agw-mono agw-muted"> · 第 {{ item.seq }} 步</span>
           <span v-if="item.truncated" class="agw-truncated-flag">已截断</span>
         </div>
         <pre class="agw-activity-pre">{{ item.contentText || item.payloadJson }}</pre>
@@ -76,12 +76,14 @@ const emit = defineEmits<{
   color: var(--text-muted);
   font-size: var(--text-sm);
   text-align: left;
-  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 
-.agw-activity-toggle:hover:not(:disabled) {
-  background: var(--surface-muted);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .agw-activity-toggle:hover:not(:disabled) {
+    background: var(--surface-muted);
+    color: var(--text);
+  }
 }
 
 .agw-activity-caret {
@@ -116,7 +118,7 @@ const emit = defineEmits<{
 .agw-activity-timeline {
   margin: 4px 0 4px 8px;
   padding-left: 14px;
-  border-left: 1px solid var(--border);
+  border-left: 2px solid var(--primary);
   display: flex;
   flex-direction: column;
   gap: 10px;

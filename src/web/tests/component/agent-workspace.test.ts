@@ -314,6 +314,11 @@ function makeWorkspaceClient(overrides: Partial<Record<string, unknown>> = {}): 
       approvals = approvals.filter((a) => a.id !== id)
       return { ok: true, decision: approve ? 'approved' : 'rejected', reasonCode: 'ok' }
     }),
+    updateAgentSessionApprovalMode: vi.fn(async (sessionId: string, approvalMode: string) => {
+      const target = sessions.find((s) => s.sessionId === sessionId)!
+      target.approvalMode = approvalMode
+      return { ...target }
+    }),
     listAgentSessions: vi.fn(async (opts?: { includeArchived?: boolean }) => ({
       items: sessions.filter((s) => opts?.includeArchived || s.status !== 'archived'),
       workspaceTotalBytes: 269001536,
@@ -841,5 +846,78 @@ describe('AgentWorkspaceView Phase 2 UI', () => {
     expect(moreBtn.attributes('aria-expanded')).toBe('true')
     expect(wrapper.find('[data-testid="agent-draft-cwd"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="agent-draft-model"]').exists()).toBe(true)
+  })
+
+  it('supports inline full-access approval switch with Q2 in-flight approval preservation, draft approval override, and >=1480px companion collapse widening', async () => {
+    const origWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { value: 1520, writable: true, configurable: true })
+    try {
+      const client = makeWorkspaceClient()
+      const wrapper = mount(AgentWorkspaceView, {
+        props: {
+          client,
+          mode: 'admin',
+          writesEnabled: true,
+          active: true,
+          status: makeStatus(),
+        },
+      })
+      mounted.push(wrapper)
+      await flushPromises()
+
+      // >=1480px auto-docks companion panel & renders 3-stop SignalLineTrack
+      expect(wrapper.find('[data-testid="agent-companion-dock"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="agent-inspector-drawer"]').exists()).toBe(false)
+      expect(wrapper.get('[data-testid="agent-signal-line"]').text()).toContain('审批闸口挂起')
+
+      // Collapsing companion dock widens reading column & dock stack to 1120px class
+      await wrapper.get('[data-testid="agent-companion-collapse"]').trigger('click')
+      expect(wrapper.find('[data-testid="agent-companion-dock"]').exists()).toBe(false)
+      expect(wrapper.get('.agw-reading-col').classes()).toContain('is-expanded-reading')
+      expect(wrapper.get('.agw-dock-stack').classes()).toContain('is-expanded-reading')
+
+      // Re-open via companion toggle button
+      await wrapper.get('[data-testid="agent-companion-toggle"]').trigger('click')
+      expect(wrapper.find('[data-testid="agent-companion-dock"]').exists()).toBe(true)
+
+      // Clicking composer approval switch opens confirmation modal; confirming keeps Q2 in-flight approval strip visible
+      await wrapper.get('[data-testid="agent-approval-mode-switch"]').trigger('click')
+      expect(wrapper.find('[data-testid="agent-full-access-confirm"]').exists()).toBe(true)
+      await wrapper.get('[data-testid="agent-full-access-submit"]').trigger('click')
+      await flushPromises()
+
+      expect(client.updateAgentSessionApprovalMode).toHaveBeenCalledWith('ws-main', 'full_access')
+      expect(wrapper.find('[data-testid="agent-approval-strip"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="agent-approval-full-access-note"]').exists()).toBe(true)
+      expect(wrapper.get('[data-testid="agent-signal-line"]').text()).toContain('在途审批末次确认')
+
+      // Approving in-flight approval transitions to full-access banner & bypass badge
+      await wrapper.get('[data-testid="agent-approval-approve-apr-1"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[data-testid="agent-approval-strip"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="agent-full-access-banner"]').exists()).toBe(true)
+      expect(wrapper.get('[data-testid="agent-signal-line"]').text()).toContain('免审批自动放行')
+
+      // One-click revert back to controlled without confirmation modal
+      await wrapper.get('[data-testid="agent-approval-mode-switch"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[data-testid="agent-full-access-confirm"]').exists()).toBe(false)
+      expect(client.updateAgentSessionApprovalMode).toHaveBeenLastCalledWith('ws-main', 'tool_level')
+      expect(wrapper.get('[data-testid="agent-signal-line"]').text()).toContain('审批受控闸口')
+
+      // Draft approvalMode selection passes explicit approvalMode in createAgentSession
+      await wrapper.get('[data-testid="agent-new-session"]').trigger('click')
+      await wrapper.get('[data-testid="agent-draft-approval-mode"]').setValue('full_access')
+      await wrapper.get('[data-testid="wc-new-title"]').setValue('免审批草稿会话')
+      await wrapper.get('[data-testid="wc-create-session"]').trigger('click')
+      await flushPromises()
+      expect(client.createAgentSession).toHaveBeenCalledWith({
+        title: '免审批草稿会话',
+        targetId: 'local.container',
+        approvalMode: 'full_access',
+      })
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: origWidth, writable: true, configurable: true })
+    }
   })
 })

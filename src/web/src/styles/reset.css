@@ -2,6 +2,10 @@
 * {
   box-sizing: border-box;
 }
+::selection {
+  background: var(--accent);
+  color: var(--accent-deep);
+}
 html {
   background: var(--bg);
   color: var(--text);
@@ -9,6 +13,7 @@ html {
   font-size: 100%;
   line-height: 1.6;
   scroll-padding: 80px 0 100px;
+  scrollbar-color: var(--border-strong) transparent;
 }
 body {
   font-size: var(--text-body);
@@ -31,6 +36,13 @@ select,
 textarea {
   -webkit-tap-highlight-color: transparent;
 }
+input,
+textarea {
+  caret-color: var(--primary);
+}
+time {
+  font-variant-numeric: tabular-nums;
+}
 button {
   cursor: pointer;
   min-height: var(--control-h);
@@ -42,13 +54,14 @@ button {
   font-size: var(--text-sm);
   font-weight: 500;
   line-height: 1.4;
-  transition: background-color var(--duration-fast) var(--ease),
-    border-color var(--duration-fast) var(--ease),
-    color var(--duration-fast) var(--ease);
+  transition: transform var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
 }
-button:hover:not(:disabled) {
-  background: var(--surface-muted);
-  border-color: var(--border-strong);
+button:active:not(:disabled),
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
 }
 button:active:not(:disabled) {
   background: var(--bg-soft);
@@ -67,10 +80,6 @@ button.primary {
   color: var(--on-primary);
   font-weight: 600;
 }
-button.primary:hover:not(:disabled) {
-  background: var(--primary-hover);
-  border-color: var(--primary-hover);
-}
 button.tonal {
   display: inline-flex;
   align-items: center;
@@ -79,11 +88,6 @@ button.tonal {
   border-color: var(--border);
   background: var(--surface-muted);
   color: var(--accent-deep);
-}
-button.tonal:hover:not(:disabled) {
-  color: var(--accent-deep);
-  background: var(--accent);
-  border-color: var(--accent-brand);
 }
 button.ghost {
   display: inline-flex;
@@ -94,20 +98,11 @@ button.ghost {
   background: transparent;
   color: var(--text-muted);
 }
-button.ghost:hover:not(:disabled) {
-  background: var(--surface-muted);
-  border-color: transparent;
-  color: var(--text);
-}
 button.danger-ghost,
 button.danger {
   color: var(--bad-text);
   border-color: var(--border);
   background: var(--bad-bg);
-}
-button.danger-ghost:hover:not(:disabled),
-button.danger:hover:not(:disabled) {
-  border-color: var(--bad-text);
 }
 :focus-visible {
   outline: 2px solid var(--primary);
@@ -123,17 +118,12 @@ select {
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--text);
-  transition: border-color var(--duration-fast) var(--ease);
+  transition: border-color var(--duration-fast) var(--ease-out);
 }
 input::placeholder,
 textarea::placeholder {
   color: var(--text-soft);
   opacity: 1;
-}
-input:not([type="checkbox"]):not([type="radio"]):hover:not(:disabled),
-textarea:hover:not(:disabled),
-select:hover:not(:disabled) {
-  border-color: var(--accent-deep);
 }
 input:disabled,
 textarea:disabled,
@@ -151,6 +141,35 @@ input[type="radio"] {
 textarea {
   resize: vertical;
   line-height: 1.6;
+}
+@media (hover: hover) and (pointer: fine) {
+  button:hover:not(:disabled) {
+    background: var(--surface-muted);
+    border-color: var(--border-strong);
+  }
+  button.primary:hover:not(:disabled) {
+    background: var(--primary-hover);
+    border-color: var(--primary-hover);
+  }
+  button.tonal:hover:not(:disabled) {
+    color: var(--accent-deep);
+    background: var(--accent);
+    border-color: var(--accent-brand);
+  }
+  button.ghost:hover:not(:disabled) {
+    background: var(--surface-muted);
+    border-color: transparent;
+    color: var(--text);
+  }
+  button.danger-ghost:hover:not(:disabled),
+  button.danger:hover:not(:disabled) {
+    border-color: var(--bad-text);
+  }
+  input:not([type="checkbox"]):not([type="radio"]):hover:not(:disabled),
+  textarea:hover:not(:disabled),
+  select:hover:not(:disabled) {
+    border-color: var(--accent-deep);
+  }
 }
 a {
   color: var(--accent-deep);

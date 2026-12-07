@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import AppIcon from './AppIcon.vue'
 import { restoreFocus } from './focus-restore'
 import { dialogFocusableElements, useModalIsolation } from './modal-isolation'
 
@@ -54,7 +55,9 @@ onBeforeUnmount(() => {
             <slot name="eyebrow" />
             <h2 :id="props.titleId" ref="heading" tabindex="-1">{{ props.title }}</h2>
           </div>
-          <button type="button" class="icon-close" aria-label="关闭" :data-testid="props.testId + '-close'" @click="emit('close')">×</button>
+          <button type="button" class="icon-close" aria-label="关闭" :data-testid="props.testId + '-close'" @click="emit('close')">
+            <AppIcon name="close" :size="16" />
+          </button>
         </header>
         <div class="management-dialog-body" :class="{ 'management-dialog-body-flush': props.bodyFlush }">
           <slot />
@@ -87,9 +90,9 @@ onBeforeUnmount(() => {
   width: min(680px, 100vw);
   height: 100dvh;
   max-height: 100dvh;
-  border-radius: 18px 0 0 18px;
+  border-radius: var(--radius-lg) 0 0 var(--radius-lg);
   border-right: 0;
-  animation: drawer-in var(--duration) var(--ease);
+  animation: drawer-slide-in var(--duration-slow) var(--ease-drawer);
 }
 .management-dialog-drawer.management-dialog-wide {
   width: min(860px, 100vw);

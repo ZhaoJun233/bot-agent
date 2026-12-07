@@ -159,6 +159,12 @@ internal sealed partial class ZbaControlBackend
     public ValueTask<ZbaAgentSessionSummary> RestoreAgentSessionAsync(ConfigurationCaller caller, string sessionId, string idempotencyKey, CancellationToken ct = default)
         => RequireBusiness(ct).RestoreAgentSessionAsync(caller, sessionId, idempotencyKey, ct);
 
+    public ValueTask<ZbaAgentSessionSummary> UpdateAgentSessionApprovalModeAsync(ConfigurationCaller caller, string sessionId, ZbaAgentApprovalModeRequest request, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).UpdateAgentSessionApprovalModeAsync(caller, sessionId, request, idempotencyKey, ct);
+
+    public ValueTask<ZbaWorkspaceApprovalDefaultResponse> UpdateWorkspaceDefaultApprovalModeAsync(ConfigurationCaller caller, ZbaAgentApprovalModeRequest request, string idempotencyKey, CancellationToken ct = default)
+        => RequireBusiness(ct).UpdateWorkspaceDefaultApprovalModeAsync(caller, request, idempotencyKey, ct);
+
     public ValueTask<ZbaAgentRolloutPage> ReadAgentRolloutAsync(ConfigurationCaller caller, string sessionId, int compactionEpoch, long? beforeSeq, int limit, CancellationToken ct = default)
         => RequireBusiness(ct).ReadAgentRolloutAsync(caller, sessionId, compactionEpoch, beforeSeq, limit, ct);
 

@@ -92,6 +92,38 @@ public static partial class Program
         Check("★ Compact 与 Fork 在真宿主 ZBA 下正常运行",
             cmp.Status == 200 && cmp.Body.Contains("compaction_summary", StringComparison.Ordinal)
             && frk.Status == 200 && frk.Body.Contains("S173 Forked", StringComparison.Ordinal));
+
+        // 4. Phase 1 FullAccess persistence, PATCH approval-mode, default-approval-mode, Fork, & Fail-Closed guards
+        var patchFa = await ZbaAsync(http, "PATCH", root + $"/agent/sessions/{sessionId}/approval-mode", adminToken,
+            """{"approvalMode":"full_access","idempotencyKey":"s173-fa-01"}""");
+        var listAfterFa = await ZbaAsync(http, "GET", root + "/agent/sessions", adminToken);
+        var forkFa = await ZbaAsync(http, "POST", root + $"/agent/sessions/{sessionId}/fork", adminToken,
+            """{"title":"S173 Forked FullAccess","idempotencyKey":"s173-frk-fa"}""");
+        var badModeRes = await ZbaAsync(http, "PATCH", root + $"/agent/sessions/{sessionId}/approval-mode", adminToken,
+            """{"approvalMode":"root","idempotencyKey":"s173-fa-bad"}""");
+        var setDefFa = await ZbaAsync(http, "PATCH", root + "/agent/sessions/default-approval-mode", adminToken,
+            """{"approvalMode":"full_access","idempotencyKey":"s173-def-fa"}""");
+        var createInherited = await ZbaAsync(http, "POST", root + "/agent/sessions", adminToken,
+            """{"title":"S173 DefaultInherited","idempotencyKey":"s173-create-def"}""");
+        var resetDef = await ZbaAsync(http, "PATCH", root + "/agent/sessions/default-approval-mode", adminToken,
+            """{"approvalMode":"tool_level","idempotencyKey":"s173-def-tl"}""");
+        var badDefRead = await ZbaAsync(http, "PATCH", root + "/agent/sessions/default-approval-mode", "read-invalid-tok",
+            """{"approvalMode":"full_access","idempotencyKey":"s173-def-401"}""");
+
+        Check("★ Phase 1 免审批持久化、Fork 继承、默认策略与 Fail-Closed (400/401) 全绿且保持 Schema v19",
+            patchFa.Status == 200
+            && JsonDocument.Parse(patchFa.Body).RootElement.GetProperty("approvalMode").GetString() == "full_access"
+            && listAfterFa.Status == 200
+            && listAfterFa.Body.Contains($"\"sessionId\":\"{sessionId}\"", StringComparison.Ordinal)
+            && forkFa.Status == 200
+            && JsonDocument.Parse(forkFa.Body).RootElement.GetProperty("approvalMode").GetString() == "full_access"
+            && badModeRes.Status == 400 && badModeRes.Body.Contains("invalid_approval_mode", StringComparison.Ordinal)
+            && setDefFa.Status == 200 && setDefFa.Body.Contains("full_access", StringComparison.Ordinal)
+            && createInherited.Status == 200
+            && JsonDocument.Parse(createInherited.Body).RootElement.GetProperty("approvalMode").GetString() == "full_access"
+            && resetDef.Status == 200 && resetDef.Body.Contains("tool_level", StringComparison.Ordinal)
+            && badDefRead.Status == 401
+            && DbProbe.Count(dataDir, "PRAGMA user_version;") == 19);
     }
 
     private static async Task RunPhaseCQueueArchiveAndEventsScenarioAsync()

@@ -54,7 +54,7 @@ const slug = keySlug(props.plugin.descriptor.key)
             dot
             data-testid="cap-state"
           />
-          <span v-if="props.plugin.version" class="plugin-ver mono" :title="'插件版本 ' + props.plugin.version">
+          <span v-if="props.plugin.version" class="plugin-ver mono tabular-nums" :title="'插件版本 ' + props.plugin.version">
             v{{ props.plugin.version }}
           </span>
           <span v-if="props.plugin.adoption === 'cold'" class="plugin-adoption">需重启应用</span>

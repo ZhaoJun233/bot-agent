@@ -277,19 +277,34 @@ public sealed class AgentExecutionLoop
         foreach (var (tool, call, normalized) in serialBatch)
         {
             AppendToolCall(session.SessionId, runId, call);
-            var mustSuspend = tool.IsHighRisk
-                              && options.RequireApprovalForHighRisk
-                              && _approvalsEnabled()
-                              && session.ApprovalGranularity == ApprovalGranularity.ToolLevel;
+            var liveSession = _sessions.GetSessionInternal(session.SessionId) ?? session;
+            var effectiveGranularity = liveSession.ScopeKind is AgentScopeKind.WorkspaceOwner or AgentScopeKind.Subagent
+                ? liveSession.ApprovalGranularity
+                : (liveSession.ApprovalGranularity == ApprovalGranularity.FullAccess
+                    ? ApprovalGranularity.ToolLevel
+                    : liveSession.ApprovalGranularity);
+            var requiresGate = tool.IsHighRisk
+                               && options.RequireApprovalForHighRisk
+                               && _approvalsEnabled();
+            var mustSuspend = requiresGate && effectiveGranularity == ApprovalGranularity.ToolLevel;
             if (mustSuspend)
             {
                 var suspension = _approvals.SuspendForApproval(
-                    session, runId, step, call, normalized, binding, options.ApprovalTtlSeconds);
+                    liveSession, runId, step, call, normalized, binding, options.ApprovalTtlSeconds);
                 return new(false, false, true, suspension.SuspensionId, $"waiting_approval:{suspension.ApprovalRequestId}", "waiting_approval");
             }
 
+            var autoApproved = requiresGate && effectiveGranularity == ApprovalGranularity.FullAccess;
             var res = await tool.ExecuteAsync(call, binding, ct).ConfigureAwait(false);
-            AppendToolResult(session.SessionId, runId, call.CallId, call.ToolName, res.Ok ? res.Output : $"tool_failed:{res.ErrorCode}", res.Truncated, res.Ok);
+            AppendToolResult(
+                session.SessionId,
+                runId,
+                call.CallId,
+                call.ToolName,
+                res.Ok ? res.Output : $"tool_failed:{res.ErrorCode}",
+                res.Truncated,
+                res.Ok,
+                autoApproved);
         }
 
         return null;
@@ -350,9 +365,19 @@ public sealed class AgentExecutionLoop
         }, _now());
     }
 
-    private void AppendToolResult(string sessionId, string runId, string callId, string toolName, string output, bool truncated, bool ok)
+    private void AppendToolResult(
+        string sessionId,
+        string runId,
+        string callId,
+        string toolName,
+        string output,
+        bool truncated,
+        bool ok,
+        bool autoApproved = false)
     {
-        var payloadJson = JsonSerializer.Serialize(new { ok, truncated });
+        var payloadJson = autoApproved
+            ? JsonSerializer.Serialize(new { ok, truncated, auto_approved = true, autoApprovedAtUnix = _now().ToUnixTimeSeconds() })
+            : JsonSerializer.Serialize(new { ok, truncated });
         _sessions.AppendRollout(sessionId, new AgentRolloutEntry
         {
             SessionId = sessionId,

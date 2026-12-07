@@ -1974,7 +1974,10 @@ defineExpose({
 .settings-table tbody, .provider-table tbody { display: block; }
 .settings-table tr { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 20px; padding: 8px 0; border-bottom: 1px solid var(--border-subtle); }
 .settings-table tr:first-child { padding-top: 4px; }
-.settings-table tbody tr:hover td, .settings-table tbody tr.dirty td { background: transparent; }
+.settings-table tbody tr.dirty td { background: transparent; }
+@media (hover: hover) and (pointer: fine) {
+  .settings-table tbody tr:hover td { background: transparent; }
+}
 .config-body--basic { display: block; }
 .owner-index { display: grid; gap: 16px; border-top: 1px solid var(--border); padding-top: 24px; }
 .owner-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; }

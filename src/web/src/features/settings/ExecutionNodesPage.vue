@@ -342,10 +342,10 @@ defineExpose({
       ref="headerRef"
       title="执行节点"
       title-id="execution-nodes-title"
-      description="统一管理远端 ExecutionNode 节点在线态、一次性配对签发、API 调用放行与紧急断连。"
+      description="统一管理远端执行节点在线态、一次性配对签发、API 调用放行与紧急断连。"
     >
       <template #metadata>
-        <span v-if="enabled">
+        <span v-if="enabled" class="tabular-nums">
           在线 <strong>{{ onlineCount }}</strong> / {{ nodes.length }}
           <template v-if="serverPinSha256"> · 指纹 <code>{{ serverPinSha256.slice(0, 12) }}…</code></template>
         </span>
@@ -373,7 +373,7 @@ defineExpose({
           @click="openKillAllModal($event)"
         >
           <AppIcon name="stop" :size="15" />
-          全局急停 KillAll
+          全局紧急急停
         </button>
       </template>
     </PageHeader>
@@ -387,15 +387,15 @@ defineExpose({
     <section v-if="!enabled" class="panel en-disabled-card" data-testid="en-disabled-guide">
       <h2>执行节点特性未在后端开启</h2>
       <p class="en-copy">
-        当前服务实例的 <code>ExecutionNode</code> 开关处于关闭状态，仅开放本地内置容器执行目标（<code>local.container</code>）。
+        当前服务实例的执行节点开关处于关闭状态，仅开放本地内置容器执行目标（<code>local.container</code>）。
       </p>
       <p class="en-hint">
-        如需接入远端受控节点，请在服务端安全配置中启用 ExecutionNode 监听与证书指纹校验后刷新本页；只读态与会话主舞台不受影响。
+        如需接入远端受控节点，请在服务端安全配置中启用执行节点监听与证书指纹校验后刷新本页；只读态与会话主舞台不受影响。
       </p>
     </section>
 
     <template v-else>
-      <section class="en-section">
+      <section class="panel en-section">
         <div class="en-section-head">
           <div>
             <h2>生成一次性配对凭据</h2>
@@ -406,7 +406,7 @@ defineExpose({
 
         <form class="en-pair-form" @submit.prevent="createPairing()">
           <label class="en-field">
-            <span>节点标识（Node ID）</span>
+            <span>节点标识</span>
             <input
               v-model="pairNodeId"
               type="text"
@@ -437,10 +437,10 @@ defineExpose({
         </form>
       </section>
 
-      <section class="en-section">
+      <section class="panel en-section">
         <div class="en-section-head">
           <h2>已登记执行节点</h2>
-          <span class="en-hint">共 {{ nodes.length }} 个节点</span>
+          <span class="en-hint tabular-nums">共 {{ nodes.length }} 个节点</span>
         </div>
 
         <div v-if="loading && nodes.length === 0" class="en-empty">正在读取执行节点状态…</div>
@@ -469,9 +469,9 @@ defineExpose({
                 />
               </div>
 
-              <div class="en-row-meta">
+              <div class="en-row-meta tabular-nums">
                 <span>目标 <code>{{ node.targetId }}</code></span>
-                <span>Epoch <code class="tabular-nums">{{ node.targetEpoch }}</code></span>
+                <span>代次 <code class="tabular-nums">{{ node.targetEpoch }}</code></span>
                 <span>授权 <strong class="tabular-nums">{{ node.activeGrants }}</strong></span>
                 <span>环境 <code>{{ node.os }}/{{ node.arch }} ({{ node.shell }})</code></span>
                 <span v-if="node.agentHome">工作目录 <BreakableId :value="node.agentHome" /></span>
@@ -517,7 +517,7 @@ defineExpose({
                 :disabled="!canWrite || mutating"
                 @click="confirmKillNodeId = node.nodeId"
               >
-                Kill 节点
+                强制下线
               </button>
             </div>
           </li>
@@ -552,12 +552,12 @@ defineExpose({
         </p>
 
         <div class="en-secret-field">
-          <span class="en-secret-label">Node ID / Pairing ID</span>
-          <code>{{ pairingSecret.nodeId }} · {{ pairingSecret.pairingId }}</code>
+          <span class="en-secret-label">节点标识 / 配对编号</span>
+          <code class="tabular-nums">{{ pairingSecret.nodeId }} · {{ pairingSecret.pairingId }}</code>
         </div>
 
         <div class="en-secret-field">
-          <span class="en-secret-label">一次性配对码（PairingToken）</span>
+          <span class="en-secret-label">一次性配对码</span>
           <div class="en-secret-row">
             <code class="en-secret-code" data-testid="en-pairing-token">{{ pairingSecret.pairingToken }}</code>
             <button
@@ -573,7 +573,7 @@ defineExpose({
         </div>
 
         <div class="en-secret-field">
-          <span class="en-secret-label">服务端证书指纹（ServerPinSha256）</span>
+          <span class="en-secret-label">服务端证书指纹（SHA-256）</span>
           <div class="en-secret-row">
             <code class="en-secret-code" data-testid="en-pairing-pin">{{ pairingSecret.serverPinSha256 }}</code>
             <button
@@ -587,11 +587,11 @@ defineExpose({
           </div>
         </div>
 
-        <p class="en-hint">过期时间：<code>{{ pairingSecret.expiresAt }}</code></p>
+        <p class="en-hint tabular-nums">过期时间：<code>{{ pairingSecret.expiresAt }}</code></p>
       </div>
     </div>
 
-    <!-- 全局 KillAll 二次确认弹窗 -->
+    <!-- 全局紧急急停二次确认弹窗 -->
     <div
       v-if="killAllModalOpen"
       class="dialog-backdrop"
@@ -606,9 +606,9 @@ defineExpose({
         aria-labelledby="en-kill-all-title"
         data-testid="en-kill-all-modal"
       >
-        <h2 id="en-kill-all-title">确认执行全局紧急急停（KillAll）</h2>
+        <h2 id="en-kill-all-title">确认执行全局紧急急停</h2>
         <p class="en-modal-warn">
-          此操作将立即断开所有已连接的远端 ExecutionNode 并吊销全部活跃授权，依赖远端节点的会话工具调用会即时中断。
+          此操作将立即断开所有已连接的远端执行节点并吊销全部活跃授权，依赖远端节点的会话工具调用会即时中断。
         </p>
 
         <label class="en-ack-check">
@@ -632,7 +632,7 @@ defineExpose({
             :disabled="!killAllAcknowledged || mutating"
             @click="executeKillAll()"
           >
-            {{ mutating ? '急停执行中…' : '确认全局 KillAll' }}
+            {{ mutating ? '急停执行中…' : '确认全局急停' }}
           </button>
         </div>
       </div>
@@ -677,8 +677,6 @@ defineExpose({
 }
 
 .en-section {
-  padding-top: 20px;
-  border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   gap: 14px;

@@ -7,6 +7,7 @@ import { quota } from '../fixtures/quotas'
 const OUT = process.env.VISUAL_OUT ?? path.resolve('test-results/redesign')
 
 const viewports = [
+  { width: 1920, height: 1080 },
   { width: 1440, height: 900 },
   { width: 1024, height: 768 },
   { width: 768, height: 1000 },
@@ -16,6 +17,7 @@ const viewports = [
 ] as const
 
 const richViewports = [
+  { width: 1920, height: 1080 },
   { width: 1440, height: 900 },
   { width: 768, height: 1000 },
   { width: 390, height: 844 },
@@ -151,20 +153,32 @@ for (const vp of viewports) {
         expect(headerBox).not.toBeNull()
         expect(headerBox!.height, 'mobile topbar should stay single-line <= 48px').toBeLessThanOrEqual(48)
       }
-      if (vp.width === 1440) {
+      if (vp.width >= 1440) {
         const dockBox = await page.locator('.agw-dock-wrap').boundingBox()
         expect(dockBox).not.toBeNull()
         expect(dockBox!.height, 'desktop draft dock should stay <= 160px').toBeLessThanOrEqual(160)
       }
       await shot(page, `${vp.width}-${theme}-01b-agent-chat-draft`, false)
 
-      // Inspector 4-tab drawer overlay
-      await page.getByTestId('agent-open-hub-status').click()
-      await expect(page.getByTestId('agent-inspector-drawer')).toBeVisible()
-      await noOverflow(page)
-      await shot(page, `${vp.width}-${theme}-01c-agent-drawer`, false)
-      await page.keyboard.press('Escape')
-      await expect(page.getByTestId('agent-inspector-drawer')).toHaveCount(0)
+      // Inspector 4-tab companion dock (>= 1480px) or drawer overlay (< 1480px)
+      if (vp.width >= 1480) {
+        await expect(page.getByTestId('agent-companion-dock')).toBeVisible()
+        await page.getByTestId('agent-open-hub-status').click()
+        await expect(page.getByTestId('agent-companion-dock')).toBeVisible()
+        await noOverflow(page)
+        await shot(page, `${vp.width}-${theme}-01c-agent-drawer`, false)
+        await page.getByTestId('agent-companion-collapse').click()
+        await expect(page.getByTestId('agent-companion-dock')).toHaveCount(0)
+        await noOverflow(page)
+        await shot(page, `${vp.width}-${theme}-01e-agent-expanded`, false)
+      } else {
+        await page.getByTestId('agent-open-hub-status').click()
+        await expect(page.getByTestId('agent-inspector-drawer')).toBeVisible()
+        await noOverflow(page)
+        await shot(page, `${vp.width}-${theme}-01c-agent-drawer`, false)
+        await page.keyboard.press('Escape')
+        await expect(page.getByTestId('agent-inspector-drawer')).toHaveCount(0)
+      }
 
       // Open SettingsHub -> Overview
       await openSettingsHub(page)
@@ -618,14 +632,17 @@ for (const vp of richViewports) {
           'mobile reading area should stay >= 42% of viewport height'
         ).toBeGreaterThanOrEqual(Math.floor(vp.height * 0.42))
       }
+      await expect(page.getByTestId('agent-approval-mode-switch')).toBeVisible()
       await shot(page, `${vp.width}-${theme}-rich-transcript`, false)
 
-      // Open Attempts drawer via 1-line hint
+      // Open Attempts tab via 1-line hint
       await page.getByTestId('agent-attempt-hint-4').click()
       await expect(page.getByTestId('inspector-attempts-panel')).toBeVisible()
       await noOverflow(page)
       await shot(page, `${vp.width}-${theme}-rich-attempts-drawer`, false)
-      await page.keyboard.press('Escape')
+      if (vp.width < 1480) {
+        await page.keyboard.press('Escape')
+      }
 
       // Visit ExecutionNodesPage populated state
       await goToSettingsSection(page, 'execution-nodes')
@@ -796,8 +813,14 @@ test.describe('plugin-ui-visual', () => {
         await page.getByTestId('plugins-enable-admin').click()
         await expect(page.getByTestId('global-admin-toggle')).toHaveAttribute('data-mode', 'admin')
 
-        const expect201 = Boolean(process.env.BOTAGENT_OFFICIAL_RELEASES_ROOT?.includes('2.0.1'))
-        const expectedBg = theme === 'dark' ? 'rgb(23, 26, 29)' : 'rgb(255, 255, 255)'
+        const releasesRoot = process.env.BOTAGENT_OFFICIAL_RELEASES_ROOT ?? ''
+        const expect202 = releasesRoot.includes('2.0.2')
+        const expect201 = !expect202 && releasesRoot.includes('2.0.1')
+        const expectStyled = expect202 || expect201
+        const expectedVersion = expect202 ? 'v2.0.2' : (expect201 ? 'v2.0.1' : null)
+        const expectedBg = theme === 'dark'
+          ? (expect202 ? 'rgb(22, 27, 34)' : 'rgb(23, 26, 29)')
+          : 'rgb(255, 255, 255)'
 
         for (const item of pluginUiCases) {
           const openBtn = page.getByTestId(`plugin-open-ui-${item.pluginId}`)
@@ -830,8 +853,8 @@ test.describe('plugin-ui-visual', () => {
           const frame = page.frameLocator('[data-testid="plugin-ui-dialog"] iframe.plugin-ui-iframe')
           await expect(frame.locator('html')).toHaveAttribute('data-theme', theme)
           await expect(frame.locator('body')).toContainText(item.expectedText)
-          if (expect201 && item.versionLocator) {
-            await expect(frame.locator(item.versionLocator)).toContainText('v2.0.1')
+          if (expectedVersion && item.versionLocator) {
+            await expect(frame.locator(item.versionLocator)).toContainText(expectedVersion)
           }
           if (item.shortName === 'token-quota') {
             await expect(frame.locator('#recovery-panel')).toBeHidden()
@@ -850,9 +873,9 @@ test.describe('plugin-ui-visual', () => {
             innerCheck.scrollWidth,
             `${item.shortName} iframe horizontal overflow (${innerCheck.scrollWidth} > ${innerCheck.clientWidth})`
           ).toBeLessThanOrEqual(innerCheck.clientWidth + 1)
-          if (expect201) {
+          if (expectStyled) {
             expect(innerCheck.styleSheetsCount, `${item.shortName} external style.css loaded`).toBeGreaterThanOrEqual(1)
-            expect(innerCheck.bodyBg, `${item.shortName} Ink & Mineral theme bg`).toBe(expectedBg)
+            expect(innerCheck.bodyBg, `${item.shortName} Swiss Transit theme bg`).toBe(expectedBg)
           }
 
           await noOverflow(page)

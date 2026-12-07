@@ -31,6 +31,8 @@ internal static class PhaseCAgentSessionChecks
         check(oa.Status == 200
             && oaJson.TryGetProperty("/zba/v1/agent/sessions", out _)
             && oaJson.TryGetProperty("/zba/v1/agent/sessions/search", out _)
+            && oaJson.TryGetProperty("/zba/v1/agent/sessions/default-approval-mode", out _)
+            && oaJson.TryGetProperty("/zba/v1/agent/sessions/{id}/approval-mode", out _)
             && oaJson.TryGetProperty("/zba/v1/agent/sessions/{id}/rollout", out _)
             && oaJson.TryGetProperty("/zba/v1/agent/sessions/{id}/subagents/{childId}/control", out _),
             "Phase C OpenAPI exports all /zba/v1/agent/sessions* contracts");
@@ -87,6 +89,23 @@ internal static class PhaseCAgentSessionChecks
         check(cmp.Status == 200 && frk.Status == 200 && arc.Status == 200 && rst.Status == 200
             && subList.Status == 200 && subCtrl.Status == 200,
             "Phase C compact, fork, archive/restore, and subagents list/control succeed");
+
+        // 5. Phase 1 approval-mode & default-approval-mode contracts (positive + Fail-Closed)
+        check((await Send("PATCH", "/zba/v1/agent/sessions/s-1/approval-mode", "c-read-tok", """{"approvalMode":"full_access"}""", idempKey: "c-app-read")).Status == 403,
+            "Phase 1 read token denied on PATCH /approval-mode (403)");
+        check((await Send("PATCH", "/zba/v1/agent/sessions/s-1/approval-mode", "c-admin-tok", """{"approvalMode":"full_access"}""")).Status == 400,
+            "Phase 1 missing Idempotency-Key rejected on PATCH /approval-mode (400)");
+        var badMode = await Send("PATCH", "/zba/v1/agent/sessions/s-1/approval-mode", "c-admin-tok",
+            """{"approvalMode":"task_pre_gate"}""", idempKey: "c-app-bad");
+        check(badMode.Status == 400 && Encoding.UTF8.GetString(badMode.Body).Contains("invalid_approval_mode"),
+            "Phase 1 rejects non-workspace approvalMode fail-closed (400 invalid_approval_mode)");
+        var patchModeOk = await Send("PATCH", "/zba/v1/agent/sessions/s-1/approval-mode", "c-admin-tok",
+            """{"approvalMode":"full_access"}""", idempKey: "c-app-ok");
+        var patchDefOk = await Send("PATCH", "/zba/v1/agent/sessions/default-approval-mode", "c-admin-tok",
+            """{"approvalMode":"full_access"}""", idempKey: "c-def-ok");
+        check(patchModeOk.Status == 200 && Encoding.UTF8.GetString(patchModeOk.Body).Contains("full_access")
+            && patchDefOk.Status == 200 && Encoding.UTF8.GetString(patchDefOk.Body).Contains("full_access"),
+            "Phase 1 admin PATCH /approval-mode & /default-approval-mode succeed");
     }
 
     private sealed class InMemoryAgentZbaBackend : IZbaBackend
@@ -161,6 +180,16 @@ internal static class PhaseCAgentSessionChecks
             => ValueTask.FromResult(new ZbaAgentSessionSummary(id, "workspace_owner", "workspace:owner", "S1", "archived", false, null, 2, 1, 10, false, "local.container", Program.FixedNow));
         public ValueTask<ZbaAgentSessionSummary> RestoreAgentSessionAsync(ConfigurationCaller c, string id, string k, CancellationToken ct = default)
             => ValueTask.FromResult(new ZbaAgentSessionSummary(id, "workspace_owner", "workspace:owner", "S1", "active", false, null, 2, 1, 10, false, "local.container", Program.FixedNow));
+        public ValueTask<ZbaAgentSessionSummary> UpdateAgentSessionApprovalModeAsync(ConfigurationCaller c, string id, ZbaAgentApprovalModeRequest r, string k, CancellationToken ct = default)
+        {
+            if (r.ApprovalMode is not ("tool_level" or "full_access")) throw new ZbaBackendException(400, "invalid_approval_mode", "invalid");
+            return ValueTask.FromResult(new ZbaAgentSessionSummary(id, "workspace_owner", "workspace:owner", "S1", "active", false, null, 2, 1, 10, false, "local.container", Program.FixedNow, r.ApprovalMode));
+        }
+        public ValueTask<ZbaWorkspaceApprovalDefaultResponse> UpdateWorkspaceDefaultApprovalModeAsync(ConfigurationCaller c, ZbaAgentApprovalModeRequest r, string k, CancellationToken ct = default)
+        {
+            if (r.ApprovalMode is not ("tool_level" or "full_access")) throw new ZbaBackendException(400, "invalid_approval_mode", "invalid");
+            return ValueTask.FromResult(new ZbaWorkspaceApprovalDefaultResponse(r.ApprovalMode));
+        }
         public ValueTask<ZbaAgentRolloutPage> ReadAgentRolloutAsync(ConfigurationCaller c, string id, int epoch, long? beforeSeq, int limit, CancellationToken ct = default)
         {
             if (limit > 200) throw new ZbaBackendException(400, "invalid_limit", "invalid limit");

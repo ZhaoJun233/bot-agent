@@ -12,6 +12,7 @@ import {
   type ZbaEvent,
   type ZbaSubagentAction,
   type ZbaSubagentSummary,
+  type ZbaWorkspaceApprovalMode,
 } from '../../api/zba'
 import { acquireScheduler } from '../../shared/sync/event-scheduler'
 import { groupRolloutEntries } from './transcript-groups'
@@ -21,6 +22,7 @@ export interface AgentDraftConfig {
   targetId: string
   cwd: string
   modelProfileId: string
+  approvalMode: ZbaWorkspaceApprovalMode | null
 }
 
 export interface AgentSearchState {
@@ -66,6 +68,7 @@ function emptyDraftConfig(): AgentDraftConfig {
     targetId: LOCAL_TARGET_OPTION.targetId,
     cwd: '',
     modelProfileId: '',
+    approvalMode: null,
   }
 }
 
@@ -107,6 +110,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
 
   const workspaceTotalBytes = ref(0)
   const softLimitWarning = ref(false)
+  const workspaceDefaultApprovalMode = ref<ZbaWorkspaceApprovalMode>('tool_level')
   const busy = ref(false)
 
   const searchState = reactive<AgentSearchState>({
@@ -147,6 +151,13 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     || draftConfig.cwd.trim()
     || draftConfig.modelProfileId.trim()
   ))
+
+  const effectiveApprovalMode = computed<ZbaWorkspaceApprovalMode>(() => {
+    if (isDraftMode.value || !selectedSessionId.value) {
+      return draftConfig.approvalMode ?? workspaceDefaultApprovalMode.value
+    }
+    return selectedSession.value?.approvalMode === 'full_access' ? 'full_access' : 'tool_level'
+  })
 
   function notifyError(err: unknown): void {
     options.onError?.(err)
@@ -217,6 +228,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     composerKind.value = 'prompt'
     workspaceTotalBytes.value = 0
     softLimitWarning.value = false
+    workspaceDefaultApprovalMode.value = 'tool_level'
     pendingApprovals.value = []
     executionTargets.value = [LOCAL_TARGET_OPTION]
     executionNodesEnabled.value = null
@@ -239,6 +251,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     if (targetId.length > 0) req.targetId = targetId
     if (cwd.length > 0) req.cwd = cwd
     if (modelProfileId.length > 0) req.modelProfileId = modelProfileId
+    if (draftConfig.approvalMode !== null) req.approvalMode = draftConfig.approvalMode
     return req
   }
 
@@ -343,6 +356,9 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
       sessions.value = page.items
       workspaceTotalBytes.value = page.workspaceTotalBytes
       softLimitWarning.value = page.softLimitWarning
+      workspaceDefaultApprovalMode.value = page.defaultApprovalMode === 'full_access'
+        ? 'full_access'
+        : 'tool_level'
 
       if (isDraftMode.value) {
         return
@@ -785,6 +801,40 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     includeArchivedSubagents.value = value
   }
 
+  async function setSessionApprovalMode(
+    mode: ZbaWorkspaceApprovalMode,
+    targetSessionId?: string
+  ): Promise<boolean> {
+    const sessionId = targetSessionId ?? selectedSessionId.value
+    const client = options.getClient()
+    if (!options.canWrite() || busy.value || !sessionId || typeof client.updateAgentSessionApprovalMode !== 'function') {
+      return false
+    }
+    const mSeq = ++mutationSeq
+    const bSeq = beginBusy()
+    try {
+      const updated = await client.updateAgentSessionApprovalMode(sessionId, mode)
+      if (mSeq !== mutationSeq || client !== options.getClient() || !options.canWrite()) {
+        return false
+      }
+      upsertSession(updated)
+      notifyNotice(
+        mode === 'full_access'
+          ? '已开启完全权限免审批模式，后续新工具将自动放行并记录审计。'
+          : '已切回审批受控模式。'
+      )
+      await refresh()
+      return true
+    } catch (err) {
+      if (mSeq === mutationSeq && client === options.getClient() && options.canWrite()) {
+        notifyError(err)
+      }
+      return false
+    } finally {
+      endBusy(bSeq)
+    }
+  }
+
   function connectEvents(clientOverride?: ZbaClient): () => void {
     const client = clientOverride ?? options.getClient()
     if (typeof client.listEvents !== 'function') {
@@ -864,6 +914,8 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     sessionApprovals,
     workspaceTotalBytes: readonly(workspaceTotalBytes),
     softLimitWarning: readonly(softLimitWarning),
+    workspaceDefaultApprovalMode: readonly(workspaceDefaultApprovalMode),
+    effectiveApprovalMode,
     isRunning,
     isArchived,
     busy: readonly(busy),
@@ -882,6 +934,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     controlSubagent,
     refreshSubagents,
     decideApproval,
+    setSessionApprovalMode,
     loadAttempts,
     loadExecutionTargets,
     loadApprovals,

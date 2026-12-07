@@ -10,6 +10,7 @@ import { toUiError, type UiError } from '../../shared/ui/ui-error'
 import { buildDomainCatalog, runtimeLabel, runtimeTone } from '../capabilities/domain-catalog'
 import ConfigurationPage from './ConfigurationPage.vue'
 import UnifiedMemoryGovernanceCard from './UnifiedMemoryGovernanceCard.vue'
+import WorkspaceApprovalDefaultCard from './WorkspaceApprovalDefaultCard.vue'
 import McpServersCard from './McpServersCard.vue'
 import AccessRolesCard from './AccessRolesCard.vue'
 
@@ -31,7 +32,7 @@ const emit = defineEmits<{
 const tabs: ReadonlyArray<{ id: SystemTab; label: string; hint: string; icon: AppIconName }> = [
   { id: 'basic', label: '基础行为与人设', hint: 'AI 开关、人设、插话与上下文', icon: 'sliders' },
   { id: 'conversation', label: '对话编排', hint: '多轮编排与全局对话参数', icon: 'config' },
-  { id: 'agent', label: '内置 Agent 与工具', hint: '附加提示词、工具与 MCP 来源', icon: 'tasks' },
+  { id: 'agent', label: '内置 Agent 与工具', hint: '默认审批模式、提示词、工具与 MCP', icon: 'tasks' },
   { id: 'reporting', label: '健康日报', hint: '每日运行摘要与定时推送', icon: 'traces' },
   { id: 'system-packages', label: '高级与系统包', hint: '核心引擎包版本与状态', icon: 'cpu' }
 ]
@@ -49,6 +50,7 @@ const conversationRef = ref<InstanceType<typeof ConfigurationPage> | null>(null)
 const agentRef = ref<InstanceType<typeof ConfigurationPage> | null>(null)
 const reportingRef = ref<InstanceType<typeof ConfigurationPage> | null>(null)
 const umemGovRef = ref<InstanceType<typeof UnifiedMemoryGovernanceCard> | null>(null)
+const workspaceApprovalRef = ref<InstanceType<typeof WorkspaceApprovalDefaultCard> | null>(null)
 const mcpServersRef = ref<InstanceType<typeof McpServersCard> | null>(null)
 const accessRolesRef = ref<InstanceType<typeof AccessRolesCard> | null>(null)
 
@@ -80,6 +82,7 @@ const tabDraftCounts = computed<Record<SystemTab, number>>(() => ({
   basic: basicRef.value?.draftCount ?? 0,
   conversation: conversationRef.value?.draftCount ?? 0,
   agent: (agentRef.value?.draftCount ?? 0)
+    + (workspaceApprovalRef.value?.hasUnsavedChanges() ? 1 : 0)
     + (mcpServersRef.value?.hasUnsavedChanges() ? 1 : 0)
     + (accessRolesRef.value?.hasUnsavedChanges() ? 1 : 0),
   reporting: reportingRef.value?.draftCount ?? 0,
@@ -95,18 +98,21 @@ const draftCount = computed(() =>
 
 async function confirmAgentCardLeave(reason: 'lock' | 'downgrade' | 'navigate'): Promise<boolean> {
   if (reason === 'lock') return true
+  const hasApprovalDefault = workspaceApprovalRef.value?.hasUnsavedChanges() === true
   const hasMcp = mcpServersRef.value?.hasUnsavedChanges() === true
   const hasRoles = accessRolesRef.value?.hasUnsavedChanges() === true
-  if (!hasMcp && !hasRoles) return true
+  if (!hasApprovalDefault && !hasMcp && !hasRoles) return true
   if (reason === 'downgrade') {
+    workspaceApprovalRef.value?.discardDraftsOnLeave()
     mcpServersRef.value?.cancelForm()
     accessRolesRef.value?.discardDraftsOnLeave()
     return true
   }
   const ok = typeof window.confirm === 'function'
-    ? window.confirm('MCP 服务端或跨平台角色权限存在未保存草稿，确定放弃并离开当前页面？')
+    ? window.confirm('新建会话默认审批策略、MCP 服务端或跨平台角色权限存在未保存草稿，确定放弃并离开当前页面？')
     : true
   if (ok) {
+    workspaceApprovalRef.value?.discardDraftsOnLeave()
     mcpServersRef.value?.cancelForm()
     accessRolesRef.value?.discardDraftsOnLeave()
   }
@@ -128,6 +134,7 @@ async function selectTab(next: SystemTab, event?: MouseEvent): Promise<void> {
     if (!first) {
       await editorFor(next)?.refreshOnEnter()
       if (next === 'conversation') void umemGovRef.value?.reload()
+      if (next === 'agent') void workspaceApprovalRef.value?.reload()
     }
   } else if (descriptors.value.length === 0) {
     void loadSystemPackages()
@@ -190,6 +197,7 @@ async function reload(): Promise<void> {
   }
   if (currentTab.value === 'agent') {
     await Promise.allSettled([
+      workspaceApprovalRef.value?.reload(),
       mcpServersRef.value?.reload(),
       accessRolesRef.value?.reload()
     ])
@@ -224,6 +232,7 @@ function discardSecretsOnLeave(): void {
 
 function endSession(): void {
   for (const editor of allEditors()) editor.endSession()
+  workspaceApprovalRef.value?.endSession()
   mcpServersRef.value?.endSession()
   accessRolesRef.value?.endSession()
   currentTab.value = 'basic'
@@ -259,7 +268,7 @@ defineExpose({
     <PageHeader
       title="系统配置"
       title-id="sysconfig-title"
-      description="统一管理机器人基础行为与人设、对话编排、内置 Agent 工具、健康日报与核心系统包状态。"
+      description="统一管理机器人基础行为与人设、对话编排、新建工作台会话默认审批模式、内置 Agent 工具、健康日报与核心系统包状态。"
     >
       <template #actions>
         <span class="mode-badge" :data-mode="props.mode" data-testid="config-mode-badge">
@@ -285,7 +294,7 @@ defineExpose({
             <strong>{{ tab.label }}</strong>
             <small>{{ tab.hint }}</small>
           </span>
-          <span v-if="tabDraftCounts[tab.id] > 0" class="nav-badge">{{ tabDraftCounts[tab.id] }}</span>
+          <span v-if="tabDraftCounts[tab.id] > 0" class="nav-badge tabular-nums">{{ tabDraftCounts[tab.id] }}</span>
         </button>
       </nav>
 
@@ -333,6 +342,15 @@ defineExpose({
             :client="props.client"
             :mode="props.mode"
             :writes-enabled="props.writesEnabled"
+            @enable-admin="emit('enable-admin')"
+            @auth-expired="emit('auth-expired', $event)"
+          />
+          <WorkspaceApprovalDefaultCard
+            ref="workspaceApprovalRef"
+            :client="props.client"
+            :mode="props.mode"
+            :writes-enabled="props.writesEnabled"
+            :active="props.active && currentTab === 'agent'"
             @enable-admin="emit('enable-admin')"
             @auth-expired="emit('auth-expired', $event)"
           />
@@ -411,7 +429,7 @@ defineExpose({
                   <td>
                     <span class="domain-pill" :data-domain="pkg.domain">{{ domainLabel(pkg.domain) }}</span>
                   </td>
-                  <td class="mono">{{ pkg.version ? 'v' + pkg.version : '—' }}</td>
+                  <td class="mono tabular-nums">{{ pkg.version ? 'v' + pkg.version : '—' }}</td>
                   <td>{{ pkg.adoption === 'cold' ? '冷重载' : '热应用' }}</td>
                   <td>
                     <StatusBadge
@@ -459,11 +477,14 @@ defineExpose({
   background: transparent;
   color: var(--text-muted);
   text-align: left;
+  transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
-.sysconfig-nav-item:hover:not(:disabled) {
-  background: var(--surface);
-  border-color: var(--border);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .sysconfig-nav-item:hover:not(:disabled) {
+    background: var(--surface);
+    border-color: var(--border);
+    color: var(--text);
+  }
 }
 .sysconfig-nav-item.active {
   background: var(--accent-soft);

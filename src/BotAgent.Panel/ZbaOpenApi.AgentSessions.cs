@@ -11,14 +11,20 @@ internal static partial class ZbaOpenApi
             ("title", String()), ("status", String()), ("isCurrent", Boolean()),
             ("activeRunId", NullableString()), ("headSeq", Integer()), ("compactionEpoch", Integer()),
             ("rolloutBytes", Integer()), ("softLimitWarning", Boolean()), ("targetId", String()),
-            ("updatedAt", DateTimeString()));
+            ("updatedAt", DateTimeString()), ("approvalMode", String()));
         schemas["ZbaAgentSessionPage"] = Object(
             ("items", Array(Ref("ZbaAgentSessionSummary"))),
             ("workspaceTotalBytes", Integer()),
-            ("softLimitWarning", Boolean()));
+            ("softLimitWarning", Boolean()),
+            ("defaultApprovalMode", String()));
         schemas["ZbaAgentSessionCreateRequest"] = Object(
             ("title", NullableString()), ("modelProfileId", NullableString()),
-            ("targetId", NullableString()), ("cwd", NullableString()), ("idempotencyKey", NullableString()));
+            ("targetId", NullableString()), ("cwd", NullableString()),
+            ("idempotencyKey", NullableString()), ("approvalMode", NullableString()));
+        schemas["ZbaAgentApprovalModeRequest"] = RequiredObject(["approvalMode"],
+            ("approvalMode", String()), ("idempotencyKey", NullableString()));
+        schemas["ZbaWorkspaceApprovalDefaultResponse"] = Object(
+            ("defaultApprovalMode", String()));
         schemas["ZbaAgentPromptRequest"] = RequiredObject(["text"],
             ("text", String()), ("idempotencyKey", NullableString()));
         schemas["ZbaAgentInputRequest"] = RequiredObject(["kind", "text"],
