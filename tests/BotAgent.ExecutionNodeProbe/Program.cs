@@ -363,6 +363,26 @@ public static class Program
                     "Round1 BE P1-2/P2-1 RemoteNodeExecutionTarget blocks UNC, dot-folded ops/./backups, and tainted CurrentPath");
                 await hub.KillNodeAsync("mal-1", "test_cleanup");
                 await hub.KillNodeAsync("legacy-1", "test_cleanup");
+
+                // Round2 defensive note: RemoteNodeExecutionTarget filters UNC Hello.AgentHome from fallbackRoots
+                using var uncHomeWs = await ConnectAuthenticatedWorkerWsAsync(baseWs, hub, "unc-home-1", "linux", "x64", @"\\example.com\share\home");
+                await WaitUntilAsync(() => registry.TryGet("node:unc-home-1", out _), TimeSpan.FromSeconds(5));
+                registry.TryGet("node:unc-home-1", out var uncHomeTarget);
+                var uncResponder = Task.Run(async () =>
+                {
+                    var ures = await uncHomeWs.ReceiveAsync(buf, CancellationToken.None);
+                    var uenv = JsonSerializer.Deserialize<NodeEnvelope>(Encoding.UTF8.GetString(buf, 0, ures.Count), webJson)!;
+                    var urpc = JsonSerializer.Deserialize<NodeRpcRequest>(uenv.PayloadJson, webJson)!;
+                    var urpcResp = new NodeRpcResponse(urpc.RequestId, false, "{}", "unsupported_rpc_op");
+                    var ubytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(
+                        new NodeEnvelope(urpc.RequestId, "rpc.response", JsonSerializer.Serialize(urpcResp, webJson)), webJson));
+                    await uncHomeWs.SendAsync(ubytes, System.Net.WebSockets.WebSocketMessageType.Text, true, CancellationToken.None);
+                });
+                var uncHomeRes = await uncHomeTarget!.ListDirectoriesAsync(null);
+                await uncResponder;
+                Check(!uncHomeRes.Ok && uncHomeRes.ErrorCode == "dir_probe_unsupported" && uncHomeRes.SuggestedRoots.Count == 0,
+                    "Round2 RemoteNodeExecutionTarget excludes UNC Hello.AgentHome from fallbackRoots");
+                await hub.KillNodeAsync("unc-home-1", "test_cleanup");
             }
 
             hub.Dispose();
@@ -475,6 +495,98 @@ public static class Program
                 using var opsExecutor = new NodeLocalExecutor(opsRootPath, "node:ops-root", 1);
                 var opsChildRes = opsExecutor.ListDirectories(new NodeListDirectoriesRequest("backups"));
 
+                // Round2 BE P1-1: Multi-hop / intermediate symlink traversal (alias -> hop/sub, current-ops -> ops + alias -> current-ops/backups, alias -> hop/.)
+                var hopSshDir = Path.Combine(workRoot, "hop-ssh");
+                var sshSubDir = Path.Combine(sshTargetDir, "sub");
+                Directory.CreateDirectory(sshSubDir);
+                var aliasSshSub = Path.Combine(workRoot, "alias-ssh-sub");
+
+                var hopOutsideDir = Path.Combine(workRoot, "hop-outside");
+                var outsideSubDir = Path.Combine(outsideDir, "sub");
+                Directory.CreateDirectory(outsideSubDir);
+                var outsideSubSecret = Path.Combine(outsideSubDir, "secret.txt");
+                await File.WriteAllTextAsync(outsideSubSecret, "OUTSIDE_SUB_SECRET", Encoding.UTF8);
+                var aliasOutsideSub = Path.Combine(workRoot, "alias-outside-sub");
+
+                var currentOpsLink = Path.Combine(workRoot, "current-ops");
+                var aliasOpsBak = Path.Combine(workRoot, "alias-ops-bak");
+
+                var multiHopOk = TryCreateDirLink(hopSshDir, sshTargetDir)
+                    && TryCreateDirLink(aliasSshSub, Path.Combine(hopSshDir, "sub"))
+                    && TryCreateDirLink(hopOutsideDir, outsideDir)
+                    && TryCreateDirLink(aliasOutsideSub, Path.Combine(hopOutsideDir, "sub"))
+                    && TryCreateDirLink(currentOpsLink, Path.Combine(workRoot, "ops"))
+                    && TryCreateDirLink(aliasOpsBak, Path.Combine(currentOpsLink, "backups"));
+
+                var multiHopVerified = false;
+                if (multiHopOk)
+                {
+                    var rootAfterHops = await localContainer.ListDirectoriesAsync(workRoot);
+                    var nodeRootAfterHops = executor.ListDirectories(new NodeListDirectoriesRequest(workRoot));
+                    var lSshSub = await localContainer.ListDirectoriesAsync(aliasSshSub);
+                    var nSshSub = executor.ListDirectories(new NodeListDirectoriesRequest("alias-ssh-sub"));
+                    var lOpsBak = await localContainer.ListDirectoriesAsync(aliasOpsBak);
+                    var nOpsBak = executor.ListDirectories(new NodeListDirectoriesRequest("alias-ops-bak"));
+                    var lOutSub = await localContainer.ListDirectoriesAsync(aliasOutsideSub);
+                    var nOutSubList = executor.ListDirectories(new NodeListDirectoriesRequest("alias-outside-sub"));
+                    var nOutSubRead = await executor.ReadFileAsync(new NodeFileReadRequest(binding, Path.Combine("alias-outside-sub", "secret.txt"), 128), CancellationToken.None);
+                    var nOutSubWrite = await executor.WriteFileAsync(new NodeFileWriteRequest(binding, Path.Combine("alias-outside-sub", "secret.txt"), "PWNED"), CancellationToken.None);
+                    multiHopVerified =
+                        !rootAfterHops.Directories.Any(d => d.Name is "hop-ssh" or "alias-ssh-sub" or "alias-ops-bak")
+                        && !nodeRootAfterHops.Directories.Any(d => d.Name is "hop-ssh" or "alias-ssh-sub" or "hop-outside" or "alias-outside-sub" or "alias-ops-bak")
+                        && !lSshSub.Ok && lSshSub.ErrorCode == "path_forbidden"
+                        && !nSshSub.Ok && nSshSub.ErrorCode == "path_forbidden"
+                        && !lOpsBak.Ok && lOpsBak.ErrorCode == "path_forbidden"
+                        && !nOpsBak.Ok && nOpsBak.ErrorCode == "path_forbidden"
+                        && lOutSub.Ok // LocalContainerExecutionTarget allows safe outside workspace directories (ssh/backups blocked)
+                        && !nOutSubList.Ok && nOutSubList.ErrorCode == "path_outside_work_root"
+                        && !nOutSubRead.Ok && nOutSubRead.ErrorCode == "path_outside_work_root"
+                        && !nOutSubWrite.Ok && nOutSubWrite.ErrorCode == "path_outside_work_root"
+                        && await File.ReadAllTextAsync(outsideSubSecret, Encoding.UTF8) == "OUTSIDE_SUB_SECRET";
+
+                    // Linux CI (or Windows with Developer Mode): exact hop/. intermediate symlink bypass check + directory loop check
+                    var dotSymlinkSupported = true;
+                    var dotBypassOk = true;
+                    var aliasSshDot = Path.Combine(workRoot, "alias-ssh-dot");
+                    var aliasOutDot = Path.Combine(workRoot, "alias-outside-dot");
+                    var loopDirA = Path.Combine(workRoot, "loop-dir-a");
+                    var loopDirB = Path.Combine(workRoot, "loop-dir-b");
+                    try
+                    {
+                        Directory.CreateSymbolicLink(aliasSshDot, Path.Combine(hopSshDir, "."));
+                        Directory.CreateSymbolicLink(aliasOutDot, Path.Combine(hopOutsideDir, "."));
+                        Directory.CreateSymbolicLink(loopDirA, loopDirB);
+                        Directory.CreateSymbolicLink(loopDirB, loopDirA);
+                    }
+                    catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
+                    {
+                        dotSymlinkSupported = false;
+                    }
+                    if (dotSymlinkSupported)
+                    {
+                        var lSshDot = await localContainer.ListDirectoriesAsync(aliasSshDot);
+                        var nSshDot = executor.ListDirectories(new NodeListDirectoriesRequest("alias-ssh-dot"));
+                        var nOutDotList = executor.ListDirectories(new NodeListDirectoriesRequest("alias-outside-dot"));
+                        var nOutDotRead = await executor.ReadFileAsync(new NodeFileReadRequest(binding, Path.Combine("alias-outside-dot", "secret.txt"), 128), CancellationToken.None);
+                        var lLoop = await localContainer.ListDirectoriesAsync(loopDirA);
+                        var nLoopList = executor.ListDirectories(new NodeListDirectoriesRequest("loop-dir-a"));
+                        var nLoopRead = await executor.ReadFileAsync(new NodeFileReadRequest(binding, Path.Combine("loop-dir-a", "secret.txt"), 128), CancellationToken.None);
+                        dotBypassOk = !lSshDot.Ok && lSshDot.ErrorCode == "path_forbidden"
+                            && !nSshDot.Ok && nSshDot.ErrorCode == "path_forbidden"
+                            && !nOutDotList.Ok && nOutDotList.ErrorCode == "path_outside_work_root"
+                            && !nOutDotRead.Ok && nOutDotRead.ErrorCode == "path_outside_work_root"
+                            && !lLoop.Ok && lLoop.ErrorCode == "path_forbidden"
+                            && !nLoopList.Ok && nLoopList.ErrorCode is "path_forbidden" or "path_outside_work_root"
+                            && !nLoopRead.Ok && nLoopRead.ErrorCode == "path_outside_work_root";
+                        Check(dotBypassOk,
+                            $"Round2 BE P1-1 dot/loop checks lSshDot={lSshDot.ErrorCode} nSshDot={nSshDot.ErrorCode} nOutDot={nOutDotList.ErrorCode}/{nOutDotRead.ErrorCode} loop={lLoop.ErrorCode}/{nLoopList.ErrorCode}/{nLoopRead.ErrorCode}");
+                    }
+                    else
+                    {
+                        Check(true, "Round2 BE P1-1 dot/loop checks skipped on non-elevated Windows without File/Dir Symlink privilege");
+                    }
+                }
+
                 Check(localRootList.Ok
                     && localRootList.Directories.Any(d => d.Name == "workspace-ok")
                     && !localUnc.Ok && localUnc.ErrorCode == "path_forbidden"
@@ -488,6 +600,8 @@ public static class Program
                     && !opsChildRes.Ok && opsChildRes.ErrorCode == "path_forbidden"
                     && linkChecksOk,
                     "Round1 BE P1-1/P1-2/P2-1 LocalDirectoryProbe & NodeLocalExecutor block symlink/junction sensitive aliases, folded ops/backups, and UNC paths");
+                Check(multiHopVerified,
+                    "Round2 BE P1-1 LocalDirectoryProbe & NodeLocalExecutor block multi-hop/intermediate symlinks across hop/sub and current-ops/backups");
             }
             else
             {

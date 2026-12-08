@@ -107,7 +107,7 @@ internal static class ZbaRoutes
         "agent.sessions.attempts" => new[] { "limit" },
         "agent.sessions.subagents.list" => new[] { "includeArchived" },
         "agent.directories.list" => new[] { "targetId", "path" },
-        "agent.sessions.stream" => new[] { "afterSeq" },
+        "agent.sessions.stream" => new[] { "afterSeq", "epoch" },
         "wakes.list" => new[] { "targetSessionId" },
         _ => Array.Empty<string>()
     };

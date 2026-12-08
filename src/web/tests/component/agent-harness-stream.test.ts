@@ -722,4 +722,239 @@ describe('Phase 4 Harness streaming UI components', () => {
     await flushPromises()
     expect((wrapper.get('[data-testid="cwd-picker-target"]').element as HTMLSelectElement).value).toBe('node:node-alpha')
   })
+
+  it('NEW-P1-1: repeat selecting active session preserves liveRun, SSE responsiveness, subsequent runs, and auth error handling', async () => {
+    vi.useFakeTimers()
+
+    const sessA: ZbaAgentSessionSummary = {
+      sessionId: 'sess-A', scopeKind: 'workspace_owner', scopeKey: 'workspace:owner',
+      title: '重复点击会话A', status: 'active', isCurrent: true, activeRunId: 'run-p1-1',
+      headSeq: 1, compactionEpoch: 0, rolloutBytes: 100, softLimitWarning: false,
+      targetId: 'local.container', updatedAt: '2026-12-08T02:00:00Z', cwd: 'E:\\bot',
+    }
+    let rolloutItems: ZbaAgentRolloutEntryView[] = []
+    let failAuthOnStream = false
+    const pushBySession = new Map<string, (text: string) => void>()
+    const closeBySession = new Map<string, () => void>()
+
+    const client = {
+      baseUrl: '/zba/v1',
+      listEvents: vi.fn(async () => ({ items: [], nextSequence: 0, resyncRequired: false, generatedAt: '2026-12-08T02:00:00Z' })),
+      listExecutionNodes: vi.fn(async () => ({ enabled: false, serverPinSha256: 'pin', items: [] })),
+      listApprovals: vi.fn(async () => []),
+      listAgentSessions: vi.fn(async () => ({
+        items: [{ ...sessA }], workspaceTotalBytes: 100, softLimitWarning: false, defaultApprovalMode: 'tool_level',
+      })),
+      readAgentRollout: vi.fn(async (sid: string) => ({
+        sessionId: sid, headSeq: rolloutItems.length, compactionEpoch: 0, nextBeforeSeq: null, items: [...rolloutItems],
+      })),
+      listAgentInputs: vi.fn(async (sid: string) => ({ sessionId: sid, items: [] })),
+      listAgentSubagents: vi.fn(async (sid: string) => ({ parentSessionId: sid, items: [] })),
+      listAgentAttempts: vi.fn(async (sid: string) => ({ sessionId: sid, items: [] })),
+      searchAgentSessions: vi.fn(async () => ({
+        query: '重复',
+        hits: [{ entryId: 'hit-a1', sessionId: 'sess-A', seq: 1, kind: 'assistant_message', snippet: '重复点击', createdAt: '2026-12-08T02:00:00Z' }],
+      })),
+      openAgentSessionStreamResponse: vi.fn(async (sid: string) => {
+        if (failAuthOnStream) {
+          return new Response(JSON.stringify({ error: { code: 'unauthorized' } }), {
+            status: 401,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        const encoder = new TextEncoder()
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode(
+              `event: ready\ndata: ${JSON.stringify({ ok: true, streamEpoch: 'h-p1', latestSeq: 0, oldestSeq: null, replayGap: false, seqReset: false, activeRunId: sessA.activeRunId })}\n\n`
+            ))
+            pushBySession.set(sid, (raw: string) => controller.enqueue(encoder.encode(raw)))
+            closeBySession.set(sid, () => controller.close())
+          },
+        })
+        return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }),
+    } as unknown as ZbaClient
+
+    const wrapper = mount(AgentWorkspaceView, {
+      props: { client, mode: 'admin', writesEnabled: true, active: true },
+    })
+    mounted.push(wrapper)
+    await flushPromises()
+
+    pushBySession.get('sess-A')?.(
+      `id: 1\nevent: run_started\ndata: ${JSON.stringify({ seq: 1, sessionId: 'sess-A', runId: 'run-p1-1', stepIndex: 1, kind: 'run_started', timestamp: '2026-12-08T02:00:01Z' })}\n\n`
+      + `id: 2\nevent: assistant_delta\ndata: ${JSON.stringify({ seq: 2, sessionId: 'sess-A', runId: 'run-p1-1', stepIndex: 1, kind: 'assistant_delta', text: '半途实时输出', timestamp: '2026-12-08T02:00:02Z' })}\n\n`
+    )
+    await vi.advanceTimersByTimeAsync(20)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="wc-live-assistant"]').text()).toContain('半途实时输出')
+
+    // 1. Repeat click active thread in sidebar + repeat select via search modal -> must NOT wipe liveRun or deafen SSE
+    await wrapper.get('[data-testid="agent-thread-item-sess-A"] .agw-thread-main').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="wc-live-run"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="wc-live-assistant"]').text()).toContain('半途实时输出')
+
+    await wrapper.get('[data-testid="agent-search-trigger"]').trigger('click')
+    await wrapper.get('[data-testid="wc-search-input"]').setValue('重复')
+    await wrapper.get('[data-testid="wc-search-submit"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="wc-search-hit-hit-a1"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="wc-live-run"]').exists()).toBe(true)
+
+    // 2. Subsequent frames on the SAME stream continue arriving and converge cleanly
+    sessA.activeRunId = null
+    rolloutItems = [{
+      entryId: 'e-p1-1', seq: 1, kind: 'assistant_message', role: 'assistant', runId: 'run-p1-1',
+      contentText: '半途实时输出+完整收口', payloadJson: '{}', contentBytes: 28, truncated: false,
+      compactionEpoch: 0, sourceSessionId: 'sess-A', createdAt: '2026-12-08T02:00:05Z',
+    }]
+    pushBySession.get('sess-A')?.(
+      `id: 3\nevent: assistant_delta\ndata: ${JSON.stringify({ seq: 3, sessionId: 'sess-A', runId: 'run-p1-1', stepIndex: 1, kind: 'assistant_delta', text: '+完整收口', timestamp: '2026-12-08T02:00:04Z' })}\n\n`
+      + `id: 4\nevent: run_completed\ndata: ${JSON.stringify({ seq: 4, sessionId: 'sess-A', runId: 'run-p1-1', stepIndex: 1, kind: 'run_completed', timestamp: '2026-12-08T02:00:05Z' })}\n\n`
+    )
+    await vi.advanceTimersByTimeAsync(30)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="wc-live-run"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="wc-entry-1"]').text()).toContain('半途实时输出+完整收口')
+
+    // 3. A brand-new run after repeat-selecting still streams reasoning and auth errors still emit auth-expired
+    sessA.activeRunId = 'run-p1-2'
+    pushBySession.get('sess-A')?.(
+      `id: 5\nevent: run_started\ndata: ${JSON.stringify({ seq: 5, sessionId: 'sess-A', runId: 'run-p1-2', stepIndex: 1, kind: 'run_started', timestamp: '2026-12-08T02:01:00Z' })}\n\n`
+      + `id: 6\nevent: reasoning_delta\ndata: ${JSON.stringify({ seq: 6, sessionId: 'sess-A', runId: 'run-p1-2', stepIndex: 1, kind: 'reasoning_delta', text: '新一轮推理', timestamp: '2026-12-08T02:01:01Z' })}\n\n`
+    )
+    await vi.advanceTimersByTimeAsync(20)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="wc-live-run"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="wc-reasoning-body"]').text()).toContain('新一轮推理')
+
+    failAuthOnStream = true
+    closeBySession.get('sess-A')?.()
+    await vi.advanceTimersByTimeAsync(1100)
+    await flushPromises()
+    expect(wrapper.emitted('auth-expired')?.length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('NEW-P2-1: reconnect crossing run_completed or followup handoff preserves current liveRun tail frames and settles', async () => {
+    vi.useFakeTimers()
+
+    const sessA: ZbaAgentSessionSummary = {
+      sessionId: 'sess-A', scopeKind: 'workspace_owner', scopeKey: 'workspace:owner',
+      title: '跨完成重连会话', status: 'active', isCurrent: true, activeRunId: 'run-reconn',
+      headSeq: 0, compactionEpoch: 0, rolloutBytes: 100, softLimitWarning: false,
+      targetId: 'local.container', updatedAt: '2026-12-08T03:00:00Z', cwd: 'E:\\bot',
+    }
+    let rolloutItems: ZbaAgentRolloutEntryView[] = []
+    let streamCall = 0
+    const pushQueue: Array<(raw: string) => void> = []
+    const closeQueue: Array<() => void> = []
+
+    const client = {
+      baseUrl: '/zba/v1',
+      listEvents: vi.fn(async () => ({ items: [], nextSequence: 0, resyncRequired: false, generatedAt: '2026-12-08T03:00:00Z' })),
+      listExecutionNodes: vi.fn(async () => ({ enabled: false, serverPinSha256: 'pin', items: [] })),
+      listApprovals: vi.fn(async () => []),
+      listAgentSessions: vi.fn(async () => ({
+        items: [{ ...sessA }], workspaceTotalBytes: 100, softLimitWarning: false, defaultApprovalMode: 'tool_level',
+      })),
+      readAgentRollout: vi.fn(async (sid: string) => ({
+        sessionId: sid, headSeq: rolloutItems.length, compactionEpoch: 0, nextBeforeSeq: null, items: [...rolloutItems],
+      })),
+      listAgentInputs: vi.fn(async (sid: string) => ({ sessionId: sid, items: [] })),
+      listAgentSubagents: vi.fn(async (sid: string) => ({ parentSessionId: sid, items: [] })),
+      listAgentAttempts: vi.fn(async (sid: string) => ({ sessionId: sid, items: [] })),
+      openAgentSessionStreamResponse: vi.fn(async () => {
+        streamCall += 1
+        const encoder = new TextEncoder()
+        const meta = streamCall === 1
+          ? { ok: true, streamEpoch: 'h1:a', latestSeq: 0, oldestSeq: null, replayGap: false, seqReset: false, activeRunId: 'run-reconn' }
+          : streamCall === 2
+            ? { ok: true, streamEpoch: 'h1:a', latestSeq: 4, oldestSeq: 1, replayGap: false, seqReset: false, activeRunId: null }
+            : { ok: true, streamEpoch: 'h1:a', latestSeq: 8, oldestSeq: 1, replayGap: false, seqReset: false, activeRunId: 'run-followup' }
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode(`event: ready\ndata: ${JSON.stringify(meta)}\n\n`))
+            pushQueue.push((raw: string) => controller.enqueue(encoder.encode(raw)))
+            closeQueue.push(() => controller.close())
+          },
+        })
+        return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }),
+    } as unknown as ZbaClient
+
+    const wrapper = mount(AgentWorkspaceView, {
+      props: { client, mode: 'admin', writesEnabled: true, active: true },
+    })
+    mounted.push(wrapper)
+    await flushPromises()
+
+    // Initial live stream gets seq 1..2 of run-reconn
+    pushQueue[0]?.(
+      `id: 1\nevent: run_started\ndata: ${JSON.stringify({ seq: 1, sessionId: 'sess-A', runId: 'run-reconn', stepIndex: 1, kind: 'run_started', timestamp: '2026-12-08T03:00:01Z' })}\n\n`
+      + `id: 2\nevent: assistant_delta\ndata: ${JSON.stringify({ seq: 2, sessionId: 'sess-A', runId: 'run-reconn', stepIndex: 1, kind: 'assistant_delta', text: '前半句', timestamp: '2026-12-08T03:00:02Z' })}\n\n`
+    )
+    await vi.advanceTimersByTimeAsync(20)
+    await flushPromises()
+
+    // Transient disconnect -> run completes during 1s backoff -> ready returns activeRunId: null, latestSeq: 4
+    sessA.activeRunId = null
+    rolloutItems = [{
+      entryId: 'e-reconn-1', seq: 1, kind: 'assistant_message', role: 'assistant', runId: 'run-reconn',
+      contentText: '前半句+尾部补齐', payloadJson: '{}', contentBytes: 24, truncated: false,
+      compactionEpoch: 0, sourceSessionId: 'sess-A', createdAt: '2026-12-08T03:00:04Z',
+    }]
+    closeQueue[0]?.()
+    await vi.advanceTimersByTimeAsync(1000)
+    await flushPromises()
+
+    pushQueue[1]?.(
+      `id: 3\nevent: assistant_delta\ndata: ${JSON.stringify({ seq: 3, sessionId: 'sess-A', runId: 'run-reconn', stepIndex: 1, kind: 'assistant_delta', text: '+尾部补齐', timestamp: '2026-12-08T03:00:03Z' })}\n\n`
+    )
+    await vi.advanceTimersByTimeAsync(20)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="wc-live-assistant"]').text()).toContain('前半句+尾部补齐')
+
+    pushQueue[1]?.(
+      `id: 4\nevent: run_completed\ndata: ${JSON.stringify({ seq: 4, sessionId: 'sess-A', runId: 'run-reconn', stepIndex: 1, kind: 'run_completed', timestamp: '2026-12-08T03:00:04Z' })}\n\n`
+    )
+    await vi.advanceTimersByTimeAsync(20)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="wc-live-run"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="wc-entry-1"]').text()).toContain('前半句+尾部补齐')
+
+    // Case B: activeRunId switches to run-followup while run-2 finishes during backoff
+    sessA.activeRunId = 'run-2'
+    pushQueue[1]?.(
+      `id: 5\nevent: run_started\ndata: ${JSON.stringify({ seq: 5, sessionId: 'sess-A', runId: 'run-2', stepIndex: 1, kind: 'run_started', timestamp: '2026-12-08T03:01:00Z' })}\n\n`
+      + `id: 6\nevent: assistant_delta\ndata: ${JSON.stringify({ seq: 6, sessionId: 'sess-A', runId: 'run-2', stepIndex: 1, kind: 'assistant_delta', text: '第二轮完成态', timestamp: '2026-12-08T03:01:01Z' })}\n\n`
+    )
+    await vi.advanceTimersByTimeAsync(20)
+    await flushPromises()
+
+    sessA.activeRunId = 'run-followup'
+    rolloutItems = [
+      ...rolloutItems,
+      {
+        entryId: 'e-reconn-2', seq: 2, kind: 'assistant_message', role: 'assistant', runId: 'run-2',
+        contentText: '第二轮完成态', payloadJson: '{}', contentBytes: 18, truncated: false,
+        compactionEpoch: 0, sourceSessionId: 'sess-A', createdAt: '2026-12-08T03:01:02Z',
+      },
+    ]
+    closeQueue[1]?.()
+    await vi.advanceTimersByTimeAsync(1000)
+    await flushPromises()
+
+    pushQueue[2]?.(
+      `id: 7\nevent: run_completed\ndata: ${JSON.stringify({ seq: 7, sessionId: 'sess-A', runId: 'run-2', stepIndex: 1, kind: 'run_completed', timestamp: '2026-12-08T03:01:02Z' })}\n\n`
+      + `id: 8\nevent: run_started\ndata: ${JSON.stringify({ seq: 8, sessionId: 'sess-A', runId: 'run-followup', stepIndex: 1, kind: 'run_started', timestamp: '2026-12-08T03:01:03Z' })}\n\n`
+      + `id: 9\nevent: assistant_delta\ndata: ${JSON.stringify({ seq: 9, sessionId: 'sess-A', runId: 'run-followup', stepIndex: 1, kind: 'assistant_delta', text: '队列后续运行中', timestamp: '2026-12-08T03:01:04Z' })}\n\n`
+    )
+    await vi.advanceTimersByTimeAsync(30)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="wc-entry-2"]').text()).toContain('第二轮完成态')
+    expect(wrapper.get('[data-testid="wc-live-assistant"]').text()).toContain('队列后续运行中')
+  })
 })

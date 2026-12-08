@@ -245,11 +245,23 @@ public static partial class Program
         var resetFlag = resetReadyDoc.RootElement.TryGetProperty("seqReset", out var sr) && sr.GetBoolean();
         var resetFrames = await ReadSseFramesUntilSeqCountAsync(resetReader, minExpectedRunCompletedCount: 2, TimeSpan.FromSeconds(15), cts.Token);
 
-        Check("★ >= 75 帧单次 SSE 回放零溢出断流且 ?afterSeq=99999 触发 seqReset 全量补齐",
+        using var epochResetReq = new HttpRequestMessage(HttpMethod.Get, $"{root}/agent/sessions/{sessionId}/stream?afterSeq=5&epoch=stale:epoch");
+        epochResetReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+        using var epochResetResp = await http.SendAsync(epochResetReq, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        await using var epochResetStream = await epochResetResp.Content.ReadAsStreamAsync(cts.Token);
+        using var epochResetReader = new StreamReader(epochResetStream);
+        var epochResetReadyRaw = await WaitForSseEventAsync(epochResetReader, "ready", TimeSpan.FromSeconds(10), cts.Token);
+        using var epochResetReadyDoc = JsonDocument.Parse(epochResetReadyRaw);
+        var epochResetFlag = epochResetReadyDoc.RootElement.TryGetProperty("seqReset", out var esr) && esr.GetBoolean();
+        var epochResetFrames = await ReadSseFramesUntilSeqCountAsync(epochResetReader, minExpectedRunCompletedCount: 2, TimeSpan.FromSeconds(15), cts.Token);
+
+        Check("★ >= 75 帧单次 SSE 回放零溢出断流，?afterSeq=99999 与陈旧 ?epoch= 均触发 seqReset 全量补齐",
             burstFrames.Count >= 75
             && resetFlag
-            && resetFrames.Count == burstFrames.Count,
-            $"burstCount={burstFrames.Count} resetFlag={resetFlag} resetCount={resetFrames.Count}");
+            && resetFrames.Count == burstFrames.Count
+            && epochResetFlag
+            && epochResetFrames.Count == burstFrames.Count,
+            $"burstCount={burstFrames.Count} resetFlag={resetFlag} resetCount={resetFrames.Count} epochResetFlag={epochResetFlag} epochResetCount={epochResetFrames.Count}");
     }
 
     private sealed record ObservedSseFrame(long Seq, string Kind, string? Text, string? ToolName, bool? Ok);

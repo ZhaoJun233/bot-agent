@@ -284,7 +284,9 @@ internal sealed class RemoteNodeExecutionTarget : IExecutionTarget, IExecutionTa
 
     public async ValueTask<TargetDirectoryListResult> ListDirectoriesAsync(string? requestedPath, CancellationToken ct = default)
     {
-        var fallbackRoots = !string.IsNullOrWhiteSpace(Hello.AgentHome) && !SensitiveDirectoryFilter.IsSensitivePath(Hello.AgentHome)
+        var fallbackRoots = !string.IsNullOrWhiteSpace(Hello.AgentHome)
+            && !SensitiveDirectoryFilter.IsUncOrDevicePath(Hello.AgentHome)
+            && !SensitiveDirectoryFilter.IsSensitivePath(Hello.AgentHome)
             ? new[] { Hello.AgentHome }
             : Array.Empty<string>();
         var fallbackPath = fallbackRoots.Length > 0 ? fallbackRoots[0] : string.Empty;

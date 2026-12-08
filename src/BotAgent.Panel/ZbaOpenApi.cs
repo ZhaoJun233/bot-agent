@@ -119,6 +119,13 @@ internal static partial class ZbaOpenApi
                 ["required"] = false,
                 ["schema"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0 }
             });
+            parameters.Add(new JsonObject
+            {
+                ["name"] = "epoch",
+                ["in"] = "query",
+                ["required"] = false,
+                ["schema"] = new JsonObject { ["type"] = "string", ["maxLength"] = 64 }
+            });
         }
         return parameters;
     }

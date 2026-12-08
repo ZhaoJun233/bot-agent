@@ -2030,13 +2030,21 @@ export class ZbaClient {
   /**
    * 通过 Bearer 请求头建立 Agent 实时流 SSE 响应，严禁把令牌放进 URL Query 或使用 EventSource。
    */
-  openAgentSessionStreamResponse(sessionId: string, afterSeq: number, signal: AbortSignal): Promise<Response> {
+  openAgentSessionStreamResponse(
+    sessionId: string,
+    afterSeq: number,
+    signal: AbortSignal,
+    streamEpoch?: string | null
+  ): Promise<Response> {
     const safeAfter = Number.isFinite(afterSeq) && afterSeq > 0 ? Math.floor(afterSeq) : 0
     const headers = new Headers({ Accept: 'text/event-stream' })
     if (this.token.length > 0) {
       headers.set('Authorization', `Bearer ${this.token}`)
     }
-    const url = `${this.baseUrl}/agent/sessions/${encodeURIComponent(sessionId)}/stream?afterSeq=${safeAfter}`
+    const epochQuery = safeAfter > 0 && typeof streamEpoch === 'string' && streamEpoch.length > 0
+      ? `&epoch=${encodeURIComponent(streamEpoch)}`
+      : ''
+    const url = `${this.baseUrl}/agent/sessions/${encodeURIComponent(sessionId)}/stream?afterSeq=${safeAfter}${epochQuery}`
     return this.fetchImpl(url, {
       method: 'GET',
       headers,

@@ -41,6 +41,9 @@ public sealed class AgentLiveStreamHub : IAgentLiveStreamHub, IDisposable
     }
 
     public IAgentLiveStreamSubscription Subscribe(string sessionId, long afterSeq = 0)
+        => Subscribe(sessionId, afterSeq, expectedEpoch: null);
+
+    public IAgentLiveStreamSubscription Subscribe(string sessionId, long afterSeq, string? expectedEpoch)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         if (Volatile.Read(ref _disposed) != 0)
@@ -54,7 +57,7 @@ public sealed class AgentLiveStreamHub : IAgentLiveStreamHub, IDisposable
         {
             if (_disposed != 0) return Subscription.Empty;
             var state = GetOrCreateSessionLocked(sessionId, ref evicted);
-            sub = state.Subscribe(afterSeq, _hubEpoch, () => RemoveSubscription(sessionId, null), ref evicted);
+            sub = state.Subscribe(afterSeq, _hubEpoch, expectedEpoch, () => RemoveSubscription(sessionId, null), ref evicted);
             sub.AttachDetach(() => RemoveSubscription(sessionId, sub));
         }
 
@@ -213,7 +216,7 @@ public sealed class AgentLiveStreamHub : IAgentLiveStreamHub, IDisposable
             return stamped;
         }
 
-        public Subscription Subscribe(long afterSeq, string hubEpoch, Action onDisposePlaceholder, ref List<Subscription>? evicted)
+        public Subscription Subscribe(long afterSeq, string hubEpoch, string? expectedEpoch, Action onDisposePlaceholder, ref List<Subscription>? evicted)
         {
             LastActivityTick = Stopwatch.GetTimestamp();
             while (_subscribers.Count >= MaxSubscribersPerSession)
@@ -224,8 +227,11 @@ public sealed class AgentLiveStreamHub : IAgentLiveStreamHub, IDisposable
                 evicted.Add(oldest);
             }
 
+            var currentEpoch = $"{hubEpoch}:{_stateEpoch}";
             var normalizedAfter = Math.Max(0, afterSeq);
-            var seqReset = normalizedAfter > 0 && normalizedAfter > _nextSeq;
+            var epochMismatch = !string.IsNullOrWhiteSpace(expectedEpoch)
+                && !string.Equals(expectedEpoch.Trim(), currentEpoch, StringComparison.Ordinal);
+            var seqReset = normalizedAfter > 0 && (normalizedAfter > _nextSeq || epochMismatch);
             var effectiveAfter = seqReset ? 0 : normalizedAfter;
             long? oldestBufferedSeq = _ring.Count > 0 ? _ring.Peek().Seq : null;
             var replayGap = !seqReset && effectiveAfter > 0 && oldestBufferedSeq.HasValue && oldestBufferedSeq.Value > effectiveAfter + 1;
@@ -233,7 +239,7 @@ public sealed class AgentLiveStreamHub : IAgentLiveStreamHub, IDisposable
             var replay = GetReplayFrames(effectiveAfter);
             var sub = new Subscription(
                 replay,
-                streamEpoch: $"{hubEpoch}:{_stateEpoch}",
+                streamEpoch: currentEpoch,
                 latestSeq: _nextSeq,
                 oldestBufferedSeq: oldestBufferedSeq,
                 replayGap: replayGap,

@@ -199,7 +199,11 @@ export function connectAgentSessionStream(options: AgentSessionStreamOptions): A
     }
   }
 
-  const handleParsedEvent = (ev: ParsedSseEvent): void => {
+  const handleParsedEvent = (
+    ev: ParsedSseEvent,
+    requestedAfterSeq: number,
+    onEpochReconnectRequired: () => void
+  ): void => {
     if (closed) return
     if (ev.event === 'ready') {
       attempt = 0
@@ -208,6 +212,17 @@ export function connectAgentSessionStream(options: AgentSessionStreamOptions): A
         && currentStreamEpoch !== null
         && meta.streamEpoch !== currentStreamEpoch
       const seqRegressed = meta.latestSeq !== null && lastSeq > 0 && meta.latestSeq < lastSeq
+
+      // New epoch reached >= old lastSeq before client reconnected: server could not infer seqReset without matching epoch, so abort & re-pull from 0.
+      if (epochChanged && !meta.seqReset && requestedAfterSeq > 0) {
+        lastSeq = 0
+        if (meta.streamEpoch !== null) {
+          currentStreamEpoch = meta.streamEpoch
+        }
+        options.onResync?.('seq_reset', meta)
+        onEpochReconnectRequired()
+        return
+      }
 
       if (meta.seqReset || epochChanged || seqRegressed) {
         lastSeq = 0
@@ -240,13 +255,20 @@ export function connectAgentSessionStream(options: AgentSessionStreamOptions): A
 
   const runLoop = async (): Promise<void> => {
     if (closed) return
+    const requestedAfterSeq = lastSeq
+    const requestedEpoch = requestedAfterSeq > 0 ? currentStreamEpoch : null
     options.onStateChange?.(attempt === 0 ? 'connecting' : 'reconnecting')
     const controller = new AbortController()
     activeController = controller
 
     let response: Response
     try {
-      response = await options.client.openAgentSessionStreamResponse(options.sessionId, lastSeq, controller.signal)
+      response = await options.client.openAgentSessionStreamResponse(
+        options.sessionId,
+        requestedAfterSeq,
+        controller.signal,
+        requestedEpoch
+      )
     } catch {
       if (closed || controller.signal.aborted) return
       cleanupAttemptResources()
@@ -292,21 +314,30 @@ export function connectAgentSessionStream(options: AgentSessionStreamOptions): A
     const decoder = new TextDecoder('utf-8', { fatal: false })
     const reader = body.getReader()
     activeReader = reader
+    let forceImmediateReconnect = false
+    const triggerImmediateEpochReconnect = (): void => {
+      forceImmediateReconnect = true
+      cleanupAttemptResources()
+    }
 
     try {
-      while (!closed && !controller.signal.aborted) {
+      while (!closed && !forceImmediateReconnect && !controller.signal.aborted) {
         const { value, done } = await reader.read()
         if (done) break
         if (!value || value.byteLength === 0) continue
         const text = decoder.decode(value, { stream: true })
         for (const ev of parser.feed(text)) {
-          handleParsedEvent(ev)
+          handleParsedEvent(ev, requestedAfterSeq, triggerImmediateEpochReconnect)
+          if (closed || forceImmediateReconnect || controller.signal.aborted) break
         }
       }
-      const tail = decoder.decode()
-      if (tail) {
-        for (const ev of parser.feed(tail)) {
-          handleParsedEvent(ev)
+      if (!closed && !forceImmediateReconnect && !controller.signal.aborted) {
+        const tail = decoder.decode()
+        if (tail) {
+          for (const ev of parser.feed(tail)) {
+            handleParsedEvent(ev, requestedAfterSeq, triggerImmediateEpochReconnect)
+            if (closed || forceImmediateReconnect || controller.signal.aborted) break
+          }
         }
       }
     } catch {
@@ -316,7 +347,11 @@ export function connectAgentSessionStream(options: AgentSessionStreamOptions): A
     }
 
     if (!closed) {
-      scheduleReconnect()
+      if (forceImmediateReconnect) {
+        void runLoop()
+      } else {
+        scheduleReconnect()
+      }
     }
   }
 

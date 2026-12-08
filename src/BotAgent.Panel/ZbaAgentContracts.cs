@@ -312,7 +312,8 @@ public sealed record ZbaStreamAuthResult(
     string? SessionId,
     long AfterSeq,
     ConfigurationCaller? Caller,
-    ZbaResponse? ErrorResponse)
+    ZbaResponse? ErrorResponse,
+    string? StreamEpoch = null)
 {
     public override string ToString() => "ZbaStreamAuthResult";
 }

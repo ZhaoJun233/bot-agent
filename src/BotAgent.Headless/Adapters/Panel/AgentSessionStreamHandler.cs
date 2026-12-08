@@ -82,7 +82,7 @@ internal sealed class AgentSessionStreamHandler : IDisposable
             return;
         }
 
-        using var subscription = _hub.Subscribe(auth.SessionId, auth.AfterSeq);
+        using var subscription = _hub.Subscribe(auth.SessionId, auth.AfterSeq, auth.StreamEpoch);
         context.Response.StatusCode = 200;
         context.Response.ContentType = "text/event-stream; charset=utf-8";
         context.Response.SendChunked = true;

@@ -200,6 +200,16 @@ internal static class LocalDirectoryProbe
 
     internal static bool TryResolveSafeRealDirectoryPath(string fullPath, out string? realPath, out bool forbidden)
     {
+        var hops = 0;
+        return TryResolveSafeRealDirectoryPathCore(fullPath, ref hops, out realPath, out forbidden);
+    }
+
+    private static bool TryResolveSafeRealDirectoryPathCore(
+        string fullPath,
+        ref int hops,
+        out string? realPath,
+        out bool forbidden)
+    {
         realPath = null;
         forbidden = false;
         if (SensitiveDirectoryFilter.IsUncOrDevicePath(fullPath) || SensitiveDirectoryFilter.IsSensitivePath(fullPath))
@@ -222,7 +232,7 @@ internal static class LocalDirectoryProbe
                 return true;
             }
 
-            var hops = 0;
+            var parentMissing = false;
             foreach (var seg in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
             {
                 if (seg == ".") continue;
@@ -239,15 +249,14 @@ internal static class LocalDirectoryProbe
                     return false;
                 }
 
+                if (parentMissing)
+                    continue;
+
                 var dir = new DirectoryInfo(current);
-                var isLink = IsReparsePointOrLink(dir);
-                if (!isLink)
+                if (!IsReparsePointOrLink(dir))
                 {
                     if (!dir.Exists)
-                    {
-                        realPath = fullPath;
-                        return true;
-                    }
+                        parentMissing = true;
                     continue;
                 }
 
@@ -257,23 +266,20 @@ internal static class LocalDirectoryProbe
                     return false;
                 }
 
-                var target = dir.ResolveLinkTarget(returnFinalTarget: true);
+                // Resolve one hop and recursively scan normalizedTarget from its root so Linux intermediate symlinks (e.g. hop/.) cannot bypass.
+                var target = dir.ResolveLinkTarget(returnFinalTarget: false);
                 if (target is null
                     || !SensitiveDirectoryFilter.TryNormalizeLinkTargetPath(target.FullName, out var normalizedTarget)
-                    || SensitiveDirectoryFilter.IsSensitivePath(normalizedTarget))
+                    || !TryResolveSafeRealDirectoryPathCore(normalizedTarget, ref hops, out var resolvedTarget, out var targetForbidden)
+                    || targetForbidden
+                    || string.IsNullOrWhiteSpace(resolvedTarget)
+                    || !new DirectoryInfo(resolvedTarget).Exists)
                 {
                     forbidden = true;
                     return false;
                 }
 
-                var targetDir = new DirectoryInfo(normalizedTarget);
-                if (!targetDir.Exists)
-                {
-                    forbidden = true;
-                    return false;
-                }
-
-                current = normalizedTarget;
+                current = resolvedTarget;
             }
 
             if (SensitiveDirectoryFilter.IsUncOrDevicePath(current) || SensitiveDirectoryFilter.IsSensitivePath(current))

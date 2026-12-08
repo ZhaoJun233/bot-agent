@@ -184,25 +184,29 @@ internal static class PhaseCAgentSessionChecks
         check(streamOk.Status == 200 && streamOk.ContentType.StartsWith("text/event-stream", StringComparison.Ordinal),
             "Harness Phase 2 admin GET /stream?afterSeq=0 succeeds with text/event-stream");
         var streamAuth = endpoint.AuthorizeAgentSessionStream(
-            "GET", "/zba/v1/agent/sessions/s-1/stream", "?afterSeq=12",
+            "GET", "/zba/v1/agent/sessions/s-1/stream", "?afterSeq=12&epoch=hub1:s1",
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Authorization"] = "Bearer c-admin-tok" },
             "203.0.113.10", 0);
-        check(streamAuth.Ok && streamAuth.SessionId == "s-1" && streamAuth.AfterSeq == 12
+        check(streamAuth.Ok && streamAuth.SessionId == "s-1" && streamAuth.AfterSeq == 12 && streamAuth.StreamEpoch == "hub1:s1"
+            && (await Send("GET", "/zba/v1/agent/sessions/s-1/stream", "c-admin-tok", query: "?afterSeq=10&epoch=hub1:s1")).Status == 200
+            && (await Send("GET", "/zba/v1/agent/sessions/s-1/stream", "c-admin-tok", query: "?afterSeq=10&epoch=bad/epoch!")).Status == 400
             && endpoint.IsStreamStillAuthorized("GET", "/zba/v1/agent/sessions/s-1/stream",
                 new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Authorization"] = "Bearer c-admin-tok" }, "203.0.113.10")
             && !endpoint.IsStreamStillAuthorized("GET", "/zba/v1/agent/sessions/s-1/stream",
                 new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Authorization"] = "Bearer c-read-tok" }, "203.0.113.10"),
-            "Harness Phase 2 ZbaEndpoint stream auth helpers validate Bearer + afterSeq and recheck admin scope");
+            "Harness Phase 2/Round2 ZbaEndpoint stream auth validates Bearer, afterSeq, optional epoch, and admin scope");
 
-        // 8. Round1 BE P2-4: /zba/v1/openapi.json documents targetId & path query params on /zba/v1/agent/directories
+        // 8. Round1 BE P2-4 & Round2 BE P1-4: /zba/v1/openapi.json documents query parameters on /zba/v1/agent/directories and /stream
         var openapiRes = await Send("GET", "/zba/v1/openapi.json", "c-read-tok");
-        var dirOpNode = openapiRes.Status == 200
-            ? System.Text.Json.Nodes.JsonNode.Parse(openapiRes.Body)?["paths"]?["/zba/v1/agent/directories"]?["get"]?["parameters"]?.AsArray()
-            : null;
+        var openapiRoot = openapiRes.Status == 200 ? System.Text.Json.Nodes.JsonNode.Parse(openapiRes.Body) : null;
+        var dirOpNode = openapiRoot?["paths"]?["/zba/v1/agent/directories"]?["get"]?["parameters"]?.AsArray();
+        var streamOpNode = openapiRoot?["paths"]?["/zba/v1/agent/sessions/{id}/stream"]?["get"]?["parameters"]?.AsArray();
         var hasTargetParam = dirOpNode?.Any(p => p?["name"]?.GetValue<string>() == "targetId" && p?["in"]?.GetValue<string>() == "query") == true;
         var hasPathParam = dirOpNode?.Any(p => p?["name"]?.GetValue<string>() == "path" && p?["in"]?.GetValue<string>() == "query") == true;
-        check(hasTargetParam && hasPathParam,
-            "Round1 BE P2-4 /zba/v1/openapi.json declares targetId and path query parameters for /zba/v1/agent/directories");
+        var hasAfterSeqParam = streamOpNode?.Any(p => p?["name"]?.GetValue<string>() == "afterSeq" && p?["in"]?.GetValue<string>() == "query") == true;
+        var hasEpochParam = streamOpNode?.Any(p => p?["name"]?.GetValue<string>() == "epoch" && p?["in"]?.GetValue<string>() == "query") == true;
+        check(hasTargetParam && hasPathParam && hasAfterSeqParam && hasEpochParam,
+            "Round1/2 BE P2-4/P1-4 /zba/v1/openapi.json declares query parameters for /agent/directories and /agent/sessions/{id}/stream");
     }
 
     private sealed class InMemoryAgentZbaBackend : IZbaBackend

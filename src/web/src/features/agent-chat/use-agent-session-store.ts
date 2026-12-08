@@ -163,6 +163,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
   let activeStreamHandle: AgentSessionStreamHandle | null = null
   let activeStreamSessionId: string | null = null
   let activeStreamClient: ZbaClient | null = null
+  let activeStreamEpoch: number | null = null
   let activeStreamReadyLatestSeq: number | null = null
   let activeStreamReadyActiveRunId: string | null = null
   let reconcileTimer: ReturnType<typeof setTimeout> | null = null
@@ -261,6 +262,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     activeStreamHandle = null
     activeStreamSessionId = null
     activeStreamClient = null
+    activeStreamEpoch = null
     activeStreamReadyLatestSeq = null
     activeStreamReadyActiveRunId = null
     if (handle) {
@@ -543,9 +545,36 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
   async function selectSession(sessionId: string): Promise<void> {
     const client = options.getClient()
     if (!options.canWrite() || !hasAgentClientSupport(client) || !sessionId) return
-    if (activeStreamSessionId !== sessionId) {
-      disconnectLiveStream()
+    const isSameActiveSession = !isDraftMode.value && selectedSessionId.value === sessionId
+    if (isSameActiveSession) {
+      // Repeat-selecting the active session preserves in-flight liveRun, contextEpoch, and a healthy SSE subscription.
+      if (
+        !activeStreamHandle
+        || activeStreamHandle.closed
+        || activeStreamSessionId !== sessionId
+        || activeStreamClient !== client
+        || activeStreamEpoch !== contextEpoch
+      ) {
+        connectLiveStream(sessionId)
+      }
+      const seq = ++loadSeq
+      try {
+        await loadSessionDetail(sessionId, client, seq)
+      } catch (err) {
+        if (
+          seq === loadSeq
+          && client === options.getClient()
+          && options.canWrite()
+          && selectedSessionId.value === sessionId
+          && !isDraftMode.value
+        ) {
+          notifyError(err)
+        }
+      }
+      return
     }
+
+    disconnectLiveStream()
     isDraftMode.value = false
     selectedSessionId.value = sessionId
     clearSessionDetailState()
@@ -1079,11 +1108,15 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
   }
 
   function isHistoricalReplayFrame(frame: ZbaAgentStreamFrame): boolean {
+    // Always admit frames belonging to the current in-memory run so reconnect tail/terminal events converge even when activeRunId has already cleared or moved on.
+    if (liveRun.value?.sessionId === frame.sessionId && liveRun.value.runId === frame.runId) {
+      return false
+    }
     if (activeStreamReadyLatestSeq !== null) {
       if (frame.seq > activeStreamReadyLatestSeq) return false
       return !activeStreamReadyActiveRunId || frame.runId !== activeStreamReadyActiveRunId
     }
-    if (selectedSession.value?.activeRunId === frame.runId || liveRun.value?.runId === frame.runId) {
+    if (selectedSession.value?.activeRunId === frame.runId) {
       return false
     }
     return rolloutEntries.value.some((entry) => entry.runId === frame.runId && entry.kind !== 'user_input')
@@ -1140,7 +1173,13 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
       disconnectLiveStream()
       return
     }
-    if (activeStreamHandle && activeStreamSessionId === sessionId && activeStreamClient === client && !activeStreamHandle.closed) {
+    if (
+      activeStreamHandle
+      && activeStreamSessionId === sessionId
+      && activeStreamClient === client
+      && activeStreamEpoch === contextEpoch
+      && !activeStreamHandle.closed
+    ) {
       return
     }
     disconnectLiveStream()
@@ -1150,6 +1189,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
       : 0
     activeStreamSessionId = sessionId
     activeStreamClient = client
+    activeStreamEpoch = streamEpoch
     activeStreamHandle = connectAgentSessionStream({
       client,
       sessionId,
@@ -1158,6 +1198,15 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
         if (streamEpoch !== contextEpoch || activeStreamSessionId !== sessionId) return
         activeStreamReadyLatestSeq = meta.latestSeq
         activeStreamReadyActiveRunId = meta.activeRunId
+        if (
+          liveRun.value?.sessionId === sessionId
+          && liveRun.value.status === 'running'
+          && meta.activeRunId !== liveRun.value.runId
+          && meta.latestSeq !== null
+          && meta.latestSeq <= liveRun.value.lastSeq
+        ) {
+          void refresh()
+        }
       },
       onResync: (reason) => {
         if (streamEpoch !== contextEpoch || activeStreamSessionId !== sessionId) return

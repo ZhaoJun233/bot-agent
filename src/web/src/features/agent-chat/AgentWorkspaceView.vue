@@ -118,7 +118,7 @@ const store = useAgentSessionStore({
   getClient: () => props.client,
   canWrite: () => canWrite.value,
   manageApprovals: () => props.approvals === undefined,
-  streamEnabled: () => props.meta ? props.meta.features.includes('agent.sessions.stream') : true,
+  streamEnabled: () => props.active && (props.meta ? props.meta.features.includes('agent.sessions.stream') : true),
   onError: handleError,
   onNotice: handleNotice,
   onApprovalWaiting: () => {
@@ -406,8 +406,10 @@ async function handleSelectSession(sessionId: string): Promise<void> {
   notice.value = null
   mobileSidebarOpen.value = false
   moreMenuOpen.value = false
-  transcriptScrolled.value = false
-  transcriptRef.value?.resetExpanded()
+  if (store.isDraftMode.value || store.selectedSessionId.value !== sessionId) {
+    transcriptScrolled.value = false
+    transcriptRef.value?.resetExpanded()
+  }
   await store.selectSession(sessionId)
 }
 

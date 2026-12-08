@@ -20,5 +20,7 @@ public interface IAgentLiveStreamHub
 {
     AgentStreamFrame Publish(AgentStreamFrame frame);
     IAgentLiveStreamSubscription Subscribe(string sessionId, long afterSeq = 0);
+    IAgentLiveStreamSubscription Subscribe(string sessionId, long afterSeq, string? expectedEpoch)
+        => Subscribe(sessionId, afterSeq);
     IReadOnlyList<AgentStreamFrame> GetReplayFrames(string sessionId, long afterSeq = 0);
 }

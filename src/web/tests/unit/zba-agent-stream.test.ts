@@ -169,32 +169,52 @@ describe('SseFrameParser & Bearer-SSE client', () => {
     expect(callCount).toBe(1)
   })
 
-  it('resets lastSeq on seqReset, streamEpoch change, or latestSeq regression, and notifies replay_gap', async () => {
+  it('sends epoch on reconnect for seqReset and aborts+re-pulls afterSeq=0 immediately if epochChanged arrives with seqReset=false', async () => {
     let callCount = 0
+    const seenUrls: string[] = []
     const resyncEvents: Array<{ reason: string; streamEpoch: string | null }> = []
     const receivedFrames: Array<{ seq: number; text?: string | null }> = []
 
     const client = new ZbaClient({
       baseUrl: '/zba/v1',
       token: 'secret-admin-tok',
-      fetchImpl: vi.fn(async () => {
+      fetchImpl: vi.fn(async (url: RequestInfo | URL) => {
+        seenUrls.push(String(url))
         callCount += 1
         if (callCount === 1) {
-          // Simulates reconnect with stale afterSeq=80 -> server reports seqReset=true and emits fresh seq=1,2
+          // Server sees stale afterSeq=80 -> reports seqReset=true and emits fresh seq=1..10
           const f1 = makeFrame({ seq: 1, sessionId: 'sess-1', kind: 'assistant_delta', text: '重启首帧' })
-          const f2 = makeFrame({ seq: 2, sessionId: 'sess-1', kind: 'assistant_delta', text: '续流' })
+          const f10 = makeFrame({ seq: 10, sessionId: 'sess-1', kind: 'assistant_delta', text: '第十帧' })
           return new Response(sseStreamFromChunks([
-            'event: ready\ndata: {"ok":true,"streamEpoch":"hub2:ep1","latestSeq":2,"oldestSeq":1,"replayGap":false,"seqReset":true,"activeRunId":"r-new"}\n\n',
+            'event: ready\ndata: {"ok":true,"streamEpoch":"hub2:ep1","latestSeq":10,"oldestSeq":1,"replayGap":false,"seqReset":true,"activeRunId":"r-new"}\n\n',
             `id: 1\nevent: assistant_delta\ndata: ${JSON.stringify(f1)}\n\n`,
-            `id: 2\nevent: assistant_delta\ndata: ${JSON.stringify(f2)}\n\n`,
+            `id: 10\nevent: assistant_delta\ndata: ${JSON.stringify(f10)}\n\n`,
           ]), { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
         }
-        // Second reconnect changes epoch and reports replayGap after server restart/overflow
-        const f1After = makeFrame({ seq: 1, sessionId: 'sess-1', kind: 'assistant_delta', text: '新纪元首帧' })
+        if (callCount === 2) {
+          // Client sends ?afterSeq=10&epoch=hub2%3Aep1; simulate a stub where server still answers seqReset=false & latestSeq=15 (>= 10), returning only 11..15
+          const f11 = makeFrame({ seq: 11, sessionId: 'sess-1', kind: 'assistant_delta', text: '不该先吃11' })
+          return new Response(sseStreamFromChunks([
+            'event: ready\ndata: {"ok":true,"streamEpoch":"hub3:ep2","latestSeq":15,"oldestSeq":1,"replayGap":false,"seqReset":false,"activeRunId":"r-new2"}\n\n',
+            `id: 11\nevent: assistant_delta\ndata: ${JSON.stringify(f11)}\n\n`,
+          ]), { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+        }
+        if (callCount === 3) {
+          // Immediate zero-delay fallback reconnect with afterSeq=0 recovers frames 1..15
+          const f1 = makeFrame({ seq: 1, sessionId: 'sess-1', kind: 'assistant_delta', text: '新纪元1' })
+          const f15 = makeFrame({ seq: 15, sessionId: 'sess-1', kind: 'assistant_delta', text: '新纪元15' })
+          return new Response(sseStreamFromChunks([
+            'event: ready\ndata: {"ok":true,"streamEpoch":"hub3:ep2","latestSeq":15,"oldestSeq":1,"replayGap":false,"seqReset":false,"activeRunId":"r-new2"}\n\n',
+            `id: 1\nevent: assistant_delta\ndata: ${JSON.stringify(f1)}\n\n`,
+            `id: 15\nevent: assistant_delta\ndata: ${JSON.stringify(f15)}\n\n`,
+          ]), { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+        }
+        // Fourth call sends ?afterSeq=15&epoch=hub3%3Aep2; server reports replayGap and server-inferred seqReset=true
+        const f1New = makeFrame({ seq: 1, sessionId: 'sess-1', kind: 'assistant_delta', text: '服务端纪元重置1' })
         return new Response(sseStreamFromChunks([
-          'event: ready\ndata: {"ok":true,"streamEpoch":"hub3:ep2","latestSeq":1,"oldestSeq":1,"replayGap":false,"seqReset":false,"activeRunId":"r-new2"}\n\n',
-          `id: 1\nevent: assistant_delta\ndata: ${JSON.stringify(f1After)}\n\n`,
           'event: ready\ndata: {"ok":true,"streamEpoch":"hub3:ep2","latestSeq":600,"oldestSeq":89,"replayGap":true,"seqReset":false,"activeRunId":"r-new2"}\n\n',
+          'event: ready\ndata: {"ok":true,"streamEpoch":"hub4:ep3","latestSeq":20,"oldestSeq":1,"replayGap":false,"seqReset":true,"activeRunId":"r-new3"}\n\n',
+          `id: 1\nevent: assistant_delta\ndata: ${JSON.stringify(f1New)}\n\n`,
         ], true), { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
       }) as unknown as typeof fetch,
     })
@@ -208,19 +228,36 @@ describe('SseFrameParser & Bearer-SSE client', () => {
     })
 
     await vi.advanceTimersByTimeAsync(20)
-    expect(receivedFrames.map((f) => `${f.seq}:${f.text}`)).toEqual(['1:重启首帧', '2:续流'])
-    expect(handle.lastSeq).toBe(2)
+    expect(seenUrls[0]).toBe('/zba/v1/agent/sessions/sess-1/stream?afterSeq=80')
+    expect(receivedFrames.map((f) => `${f.seq}:${f.text}`)).toEqual(['1:重启首帧', '10:第十帧'])
+    expect(handle.lastSeq).toBe(10)
 
+    // After 1000ms reconnect backoff, call 2 sends &epoch=hub2%3Aep1, detects epochChanged+seqReset=false -> immediate zero-delay call 3 (?afterSeq=0)!
     await vi.advanceTimersByTimeAsync(1000)
+    expect(seenUrls[1]).toBe('/zba/v1/agent/sessions/sess-1/stream?afterSeq=10&epoch=hub2%3Aep1')
+    expect(seenUrls[2]).toBe('/zba/v1/agent/sessions/sess-1/stream?afterSeq=0')
     expect(receivedFrames.map((f) => `${f.seq}:${f.text}`)).toEqual([
       '1:重启首帧',
-      '2:续流',
-      '1:新纪元首帧',
+      '10:第十帧',
+      '1:新纪元1',
+      '15:新纪元15',
+    ])
+
+    // Next reconnect sends &epoch=hub3%3Aep2 -> replayGap + server seqReset=true delivers 1..20 without extra reconnect
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(seenUrls[3]).toBe('/zba/v1/agent/sessions/sess-1/stream?afterSeq=15&epoch=hub3%3Aep2')
+    expect(receivedFrames.map((f) => `${f.seq}:${f.text}`)).toEqual([
+      '1:重启首帧',
+      '10:第十帧',
+      '1:新纪元1',
+      '15:新纪元15',
+      '1:服务端纪元重置1',
     ])
     expect(resyncEvents).toEqual([
       { reason: 'seq_reset', streamEpoch: 'hub2:ep1' },
       { reason: 'seq_reset', streamEpoch: 'hub3:ep2' },
       { reason: 'replay_gap', streamEpoch: 'hub3:ep2' },
+      { reason: 'seq_reset', streamEpoch: 'hub4:ep3' },
     ])
     handle.close()
   })

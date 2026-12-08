@@ -124,6 +124,7 @@ public sealed partial class ZbaEndpoint
             case "agent.sessions.stream":
             {
                 _ = query.GetLong("afterSeq", 0, 0, long.MaxValue);
+                _ = ReadStreamEpochQuery(query);
                 return new ZbaResponse(
                     200,
                     "text/event-stream; charset=utf-8",
@@ -202,6 +203,19 @@ public sealed partial class ZbaEndpoint
         throw new ZbaBadRequestException("invalid_" + name);
     }
 
+    private static string? ReadStreamEpochQuery(ZbaQuery query)
+    {
+        var raw = query.Get("epoch");
+        if (raw is null) return null;
+        if (raw.Length is 0 or > 64) throw new ZbaBadRequestException("invalid_epoch");
+        foreach (var ch in raw)
+        {
+            if (!(char.IsAsciiLetterOrDigit(ch) || ch is ':' or '.' or '_' or '-'))
+                throw new ZbaBadRequestException("invalid_epoch");
+        }
+        return raw;
+    }
+
     public bool TryMatchAgentSessionStream(string? method, string? path, out string sessionId)
     {
         sessionId = string.Empty;
@@ -250,7 +264,8 @@ public sealed partial class ZbaEndpoint
             var query = ZbaQuery.Parse(rawQuery);
             query.AllowOnly(ZbaRoutes.QueryNames("agent.sessions.stream"));
             var afterSeq = query.GetLong("afterSeq", 0, 0, long.MaxValue);
-            return new(true, match.Values["id"], afterSeq, CreateCaller(auth.Principal!), null);
+            var streamEpoch = ReadStreamEpochQuery(query);
+            return new(true, match.Values["id"], afterSeq, CreateCaller(auth.Principal!), null, streamEpoch);
         }
         catch (ZbaBadRequestException ex)
         {

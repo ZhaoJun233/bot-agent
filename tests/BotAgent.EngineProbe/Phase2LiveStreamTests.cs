@@ -57,6 +57,33 @@ internal static class Phase2LiveStreamTests
             && resetSub.ReplayFrames.Count == AgentLiveStreamHub.RingCapacity,
             "Round1 BE P1-4 Subscribe sets SeqReset and replays from 0 when afterSeq exceeds current seq");
 
+        // Round2 BE P1-4: epoch mismatch when new epoch latestSeq >= afterSeq > 0 still forces SeqReset full replay
+        using var epochHub = new AgentLiveStreamHub();
+        for (var i = 1; i <= 15; i++)
+        {
+            epochHub.Publish(new AgentStreamFrame
+            {
+                SessionId = "s-epoch",
+                RunId = "run-ep2",
+                StepIndex = 1,
+                Kind = AgentStreamEventKind.AssistantDelta,
+                Timestamp = now,
+                Text = "ep-" + i,
+            });
+        }
+        using var mismatchSub = epochHub.Subscribe("s-epoch", afterSeq: 10, expectedEpoch: "oldhub:oldep");
+        using var matchSub = epochHub.Subscribe("s-epoch", afterSeq: 10, expectedEpoch: mismatchSub.StreamEpoch);
+        Require(mismatchSub.SeqReset
+            && !mismatchSub.ReplayGap
+            && mismatchSub.LatestSeq == 15
+            && mismatchSub.ReplayFrames.Count == 15
+            && mismatchSub.ReplayFrames[0].Seq == 1
+            && mismatchSub.ReplayFrames[^1].Seq == 15
+            && !matchSub.SeqReset
+            && matchSub.ReplayFrames.Count == 5
+            && matchSub.ReplayFrames[0].Seq == 11,
+            "Round2 BE P1-4 Subscribe validates expectedEpoch even when new latestSeq >= afterSeq > 0");
+
         // Round1 BE P2-4: active subscriber cap (> MaxTrackedSessions) still evicts oldest session & completes subscribers
         using var activePruneHub = new AgentLiveStreamHub();
         var activeSubs = new List<IAgentLiveStreamSubscription>();
