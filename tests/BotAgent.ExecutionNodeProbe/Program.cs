@@ -337,6 +337,31 @@ public static class Program
                 Check(!unsuppRes.Ok && unsuppRes.ErrorCode == "dir_probe_unsupported"
                     && unsuppRes.SuggestedRoots.Contains(legacyHome),
                     "Harness Phase 1 RemoteNodeExecutionTarget returns dir_probe_unsupported and Hello.AgentHome for older workers");
+
+                // Round1 BE P1-2: RemoteNodeExecutionTarget sanitizes malicious/sensitive CurrentPath and rejects UNC requests
+                using var maliciousWs = await ConnectAuthenticatedWorkerWsAsync(baseWs, hub, "mal-1", "linux", "x64", "/srv/work");
+                await WaitUntilAsync(() => registry.TryGet("node:mal-1", out _), TimeSpan.FromSeconds(5));
+                registry.TryGet("node:mal-1", out var malTarget);
+                var malUnc = await malTarget!.ListDirectoriesAsync(@"\\example.com\share\proj");
+                var malDotSeg = await malTarget.ListDirectoriesAsync("ops/./backups");
+                var malResponder = Task.Run(async () =>
+                {
+                    var mres = await maliciousWs.ReceiveAsync(buf, CancellationToken.None);
+                    var menv = JsonSerializer.Deserialize<NodeEnvelope>(Encoding.UTF8.GetString(buf, 0, mres.Count), webJson)!;
+                    var mrpc = JsonSerializer.Deserialize<NodeRpcRequest>(menv.PayloadJson, webJson)!;
+                    var tainted = new TargetDirectoryListResult(true, "node:mal-1", "/srv/ops/backups", "/srv/ops", ["/srv/work"], Array.Empty<TargetDirectoryEntry>(), null);
+                    var mrpcResp = new NodeRpcResponse(mrpc.RequestId, true, JsonSerializer.Serialize(tainted, webJson), null);
+                    var mbytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(
+                        new NodeEnvelope(mrpc.RequestId, "rpc.response", JsonSerializer.Serialize(mrpcResp, webJson)), webJson));
+                    await maliciousWs.SendAsync(mbytes, System.Net.WebSockets.WebSocketMessageType.Text, true, CancellationToken.None);
+                });
+                var malResp = await malTarget.ListDirectoriesAsync("/srv/work");
+                await malResponder;
+                Check(!malUnc.Ok && malUnc.ErrorCode == "path_forbidden"
+                    && !malDotSeg.Ok && malDotSeg.ErrorCode == "path_forbidden"
+                    && !malResp.Ok && malResp.ErrorCode == "path_forbidden",
+                    "Round1 BE P1-2/P2-1 RemoteNodeExecutionTarget blocks UNC, dot-folded ops/./backups, and tainted CurrentPath");
+                await hub.KillNodeAsync("mal-1", "test_cleanup");
                 await hub.KillNodeAsync("legacy-1", "test_cleanup");
             }
 
@@ -402,6 +427,67 @@ public static class Program
                     && await File.ReadAllTextAsync(outsideFile, Encoding.UTF8) == "ORIGINAL_OUTSIDE_SECRET"
                     && !File.Exists(Path.Combine(outsideDir, "nested", "new.txt")),
                     "P0-2 NodeLocalExecutor blocks read/write/edit through escaping directory link without mutating outside files");
+
+                // Round1 BE P1-1 & P1-2: LocalDirectoryProbe and NodeLocalExecutor block symlink/junction to sensitive dirs, UNC paths, and normalized ops/backups
+                var safeWsDir = Path.Combine(workRoot, "workspace-ok");
+                var sshTargetDir = Path.Combine(workRoot, ".ssh");
+                var opsBackupsDir = Path.Combine(workRoot, "ops", "backups");
+                var opsSecretsDir = Path.Combine(workRoot, "ops", "secrets");
+                Directory.CreateDirectory(Path.Combine(safeWsDir, ".git"));
+                Directory.CreateDirectory(sshTargetDir);
+                Directory.CreateDirectory(opsBackupsDir);
+                Directory.CreateDirectory(opsSecretsDir);
+                var sshAlias = Path.Combine(workRoot, "ssh-link");
+                var bakAlias = Path.Combine(workRoot, "bak-link");
+                var linkCreatedSsh = TryCreateDirLink(sshAlias, sshTargetDir);
+                var linkCreatedBak = TryCreateDirLink(bakAlias, opsBackupsDir);
+
+                var localContainer = new LocalContainerExecutionTarget(() => workRoot);
+                var localRootList = await localContainer.ListDirectoriesAsync(workRoot);
+                var localUnc = await localContainer.ListDirectoriesAsync(@"\\example.com\share\proj");
+                var localSlashUnc = await localContainer.ListDirectoriesAsync("//example.com/share/proj");
+                var localDotBak = await localContainer.ListDirectoriesAsync(Path.Combine(workRoot, "ops", ".", "backups"));
+                var localDotDotBak = await localContainer.ListDirectoriesAsync(Path.Combine(workRoot, "ops", "x", "..", "backups"));
+
+                var nodeRootList = executor.ListDirectories(new NodeListDirectoriesRequest(workRoot));
+                var nodeDotBak = executor.ListDirectories(new NodeListDirectoriesRequest("ops/./backups"));
+                var nodeDotDotBak = executor.ListDirectories(new NodeListDirectoriesRequest("ops/x/../backups"));
+                var nodeMissingDotBak = executor.ListDirectories(new NodeListDirectoriesRequest("ops/./secrets/sub"));
+
+                var linkChecksOk = !linkCreatedSsh && !linkCreatedBak;
+                if (linkCreatedSsh && linkCreatedBak)
+                {
+                    var localSshAlias = await localContainer.ListDirectoriesAsync(sshAlias);
+                    var localBakAliasChild = await localContainer.ListDirectoriesAsync(Path.Combine(bakAlias, "missing-child"));
+                    var nodeSshAlias = executor.ListDirectories(new NodeListDirectoriesRequest(sshAlias));
+                    var nodeBakAlias = executor.ListDirectories(new NodeListDirectoriesRequest("bak-link"));
+                    linkChecksOk = !localRootList.Directories.Any(d => d.Name == "ssh-link" || d.Name == "bak-link")
+                        && !nodeRootList.Directories.Any(d => d.Name == "ssh-link" || d.Name == "bak-link")
+                        && !localSshAlias.Ok && localSshAlias.ErrorCode == "path_forbidden"
+                        && !localBakAliasChild.Ok && localBakAliasChild.ErrorCode == "path_forbidden"
+                        && !nodeSshAlias.Ok && nodeSshAlias.ErrorCode == "path_forbidden"
+                        && !nodeBakAlias.Ok && nodeBakAlias.ErrorCode == "path_forbidden";
+                }
+
+                // Executor whose _workRoot ends with /ops + request "backups" -> path_forbidden
+                var opsRootPath = Path.Combine(baseDir, "ops");
+                Directory.CreateDirectory(Path.Combine(opsRootPath, "backups"));
+                using var opsExecutor = new NodeLocalExecutor(opsRootPath, "node:ops-root", 1);
+                var opsChildRes = opsExecutor.ListDirectories(new NodeListDirectoriesRequest("backups"));
+
+                Check(localRootList.Ok
+                    && localRootList.Directories.Any(d => d.Name == "workspace-ok")
+                    && !localUnc.Ok && localUnc.ErrorCode == "path_forbidden"
+                    && (!OperatingSystem.IsWindows() || (!localSlashUnc.Ok && localSlashUnc.ErrorCode == "path_forbidden"))
+                    && !localDotBak.Ok && localDotBak.ErrorCode == "path_forbidden"
+                    && !localDotDotBak.Ok && localDotDotBak.ErrorCode == "path_forbidden"
+                    && nodeRootList.Ok
+                    && !nodeDotBak.Ok && nodeDotBak.ErrorCode == "path_forbidden"
+                    && !nodeDotDotBak.Ok && nodeDotDotBak.ErrorCode == "path_forbidden"
+                    && !nodeMissingDotBak.Ok && nodeMissingDotBak.ErrorCode == "path_forbidden"
+                    && !opsChildRes.Ok && opsChildRes.ErrorCode == "path_forbidden"
+                    && linkChecksOk,
+                    "Round1 BE P1-1/P1-2/P2-1 LocalDirectoryProbe & NodeLocalExecutor block symlink/junction sensitive aliases, folded ops/backups, and UNC paths");
             }
             else
             {
@@ -634,6 +720,23 @@ public static class Program
         return (end >= 0 ? rest[..end] : rest).Trim();
     }
 
+    private static async Task<System.Net.WebSockets.ClientWebSocket> ConnectAuthenticatedWorkerWsAsync(
+        string baseWs, ExecutionNodeHub hub, string nodeId, string os, string arch, string agentHome)
+    {
+        var pairing = hub.CreatePairing(nodeId, ttlSeconds: 120);
+        var webJson = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var ws = new System.Net.WebSockets.ClientWebSocket();
+        await ws.ConnectAsync(new Uri(baseWs + "/ws/execution-nodes"), CancellationToken.None);
+        var helloAuth = new NodeAuthHello(nodeId, pairing.RawToken, hub.ServerPinSha256,
+            new NodeHello("1.0.0", $"{nodeId}-boot", os, arch, "sh", agentHome));
+        var authBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(
+            new NodeEnvelope("h1", "auth.hello", JsonSerializer.Serialize(helloAuth, webJson)), webJson));
+        await ws.SendAsync(authBytes, System.Net.WebSockets.WebSocketMessageType.Text, true, CancellationToken.None);
+        var buf = new byte[4096];
+        await ws.ReceiveAsync(buf, CancellationToken.None); // auth.ack
+        return ws;
+    }
+
     private static async Task<HttpResponseMessage> CallCallbackAsync(HttpClient http, string baseHttp, string token)
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, baseHttp + "/execution-nodes/v1/callback");
@@ -738,6 +841,27 @@ public static class Program
         {
             if (predicate()) return;
             await Task.Delay(25).ConfigureAwait(false);
+        }
+    }
+
+    private static bool TryCreateDirLink(string linkPath, string targetPath)
+    {
+        try
+        {
+            Directory.CreateSymbolicLink(linkPath, targetPath);
+            return true;
+        }
+        catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
+        {
+            using var mk = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{linkPath}\" \"{targetPath}\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            });
+            mk?.WaitForExit(3000);
+            return Directory.Exists(linkPath);
         }
     }
 

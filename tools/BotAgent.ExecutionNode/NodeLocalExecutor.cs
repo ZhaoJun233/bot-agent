@@ -390,18 +390,23 @@ public sealed class NodeLocalExecutor : IDisposable
 
     public TargetDirectoryListResult ListDirectories(NodeListDirectoriesRequest req)
     {
-        var suggested = SensitiveDirectoryFilter.IsSensitivePath(_workRoot)
+        var suggested = SensitiveDirectoryFilter.IsSensitivePath(_workRoot) || SensitiveDirectoryFilter.IsUncOrDevicePath(_workRoot)
             ? Array.Empty<string>()
             : new[] { _workRoot };
         if (!string.IsNullOrEmpty(req.RequestedPath) && SensitiveDirectoryFilter.HasInvalidPathChars(req.RequestedPath))
             return new(false, _targetId, string.Empty, null, suggested, Array.Empty<TargetDirectoryEntry>(), "invalid_path");
-        if (SensitiveDirectoryFilter.IsSensitivePath(req.RequestedPath))
+        if (SensitiveDirectoryFilter.IsUncOrDevicePath(req.RequestedPath) || SensitiveDirectoryFilter.IsSensitivePath(req.RequestedPath))
             return new(false, _targetId, string.Empty, null, suggested, Array.Empty<TargetDirectoryEntry>(), "path_forbidden");
 
         var resolved = ResolveContainedPath(req.RequestedPath, allowMissing: false, defaultToRoot: true, baseDir: _workRoot);
         if (resolved is null)
             return new(false, _targetId, string.Empty, null, suggested, Array.Empty<TargetDirectoryEntry>(), "path_outside_work_root");
-        var dirInfo = new DirectoryInfo(resolved);
+        if (SensitiveDirectoryFilter.IsUncOrDevicePath(resolved) || SensitiveDirectoryFilter.IsSensitivePath(resolved))
+            return new(false, _targetId, string.Empty, null, suggested, Array.Empty<TargetDirectoryEntry>(), "path_forbidden");
+        if (!TryResolveContainedRealDirectory(resolved, out var realDir, out var resolveError) || realDir is null)
+            return new(false, _targetId, string.Empty, null, suggested, Array.Empty<TargetDirectoryEntry>(), resolveError ?? "path_forbidden");
+
+        var dirInfo = new DirectoryInfo(realDir);
         if (!dirInfo.Exists)
             return new(false, _targetId, resolved, null, suggested, Array.Empty<TargetDirectoryEntry>(), "directory_not_found");
 
@@ -411,8 +416,11 @@ public sealed class NodeLocalExecutor : IDisposable
             foreach (var sub in dirInfo.EnumerateDirectories())
             {
                 if (SensitiveDirectoryFilter.IsSensitiveDirectoryName(sub.Name)
+                    || SensitiveDirectoryFilter.IsUncOrDevicePath(sub.FullName)
                     || SensitiveDirectoryFilter.IsSensitivePath(sub.FullName)
-                    || HasEscapingSymlinkInChain(sub.FullName))
+                    || HasEscapingSymlinkInChain(sub.FullName)
+                    || !TryResolveContainedRealDirectory(sub.FullName, out var subReal, out _)
+                    || string.IsNullOrWhiteSpace(subReal))
                 {
                     continue;
                 }
@@ -556,12 +564,112 @@ public sealed class NodeLocalExecutor : IDisposable
                 return true;
             }
 
-            if (resolved is null) return true;
-            var targetFull = NormalizeDir(resolved.FullName);
+            if (resolved is null
+                || !SensitiveDirectoryFilter.TryNormalizeLinkTargetPath(resolved.FullName, out var normalizedTarget))
+            {
+                return true;
+            }
+            var targetFull = NormalizeDir(normalizedTarget);
             if (!IsWithinWorkRoot(targetFull)) return true;
             current = targetFull;
         }
         return false;
+    }
+
+    private bool TryResolveContainedRealDirectory(string candidateFullPath, out string? realPath, out string? errorCode)
+    {
+        realPath = null;
+        errorCode = null;
+        var full = NormalizeDir(candidateFullPath);
+        if (!IsWithinWorkRoot(full))
+        {
+            errorCode = "path_outside_work_root";
+            return false;
+        }
+        if (SensitiveDirectoryFilter.IsSensitivePath(full))
+        {
+            errorCode = "path_forbidden";
+            return false;
+        }
+
+        var baseRoot = IsUnderPrefix(full, _workRoot) ? _workRoot : _realWorkRoot;
+        var relative = Path.GetRelativePath(baseRoot, full);
+        if (relative == ".")
+        {
+            realPath = baseRoot;
+            return true;
+        }
+
+        var current = baseRoot;
+        var hops = 0;
+        foreach (var seg in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (seg == ".") continue;
+            if (seg == "..")
+            {
+                errorCode = "path_outside_work_root";
+                return false;
+            }
+
+            current = Path.Combine(current, seg);
+            if (SensitiveDirectoryFilter.IsSensitivePath(current))
+            {
+                errorCode = "path_forbidden";
+                return false;
+            }
+
+            var dir = new DirectoryInfo(current);
+            var isLink = dir.LinkTarget is not null || (dir.Exists && dir.Attributes.HasFlag(FileAttributes.ReparsePoint));
+            if (!isLink)
+            {
+                if (!dir.Exists)
+                {
+                    realPath = full;
+                    return true;
+                }
+                continue;
+            }
+
+            if (++hops > 16)
+            {
+                errorCode = "path_forbidden";
+                return false;
+            }
+
+            FileSystemInfo? resolved;
+            try { resolved = dir.ResolveLinkTarget(returnFinalTarget: true); }
+            catch (Exception) { errorCode = "path_forbidden"; return false; }
+
+            if (resolved is null
+                || !SensitiveDirectoryFilter.TryNormalizeLinkTargetPath(resolved.FullName, out var normalizedTarget))
+            {
+                errorCode = "path_forbidden";
+                return false;
+            }
+
+            var targetFull = NormalizeDir(normalizedTarget);
+            if (!IsWithinWorkRoot(targetFull))
+            {
+                errorCode = "path_outside_work_root";
+                return false;
+            }
+            if (SensitiveDirectoryFilter.IsSensitivePath(targetFull) || !new DirectoryInfo(targetFull).Exists)
+            {
+                errorCode = "path_forbidden";
+                return false;
+            }
+
+            current = targetFull;
+        }
+
+        if (SensitiveDirectoryFilter.IsSensitivePath(current))
+        {
+            errorCode = "path_forbidden";
+            return false;
+        }
+
+        realPath = current;
+        return true;
     }
 
     private static string? TryResolveRealDirectoryPath(string dirPath)

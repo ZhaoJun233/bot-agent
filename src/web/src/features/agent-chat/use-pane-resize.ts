@@ -11,6 +11,7 @@ export const RIGHT_MIN_WIDTH = 280
 export const RIGHT_MAX_WIDTH = 600
 
 export const CENTER_MIN_WIDTH = 420
+export const PANE_RESIZER_WIDTH = 1
 export const LEFT_RESIZE_MIN_VIEWPORT = 901
 export const RIGHT_DOCK_MIN_VIEWPORT = 1180
 export const RIGHT_AUTO_DOCK_MIN_VIEWPORT = 1440
@@ -49,7 +50,10 @@ export function clampPaneWidths(
 
   const fixedLeft = !options.leftVisible ? 0 : options.leftRail ? SIDEBAR_RAIL_WIDTH : left
   const fixedRight = options.rightDocked ? right : 0
-  const maxTotalPanes = Math.max(0, viewportWidth - CENTER_MIN_WIDTH)
+  const totalResizerWidth =
+    (options.leftVisible && !options.leftRail ? PANE_RESIZER_WIDTH : 0)
+    + (options.rightDocked ? PANE_RESIZER_WIDTH : 0)
+  const maxTotalPanes = Math.max(0, viewportWidth - CENTER_MIN_WIDTH - totalResizerWidth)
 
   if (!options.leftVisible || options.leftRail) {
     if (options.rightDocked && fixedLeft + right > maxTotalPanes) {

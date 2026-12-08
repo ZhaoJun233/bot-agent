@@ -93,6 +93,23 @@ internal static partial class ZbaOpenApi
         }
 
         if (template == "/zba/v1/logs/feed") parameters.Add(LogFeedCursorParameter());
+        if (template == "/zba/v1/agent/directories")
+        {
+            parameters.Add(new JsonObject
+            {
+                ["name"] = "targetId",
+                ["in"] = "query",
+                ["required"] = false,
+                ["schema"] = String()
+            });
+            parameters.Add(new JsonObject
+            {
+                ["name"] = "path",
+                ["in"] = "query",
+                ["required"] = false,
+                ["schema"] = String()
+            });
+        }
         if (template == "/zba/v1/agent/sessions/{id}/stream")
         {
             parameters.Add(new JsonObject

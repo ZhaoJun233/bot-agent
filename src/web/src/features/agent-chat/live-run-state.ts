@@ -34,6 +34,7 @@ export interface LiveRunState {
   reasonCode: string | null
   startedAtMs: number
   lastSeq: number
+  hasRunStart: boolean
   steps: readonly LiveRunStepState[]
   awaitingPersistence: boolean
 }
@@ -160,6 +161,7 @@ export function applyStreamFrame(
         reasonCode: null,
         startedAtMs: frameMs,
         lastSeq: frame.seq,
+        hasRunStart: frame.kind === 'run_started',
         steps: [],
         awaitingPersistence: false,
       }
@@ -174,6 +176,7 @@ export function applyStreamFrame(
         ...base,
         status: 'running',
         startedAtMs: frameMs,
+        hasRunStart: true,
         awaitingPersistence: false,
       }
 

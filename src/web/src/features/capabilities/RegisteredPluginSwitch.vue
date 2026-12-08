@@ -206,14 +206,14 @@ onBeforeUnmount(() => { alive = false; ++sequence })
 .plugin-switch-control { min-height: 30px; cursor: pointer; }
 .minimal-state { font-size: var(--text-xs); font-weight: 500; color: var(--text-muted); white-space: nowrap; }
 .plugin-switch-control input { appearance: none; width: 38px; height: 22px; min-height: 22px; padding: 0; flex: none; margin: 0; border: 1px solid var(--border-input); border-radius: 0; background: var(--border-strong); cursor: pointer; transition: background-color var(--duration-fast) var(--ease); }
-.plugin-switch-control input::before { content: ''; display: block; width: 16px; height: 16px; margin: 2px; border-radius: 0; background: #ffffff; transition: transform var(--duration-fast) var(--ease); }
+.plugin-switch-control input::before { content: ''; display: block; width: 16px; height: 16px; margin: 2px; border-radius: 0; background: var(--surface); transition: transform var(--duration-fast) var(--ease), background-color var(--duration-fast) var(--ease); }
 .plugin-switch-control input:checked { background: var(--primary); border-color: var(--primary); }
-.plugin-switch-control input:checked::before { transform: translateX(16px); }
+.plugin-switch-control input:checked::before { background: var(--on-primary); transform: translateX(16px); }
 .plugin-switch-control input:disabled { opacity: 0.5; cursor: not-allowed; }
 .plugin-switch-control input:focus-visible { outline: 3px solid var(--accent-deep); outline-offset: 2px; }
 .plugin-switch-track { width: 36px; height: 20px; border-radius: 0; background: var(--border-strong); }
-.plugin-switch-track span { display: block; width: 14px; height: 14px; margin: 3px; border-radius: 0; background: #ffffff; }
+.plugin-switch-track span { display: block; width: 14px; height: 14px; margin: 3px; border-radius: 0; background: var(--surface); transition: transform var(--duration-fast) var(--ease), background-color var(--duration-fast) var(--ease); }
 .plugin-switch-button[aria-checked="true"] .plugin-switch-track { background: var(--primary); }
-.plugin-switch-button[aria-checked="true"] .plugin-switch-track span { transform: translateX(16px); }
+.plugin-switch-button[aria-checked="true"] .plugin-switch-track span { background: var(--on-primary); transform: translateX(16px); }
 @media (max-width: 640px) { .plugin-switch-control { min-height: 44px; } }
 </style>

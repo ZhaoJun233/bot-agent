@@ -47,6 +47,8 @@ public sealed class MockOpenAi : IDisposable
     public int CompletionTokens { get; set; }
     public Func<JsonObject?, string?>? ReplySelector { get; set; }
     public Func<JsonObject?, JsonObject?>? RawMessageSelector { get; set; }
+    /// <summary>Optional per-chunk delay for SSE responses so coalescing hubs emit distinct frames under test.</summary>
+    public int SseChunkDelayMs { get; set; }
     public Func<JsonObject?, IReadOnlyList<string>?>? SseChunksSelector { get; set; }
 
     /// <summary>收到的请求体（已解析）。</summary>
@@ -546,7 +548,7 @@ public sealed class MockOpenAi : IDisposable
             && SseChunksSelector?.Invoke(payload) is { Count: > 0 } sseChunks)
         {
             if (responseDelayMs > 0) await Task.Delay(responseDelayMs);
-            await WriteSseCompletionAsync(context, sseChunks);
+            await WriteSseCompletionAsync(context, sseChunks, SseChunkDelayMs);
             return;
         }
 
@@ -706,7 +708,7 @@ public sealed class MockOpenAi : IDisposable
         context.Response.Close();
     }
 
-    private static async Task WriteSseCompletionAsync(HttpListenerContext context, IReadOnlyList<string> chunks)
+    private static async Task WriteSseCompletionAsync(HttpListenerContext context, IReadOnlyList<string> chunks, int chunkDelayMs)
     {
         context.Response.StatusCode = 200;
         context.Response.ContentType = "text/event-stream; charset=utf-8";
@@ -716,6 +718,10 @@ public sealed class MockOpenAi : IDisposable
             var bytes = Encoding.UTF8.GetBytes($"data: {chunk}\n\n");
             await context.Response.OutputStream.WriteAsync(bytes);
             await context.Response.OutputStream.FlushAsync();
+            if (chunkDelayMs > 0)
+            {
+                await Task.Delay(chunkDelayMs);
+            }
         }
         var doneBytes = Encoding.UTF8.GetBytes("data: [DONE]\n\n");
         await context.Response.OutputStream.WriteAsync(doneBytes);

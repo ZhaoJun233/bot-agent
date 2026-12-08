@@ -1,7 +1,9 @@
+using System.Text.Json.Nodes;
 using BotAgent.Domain.Agent;
 using BotAgent.Domain.Management;
 using BotAgent.Domain.Ports;
 using BotAgent.Domain.Scheduler;
+using BotAgent.Engine.Agent;
 using BotAgent.Panel;
 
 namespace BotAgent.Adapters.Panel;
@@ -70,7 +72,8 @@ internal sealed class AgentSessionStreamHandler : IDisposable
             () => Volatile.Read(ref _disposed) == 0 && _endpoint.IsStreamStillAuthorized(req.Method, req.Path, headers, remoteAddress),
             authGate,
             WebUiServer.SseWriteTimeout,
-            disposeStream: false);
+            disposeStream: false,
+            queueCapacity: AgentLiveStreamHub.SubscriberQueueCapacity + 64);
 
         if (!TryRegisterClient(sseClient, out var regError))
         {
@@ -174,10 +177,32 @@ internal sealed class AgentSessionStreamHandler : IDisposable
         IAgentLiveStreamSubscription subscription,
         CancellationToken ct)
     {
-        if (!sseClient.TryEnqueueEvent("ready", "{\"ok\":true}")) return;
-        foreach (var frame in subscription.ReplayFrames)
+        var readyPayload = new JsonObject
         {
-            if (!EnqueueFrame(sseClient, frame)) return;
+            ["ok"] = true,
+            ["streamEpoch"] = subscription.StreamEpoch,
+            ["latestSeq"] = subscription.LatestSeq,
+            ["oldestSeq"] = subscription.OldestBufferedSeq is long oldest ? JsonValue.Create(oldest) : null,
+            ["replayGap"] = subscription.ReplayGap,
+            ["seqReset"] = subscription.SeqReset,
+            ["activeRunId"] = subscription.ActiveRunId is not null ? JsonValue.Create(subscription.ActiveRunId) : null,
+        }.ToJsonString();
+
+        try
+        {
+            // Write handshake and replay under direct backpressure so 512-frame bursts never overflow the live queue.
+            await sseClient.SendEventAsync("ready", readyPayload, ct).ConfigureAwait(false);
+            foreach (var frame in subscription.ReplayFrames)
+            {
+                var wireKind = AgentStreamEventCodecs.ToWireValue(frame.Kind);
+                var json = ZbaEndpoint.SerializeStreamFrameJson(frame);
+                await sseClient.SendEventWithIdAsync(frame.Seq, wireKind, json, ct).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or UnauthorizedAccessException or TimeoutException or IOException)
+        {
+            sseClient.Dispose();
+            return;
         }
 
         using var loopCts = CancellationTokenSource.CreateLinkedTokenSource(ct);

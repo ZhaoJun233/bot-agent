@@ -692,6 +692,24 @@ for (const theme of THEMES) {
           await saveShot(page, `p5-${vp.width}-${theme}-chat-expanded`)
 
           // 2d. Widen right companion pane >= 420px via keyboard resizer -> short Chinese tab labels appear
+          // Round1 FE P2-3: desktop docked shell uses single 1px hairline dividers (sidebar & docked drawer drop redundant borders)
+          const singleHairline = await page.evaluate(() => {
+            const sb = document.querySelector('.agw-sidebar')
+            const dr = document.querySelector('.agw-inspector-drawer.is-docked')
+            const lr = document.querySelector('[data-testid="agent-left-resizer"]')
+            const rr = document.querySelector('[data-testid="agent-right-resizer"]')
+            return {
+              sidebarRight: sb ? getComputedStyle(sb).borderRightWidth : '',
+              drawerLeft: dr ? getComputedStyle(dr).borderLeftWidth : '',
+              leftResizerWidth: lr ? lr.getBoundingClientRect().width : 0,
+              rightResizerWidth: rr ? rr.getBoundingClientRect().width : 0,
+            }
+          })
+          expect(singleHairline.sidebarRight).toBe('0px')
+          expect(singleHairline.drawerLeft).toBe('0px')
+          expect(singleHairline.leftResizerWidth).toBe(1)
+          expect(singleHairline.rightResizerWidth).toBe(1)
+
           const rightResizer = page.getByTestId('agent-right-resizer')
           await expect(rightResizer).toBeVisible()
           await rightResizer.focus()
@@ -715,7 +733,7 @@ for (const theme of THEMES) {
           await expect(page.getByTestId('agent-cwd-picker')).toHaveCount(0)
           await expect(page.getByTestId('agent-sidebar-cwd-trigger')).toContainText('E:\\bot\\repos\\bot-agent')
 
-          // 2f. Settings Hub (Overview & Configuration) in all 4 themes
+          // 2f. Settings Hub (Overview & Configuration) in all 4 themes + Round1 FE P1-3 UiSwitch WCAG audit
           await openSettingsHub(page)
           await expect(page.getByTestId('overview')).toBeVisible()
           await assertNoOverflow(page)
@@ -723,6 +741,47 @@ for (const theme of THEMES) {
 
           await goToSettingsSection(page, 'configuration')
           await expect(page.getByTestId('config-fields')).toBeVisible()
+          const switchAudit = await page.evaluate(() => {
+            const parseRgb = (raw: string): [number, number, number] => {
+              const m = raw.match(/\d+(\.\d+)?/g) ?? ['0', '0', '0']
+              return [Number(m[0]) / 255, Number(m[1]) / 255, Number(m[2]) / 255]
+            }
+            const lum = (rgb: [number, number, number]): number => {
+              const lin = rgb.map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+              return 0.2126 * lin[0]! + 0.7152 * lin[1]! + 0.0722 * lin[2]!
+            }
+            const ratio = (a: string, b: string): number => {
+              const la = lum(parseRgb(a))
+              const lb = lum(parseRgb(b))
+              return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
+            }
+            const rootCss = getComputedStyle(document.documentElement)
+            const sw = document.querySelector('.ui-switch-input')
+            const thumbBg = sw ? getComputedStyle(sw, '::before').backgroundColor : ''
+            const trackBg = sw ? getComputedStyle(sw).backgroundColor : ''
+            const onPrimary = rootCss.getPropertyValue('--on-primary')
+            const primary = rootCss.getPropertyValue('--primary')
+            const badText = rootCss.getPropertyValue('--bad-text')
+            const badBg = rootCss.getPropertyValue('--bad-bg')
+            const parseHex = (h: string): string => {
+              let s = h.trim().replace(/^#/, '')
+              if (s.length === 3) {
+                s = [...s].map((ch) => ch + ch).join('')
+              }
+              return `rgb(${parseInt(s.slice(0, 2), 16)}, ${parseInt(s.slice(2, 4), 16)}, ${parseInt(s.slice(4, 6), 16)})`
+            }
+            return {
+              switchFound: Boolean(sw),
+              currentThumbRatio: sw ? Number(ratio(thumbBg, trackBg).toFixed(2)) : 0,
+              checkedThumbRatio: Number(ratio(parseHex(onPrimary), parseHex(primary)).toFixed(2)),
+              badTextRatio: Number(ratio(parseHex(badText), parseHex(badBg)).toFixed(2)),
+            }
+          })
+          expect(switchAudit.checkedThumbRatio, `[${theme}] switch checked thumb >= 3.0:1`).toBeGreaterThanOrEqual(3.0)
+          if (switchAudit.switchFound) {
+            expect(switchAudit.currentThumbRatio, `[${theme}] switch current thumb >= 3.0:1`).toBeGreaterThanOrEqual(3.0)
+          }
+          expect(switchAudit.badTextRatio, `[${theme}] --bad-text on --bad-bg >= 4.5:1`).toBeGreaterThanOrEqual(4.5)
           await assertNoOverflow(page)
           await saveShot(page, `p5-${vp.width}-${theme}-config`)
         } else if (vp.width === 1920) {
@@ -735,6 +794,9 @@ for (const theme of THEMES) {
           await expect(page.getByTestId('agent-companion-dock')).toHaveCount(0)
           await page.getByTestId('agent-companion-toggle').click()
           await expect(page.getByTestId('agent-companion-dock')).toBeVisible()
+          const rightResizer = page.getByTestId('agent-right-resizer')
+          await rightResizer.focus()
+          await page.keyboard.press('End')
           const centerBox = await page.locator('.agw-center-col').boundingBox()
           expect(centerBox).not.toBeNull()
           expect(centerBox!.width).toBeGreaterThanOrEqual(420)

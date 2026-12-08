@@ -70,12 +70,7 @@ internal sealed class AgentStreamTurnAccumulator
         string fallbackReason,
         Func<AgentModelStreamChunk, ValueTask> onChunk)
     {
-        var flushed = new List<(bool IsReasoning, string Text)>();
-        _splitter.Flush((isReasoning, text) => flushed.Add((isReasoning, text)));
-        foreach (var (isReasoning, text) in flushed)
-        {
-            await EmitSplitSegmentAsync(isReasoning, text, onChunk).ConfigureAwait(false);
-        }
+        await FlushSplitterAsync(onChunk).ConfigureAwait(false);
 
         var calls = BuildToolCalls();
         string? contentText = _content.Length == 0 ? null : _content.ToString();
@@ -127,10 +122,22 @@ internal sealed class AgentStreamTurnAccumulator
             ReasoningText: _reasoning.Length == 0 ? null : _reasoning.ToString());
     }
 
+    private async ValueTask FlushSplitterAsync(Func<AgentModelStreamChunk, ValueTask> onChunk)
+    {
+        var flushed = new List<(bool IsReasoning, string Text)>();
+        _splitter.Flush((isReasoning, text) => flushed.Add((isReasoning, text)));
+        foreach (var (isReasoning, text) in flushed)
+        {
+            await EmitSplitSegmentAsync(isReasoning, text, onChunk).ConfigureAwait(false);
+        }
+    }
+
     private async ValueTask ApplyContentDeltaAsync(string contentDelta, Func<AgentModelStreamChunk, ValueTask> onChunk)
     {
         if (_hasNativeReasoning)
         {
+            // Flush any leading content buffered before native reasoning arrived so ordering stays intact.
+            await FlushSplitterAsync(onChunk).ConfigureAwait(false);
             await EmitSplitSegmentAsync(isReasoning: false, contentDelta, onChunk).ConfigureAwait(false);
             return;
         }

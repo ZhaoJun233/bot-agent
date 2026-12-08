@@ -193,6 +193,16 @@ internal static class PhaseCAgentSessionChecks
             && !endpoint.IsStreamStillAuthorized("GET", "/zba/v1/agent/sessions/s-1/stream",
                 new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Authorization"] = "Bearer c-read-tok" }, "203.0.113.10"),
             "Harness Phase 2 ZbaEndpoint stream auth helpers validate Bearer + afterSeq and recheck admin scope");
+
+        // 8. Round1 BE P2-4: /zba/v1/openapi.json documents targetId & path query params on /zba/v1/agent/directories
+        var openapiRes = await Send("GET", "/zba/v1/openapi.json", "c-read-tok");
+        var dirOpNode = openapiRes.Status == 200
+            ? System.Text.Json.Nodes.JsonNode.Parse(openapiRes.Body)?["paths"]?["/zba/v1/agent/directories"]?["get"]?["parameters"]?.AsArray()
+            : null;
+        var hasTargetParam = dirOpNode?.Any(p => p?["name"]?.GetValue<string>() == "targetId" && p?["in"]?.GetValue<string>() == "query") == true;
+        var hasPathParam = dirOpNode?.Any(p => p?["name"]?.GetValue<string>() == "path" && p?["in"]?.GetValue<string>() == "query") == true;
+        check(hasTargetParam && hasPathParam,
+            "Round1 BE P2-4 /zba/v1/openapi.json declares targetId and path query parameters for /zba/v1/agent/directories");
     }
 
     private sealed class InMemoryAgentZbaBackend : IZbaBackend

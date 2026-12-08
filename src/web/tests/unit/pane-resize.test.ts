@@ -6,6 +6,7 @@ import {
   LEFT_DEFAULT_WIDTH,
   LEFT_MAX_WIDTH,
   LEFT_MIN_WIDTH,
+  PANE_RESIZER_WIDTH,
   PANE_WIDTHS_STORAGE_KEY,
   RIGHT_DEFAULT_WIDTH,
   RIGHT_MAX_WIDTH,
@@ -30,14 +31,15 @@ describe('clampPaneWidths & usePaneResize', () => {
     ).toEqual({ left: LEFT_MAX_WIDTH, right: RIGHT_MIN_WIDTH })
   })
 
-  it('protects >= 420px center reading width when left + right panes exceed viewport', () => {
+  it('protects >= 420px center reading width and 2px resizers when left + right panes exceed viewport', () => {
     const narrow = clampPaneWidths(
       { left: 420, right: 550 },
       1180,
       { leftVisible: true, leftRail: false, rightDocked: true, activeSide: 'right' }
     )
-    expect(narrow.left + narrow.right).toBeLessThanOrEqual(1180 - CENTER_MIN_WIDTH)
-    expect(1180 - narrow.left - narrow.right).toBeGreaterThanOrEqual(CENTER_MIN_WIDTH)
+    const totalResizers = 2 * PANE_RESIZER_WIDTH
+    expect(narrow.left + narrow.right + totalResizers).toBeLessThanOrEqual(1180 - CENTER_MIN_WIDTH)
+    expect(1180 - narrow.left - narrow.right - totalResizers).toBeGreaterThanOrEqual(CENTER_MIN_WIDTH)
   })
 
   it('persists only non-sensitive widths to botagent.ui.agentPaneWidths.v1 and survives invalid storage', () => {

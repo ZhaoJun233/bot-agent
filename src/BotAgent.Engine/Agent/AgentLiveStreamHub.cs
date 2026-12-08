@@ -18,6 +18,7 @@ public sealed class AgentLiveStreamHub : IAgentLiveStreamHub, IDisposable
 
     private readonly object _sessionsGate = new();
     private readonly Dictionary<string, SessionStreamState> _sessions = new(StringComparer.Ordinal);
+    private readonly string _hubEpoch = Guid.NewGuid().ToString("N")[..12];
     private int _disposed;
 
     public AgentStreamFrame Publish(AgentStreamFrame frame)
@@ -31,7 +32,7 @@ public sealed class AgentLiveStreamHub : IAgentLiveStreamHub, IDisposable
         lock (_sessionsGate)
         {
             if (_disposed != 0) return frame;
-            var state = GetOrCreateSessionLocked(frame.SessionId);
+            var state = GetOrCreateSessionLocked(frame.SessionId, ref evicted);
             stamped = state.Publish(frame, ref evicted);
         }
 
@@ -52,8 +53,8 @@ public sealed class AgentLiveStreamHub : IAgentLiveStreamHub, IDisposable
         lock (_sessionsGate)
         {
             if (_disposed != 0) return Subscription.Empty;
-            var state = GetOrCreateSessionLocked(sessionId);
-            sub = state.Subscribe(afterSeq, () => RemoveSubscription(sessionId, null), ref evicted);
+            var state = GetOrCreateSessionLocked(sessionId, ref evicted);
+            sub = state.Subscribe(afterSeq, _hubEpoch, () => RemoveSubscription(sessionId, null), ref evicted);
             sub.AttachDetach(() => RemoveSubscription(sessionId, sub));
         }
 
@@ -91,7 +92,7 @@ public sealed class AgentLiveStreamHub : IAgentLiveStreamHub, IDisposable
         CompleteEvicted(all);
     }
 
-    private SessionStreamState GetOrCreateSessionLocked(string sessionId)
+    private SessionStreamState GetOrCreateSessionLocked(string sessionId, ref List<Subscription>? evicted)
     {
         if (_sessions.TryGetValue(sessionId, out var existing))
         {
@@ -100,7 +101,7 @@ public sealed class AgentLiveStreamHub : IAgentLiveStreamHub, IDisposable
 
         if (_sessions.Count >= MaxTrackedSessions)
         {
-            PruneOldestIdleSessionLocked();
+            PruneOldestSessionLocked(ref evicted);
         }
 
         var created = new SessionStreamState();
@@ -108,22 +109,35 @@ public sealed class AgentLiveStreamHub : IAgentLiveStreamHub, IDisposable
         return created;
     }
 
-    private void PruneOldestIdleSessionLocked()
+    private void PruneOldestSessionLocked(ref List<Subscription>? evicted)
     {
-        string? oldestKey = null;
-        var oldestTick = long.MaxValue;
+        string? oldestIdleKey = null;
+        var oldestIdleTick = long.MaxValue;
+        string? oldestAnyKey = null;
+        var oldestAnyTick = long.MaxValue;
+
         foreach (var (key, state) in _sessions)
         {
-            if (state.SubscriberCount == 0 && state.LastActivityTick < oldestTick)
+            if (state.LastActivityTick < oldestAnyTick)
             {
-                oldestTick = state.LastActivityTick;
-                oldestKey = key;
+                oldestAnyTick = state.LastActivityTick;
+                oldestAnyKey = key;
+            }
+            if (state.SubscriberCount == 0 && state.LastActivityTick < oldestIdleTick)
+            {
+                oldestIdleTick = state.LastActivityTick;
+                oldestIdleKey = key;
             }
         }
 
-        if (oldestKey is not null)
+        var victimKey = oldestIdleKey ?? oldestAnyKey;
+        if (victimKey is not null && _sessions.Remove(victimKey, out var victimState))
         {
-            _sessions.Remove(oldestKey);
+            if (victimState.SubscriberCount > 0)
+            {
+                evicted ??= [];
+                victimState.DrainSubscribers(evicted);
+            }
         }
     }
 
@@ -152,7 +166,9 @@ public sealed class AgentLiveStreamHub : IAgentLiveStreamHub, IDisposable
     {
         private readonly Queue<AgentStreamFrame> _ring = new(RingCapacity);
         private readonly List<Subscription> _subscribers = new();
+        private readonly string _stateEpoch = Guid.NewGuid().ToString("N")[..8];
         private long _nextSeq;
+        private string? _activeRunId;
 
         public long LastActivityTick { get; private set; } = Stopwatch.GetTimestamp();
         public int SubscriberCount => _subscribers.Count;
@@ -162,6 +178,20 @@ public sealed class AgentLiveStreamHub : IAgentLiveStreamHub, IDisposable
             var seq = ++_nextSeq;
             var stamped = frame with { Seq = seq };
             LastActivityTick = Stopwatch.GetTimestamp();
+
+            if (frame.Kind is AgentStreamEventKind.RunCompleted
+                or AgentStreamEventKind.RunFailed
+                or AgentStreamEventKind.RunCancelled)
+            {
+                if (string.Equals(_activeRunId, frame.RunId, StringComparison.Ordinal))
+                {
+                    _activeRunId = null;
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(frame.RunId))
+            {
+                _activeRunId = frame.RunId;
+            }
 
             _ring.Enqueue(stamped);
             while (_ring.Count > RingCapacity)
@@ -183,7 +213,7 @@ public sealed class AgentLiveStreamHub : IAgentLiveStreamHub, IDisposable
             return stamped;
         }
 
-        public Subscription Subscribe(long afterSeq, Action onDisposePlaceholder, ref List<Subscription>? evicted)
+        public Subscription Subscribe(long afterSeq, string hubEpoch, Action onDisposePlaceholder, ref List<Subscription>? evicted)
         {
             LastActivityTick = Stopwatch.GetTimestamp();
             while (_subscribers.Count >= MaxSubscribersPerSession)
@@ -194,8 +224,22 @@ public sealed class AgentLiveStreamHub : IAgentLiveStreamHub, IDisposable
                 evicted.Add(oldest);
             }
 
-            var replay = GetReplayFrames(afterSeq);
-            var sub = new Subscription(replay, onDisposePlaceholder);
+            var normalizedAfter = Math.Max(0, afterSeq);
+            var seqReset = normalizedAfter > 0 && normalizedAfter > _nextSeq;
+            var effectiveAfter = seqReset ? 0 : normalizedAfter;
+            long? oldestBufferedSeq = _ring.Count > 0 ? _ring.Peek().Seq : null;
+            var replayGap = !seqReset && effectiveAfter > 0 && oldestBufferedSeq.HasValue && oldestBufferedSeq.Value > effectiveAfter + 1;
+
+            var replay = GetReplayFrames(effectiveAfter);
+            var sub = new Subscription(
+                replay,
+                streamEpoch: $"{hubEpoch}:{_stateEpoch}",
+                latestSeq: _nextSeq,
+                oldestBufferedSeq: oldestBufferedSeq,
+                replayGap: replayGap,
+                seqReset: seqReset,
+                activeRunId: _activeRunId,
+                onDisposePlaceholder);
             _subscribers.Add(sub);
             return sub;
         }
@@ -229,9 +273,23 @@ public sealed class AgentLiveStreamHub : IAgentLiveStreamHub, IDisposable
         private int _overflowed;
         private int _disposed;
 
-        public Subscription(IReadOnlyList<AgentStreamFrame> replayFrames, Action onDispose)
+        public Subscription(
+            IReadOnlyList<AgentStreamFrame> replayFrames,
+            string streamEpoch,
+            long latestSeq,
+            long? oldestBufferedSeq,
+            bool replayGap,
+            bool seqReset,
+            string? activeRunId,
+            Action onDispose)
         {
             ReplayFrames = replayFrames;
+            StreamEpoch = streamEpoch;
+            LatestSeq = latestSeq;
+            OldestBufferedSeq = oldestBufferedSeq;
+            ReplayGap = replayGap;
+            SeqReset = seqReset;
+            ActiveRunId = activeRunId;
             _onDispose = onDispose;
             _channel = Channel.CreateBounded<AgentStreamFrame>(
                 new BoundedChannelOptions(SubscriberQueueCapacity)
@@ -245,6 +303,12 @@ public sealed class AgentLiveStreamHub : IAgentLiveStreamHub, IDisposable
         }
 
         public IReadOnlyList<AgentStreamFrame> ReplayFrames { get; }
+        public string StreamEpoch { get; }
+        public long LatestSeq { get; }
+        public long? OldestBufferedSeq { get; }
+        public bool ReplayGap { get; }
+        public bool SeqReset { get; }
+        public string? ActiveRunId { get; }
 
         public void AttachDetach(Action detach) => _onDispose = detach;
 
@@ -283,7 +347,15 @@ public sealed class AgentLiveStreamHub : IAgentLiveStreamHub, IDisposable
 
         private static Subscription CreateCompletedEmpty()
         {
-            var empty = new Subscription(Array.Empty<AgentStreamFrame>(), static () => { });
+            var empty = new Subscription(
+                Array.Empty<AgentStreamFrame>(),
+                streamEpoch: string.Empty,
+                latestSeq: 0,
+                oldestBufferedSeq: null,
+                replayGap: false,
+                seqReset: false,
+                activeRunId: null,
+                static () => { });
             empty.CompleteChannel();
             return empty;
         }

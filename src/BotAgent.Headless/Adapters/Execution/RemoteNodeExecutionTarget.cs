@@ -291,7 +291,7 @@ internal sealed class RemoteNodeExecutionTarget : IExecutionTarget, IExecutionTa
 
         if (!string.IsNullOrEmpty(requestedPath) && SensitiveDirectoryFilter.HasInvalidPathChars(requestedPath))
             return new(false, TargetId, string.Empty, null, fallbackRoots, Array.Empty<TargetDirectoryEntry>(), "invalid_path");
-        if (SensitiveDirectoryFilter.IsSensitivePath(requestedPath))
+        if (SensitiveDirectoryFilter.IsUncOrDevicePath(requestedPath) || SensitiveDirectoryFilter.IsSensitivePath(requestedPath))
             return new(false, TargetId, string.Empty, null, fallbackRoots, Array.Empty<TargetDirectoryEntry>(), "path_forbidden");
         if (IsClosed)
             return new(false, TargetId, fallbackPath, null, fallbackRoots, Array.Empty<TargetDirectoryEntry>(), "execution_target_unavailable");
@@ -320,14 +320,27 @@ internal sealed class RemoteNodeExecutionTarget : IExecutionTarget, IExecutionTa
     private TargetDirectoryListResult SanitizeRemoteDirectoryResult(TargetDirectoryListResult raw, string[] fallbackRoots)
     {
         var safeRoots = (raw.SuggestedRoots ?? Array.Empty<string>())
-            .Where(r => !string.IsNullOrWhiteSpace(r) && !SensitiveDirectoryFilter.IsSensitivePath(r))
+            .Where(r => !string.IsNullOrWhiteSpace(r)
+                && !SensitiveDirectoryFilter.IsUncOrDevicePath(r)
+                && !SensitiveDirectoryFilter.IsSensitivePath(r))
             .ToArray();
         if (safeRoots.Length == 0) safeRoots = fallbackRoots;
-        var safeParent = !string.IsNullOrWhiteSpace(raw.ParentPath) && !SensitiveDirectoryFilter.IsSensitivePath(raw.ParentPath)
+
+        if (!string.IsNullOrWhiteSpace(raw.CurrentPath)
+            && (SensitiveDirectoryFilter.IsUncOrDevicePath(raw.CurrentPath) || SensitiveDirectoryFilter.IsSensitivePath(raw.CurrentPath)))
+        {
+            return new(false, TargetId, string.Empty, null, safeRoots, Array.Empty<TargetDirectoryEntry>(), "path_forbidden");
+        }
+
+        var safeParent = !string.IsNullOrWhiteSpace(raw.ParentPath)
+            && !SensitiveDirectoryFilter.IsUncOrDevicePath(raw.ParentPath)
+            && !SensitiveDirectoryFilter.IsSensitivePath(raw.ParentPath)
             ? raw.ParentPath
             : null;
         var safeDirs = (raw.Directories ?? Array.Empty<TargetDirectoryEntry>())
-            .Where(d => !SensitiveDirectoryFilter.IsSensitiveDirectoryName(d.Name) && !SensitiveDirectoryFilter.IsSensitivePath(d.FullPath))
+            .Where(d => !SensitiveDirectoryFilter.IsSensitiveDirectoryName(d.Name)
+                && !SensitiveDirectoryFilter.IsUncOrDevicePath(d.FullPath)
+                && !SensitiveDirectoryFilter.IsSensitivePath(d.FullPath))
             .Take(LocalDirectoryProbe.MaxDirectoryEntries)
             .ToArray();
         return raw with

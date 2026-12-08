@@ -203,8 +203,8 @@ const headerTitle = computed(() => {
 })
 
 const headerTarget = computed(() => {
-  if (store.isDraftMode.value) return store.draftConfig.targetId
-  return store.selectedSession.value?.targetId ?? ''
+  if (store.isDraftMode.value || !store.selectedSession.value) return store.draftConfig.targetId
+  return store.selectedSession.value.targetId
 })
 
 const activeCwd = computed(() => {
@@ -655,6 +655,7 @@ defineExpose({
       :active-target-id="headerTarget || 'local.container'"
       :active-cwd="activeCwd"
       :width-px="paneResize.leftWidth.value"
+      :has-adjacent-resizer="showLeftResizer"
       :is-running="store.isRunning.value"
       :full-access="canWrite && store.effectiveApprovalMode.value === 'full_access'"
       @new-draft="handleNewDraft"

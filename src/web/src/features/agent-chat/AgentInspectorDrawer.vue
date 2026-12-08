@@ -584,7 +584,7 @@ defineExpose({ clearDrafts })
   flex: 0 0 var(--companion-w);
   height: 100%;
   background: var(--bg);
-  border-left: 1px solid var(--border);
+  border-left: 0;
   animation: none;
   transition: width var(--duration) var(--ease-out), flex-basis var(--duration) var(--ease-out);
 }

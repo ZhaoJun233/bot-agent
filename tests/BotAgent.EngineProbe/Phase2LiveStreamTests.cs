@@ -39,6 +39,51 @@ internal static class Phase2LiveStreamTests
         Require(fullReplay.Count == AgentLiveStreamHub.RingCapacity && fullReplay[0].Seq == 89 && fullReplay[^1].Seq == 600,
             "512-frame bounded ring drops oldest frames and preserves tail");
 
+        // Round1 BE P2-4: gap detection when afterSeq precedes oldest buffered seq
+        using var gapSub = hub.Subscribe("s-ring", afterSeq: 20);
+        Require(gapSub.ReplayGap
+            && gapSub.OldestBufferedSeq == 89
+            && gapSub.LatestSeq == 600
+            && !gapSub.SeqReset
+            && gapSub.ReplayFrames.Count == AgentLiveStreamHub.RingCapacity,
+            "Round1 BE P2-4 Subscribe flags ReplayGap when ring dropped requested afterSeq");
+
+        // Round1 BE P1-4: seqReset detection & epoch tracking when afterSeq > latestSeq (after session prune or restart)
+        using var resetSub = hub.Subscribe("s-ring", afterSeq: 9999);
+        Require(resetSub.SeqReset
+            && !resetSub.ReplayGap
+            && !string.IsNullOrEmpty(resetSub.StreamEpoch)
+            && resetSub.LatestSeq == 600
+            && resetSub.ReplayFrames.Count == AgentLiveStreamHub.RingCapacity,
+            "Round1 BE P1-4 Subscribe sets SeqReset and replays from 0 when afterSeq exceeds current seq");
+
+        // Round1 BE P2-4: active subscriber cap (> MaxTrackedSessions) still evicts oldest session & completes subscribers
+        using var activePruneHub = new AgentLiveStreamHub();
+        var activeSubs = new List<IAgentLiveStreamSubscription>();
+        for (var s = 0; s < AgentLiveStreamHub.MaxTrackedSessions; s++)
+        {
+            var subItem = activePruneHub.Subscribe($"active-sess-{s}", 0);
+            activePruneHub.Publish(new AgentStreamFrame
+            {
+                SessionId = $"active-sess-{s}",
+                RunId = $"run-{s}",
+                StepIndex = 1,
+                Kind = AgentStreamEventKind.RunStarted,
+                Timestamp = now,
+            });
+            activeSubs.Add(subItem);
+        }
+        using var extraSub = activePruneHub.Subscribe("active-sess-overflow", 0);
+        var oldestCompleted = false;
+        using (var evictCts = new CancellationTokenSource(TimeSpan.FromSeconds(2)))
+        {
+            await foreach (var _ in activeSubs[0].ReadLiveAsync(evictCts.Token)) { }
+            oldestCompleted = true;
+        }
+        Require(oldestCompleted && !string.Equals(activeSubs[0].StreamEpoch, extraSub.StreamEpoch, StringComparison.Ordinal),
+            "Round1 BE P2-4 Hub prunes oldest session and drains subscribers even when all 256 sessions have subscribers");
+        foreach (var item in activeSubs) item.Dispose();
+
         var tailReplay = hub.GetReplayFrames("s-ring", afterSeq: 590);
         Require(tailReplay.Count == 10 && tailReplay[0].Seq == 591 && tailReplay[^1].Seq == 600,
             "afterSeq returns exact strictly-greater frames");

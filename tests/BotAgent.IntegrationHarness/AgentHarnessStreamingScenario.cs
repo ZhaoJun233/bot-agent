@@ -19,8 +19,10 @@ public static partial class Program
         var workRoot = Path.Combine(dataDir, "workroot");
         var demoProj = Path.Combine(workRoot, "demo-proj");
         var sshDir = Path.Combine(workRoot, ".ssh");
+        var opsBackupsDir = Path.Combine(workRoot, "ops", "backups");
         Directory.CreateDirectory(Path.Combine(demoProj, ".git"));
         Directory.CreateDirectory(sshDir);
+        Directory.CreateDirectory(opsBackupsDir);
         File.WriteAllText(Path.Combine(demoProj, "hello.txt"), "HELLO_FROM_DEMO_PROJ");
         File.WriteAllText(Path.Combine(workRoot, "root-secret.txt"), "SHOULD_NOT_APPEAR");
         File.WriteAllText(Path.Combine(sshDir, "id_ed25519"), "PRIVATE_KEY_PLACEHOLDER");
@@ -76,13 +78,17 @@ public static partial class Program
         var root = $"http://127.0.0.1:{panelPort}/zba/v1";
         using var http = new HttpClient();
 
-        // 1. Directory probe (Read 403, sensitive .ssh filtered & 403 path_forbidden, files excluded, demo-proj marked)
+        // 1. Directory probe (Read 403, sensitive .ssh & folded ops/./backups & UNC 403 path_forbidden, files excluded, demo-proj marked)
         var dirReadDenied = await ZbaAsync(http, "GET", $"{root}/agent/directories?targetId=local.container", readToken);
         var dirOk = await ZbaAsync(http, "GET",
             $"{root}/agent/directories?targetId=local.container&path={Uri.EscapeDataString(workRoot)}", adminToken);
         var dirSshDenied = await ZbaAsync(http, "GET",
             $"{root}/agent/directories?targetId=local.container&path={Uri.EscapeDataString(sshDir)}", adminToken);
-        Check("★ GET /zba/v1/agent/directories 校验只读拒绝 403、敏感目录隐藏/403、绝不返回文件且标出工作区",
+        var dirDotBakDenied = await ZbaAsync(http, "GET",
+            $"{root}/agent/directories?targetId=local.container&path={Uri.EscapeDataString(Path.Combine(workRoot, "ops", ".", "backups"))}", adminToken);
+        var dirUncDenied = await ZbaAsync(http, "GET",
+            $"{root}/agent/directories?targetId=local.container&path={Uri.EscapeDataString(@"\\example.com\share\proj")}", adminToken);
+        Check("★ GET /zba/v1/agent/directories 校验只读拒绝 403、敏感目录/折叠路径/UNC 拦截 403、绝不返回文件且标出工作区",
             dirReadDenied.Status == 403
             && dirOk.Status == 200
             && dirOk.Body.Contains("\"name\":\"demo-proj\"", StringComparison.Ordinal)
@@ -90,8 +96,12 @@ public static partial class Program
             && !dirOk.Body.Contains(".ssh", StringComparison.Ordinal)
             && !dirOk.Body.Contains("root-secret.txt", StringComparison.Ordinal)
             && dirSshDenied.Status == 403
-            && dirSshDenied.Body.Contains("path_forbidden", StringComparison.Ordinal),
-            $"dirRead={dirReadDenied.Status} dirOk={dirOk.Status} dirSsh={dirSshDenied.Status}");
+            && dirSshDenied.Body.Contains("path_forbidden", StringComparison.Ordinal)
+            && dirDotBakDenied.Status == 403
+            && dirDotBakDenied.Body.Contains("path_forbidden", StringComparison.Ordinal)
+            && dirUncDenied.Status == 403
+            && dirUncDenied.Body.Contains("path_forbidden", StringComparison.Ordinal),
+            $"dirRead={dirReadDenied.Status} dirOk={dirOk.Status} dirSsh={dirSshDenied.Status} dotBak={dirDotBakDenied.Status} unc={dirUncDenied.Status}");
 
         // 2. Create session & idle hot-switch cwd to demo-proj
         var createRes = await ZbaAsync(http, "POST", $"{root}/agent/sessions", adminToken,
@@ -126,7 +136,18 @@ public static partial class Program
 
         await using var sseStream = await sseResp.Content.ReadAsStreamAsync(cts.Token);
         using var sseReader = new StreamReader(sseStream);
-        await WaitForSseEventAsync(sseReader, "ready", TimeSpan.FromSeconds(10), cts.Token);
+        var readyJson = await WaitForSseEventAsync(sseReader, "ready", TimeSpan.FromSeconds(10), cts.Token);
+        using (var readyDoc = JsonDocument.Parse(readyJson))
+        {
+            var r = readyDoc.RootElement;
+            Check("★ SSE ready 握手包含 streamEpoch / latestSeq / replayGap / seqReset / activeRunId 元数据",
+                r.GetProperty("ok").GetBoolean()
+                && r.TryGetProperty("streamEpoch", out var ep) && ep.ValueKind == JsonValueKind.String
+                && r.TryGetProperty("latestSeq", out var ls) && ls.ValueKind == JsonValueKind.Number
+                && r.TryGetProperty("replayGap", out _)
+                && r.TryGetProperty("seqReset", out _)
+                && r.TryGetProperty("activeRunId", out _));
+        }
 
         var promptRes = await ZbaAsync(http, "POST", $"{root}/agent/sessions/{sessionId}/prompt", adminToken,
             """{"text":"Please read hello.txt and reply","idempotencyKey":"s179-prompt-01"}""");
@@ -186,15 +207,59 @@ public static partial class Program
         Check("★ 断线重连 ?afterSeq 精确补齐剩余事件且无重复/漏帧",
             expectedTail.Length > 0 && expectedTail.SequenceEqual(actualTail),
             $"expected=[{string.Join(",", expectedTail)}] actual=[{string.Join(",", actualTail)}]");
+
+        // 7. Round1 BE P1-3 & P1-4: High-volume burst (>= 80 frames > old SseClientQueueCapacity=64) replays in one SSE connection without eviction,
+        // and stale afterSeq=99999 triggers seqReset=true full replay.
+        var burstChunks = new List<string>(82);
+        for (var i = 0; i < 80; i++)
+        {
+            burstChunks.Add($$$"""{"id":"cmpl-burst","object":"chat.completion.chunk","model":"mock-model","choices":[{"index":0,"delta":{"content":"b{{{i}}};"}}]}""");
+        }
+        burstChunks.Add("""{"id":"cmpl-burst","object":"chat.completion.chunk","model":"mock-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":80,"total_tokens":100}}""");
+        openAi.SseChunkDelayMs = 45;
+        openAi.SseChunksSelector = _ => burstChunks;
+
+        var burstPromptRes = await ZbaAsync(http, "POST", $"{root}/agent/sessions/{sessionId}/prompt", adminToken,
+            """{"text":"Emit 80 burst chunks","idempotencyKey":"s179-prompt-burst-02"}""");
+        Check("★ 启动高频 80 分片流式响应以填满 >= 75 帧环形回放", burstPromptRes.Status == 200);
+
+        await WaitUntilAsync(() =>
+            DbProbe.Count(dataDir, $"SELECT COUNT(*) FROM agent_rollout_entries WHERE session_id='{sessionId}' AND kind='assistant_message';") >= 2,
+            TimeSpan.FromSeconds(25));
+
+        using var burstReplayReq = new HttpRequestMessage(HttpMethod.Get, $"{root}/agent/sessions/{sessionId}/stream?afterSeq=0");
+        burstReplayReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+        using var burstReplayResp = await http.SendAsync(burstReplayReq, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        await using var burstStream = await burstReplayResp.Content.ReadAsStreamAsync(cts.Token);
+        using var burstReader = new StreamReader(burstStream);
+        await WaitForSseEventAsync(burstReader, "ready", TimeSpan.FromSeconds(10), cts.Token);
+        var burstFrames = await ReadSseFramesUntilSeqCountAsync(burstReader, minExpectedRunCompletedCount: 2, TimeSpan.FromSeconds(15), cts.Token);
+
+        using var resetReq = new HttpRequestMessage(HttpMethod.Get, $"{root}/agent/sessions/{sessionId}/stream?afterSeq=99999");
+        resetReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+        using var resetResp = await http.SendAsync(resetReq, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        await using var resetStream = await resetResp.Content.ReadAsStreamAsync(cts.Token);
+        using var resetReader = new StreamReader(resetStream);
+        var resetReadyRaw = await WaitForSseEventAsync(resetReader, "ready", TimeSpan.FromSeconds(10), cts.Token);
+        using var resetReadyDoc = JsonDocument.Parse(resetReadyRaw);
+        var resetFlag = resetReadyDoc.RootElement.TryGetProperty("seqReset", out var sr) && sr.GetBoolean();
+        var resetFrames = await ReadSseFramesUntilSeqCountAsync(resetReader, minExpectedRunCompletedCount: 2, TimeSpan.FromSeconds(15), cts.Token);
+
+        Check("★ >= 75 帧单次 SSE 回放零溢出断流且 ?afterSeq=99999 触发 seqReset 全量补齐",
+            burstFrames.Count >= 75
+            && resetFlag
+            && resetFrames.Count == burstFrames.Count,
+            $"burstCount={burstFrames.Count} resetFlag={resetFlag} resetCount={resetFrames.Count}");
     }
 
     private sealed record ObservedSseFrame(long Seq, string Kind, string? Text, string? ToolName, bool? Ok);
 
-    private static async Task WaitForSseEventAsync(StreamReader reader, string targetEvent, TimeSpan timeout, CancellationToken ct)
+    private static async Task<string> WaitForSseEventAsync(StreamReader reader, string targetEvent, TimeSpan timeout, CancellationToken ct)
     {
         using var limitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limitCts.CancelAfter(timeout);
         string? currentEvent = null;
+        string? currentData = null;
         while (!limitCts.IsCancellationRequested)
         {
             var line = await reader.ReadLineAsync(limitCts.Token);
@@ -203,12 +268,61 @@ public static partial class Program
             {
                 currentEvent = line["event:".Length..].Trim();
             }
+            else if (line.StartsWith("data:", StringComparison.Ordinal))
+            {
+                currentData = line["data:".Length..].Trim();
+            }
             else if (line.Length == 0 && string.Equals(currentEvent, targetEvent, StringComparison.Ordinal))
             {
-                return;
+                return currentData ?? "{}";
             }
         }
         throw new TimeoutException("timed_out_waiting_" + targetEvent);
+    }
+
+    private static async Task<List<ObservedSseFrame>> ReadSseFramesUntilSeqCountAsync(
+        StreamReader reader, int minExpectedRunCompletedCount, TimeSpan timeout, CancellationToken ct)
+    {
+        var list = new List<ObservedSseFrame>();
+        var completedSeen = 0;
+        using var limitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limitCts.CancelAfter(timeout);
+        string? eventName = null;
+        string? dataJson = null;
+
+        while (!limitCts.IsCancellationRequested)
+        {
+            var line = await reader.ReadLineAsync(limitCts.Token);
+            if (line is null) break;
+            if (line.Length == 0)
+            {
+                if (!string.IsNullOrEmpty(eventName) && !string.IsNullOrEmpty(dataJson))
+                {
+                    using var doc = JsonDocument.Parse(dataJson);
+                    var r = doc.RootElement;
+                    var seq = r.GetProperty("seq").GetInt64();
+                    var kind = r.GetProperty("kind").GetString() ?? eventName;
+                    var text = r.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+                    var tool = r.TryGetProperty("toolName", out var tn) && tn.ValueKind == JsonValueKind.String ? tn.GetString() : null;
+                    bool? ok = r.TryGetProperty("ok", out var okEl) && okEl.ValueKind is JsonValueKind.True or JsonValueKind.False
+                        ? okEl.GetBoolean()
+                        : null;
+                    list.Add(new ObservedSseFrame(seq, kind, text, tool, ok));
+                    if (string.Equals(kind, "run_completed", StringComparison.Ordinal))
+                    {
+                        completedSeen++;
+                        if (completedSeen >= minExpectedRunCompletedCount) break;
+                    }
+                }
+                eventName = null;
+                dataJson = null;
+                continue;
+            }
+            if (line.StartsWith(':')) continue;
+            if (line.StartsWith("event:", StringComparison.Ordinal)) eventName = line["event:".Length..].Trim();
+            else if (line.StartsWith("data:", StringComparison.Ordinal)) dataJson = line["data:".Length..].Trim();
+        }
+        return list;
     }
 
     private static async Task<List<ObservedSseFrame>> ReadSseFramesUntilAsync(

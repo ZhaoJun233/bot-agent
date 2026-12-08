@@ -87,12 +87,22 @@ export class SseFrameParser {
   }
 }
 
+export interface AgentSessionStreamReadyMeta {
+  streamEpoch: string | null
+  latestSeq: number | null
+  oldestSeq: number | null
+  replayGap: boolean
+  seqReset: boolean
+  activeRunId: string | null
+}
+
 export interface AgentSessionStreamOptions {
   client: Pick<ZbaClient, 'openAgentSessionStreamResponse'>
   sessionId: string
   afterSeq?: number
   onFrame: (frame: ZbaAgentStreamFrame) => void
-  onReady?: () => void
+  onReady?: (meta: AgentSessionStreamReadyMeta) => void
+  onResync?: (reason: 'seq_reset' | 'replay_gap', meta: AgentSessionStreamReadyMeta) => void
   onStateChange?: (state: AgentSessionStreamState) => void
   onAuthError?: (status: number, code: string) => void
   onFatalError?: (status: number, code: string) => void
@@ -131,6 +141,7 @@ export function connectAgentSessionStream(options: AgentSessionStreamOptions): A
   let lastSeq = Number.isFinite(options.afterSeq) && (options.afterSeq ?? 0) > 0
     ? Math.floor(options.afterSeq ?? 0)
     : 0
+  let currentStreamEpoch: string | null = null
   let closed = false
   let attempt = 0
   let activeController: AbortController | null = null
@@ -163,12 +174,53 @@ export function connectAgentSessionStream(options: AgentSessionStreamOptions): A
     }, delayMs)
   }
 
+  const parseReadyMeta = (raw: string): AgentSessionStreamReadyMeta => {
+    try {
+      const obj = JSON.parse(raw) as Record<string, unknown> | null
+      const latestRaw = obj?.latestSeq
+      const oldestRaw = obj?.oldestSeq
+      return {
+        streamEpoch: typeof obj?.streamEpoch === 'string' && obj.streamEpoch.length > 0 ? obj.streamEpoch : null,
+        latestSeq: typeof latestRaw === 'number' && Number.isFinite(latestRaw) ? Math.floor(latestRaw) : null,
+        oldestSeq: typeof oldestRaw === 'number' && Number.isFinite(oldestRaw) ? Math.floor(oldestRaw) : null,
+        replayGap: obj?.replayGap === true,
+        seqReset: obj?.seqReset === true,
+        activeRunId: typeof obj?.activeRunId === 'string' && obj.activeRunId.length > 0 ? obj.activeRunId : null,
+      }
+    } catch {
+      return {
+        streamEpoch: null,
+        latestSeq: null,
+        oldestSeq: null,
+        replayGap: false,
+        seqReset: false,
+        activeRunId: null,
+      }
+    }
+  }
+
   const handleParsedEvent = (ev: ParsedSseEvent): void => {
     if (closed) return
     if (ev.event === 'ready') {
       attempt = 0
+      const meta = parseReadyMeta(ev.data)
+      const epochChanged = meta.streamEpoch !== null
+        && currentStreamEpoch !== null
+        && meta.streamEpoch !== currentStreamEpoch
+      const seqRegressed = meta.latestSeq !== null && lastSeq > 0 && meta.latestSeq < lastSeq
+
+      if (meta.seqReset || epochChanged || seqRegressed) {
+        lastSeq = 0
+        options.onResync?.('seq_reset', meta)
+      } else if (meta.replayGap) {
+        options.onResync?.('replay_gap', meta)
+      }
+
+      if (meta.streamEpoch !== null) {
+        currentStreamEpoch = meta.streamEpoch
+      }
       options.onStateChange?.('open')
-      options.onReady?.()
+      options.onReady?.(meta)
       return
     }
     if (!ev.data) return

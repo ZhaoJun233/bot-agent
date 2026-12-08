@@ -7,6 +7,7 @@ import { pairActivityItems, rolloutKindLabel, type TranscriptBlock } from './tra
 const props = defineProps<{
   block: Extract<TranscriptBlock, { type: 'activity' }>
   expanded: boolean
+  pinnedToolStates?: Readonly<Record<string, boolean>>
 }>()
 
 const emit = defineEmits<{
@@ -62,6 +63,7 @@ const timelineItems = computed(() => pairActivityItems(props.block.entries))
           :duration-ms="item.durationMs"
           :auto-approved="item.autoApproved"
           :truncated="item.truncated"
+          :default-expanded="Boolean(props.block.runId && item.toolCallId && props.pinnedToolStates?.[`${props.block.runId}:${item.toolCallId}`])"
           :seq-label="item.seqLabel"
         />
 

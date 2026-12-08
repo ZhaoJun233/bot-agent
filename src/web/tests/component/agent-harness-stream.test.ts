@@ -488,4 +488,238 @@ describe('Phase 4 Harness streaming UI components', () => {
     await flushPromises()
     expect(wrapper.get('[data-testid="error-notice"]').text()).toContain('会话运行中禁止切换节点/目录以防执行漂移')
   })
+
+  it('guards liveRun cross-session leak, missed terminal convergence, transient rollout failure retention, A->B->A recovery, idle historical replay, pin parity, and zero-session target', async () => {
+    vi.useFakeTimers()
+
+    // 1. Archive active sess-A -> refresh switches to sess-B and clears liveRun cleanly without leaking
+    const sessA: ZbaAgentSessionSummary = {
+      sessionId: 'sess-A', scopeKind: 'workspace_owner', scopeKey: 'workspace:owner',
+      title: '运行会话A', status: 'active', isCurrent: true, activeRunId: 'run-a1',
+      headSeq: 2, compactionEpoch: 0, rolloutBytes: 200, softLimitWarning: false,
+      targetId: 'local.container', updatedAt: '2026-12-08T01:00:00Z', cwd: 'E:\\bot',
+    }
+    const sessB: ZbaAgentSessionSummary = {
+      sessionId: 'sess-B', scopeKind: 'workspace_owner', scopeKey: 'workspace:owner',
+      title: '空闲会话B', status: 'active', isCurrent: false, activeRunId: null,
+      headSeq: 1, compactionEpoch: 0, rolloutBytes: 100, softLimitWarning: false,
+      targetId: 'local.container', updatedAt: '2026-12-08T00:50:00Z', cwd: 'E:\\bot',
+    }
+
+    let currentSessions: ZbaAgentSessionSummary[] = [sessA, sessB]
+    let failRolloutReads = 0
+    let rolloutBySession: Record<string, ZbaAgentRolloutEntryView[]> = {
+      'sess-A': [],
+      'sess-B': [],
+    }
+    const streamSeenAfterSeq: Array<{ sessionId: string; afterSeq: number }> = []
+    let readyMetaForSession: Record<string, Record<string, unknown>> = {
+      'sess-A': { ok: true, streamEpoch: 'h1:a', latestSeq: 0, oldestSeq: null, replayGap: false, seqReset: false, activeRunId: 'run-a1' },
+      'sess-B': { ok: true, streamEpoch: 'h1:b', latestSeq: 0, oldestSeq: null, replayGap: false, seqReset: false, activeRunId: null },
+    }
+    const pushBySession = new Map<string, (text: string) => void>()
+
+    const dynamicClient = {
+      baseUrl: '/zba/v1',
+      listEvents: vi.fn(async () => ({ items: [], nextSequence: 0, resyncRequired: false, generatedAt: '2026-12-08T01:00:00Z' })),
+      listExecutionNodes: vi.fn(async () => ({
+        enabled: true,
+        serverPinSha256: 'pin',
+        items: [{
+          nodeId: 'node-alpha', targetId: 'node:node-alpha', connected: true, targetEpoch: 1,
+          apiEnabled: true, os: 'linux', arch: 'x64', shell: '/bin/sh', agentHome: '/srv/node', activeGrants: 0,
+        }],
+      })),
+      listApprovals: vi.fn(async () => []),
+      listAgentSessions: vi.fn(async () => ({
+        items: currentSessions.map((s) => ({ ...s })),
+        workspaceTotalBytes: 300,
+        softLimitWarning: false,
+        defaultApprovalMode: 'tool_level',
+      })),
+      readAgentRollout: vi.fn(async (sid: string) => {
+        if (failRolloutReads > 0) {
+          failRolloutReads -= 1
+          throw new Error('transient_rollout_error')
+        }
+        return {
+          sessionId: sid,
+          headSeq: (rolloutBySession[sid] ?? []).length,
+          compactionEpoch: 0,
+          nextBeforeSeq: null,
+          items: [...(rolloutBySession[sid] ?? [])],
+        }
+      }),
+      listAgentInputs: vi.fn(async (sid: string) => ({ sessionId: sid, items: [] })),
+      listAgentSubagents: vi.fn(async (sid: string) => ({ parentSessionId: sid, items: [] })),
+      listAgentAttempts: vi.fn(async (sid: string) => ({ sessionId: sid, items: [] })),
+      archiveAgentSession: vi.fn(async (sid: string) => {
+        currentSessions = currentSessions.filter((s) => s.sessionId !== sid)
+        return { ...sessA, status: 'archived' as const }
+      }),
+      openAgentSessionStreamResponse: vi.fn(async (sid: string, afterSeq: number) => {
+        streamSeenAfterSeq.push({ sessionId: sid, afterSeq })
+        const encoder = new TextEncoder()
+        const meta = readyMetaForSession[sid] ?? { ok: true }
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode(`event: ready\ndata: ${JSON.stringify(meta)}\n\n`))
+            pushBySession.set(sid, (raw: string) => controller.enqueue(encoder.encode(raw)))
+          },
+        })
+        return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }),
+    } as unknown as ZbaClient
+
+    const wrapper = mount(AgentWorkspaceView, {
+      props: { client: dynamicClient, mode: 'admin', writesEnabled: true, active: true },
+    })
+    mounted.push(wrapper)
+    await flushPromises()
+
+    pushBySession.get('sess-A')?.(
+      `id: 1\nevent: run_started\ndata: ${JSON.stringify({ seq: 1, sessionId: 'sess-A', runId: 'run-a1', stepIndex: 1, kind: 'run_started', timestamp: '2026-12-08T01:00:01Z' })}\n\n`
+      + `id: 2\nevent: assistant_delta\ndata: ${JSON.stringify({ seq: 2, sessionId: 'sess-A', runId: 'run-a1', stepIndex: 1, kind: 'assistant_delta', text: '正在回复A', timestamp: '2026-12-08T01:00:02Z' })}\n\n`
+    )
+    await vi.advanceTimersByTimeAsync(20)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="wc-live-run"]').exists()).toBe(true)
+
+    // Switch A -> B -> A mid-run: reconnects with afterSeq=0 so running frames restore completely
+    await wrapper.get('[data-testid="agent-thread-item-sess-B"] .agw-thread-main').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="agent-thread-item-sess-A"] .agw-thread-main').trigger('click')
+    await flushPromises()
+    const sessASubscriptions = streamSeenAfterSeq.filter((s) => s.sessionId === 'sess-A')
+    expect(sessASubscriptions[sessASubscriptions.length - 1]?.afterSeq).toBe(0)
+
+    // Re-emit live stream frames with Step 1 tool card (no step 1 reasoning) + Step 2 reasoning & pinned tool card
+    pushBySession.get('sess-A')?.(
+      `id: 3\nevent: tool_call_started\ndata: ${JSON.stringify({ seq: 3, sessionId: 'sess-A', runId: 'run-a1', stepIndex: 1, kind: 'tool_call_started', toolCallId: 'tc-keep', toolName: 'read_file', argumentsJson: '{"path":"a.ts"}', timestamp: '2026-12-08T01:00:03Z' })}\n\n`
+      + `id: 4\nevent: reasoning_delta\ndata: ${JSON.stringify({ seq: 4, sessionId: 'sess-A', runId: 'run-a1', stepIndex: 2, kind: 'reasoning_delta', text: '第二步推理过程', timestamp: '2026-12-08T01:00:04Z' })}\n\n`
+      + `id: 5\nevent: assistant_delta\ndata: ${JSON.stringify({ seq: 5, sessionId: 'sess-A', runId: 'run-a1', stepIndex: 2, kind: 'assistant_delta', text: '完整回答A', timestamp: '2026-12-08T01:00:05Z' })}\n\n`
+    )
+    await vi.advanceTimersByTimeAsync(20)
+    await flushPromises()
+
+    // FE P2-1: collapse then re-expand tool card to pin open = true; pin Step 2 reasoning open = true
+    await wrapper.get('[data-testid="wc-live-run"] [data-testid="wc-tool-toggle-tc-keep"]').trigger('click')
+    await wrapper.get('[data-testid="wc-live-run"] [data-testid="wc-tool-toggle-tc-keep"]').trigger('click')
+    await wrapper.get('[data-testid="wc-live-run"] [data-testid="wc-reasoning-toggle"]').trigger('click')
+    await flushPromises()
+
+    // Mid-run refresh while activeRunId is still run-a1 (with Step 1 persisted): liveRun MUST NOT be wiped prematurely
+    rolloutBySession['sess-A'] = [{
+      entryId: 'e-tc1', seq: 1, kind: 'tool_call', role: 'assistant', runId: 'run-a1',
+      toolCallId: 'tc-keep', toolName: 'read_file', contentText: '{"path":"a.ts"}', payloadJson: '{}',
+      contentBytes: 15, truncated: false, compactionEpoch: 0, sourceSessionId: 'sess-A', createdAt: '2026-12-08T01:00:03Z',
+    }]
+    await wrapper.get('[data-testid="agent-session-more"]').trigger('click')
+    await wrapper.get('[data-testid="wc-refresh"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="wc-live-run"]').exists()).toBe(true)
+
+    // FE P1-1.3: run_completed + transient rollout failures twice -> liveRun answer MUST stay visible (>250ms), then settle when healthy
+    sessA.activeRunId = null
+    failRolloutReads = 2
+    pushBySession.get('sess-A')?.(
+      `id: 6\nevent: run_completed\ndata: ${JSON.stringify({ seq: 6, sessionId: 'sess-A', runId: 'run-a1', stepIndex: 2, kind: 'run_completed', timestamp: '2026-12-08T01:00:06Z' })}\n\n`
+    )
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(600)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="wc-live-run"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="wc-live-assistant"]').text()).toContain('完整回答A')
+
+    // Next attempt succeeds with persisted rollout -> settles cleanly and preserves FE P2-1 pinned reasoning & tool card open!
+    rolloutBySession['sess-A'] = [
+      ...rolloutBySession['sess-A']!,
+      {
+        entryId: 'e-tr1', seq: 2, kind: 'tool_result', role: 'tool', runId: 'run-a1',
+        toolCallId: 'tc-keep', toolName: 'read_file', contentText: 'ok', payloadJson: '{"ok":true}',
+        contentBytes: 2, truncated: false, compactionEpoch: 0, sourceSessionId: 'sess-A', createdAt: '2026-12-08T01:00:04Z',
+      },
+      {
+        entryId: 'e-r2', seq: 3, kind: 'reasoning', role: 'assistant', runId: 'run-a1',
+        contentText: '第二步推理过程', payloadJson: '{}',
+        contentBytes: 18, truncated: false, compactionEpoch: 0, sourceSessionId: 'sess-A', createdAt: '2026-12-08T01:00:05Z',
+      },
+      {
+        entryId: 'e-a2', seq: 4, kind: 'assistant_message', role: 'assistant', runId: 'run-a1',
+        contentText: '完整回答A', payloadJson: '{}',
+        contentBytes: 12, truncated: false, compactionEpoch: 0, sourceSessionId: 'sess-A', createdAt: '2026-12-08T01:00:06Z',
+      },
+    ]
+    await vi.advanceTimersByTimeAsync(1100)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="wc-live-run"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="wc-reasoning-body"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="wc-tool-detail-tc-keep"]').exists()).toBe(true)
+
+    // FE P1-2.2: Opening idle sess-B with ready.activeRunId=null + historical ring replay ignores stale frames cleanly
+    readyMetaForSession['sess-B'] = {
+      ok: true, streamEpoch: 'h1:b', latestSeq: 10, oldestSeq: 8, replayGap: false, seqReset: false, activeRunId: null,
+    }
+    await wrapper.get('[data-testid="agent-thread-item-sess-B"] .agw-thread-main').trigger('click')
+    await flushPromises()
+    const approvalCallsBeforeIdleReplay = (dynamicClient.listApprovals as ReturnType<typeof vi.fn>).mock.calls.length
+    pushBySession.get('sess-B')?.(
+      `id: 8\nevent: run_started\ndata: ${JSON.stringify({ seq: 8, sessionId: 'sess-B', runId: 'run-old', stepIndex: 1, kind: 'run_started', timestamp: '2026-12-08T00:10:00Z' })}\n\n`
+      + `id: 9\nevent: approval_waiting\ndata: ${JSON.stringify({ seq: 9, sessionId: 'sess-B', runId: 'run-old', stepIndex: 1, kind: 'approval_waiting', toolCallId: 'tc-old', toolName: 'bash', timestamp: '2026-12-08T00:10:01Z' })}\n\n`
+      + `id: 10\nevent: run_completed\ndata: ${JSON.stringify({ seq: 10, sessionId: 'sess-B', runId: 'run-old', stepIndex: 1, kind: 'run_completed', timestamp: '2026-12-08T00:10:02Z' })}\n\n`
+    )
+    await vi.advanceTimersByTimeAsync(20)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="wc-live-run"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="wc-stop"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="agent-composer-stop"]').exists()).toBe(false)
+    expect((dynamicClient.listApprovals as ReturnType<typeof vi.fn>).mock.calls.length).toBe(approvalCallsBeforeIdleReplay)
+
+    // FE P1-1.2: SSE fatal drop (missed terminal frame) triggers refresh -> activeRunId=null converges liveRun without getting stuck
+    await wrapper.get('[data-testid="agent-thread-item-sess-A"] .agw-thread-main').trigger('click')
+    await flushPromises()
+    sessA.activeRunId = 'run-a-miss'
+    pushBySession.get('sess-A')?.(
+      `id: 6\nevent: assistant_delta\ndata: ${JSON.stringify({ seq: 6, sessionId: 'sess-A', runId: 'run-a-miss', stepIndex: 1, kind: 'assistant_delta', text: '缺终态运行', timestamp: '2026-12-08T01:02:00Z' })}\n\n`
+    )
+    await vi.advanceTimersByTimeAsync(20)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="wc-live-run"]').exists()).toBe(true)
+
+    sessA.activeRunId = null
+    rolloutBySession['sess-A'] = [{
+      entryId: 'e-miss-fin', seq: 5, kind: 'assistant_message', role: 'assistant', runId: 'run-a-miss',
+      contentText: '缺终态已落盘恢复', payloadJson: '{}', contentBytes: 24, truncated: false,
+      compactionEpoch: 0, sourceSessionId: 'sess-A', createdAt: '2026-12-08T01:02:05Z',
+    }]
+    await wrapper.get('[data-testid="agent-session-more"]').trigger('click')
+    await wrapper.get('[data-testid="wc-refresh"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="wc-live-run"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="wc-entry-5"]').text()).toContain('缺终态已落盘恢复')
+
+    // FE P1-1.1: Archive sess-A while it has active liveRun -> refresh auto-switches to sess-B and clears liveRun
+    sessA.activeRunId = 'run-a2'
+    pushBySession.get('sess-A')?.(
+      `id: 7\nevent: assistant_delta\ndata: ${JSON.stringify({ seq: 7, sessionId: 'sess-A', runId: 'run-a2', stepIndex: 1, kind: 'assistant_delta', text: '不该串到B', timestamp: '2026-12-08T01:05:00Z' })}\n\n`
+    )
+    await vi.advanceTimersByTimeAsync(20)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="wc-live-run"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="agent-thread-archive-sess-A"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="wc-live-run"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="wc-transcript"]').text()).not.toContain('不该串到B')
+
+    // FE P2-2: Archive last session sess-B -> 0 sessions state -> select remote node -> stays active on sidebar & CwdPicker
+    await wrapper.get('[data-testid="agent-thread-archive-sess-B"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="agent-sidebar-target-node:node-alpha"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="agent-sidebar-target-node:node-alpha"]').classes()).toContain('is-selected')
+    await wrapper.get('[data-testid="agent-composer-cwd-trigger"]').trigger('click')
+    await flushPromises()
+    expect((wrapper.get('[data-testid="cwd-picker-target"]').element as HTMLSelectElement).value).toBe('node:node-alpha')
+  })
 })

@@ -27,6 +27,7 @@ const props = withDefaults(defineProps<{
   activeTargetId?: string
   activeCwd?: string
   widthPx?: number
+  hasAdjacentResizer?: boolean
   isRunning?: boolean
   fullAccess?: boolean
 }>(), {
@@ -36,6 +37,7 @@ const props = withDefaults(defineProps<{
   activeTargetId: 'local.container',
   activeCwd: '',
   widthPx: undefined,
+  hasAdjacentResizer: false,
   isRunning: false,
   fullAccess: false,
 })
@@ -134,7 +136,7 @@ function handleOpenSearch(event: MouseEvent): void {
 
   <aside
     class="agw-sidebar"
-    :class="{ 'is-rail': props.rail, 'is-mobile-open': props.mobileOpen }"
+    :class="{ 'is-rail': props.rail, 'is-mobile-open': props.mobileOpen, 'has-adjacent-resizer': props.hasAdjacentResizer }"
     :style="sidebarStyle"
     aria-label="会话线程与导航"
     data-testid="agent-thread-sidebar"
@@ -519,6 +521,10 @@ function handleOpenSearch(event: MouseEvent): void {
   box-sizing: border-box;
   min-width: 0;
   transition: width var(--duration) var(--ease-out), flex-basis var(--duration) var(--ease-out);
+}
+
+.agw-sidebar.has-adjacent-resizer {
+  border-right: 0;
 }
 
 .agw-cell-btn {

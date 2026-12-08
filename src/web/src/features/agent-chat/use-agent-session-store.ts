@@ -163,7 +163,10 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
   let activeStreamHandle: AgentSessionStreamHandle | null = null
   let activeStreamSessionId: string | null = null
   let activeStreamClient: ZbaClient | null = null
+  let activeStreamReadyLatestSeq: number | null = null
+  let activeStreamReadyActiveRunId: string | null = null
   let reconcileTimer: ReturnType<typeof setTimeout> | null = null
+  let reconcilingInFlight = false
   const lastStreamSeqBySession = new Map<string, number>()
 
   const selectedSession = computed<ZbaAgentSessionSummary | null>(() => {
@@ -171,17 +174,44 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     return sessions.value.find((s) => s.sessionId === selectedSessionId.value) ?? null
   })
 
+  const visibleLiveRun = computed<LiveRunState | null>(() => {
+    const activeLive = liveRun.value
+    if (!activeLive || isDraftMode.value || activeLive.sessionId !== selectedSessionId.value) {
+      return null
+    }
+    return activeLive
+  })
+
   const isRunning = computed(() => Boolean(selectedSession.value?.activeRunId))
   const isArchived = computed(() => selectedSession.value?.status === 'archived')
   const transcriptBlocks = computed(() => {
-    const activeLive = liveRun.value
-    if (!activeLive || activeLive.sessionId !== selectedSessionId.value) {
+    const activeLive = visibleLiveRun.value
+    if (!activeLive) {
       return groupRolloutEntries(rolloutEntries.value)
     }
-    // 实时阶段保持 user_input 与其它历史条目渲染，对当前 runId 的中间/收口产物去重以免双气泡闪烁
-    const filtered = rolloutEntries.value.filter(
-      (entry) => entry.runId !== activeLive.runId || entry.kind === 'user_input'
-    )
+    if (activeLive.hasRunStart) {
+      // 实时阶段保持 user_input 与其它历史条目渲染，对当前 runId 的中间/收口产物去重以免双气泡闪烁
+      const filtered = rolloutEntries.value.filter(
+        (entry) => entry.runId !== activeLive.runId || entry.kind === 'user_input'
+      )
+      return groupRolloutEntries(filtered)
+    }
+
+    // 环形溢出半途恢复时仅去重 liveRun 已覆盖的步骤/正文，保留前序已落盘工具与思考步骤
+    const liveToolIds = new Set<string>()
+    let hasLiveAssistant = false
+    for (const step of activeLive.steps) {
+      if (step.assistantText.length > 0 || step.assistantActive) hasLiveAssistant = true
+      for (const tool of step.tools) {
+        if (tool.toolCallId) liveToolIds.add(tool.toolCallId)
+      }
+    }
+    const filtered = rolloutEntries.value.filter((entry) => {
+      if (entry.runId !== activeLive.runId || entry.kind === 'user_input') return true
+      if (entry.toolCallId && liveToolIds.has(entry.toolCallId)) return false
+      if (hasLiveAssistant && entry.kind === 'assistant_message') return false
+      return true
+    })
     return groupRolloutEntries(filtered)
   })
 
@@ -231,6 +261,8 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     activeStreamHandle = null
     activeStreamSessionId = null
     activeStreamClient = null
+    activeStreamReadyLatestSeq = null
+    activeStreamReadyActiveRunId = null
     if (handle) {
       handle.close()
     }
@@ -356,6 +388,39 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     if (baseAttemptSeq === attemptSeq) {
       attempts.value = attemptsResp ? attemptsResp.items : []
     }
+    convergeLiveRunWithPersistedState(sessionId)
+  }
+
+  function convergeLiveRunWithPersistedState(sessionId: string): void {
+    const currentLive = liveRun.value
+    if (!currentLive || currentLive.sessionId !== sessionId) return
+
+    const session = sessions.value.find((s) => s.sessionId === sessionId)
+    if (!session || session.activeRunId === currentLive.runId) return
+
+    const persisted = rolloutEntries.value.some(
+      (entry) => entry.runId === currentLive.runId && entry.kind !== 'user_input'
+    )
+    if (persisted || session.activeRunId !== null) {
+      liveRun.value = null
+      clearReconcileTimer()
+      return
+    }
+
+    if (currentLive.status === 'running') {
+      if (streamState.value === 'closed') {
+        liveRun.value = null
+        clearReconcileTimer()
+        return
+      }
+      if (!reconcilingInFlight && reconcileTimer === null) {
+        const expectedEpoch = contextEpoch
+        reconcileTimer = setTimeout(() => {
+          reconcileTimer = null
+          void reconcileTerminalRun(sessionId, currentLive.runId, expectedEpoch, 1)
+        }, 250)
+      }
+    }
   }
 
   async function loadExecutionTargets(throwOnError = false): Promise<void> {
@@ -435,11 +500,18 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
         return
       }
 
-      const currentStillExists = selectedSessionId.value
-        && page.items.some((s) => s.sessionId === selectedSessionId.value)
+      const prevSessionId = selectedSessionId.value
+      const currentStillExists = prevSessionId
+        && page.items.some((s) => s.sessionId === prevSessionId)
       if (!currentStillExists) {
         const preferred = page.items.find((s) => s.isCurrent) ?? page.items[0] ?? null
-        selectedSessionId.value = preferred?.sessionId ?? null
+        const nextSessionId = preferred?.sessionId ?? null
+        if (nextSessionId !== prevSessionId) {
+          disconnectLiveStream()
+          clearSessionDetailState()
+          ++contextEpoch
+        }
+        selectedSessionId.value = nextSessionId
       }
 
       if (selectedSessionId.value) {
@@ -966,7 +1038,16 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     ) {
       return
     }
-    await refresh()
+    let synced = false
+    reconcilingInFlight = true
+    try {
+      await refresh(true)
+      synced = true
+    } catch {
+      synced = false
+    } finally {
+      reconcilingInFlight = false
+    }
     if (
       epoch !== contextEpoch
       || !options.canWrite()
@@ -975,21 +1056,37 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     ) {
       return
     }
-    const persisted = rolloutEntries.value.some(
+    const persisted = synced && rolloutEntries.value.some(
       (entry) => entry.runId === runId && entry.kind !== 'user_input'
     )
     const stillActiveRun = selectedSession.value?.activeRunId === runId
-    if (persisted || (!stillActiveRun && attempt >= 1) || attempt >= 3) {
+    if (persisted || (synced && ((!stillActiveRun && attempt >= 1) || attempt >= 3))) {
       if (liveRun.value?.runId === runId && liveRun.value.sessionId === sessionId) {
         liveRun.value = null
       }
       return
     }
+    if (!synced && attempt >= 4) {
+      // Preserve terminal liveRun output instead of blanking out when loadSessionDetail fails repeatedly.
+      return
+    }
+    const delayMs = synced ? 250 : ([500, 1000, 2000, 4000][Math.min(attempt, 3)] ?? 4000)
     clearReconcileTimer()
     reconcileTimer = setTimeout(() => {
       reconcileTimer = null
       void reconcileTerminalRun(sessionId, runId, epoch, attempt + 1)
-    }, 250)
+    }, delayMs)
+  }
+
+  function isHistoricalReplayFrame(frame: ZbaAgentStreamFrame): boolean {
+    if (activeStreamReadyLatestSeq !== null) {
+      if (frame.seq > activeStreamReadyLatestSeq) return false
+      return !activeStreamReadyActiveRunId || frame.runId !== activeStreamReadyActiveRunId
+    }
+    if (selectedSession.value?.activeRunId === frame.runId || liveRun.value?.runId === frame.runId) {
+      return false
+    }
+    return rolloutEntries.value.some((entry) => entry.runId === frame.runId && entry.kind !== 'user_input')
   }
 
   function handleStreamFrame(frame: ZbaAgentStreamFrame, expectedEpoch: number): void {
@@ -1002,6 +1099,9 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
       return
     }
     lastStreamSeqBySession.set(frame.sessionId, frame.seq)
+    if (isHistoricalReplayFrame(frame)) {
+      return
+    }
     liveRun.value = applyStreamFrame(liveRun.value, frame)
 
     if (frame.kind === 'run_started') {
@@ -1045,13 +1145,29 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     }
     disconnectLiveStream()
     const streamEpoch = contextEpoch
-    const afterSeq = lastStreamSeqBySession.get(sessionId) ?? 0
+    const afterSeq = liveRun.value?.sessionId === sessionId
+      ? Math.max(liveRun.value.lastSeq, lastStreamSeqBySession.get(sessionId) ?? 0)
+      : 0
     activeStreamSessionId = sessionId
     activeStreamClient = client
     activeStreamHandle = connectAgentSessionStream({
       client,
       sessionId,
       afterSeq,
+      onReady: (meta) => {
+        if (streamEpoch !== contextEpoch || activeStreamSessionId !== sessionId) return
+        activeStreamReadyLatestSeq = meta.latestSeq
+        activeStreamReadyActiveRunId = meta.activeRunId
+      },
+      onResync: (reason) => {
+        if (streamEpoch !== contextEpoch || activeStreamSessionId !== sessionId) return
+        if (reason === 'seq_reset') {
+          lastStreamSeqBySession.delete(sessionId)
+        }
+        if (liveRun.value?.sessionId === sessionId) {
+          void refresh()
+        }
+      },
       onStateChange: (state) => {
         if (streamEpoch === contextEpoch && activeStreamSessionId === sessionId) {
           streamState.value = state
@@ -1065,7 +1181,11 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
       },
       onFatalError: () => {
         if (streamEpoch !== contextEpoch) return
+        const hadLiveRun = liveRun.value?.sessionId === sessionId
         disconnectLiveStream()
+        if (hadLiveRun) {
+          void refresh()
+        }
       },
     })
   }
@@ -1161,7 +1281,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     isRunning,
     isArchived,
     busy: readonly(busy),
-    liveRun: readonly(liveRun),
+    liveRun: visibleLiveRun,
     streamState: readonly(streamState),
     searchState,
     hasDraft,

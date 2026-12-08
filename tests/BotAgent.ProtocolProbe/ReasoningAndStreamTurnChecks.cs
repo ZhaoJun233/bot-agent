@@ -104,6 +104,18 @@ internal static class ReasoningAndStreamTurnChecks
         eofSplitter.Flush((isReasoning, text) => { if (isReasoning) rEof.Append(text); else aEof.Append(text); });
         check(rEof.ToString() == "unclosed</th" && aEof.Length == 0,
             "ThinkTagStreamSplitter flushes trailing unclosed buffer as reasoning on EOF");
+
+        // Round1 BE P2-2: Nested <think> tags inside reasoning and consecutive <think> blocks
+        var rNested = new StringBuilder();
+        var aNested = new StringBuilder();
+        var nestedSplitter = new ThinkTagStreamSplitter();
+        foreach (var ch in new[] { "<think>分析 <thi", "nk>x</th", "ink> 边界继续", "</think>", "<thi", "nk>段2</think>最终<think>保留</think>正文" })
+        {
+            nestedSplitter.Push(ch, (isReasoning, text) => { if (isReasoning) rNested.Append(text); else aNested.Append(text); });
+        }
+        nestedSplitter.Flush((isReasoning, text) => { if (isReasoning) rNested.Append(text); else aNested.Append(text); });
+        check(rNested.ToString() == "分析 <think>x</think> 边界继续段2" && aNested.ToString() == "最终<think>保留</think>正文",
+            "Round1 BE P2-2 ThinkTagStreamSplitter tracks nested <think> depth and multiple consecutive <think> blocks");
     }
 
     private static async Task VerifyAgentModelClientStreamAndReasoningAsync(Action<bool, string> check)
@@ -223,5 +235,30 @@ internal static class ReasoningAndStreamTurnChecks
             && jfChunks.Any(c => c.Kind == AgentModelStreamChunkKind.ReasoningDelta && c.Text == "plan")
             && jfChunks.Any(c => c.Kind == AgentModelStreamChunkKind.ToolCallDelta && c.ToolName == "lookup"),
             "StreamAgentTurnAsync in JsonFallback streams live reasoning and resolves final tool call without emitting raw JSON");
+
+        // Round1 BE P2-3: leading delta.content whitespace arriving before native delta.reasoning_content preserves exact order
+        var leadWsFetcher = new FakeHttp((_, _) =>
+        {
+            var sse = string.Join("\n\n", new[]
+            {
+                "data: " + """{"choices":[{"delta":{"content":"\n"}}]}""",
+                "data: " + """{"choices":[{"delta":{"reasoning_content":"think"}}]}""",
+                "data: " + """{"choices":[{"delta":{"content":"OK"}}]}""",
+                "data: [DONE]",
+            });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(sse + "\n\n", Encoding.UTF8, "text/event-stream"),
+            });
+        });
+        var leadClient = new AgentModelClient(leadWsFetcher, () => new ModelProviderRoute("p5", "https://example.com/v1", "gpt-lead", "sk-test"));
+        var leadChunks = new List<AgentModelStreamChunk>();
+        var leadRes = await leadClient.StreamAgentTurnAsync(streamReq, c => { leadChunks.Add(c); return ValueTask.CompletedTask; });
+        var streamedAssistant = string.Concat(leadChunks.Where(c => c.Kind == AgentModelStreamChunkKind.AssistantDelta).Select(c => c.Text));
+        check(leadRes.Ok
+            && leadRes.ReasoningText == "think"
+            && leadRes.AssistantText == "\nOK"
+            && streamedAssistant == "\nOK",
+            "Round1 BE P2-3 StreamAgentTurnAsync flushes leading buffered content before native reasoning fast path");
     }
 }

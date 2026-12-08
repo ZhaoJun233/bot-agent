@@ -82,15 +82,16 @@ function onChange(event: Event): void {
   height: 18px;
   margin: 2px;
   border-radius: 0;
-  background: #ffffff;
+  background: var(--surface);
   box-shadow: none;
-  transition: transform var(--duration-fast) var(--ease);
+  transition: transform var(--duration-fast) var(--ease), background-color var(--duration-fast) var(--ease);
 }
 .ui-switch-input:checked {
   background: var(--primary);
   border-color: var(--primary);
 }
 .ui-switch-input:checked::before {
+  background: var(--on-primary);
   transform: translateX(20px);
 }
 .ui-switch-input:disabled {

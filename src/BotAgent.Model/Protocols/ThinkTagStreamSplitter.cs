@@ -19,6 +19,7 @@ public sealed class ThinkTagStreamSplitter
     private const string CloseTag = "</think>";
 
     private State _state = State.Initial;
+    private int _thinkDepth;
     private readonly StringBuilder _buffer = new();
 
     public void Push(string? delta, Action<bool, string> emit)
@@ -114,6 +115,7 @@ public sealed class ThinkTagStreamSplitter
         {
             _buffer.Remove(0, wsLen + OpenTag.Length);
             _state = State.InsideThink;
+            _thinkDepth = 1;
             return true;
         }
 
@@ -126,16 +128,37 @@ public sealed class ThinkTagStreamSplitter
     private bool TryAdvanceInsideThink(Action<bool, string> emit)
     {
         var text = _buffer.ToString();
+        var openIdx = text.IndexOf(OpenTag, StringComparison.OrdinalIgnoreCase);
         var closeIdx = text.IndexOf(CloseTag, StringComparison.OrdinalIgnoreCase);
-        if (closeIdx >= 0)
+
+        if (openIdx >= 0 && (closeIdx < 0 || openIdx < closeIdx))
         {
-            if (closeIdx > 0) emit(true, text[..closeIdx]);
-            _buffer.Remove(0, closeIdx + CloseTag.Length);
-            _state = State.PassThrough;
+            var endIdx = openIdx + OpenTag.Length;
+            emit(true, text[..endIdx]);
+            _buffer.Remove(0, endIdx);
+            _thinkDepth++;
             return true;
         }
 
-        var keep = TrailingPrefixLength(text, CloseTag);
+        if (closeIdx >= 0)
+        {
+            if (_thinkDepth > 1)
+            {
+                var endIdx = closeIdx + CloseTag.Length;
+                emit(true, text[..endIdx]);
+                _buffer.Remove(0, endIdx);
+                _thinkDepth--;
+                return true;
+            }
+
+            if (closeIdx > 0) emit(true, text[..closeIdx]);
+            _buffer.Remove(0, closeIdx + CloseTag.Length);
+            _thinkDepth = 0;
+            _state = State.Initial;
+            return true;
+        }
+
+        var keep = Math.Max(TrailingPrefixLength(text, CloseTag), TrailingPrefixLength(text, OpenTag));
         var flushLen = text.Length - keep;
         if (flushLen > 0)
         {

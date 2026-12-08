@@ -6,6 +6,12 @@ namespace BotAgent.Domain.Ports;
 public interface IAgentLiveStreamSubscription : IDisposable
 {
     IReadOnlyList<AgentStreamFrame> ReplayFrames { get; }
+    string StreamEpoch => string.Empty;
+    long LatestSeq => 0;
+    long? OldestBufferedSeq => null;
+    bool ReplayGap => false;
+    bool SeqReset => false;
+    string? ActiveRunId => null;
     IAsyncEnumerable<AgentStreamFrame> ReadLiveAsync(CancellationToken ct = default);
 }
 

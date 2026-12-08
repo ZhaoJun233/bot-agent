@@ -52,8 +52,23 @@ const expandedActivityIds = reactive<Record<string, boolean>>({})
 const expandedCompactionIds = reactive<Record<string, boolean>>({})
 const reasoningPins = reactive<Record<string, boolean | null>>({})
 const pinnedActivityRunIds = reactive<Record<string, boolean>>({})
+const pinnedToolStates = reactive<Record<string, boolean>>({})
 const rafAssistantText = reactive<Record<number, string>>({})
 let rafId: number | null = null
+
+const liveReasoningOrdinalByStep = computed<Map<number, number>>(() => {
+  const map = new Map<number, number>()
+  const live = props.liveRun
+  if (!live) return map
+  let ordinal = 0
+  for (const step of live.steps) {
+    if (step.reasoningText.length > 0 || step.reasoningActive) {
+      ordinal += 1
+      map.set(step.stepIndex, ordinal)
+    }
+  }
+  return map
+})
 
 const persistedReasoningOrdinalByEntryId = computed<Map<string, string>>(() => {
   const map = new Map<string, string>()
@@ -91,10 +106,19 @@ function pinReasoning(key: string, open: boolean): void {
   reasoningPins[key] = open
 }
 
-function pinLiveActivity(runId: string): void {
-  if (runId) {
-    pinnedActivityRunIds[runId] = true
+function handleLiveToolToggle(runId: string, toolCallId: string, expanded: boolean): void {
+  if (!runId) return
+  if (toolCallId) {
+    pinnedToolStates[`${runId}:${toolCallId}`] = expanded
   }
+  if (expanded) {
+    pinnedActivityRunIds[runId] = true
+    return
+  }
+  const hasOpenPinnedTool = Object.entries(pinnedToolStates).some(
+    ([key, val]) => val && key.startsWith(`${runId}:`)
+  )
+  pinnedActivityRunIds[runId] = hasOpenPinnedTool
 }
 
 function clearRaf(): void {
@@ -258,6 +282,9 @@ function resetExpanded(): void {
   for (const key of Object.keys(pinnedActivityRunIds)) {
     delete pinnedActivityRunIds[key]
   }
+  for (const key of Object.keys(pinnedToolStates)) {
+    delete pinnedToolStates[key]
+  }
   isNearBottom.value = true
   lastScrolled = false
   emit('scroll-change', false)
@@ -302,6 +329,7 @@ defineExpose({ resetExpanded, scrollToBottom })
             v-if="block.type === 'activity'"
             :block="block"
             :expanded="isActivityBlockExpanded(block)"
+            :pinned-tool-states="pinnedToolStates"
             @toggle="toggleActivity"
           />
 
@@ -418,8 +446,8 @@ defineExpose({ resetExpanded, scrollToBottom })
               :streaming="step.reasoningActive"
               :duration-ms="step.reasoningDurationMs"
               :started-at-ms="step.reasoningStartedAtMs"
-              :pinned="reasoningPins[`${props.liveRun.runId}:${step.stepIndex}`] ?? null"
-              @toggle-pin="(open) => pinReasoning(`${props.liveRun!.runId}:${step.stepIndex}`, open)"
+              :pinned="reasoningPins[`${props.liveRun.runId}:${liveReasoningOrdinalByStep.get(step.stepIndex) ?? step.stepIndex}`] ?? null"
+              @toggle-pin="(open) => pinReasoning(`${props.liveRun!.runId}:${liveReasoningOrdinalByStep.get(step.stepIndex) ?? step.stepIndex}`, open)"
             />
 
             <div
@@ -439,8 +467,8 @@ defineExpose({ resetExpanded, scrollToBottom })
                 :duration-ms="tool.durationMs"
                 :auto-approved="tool.autoApproved"
                 :truncated="tool.truncated"
-                :default-expanded="true"
-                @user-toggle="pinLiveActivity(props.liveRun!.runId)"
+                :default-expanded="pinnedToolStates[`${props.liveRun.runId}:${tool.toolCallId}`] ?? true"
+                @user-toggle="(open) => handleLiveToolToggle(props.liveRun!.runId, tool.toolCallId, open)"
               />
             </div>
 
