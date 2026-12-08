@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using BotAgent.Domain.Agent;
 
 namespace BotAgent.Panel;
 
@@ -106,6 +109,27 @@ public sealed partial class ZbaEndpoint
                 var key = ResolveIdempotencyKey(request, body.IdempotencyKey);
                 return Json(await _backend.UpdateAgentSessionApprovalModeAsync(caller, match.Values["id"], body, key, ct).ConfigureAwait(false), requestId);
             }
+            case "agent.sessions.target.update":
+            {
+                var body = Body<ZbaAgentSessionTargetRequest>(request);
+                var key = ResolveIdempotencyKey(request, body.IdempotencyKey);
+                return Json(await _backend.UpdateAgentSessionTargetAsync(caller, match.Values["id"], body, key, ct).ConfigureAwait(false), requestId);
+            }
+            case "agent.directories.list":
+            {
+                var targetId = query.Get("targetId");
+                var path = query.Get("path");
+                return Json(await _backend.ListAgentDirectoriesAsync(caller, targetId, path, ct).ConfigureAwait(false), requestId);
+            }
+            case "agent.sessions.stream":
+            {
+                _ = query.GetLong("afterSeq", 0, 0, long.MaxValue);
+                return new ZbaResponse(
+                    200,
+                    "text/event-stream; charset=utf-8",
+                    Encoding.UTF8.GetBytes(": connected\n\n"),
+                    StandardHeaders(requestId));
+            }
             case "agent.sessions.defaultApprovalMode.update":
             {
                 var body = Body<ZbaAgentApprovalModeRequest>(request);
@@ -176,5 +200,95 @@ public sealed partial class ZbaEndpoint
         if (raw is null) return null;
         if (long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) && value >= 1) return value;
         throw new ZbaBadRequestException("invalid_" + name);
+    }
+
+    public bool TryMatchAgentSessionStream(string? method, string? path, out string sessionId)
+    {
+        sessionId = string.Empty;
+        if (!string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(path))
+            return false;
+        var match = ZbaRoutes.Match("GET", NormalizePath(path), Routes);
+        if (match is null || !string.Equals(match.Route.OperationId, "agent.sessions.stream", StringComparison.Ordinal))
+            return false;
+        sessionId = match.Values["id"];
+        return true;
+    }
+
+    public ZbaStreamAuthResult AuthorizeAgentSessionStream(
+        string method,
+        string path,
+        string rawQuery,
+        IReadOnlyDictionary<string, string> headers,
+        string? remoteAddress,
+        long contentLength)
+    {
+        var requestId = "zr-" + Guid.NewGuid().ToString("N")[..16];
+        var normalizedPath = NormalizePath(path);
+        var match = ZbaRoutes.Match(method.ToUpperInvariant(), normalizedPath, Routes);
+        if (match is null || !string.Equals(match.Route.OperationId, "agent.sessions.stream", StringComparison.Ordinal))
+        {
+            var notFound = ZbaRoutes.HasPath(normalizedPath, Routes)
+                ? MethodNotAllowed(requestId, normalizedPath)
+                : Error(404, "not_found", "路径不存在。", requestId: requestId);
+            return new(false, null, 0, null, notFound);
+        }
+
+        if (contentLength > 0)
+            return new(false, null, 0, null, Error(400, "body_not_allowed", "GET 请求不接受正文。", requestId: requestId));
+
+        var zbaReq = new ZbaRequest(method.ToUpperInvariant(), normalizedPath, rawQuery, headers, [], remoteAddress);
+        var auth = _security.Authorize(zbaReq, ZbaScope.Admin);
+        if (!auth.Ok)
+        {
+            var err = Error(auth.Status, auth.Code ?? "unauthorized", auth.Message ?? "未认证。",
+                requestId: requestId, authenticate: auth.Status == 401);
+            return new(false, null, 0, null, err);
+        }
+
+        try
+        {
+            var query = ZbaQuery.Parse(rawQuery);
+            query.AllowOnly(ZbaRoutes.QueryNames("agent.sessions.stream"));
+            var afterSeq = query.GetLong("afterSeq", 0, 0, long.MaxValue);
+            return new(true, match.Values["id"], afterSeq, CreateCaller(auth.Principal!), null);
+        }
+        catch (ZbaBadRequestException ex)
+        {
+            return new(false, null, 0, null, Error(400, ex.Code, "请求无效。", requestId: requestId));
+        }
+    }
+
+    public bool IsStreamStillAuthorized(
+        string method,
+        string path,
+        IReadOnlyDictionary<string, string> headers,
+        string? remoteAddress)
+    {
+        var zbaReq = new ZbaRequest(method.ToUpperInvariant(), NormalizePath(path), string.Empty, headers, [], remoteAddress);
+        return _security.IsAuthorizedReadOnly(zbaReq, ZbaScope.Admin);
+    }
+
+    public ZbaResponse CreateErrorResponse(int status, string code, string message)
+        => Error(status, code, message, requestId: "zr-" + Guid.NewGuid().ToString("N")[..16]);
+
+    public static string SerializeStreamFrameJson(AgentStreamFrame frame)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        var wire = new ZbaAgentStreamFrame(
+            frame.Seq,
+            frame.SessionId,
+            frame.RunId,
+            frame.StepIndex,
+            AgentStreamEventCodecs.ToWireValue(frame.Kind),
+            frame.Timestamp,
+            frame.Text,
+            frame.ToolCallId,
+            frame.ToolName,
+            frame.ArgumentsJson,
+            frame.Ok,
+            frame.DurationMs,
+            frame.AutoApproved,
+            frame.ReasonCode);
+        return JsonSerializer.Serialize(wire, ZbaJson.Wire);
     }
 }

@@ -25,6 +25,7 @@ internal sealed partial class ZbaHostBackend
     private readonly BoundedReceiptCache<ZbaAgentSessionSummary> _forkReceipts = new();
     private readonly BoundedReceiptCache<FingerprintedReceipt<ZbaAgentSessionSummary>> _approvalModeReceipts = new();
     private readonly BoundedReceiptCache<FingerprintedReceipt<ZbaWorkspaceApprovalDefaultResponse>> _defaultApprovalReceipts = new();
+    private readonly BoundedReceiptCache<FingerprintedReceipt<ZbaAgentSessionSummary>> _targetSwitchReceipts = new();
     private readonly BoundedReceiptCache<ZbaSubagentControlResult> _subagentControlReceipts = new();
 
     private readonly record struct FingerprintedReceipt<T>(string Fingerprint, T Value);
@@ -437,6 +438,91 @@ internal sealed partial class ZbaHostBackend
         return ValueTask.FromResult(result);
     }
 
+    public async ValueTask<ZbaAgentDirectoryListResponse> ListAgentDirectoriesAsync(
+        ConfigurationCaller caller, string? targetId, string? path, CancellationToken ct = default)
+    {
+        using var scope = Authorize(caller, ConfigurationAccess.SaveConfiguration);
+        ct.ThrowIfCancellationRequested();
+        var resolvedTargetId = string.IsNullOrWhiteSpace(targetId) ? "local.container" : targetId.Trim();
+        if (_executionTargets is null || !_executionTargets.TryGet(resolvedTargetId, out var target) || target is null)
+            throw new ZbaBackendException(404, "execution_target_not_found", "指定的执行目标不存在或未连接。");
+
+        var res = await target.ListDirectoriesAsync(path, ct).ConfigureAwait(false);
+        if (!res.Ok)
+        {
+            if (string.Equals(res.ErrorCode, "invalid_path", StringComparison.Ordinal))
+                throw new ZbaBackendException(400, "invalid_path", "路径包含非法字符或格式无效。");
+            if (string.Equals(res.ErrorCode, "path_forbidden", StringComparison.Ordinal))
+                throw new ZbaBackendException(403, "path_forbidden", "禁止访问受保护的敏感目录。");
+        }
+
+        var entries = res.Directories
+            .Select(d => new ZbaAgentDirectoryEntry(d.Name, d.FullPath, d.HasWorkspaceMarker))
+            .ToArray();
+        return new ZbaAgentDirectoryListResponse(
+            res.Ok, res.TargetId, res.CurrentPath, res.ParentPath, res.SuggestedRoots, entries, res.ErrorCode);
+    }
+
+    public async ValueTask<ZbaAgentSessionSummary> UpdateAgentSessionTargetAsync(
+        ConfigurationCaller caller,
+        string sessionId,
+        ZbaAgentSessionTargetRequest request,
+        string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        using var scope = Authorize(caller, ConfigurationAccess.SaveConfiguration);
+        ct.ThrowIfCancellationRequested();
+        var repo = RequireAgentSessionRepo();
+        var targetId = (request.TargetId ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(targetId))
+            throw new ZbaBackendException(400, "missing_target_id", "执行目标 ID 不能为空。");
+        var cwd = (request.Cwd ?? string.Empty).Trim();
+        if (SensitiveDirectoryFilter.HasInvalidPathChars(cwd))
+            throw new ZbaBackendException(400, "invalid_path", "工作目录路径包含非法字符。");
+
+        var session = RequireAccessibleSession(sessionId, requireActive: true);
+        if (session.ScopeKind != AgentScopeKind.WorkspaceOwner)
+            throw new ZbaBackendException(403, "scope_not_allowed", "仅允许切换 workspace:owner 根会话的执行目标。");
+
+        var fingerprint = $"{sessionId}:{targetId}:{cwd}";
+        if (_targetSwitchReceipts.TryGetValue(idempotencyKey, out var cached))
+        {
+            if (!string.Equals(cached.Fingerprint, fingerprint, StringComparison.Ordinal))
+                throw new ZbaBackendException(409, "idempotency_conflict", "同一幂等键已用于不同的目标切换请求。");
+            return cached.Value;
+        }
+
+        if (session.ActiveRunId is not null)
+            throw new ZbaBackendException(409, "session_busy", "会话运行中禁止切换执行节点或工作目录。");
+
+        IExecutionTarget? nextTarget = null;
+        if (_executionTargets is not null)
+        {
+            if (!_executionTargets.TryGet(targetId, out nextTarget) || nextTarget is null)
+                throw new ZbaBackendException(400, "execution_target_not_found", "指定的执行目标不存在或未连接。");
+        }
+        else if (!string.Equals(targetId, "local.container", StringComparison.Ordinal))
+        {
+            throw new ZbaBackendException(400, "execution_target_not_found", "指定的执行目标不存在或未连接。");
+        }
+
+        var (boundTargetId, boundCwd) = await BindTargetForSwitchAsync(nextTarget, targetId, cwd, ct).ConfigureAwait(false);
+        var latestBeforeWrite = repo.GetSession(WorkspaceOwnerAccess(), sessionId)
+            ?? throw new ZbaBackendException(404, "session_not_found", "Agent 会话不存在。");
+        if (latestBeforeWrite.ActiveRunId is not null)
+            throw new ZbaBackendException(409, "session_busy", "会话运行中禁止切换执行节点或工作目录。");
+
+        if (!repo.UpdateTarget(WorkspaceOwnerAccess(), sessionId, boundTargetId, boundCwd, _now()))
+            throw new ZbaBackendException(404, "session_not_found", "Agent 会话不存在。");
+
+        var updated = repo.GetSession(WorkspaceOwnerAccess(), sessionId)
+            ?? latestBeforeWrite with { TargetId = boundTargetId, Cwd = boundCwd };
+        var summary = ToSummary(updated, false);
+        _targetSwitchReceipts[idempotencyKey] = new FingerprintedReceipt<ZbaAgentSessionSummary>(fingerprint, summary);
+        EmitAgentSessionEvent("agent.session.updated", sessionId, "active", "target_updated");
+        return summary;
+    }
+
     public ValueTask<ZbaAgentRolloutPage> ReadAgentRolloutAsync(
         ConfigurationCaller caller, string sessionId, int compactionEpoch, long? beforeSeq, int limit, CancellationToken ct = default)
     {
@@ -648,13 +734,33 @@ internal sealed partial class ZbaHostBackend
         return parsed;
     }
 
+    private static async ValueTask<(string TargetId, string Cwd)> BindTargetForSwitchAsync(
+        IExecutionTarget? nextTarget, string targetId, string cwd, CancellationToken ct)
+    {
+        if (nextTarget is null) return (targetId, cwd);
+        try
+        {
+            var bound = await nextTarget.BindAsync(cwd, ct).ConfigureAwait(false);
+            return (bound.TargetId, bound.Cwd);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            throw new ZbaBackendException(503, "execution_target_unavailable", "指定的执行目标当前不可用。");
+        }
+    }
+
     private static ZbaAgentSessionSummary ToSummary(AgentSessionRecord s, bool softLimitWarning)
         => new(
             s.SessionId, AgentScopeCodec.ToDbValue(s.ScopeKind), s.ScopeKey, s.Title,
             AgentSessionCodecs.ToDbValue(s.Status), s.IsCurrent, s.ActiveRunId, s.CurrentHeadSeq,
             s.CompactionEpoch, s.RolloutBytes, softLimitWarning, s.TargetId,
             DateTimeOffset.FromUnixTimeSeconds(Math.Max(s.UpdatedUnix, 0)),
-            AgentSessionCodecs.ToDbValue(s.ApprovalGranularity));
+            AgentSessionCodecs.ToDbValue(s.ApprovalGranularity),
+            s.Cwd);
 
     private static ZbaAgentRolloutEntryView ToRolloutView(AgentRolloutEntry e)
         => new(

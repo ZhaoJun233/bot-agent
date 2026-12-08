@@ -256,7 +256,7 @@ defineExpose({ reload: poll })
 .logs-receive { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); color: var(--text-muted); cursor: pointer; }
 .logs-follow-state { font-size: var(--text-xs); color: var(--text-soft); margin-right: auto; font-variant-numeric: tabular-nums; }
 .logs-notice, .logs-footnote { margin: 0; color: var(--text-muted); font-size: var(--text-xs); line-height: 1.6; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.logs-panel { min-width: 0; overflow: hidden; border: 1px solid var(--term-border); border-radius: var(--radius-lg); background: var(--term-bg); color: var(--term-text); box-shadow: var(--shadow-1); }
+.logs-panel { min-width: 0; overflow: hidden; border: 1px solid var(--term-border); border-radius: 0; background: var(--term-bg); color: var(--term-text); box-shadow: none; }
 .logs-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 9px 14px; border-bottom: 1px solid var(--term-border); background: var(--term-head); font-family: var(--font-mono); font-size: var(--text-xs); color: var(--term-muted); font-variant-numeric: tabular-nums; }
 .term-title { color: var(--term-text); font-weight: 600; overflow-wrap: anywhere; }
 .term-meta { color: var(--term-muted); font-variant-numeric: tabular-nums; }

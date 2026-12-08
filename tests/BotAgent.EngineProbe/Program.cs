@@ -99,6 +99,7 @@ public static class Program
         await RunAsync("Phase C: single-layer subagents, passive progress, idempotent wakeup & tools", PhaseCSubagentTests.RunAsync);
         await RunAsync("Phase D: controlled wake dispatcher & decoupled scheduler", PhaseDWakeAndSchedulerTests.RunAsync);
         await RunAsync("Phase E: multi-target switch_target, remote OS snapshot & handle affinity", PhaseEExecutionNodeTests.RunAsync);
+        await RunAsync("Harness Phase 2: live stream hub, 35ms emitter coalescing, reasoning persistence & loop lifecycle", Phase2LiveStreamTests.RunAsync);
 
         Console.WriteLine();
         Console.WriteLine($"Passed {_passed}; failed {_failed}");

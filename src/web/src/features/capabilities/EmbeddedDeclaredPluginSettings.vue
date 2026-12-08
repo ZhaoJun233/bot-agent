@@ -384,7 +384,7 @@ defineExpose({
 .embedded-notice {
   margin: 0;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: 0;
   font-size: 0.8125rem;
   background: var(--surface-alt, var(--surface));
   border: 1px solid var(--border);

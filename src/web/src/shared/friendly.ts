@@ -280,7 +280,11 @@ const errorNames: Record<string, string> = {
   subagent_not_found: '指定的子代理不存在或不属于当前父会话',
   subagent_archived: '该子代理已归档，无法继续操作',
   invalid_subagent_action: '不支持的子代理控制动作',
-  subagent_control_rejected: '子代理控制请求未通过校验'
+  subagent_control_rejected: '子代理控制请求未通过校验',
+  dir_probe_unsupported: '当前远端执行节点暂不支持目录自检，请手动输入路径',
+  invalid_path: '工作目录路径格式无效或包含非法字符',
+  directory_not_found: '指定的目录不存在或无法访问',
+  too_many_streams: '实时流连接数已达上限，已回退常规同步'
 }
 
 export function workspaceRoleLabel(role: number): string {

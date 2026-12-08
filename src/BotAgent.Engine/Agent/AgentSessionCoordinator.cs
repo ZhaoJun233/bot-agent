@@ -37,6 +37,7 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
     private readonly Func<AgentSessionRecord, string, ToolSuspensionState, ApprovalTicket, CancellationToken, ValueTask<AgentLoopResult>>? _resumeDispatcher;
     private readonly Action<string, string, string?, string?>? _onEvent;
     private readonly Func<string, string, bool, bool, string?, CancellationToken, ValueTask>? _onRunCompleted;
+    private readonly IAgentLiveStreamHub? _liveStream;
     private readonly object _runSlotGate = new();
     private readonly ConcurrentDictionary<string, ActiveRunSlot> _activeRuns = new(StringComparer.Ordinal);
 
@@ -49,7 +50,8 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
         ToolApprovalCoordinator? toolApprovals = null,
         Func<AgentSessionRecord, string, ToolSuspensionState, ApprovalTicket, CancellationToken, ValueTask<AgentLoopResult>>? resumeDispatcher = null,
         Action<string, string, string?, string?>? onEvent = null,
-        Func<string, string, bool, bool, string?, CancellationToken, ValueTask>? onRunCompleted = null)
+        Func<string, string, bool, bool, string?, CancellationToken, ValueTask>? onRunCompleted = null,
+        IAgentLiveStreamHub? liveStream = null)
     {
         _repo = repo ?? throw new ArgumentNullException(nameof(repo));
         _now = now ?? throw new ArgumentNullException(nameof(now));
@@ -60,6 +62,7 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
         _resumeDispatcher = resumeDispatcher;
         _onEvent = onEvent;
         _onRunCompleted = onRunCompleted;
+        _liveStream = liveStream;
     }
 
     public int ReconcileOnStartup()
@@ -352,7 +355,9 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
                 ContentText = string.IsNullOrWhiteSpace(reasonCode) ? "run_stopped" : reasonCode,
                 SourceSessionId = session.SessionId,
             }, _now());
-            EmitEvent("agent.run.finished", session.SessionId, "stopped", string.IsNullOrWhiteSpace(reasonCode) ? "run_stopped" : reasonCode);
+            var effectiveReason = string.IsNullOrWhiteSpace(reasonCode) ? "run_stopped" : reasonCode;
+            EmitEvent("agent.run.finished", session.SessionId, "stopped", effectiveReason);
+            EmitLiveLifecycle(session.SessionId, activeRunId, AgentStreamEventKind.RunCancelled, ok: false, reasonCode: effectiveReason);
         }
 
         return stopped;
@@ -463,6 +468,20 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
                 SourceSessionId = session.SessionId,
             }, now);
             EmitEvent("agent.run.finished", session.SessionId, "rejected", errCode);
+            EmitLiveFrame(new AgentStreamFrame
+            {
+                SessionId = session.SessionId,
+                RunId = decision.Suspension.RunId,
+                StepIndex = decision.Suspension.StepIndex,
+                Kind = AgentStreamEventKind.ToolCallCompleted,
+                Timestamp = _now(),
+                ToolCallId = decision.Suspension.ToolCallId,
+                ToolName = decision.Suspension.ToolId,
+                Ok = false,
+                DurationMs = 0,
+                ReasonCode = errCode,
+            });
+            EmitLiveLifecycle(session.SessionId, decision.Suspension.RunId, AgentStreamEventKind.RunFailed, ok: false, reasonCode: errCode);
             await NotifyRunCompletedSafelyAsync(session.SessionId, decision.Suspension.RunId, ok: false, suspended: false, errCode).ConfigureAwait(false);
             return decision;
         }
@@ -485,6 +504,7 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
         }
 
         EmitEvent("agent.run.started", session.SessionId, "running", null);
+        EmitLiveLifecycle(session.SessionId, resumeRunId, AgentStreamEventKind.RunStarted);
         AgentLoopResult? resumed = null;
         var cancelled = false;
         string? resumeErr = null;
@@ -527,6 +547,13 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
             ReleaseRunSlot(session.SessionId, reservedSlot);
             var finalState = resumed is { Suspended: true } ? "waiting_approval" : (cancelled ? "stopped" : (resumed is { Ok: true } ? "completed" : "failed"));
             EmitEvent("agent.run.finished", session.SessionId, finalState, resumeErr);
+            if (resumed is not { Suspended: true })
+            {
+                var finalKind = cancelled
+                    ? AgentStreamEventKind.RunCancelled
+                    : (resumed is { Ok: true } ? AgentStreamEventKind.RunCompleted : AgentStreamEventKind.RunFailed);
+                EmitLiveLifecycle(session.SessionId, resumeRunId, finalKind, ok: !cancelled && resumed is { Ok: true }, reasonCode: resumeErr);
+            }
             await NotifyRunCompletedSafelyAsync(
                 session.SessionId,
                 resumeRunId,
@@ -612,6 +639,7 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
         var lastCancelled = false;
         string? lastErrorCode = null;
         EmitEvent("agent.run.started", session.SessionId, "running", null);
+        EmitLiveLifecycle(session.SessionId, slot.RunId, AgentStreamEventKind.RunStarted);
         try
         {
             while (!slot.Cts.IsCancellationRequested)
@@ -650,6 +678,7 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
                     break;
                 }
 
+                var completedRunId = slot.RunId;
                 slot.RunId = nextRunId;
                 currentInputId = followUp.InputId;
                 currentKind = AgentInputKind.FollowUp;
@@ -661,6 +690,8 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
                     RunId = slot.RunId, ContentText = currentText,
                     PayloadJson = followUp.PayloadJson, SourceSessionId = session.SessionId,
                 }, finishedAt);
+                EmitLiveLifecycle(session.SessionId, completedRunId, AgentStreamEventKind.RunCompleted, ok: true);
+                EmitLiveLifecycle(session.SessionId, slot.RunId, AgentStreamEventKind.RunStarted);
             }
         }
         catch (OperationCanceledException)
@@ -681,8 +712,39 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
             ReleaseRunSlot(session.SessionId, slot);
             var finalState = lastSuspended ? "waiting_approval" : (lastCancelled ? "stopped" : (lastOk ? "completed" : "failed"));
             EmitEvent("agent.run.finished", session.SessionId, finalState, lastErrorCode);
+            if (!lastSuspended)
+            {
+                var finalKind = lastCancelled
+                    ? AgentStreamEventKind.RunCancelled
+                    : (lastOk ? AgentStreamEventKind.RunCompleted : AgentStreamEventKind.RunFailed);
+                EmitLiveLifecycle(session.SessionId, slot.RunId, finalKind, ok: lastOk && !lastCancelled, reasonCode: lastErrorCode);
+            }
             await NotifyRunCompletedSafelyAsync(session.SessionId, slot.RunId, lastOk && !lastCancelled, lastSuspended, lastErrorCode).ConfigureAwait(false);
         }
+    }
+
+    private void EmitLiveLifecycle(
+        string sessionId,
+        string runId,
+        AgentStreamEventKind kind,
+        bool? ok = null,
+        string? reasonCode = null)
+        => EmitLiveFrame(new AgentStreamFrame
+        {
+            SessionId = sessionId,
+            RunId = runId,
+            StepIndex = 0,
+            Kind = kind,
+            Timestamp = _now(),
+            Ok = ok,
+            ReasonCode = reasonCode,
+        });
+
+    private void EmitLiveFrame(AgentStreamFrame frame)
+    {
+        if (_liveStream is null) return;
+        try { _liveStream.Publish(frame); }
+        catch (Exception ex) { _log?.Invoke($"[Coordinator] 实时流发布异常（{ex.GetType().Name}）"); }
     }
 
     private void EmitEvent(string eventType, string sessionId, string? state, string? reasonCode)

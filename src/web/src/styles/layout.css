@@ -168,7 +168,7 @@
   width: 7px;
   height: 7px;
   flex: none;
-  border-radius: 50%;
+  border-radius: 0;
   background: var(--ok-text);
 }
 .dot--warn {
@@ -372,16 +372,24 @@
   position: absolute;
   top: 20px;
   right: 24px;
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  height: 36px;
+}
+.auth-appearance > * + * {
+  border-left: 1px solid var(--border);
 }
 .auth-stage {
   width: 100%;
 }
 .auth-card {
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: 0;
   background: var(--surface);
   overflow: hidden;
-  box-shadow: var(--shadow-1);
+  box-shadow: none;
 }
 .auth-grid {
   display: grid;
@@ -446,7 +454,7 @@
 .auth-aside-dot {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: 0;
   background: var(--rail-active-bar);
   flex: none;
 }

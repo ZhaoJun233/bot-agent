@@ -388,6 +388,80 @@ public sealed class NodeLocalExecutor : IDisposable
         return new(Array.Empty<SkillMetadata>(), escaped, hash, false, null);
     }
 
+    public TargetDirectoryListResult ListDirectories(NodeListDirectoriesRequest req)
+    {
+        var suggested = SensitiveDirectoryFilter.IsSensitivePath(_workRoot)
+            ? Array.Empty<string>()
+            : new[] { _workRoot };
+        if (!string.IsNullOrEmpty(req.RequestedPath) && SensitiveDirectoryFilter.HasInvalidPathChars(req.RequestedPath))
+            return new(false, _targetId, string.Empty, null, suggested, Array.Empty<TargetDirectoryEntry>(), "invalid_path");
+        if (SensitiveDirectoryFilter.IsSensitivePath(req.RequestedPath))
+            return new(false, _targetId, string.Empty, null, suggested, Array.Empty<TargetDirectoryEntry>(), "path_forbidden");
+
+        var resolved = ResolveContainedPath(req.RequestedPath, allowMissing: false, defaultToRoot: true, baseDir: _workRoot);
+        if (resolved is null)
+            return new(false, _targetId, string.Empty, null, suggested, Array.Empty<TargetDirectoryEntry>(), "path_outside_work_root");
+        var dirInfo = new DirectoryInfo(resolved);
+        if (!dirInfo.Exists)
+            return new(false, _targetId, resolved, null, suggested, Array.Empty<TargetDirectoryEntry>(), "directory_not_found");
+
+        var entries = new List<TargetDirectoryEntry>();
+        try
+        {
+            foreach (var sub in dirInfo.EnumerateDirectories())
+            {
+                if (SensitiveDirectoryFilter.IsSensitiveDirectoryName(sub.Name)
+                    || SensitiveDirectoryFilter.IsSensitivePath(sub.FullName)
+                    || HasEscapingSymlinkInChain(sub.FullName))
+                {
+                    continue;
+                }
+                entries.Add(new TargetDirectoryEntry(sub.Name, sub.FullName, HasNodeWorkspaceMarker(sub)));
+            }
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            // Keep partial safe directory list on access boundary.
+        }
+
+        entries.Sort(static (a, b) =>
+        {
+            var markerCmp = b.HasWorkspaceMarker.CompareTo(a.HasWorkspaceMarker);
+            return markerCmp != 0 ? markerCmp : StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name);
+        });
+        if (entries.Count > 80) entries.RemoveRange(80, entries.Count - 80);
+
+        var normalizedCurrent = NormalizeDir(dirInfo.FullName);
+        string? parentPath = null;
+        if (!IsSameDir(normalizedCurrent, _workRoot) && dirInfo.Parent is { } parent)
+        {
+            var normalizedParent = NormalizeDir(parent.FullName);
+            if (IsWithinWorkRoot(normalizedParent) && !SensitiveDirectoryFilter.IsSensitivePath(normalizedParent))
+                parentPath = normalizedParent;
+        }
+
+        return new(true, _targetId, dirInfo.FullName, parentPath, suggested, entries, null);
+    }
+
+    private static bool HasNodeWorkspaceMarker(DirectoryInfo sub)
+    {
+        try
+        {
+            if (new DirectoryInfo(Path.Combine(sub.FullName, ".git")).Exists) return true;
+            if (new FileInfo(Path.Combine(sub.FullName, "AGENTS.md")).Exists) return true;
+            if (new FileInfo(Path.Combine(sub.FullName, "package.json")).Exists) return true;
+            return sub.EnumerateFiles("*.sln", SearchOption.TopDirectoryOnly).Any()
+                || sub.EnumerateFiles("*.slnx", SearchOption.TopDirectoryOnly).Any();
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsSameDir(string a, string b)
+        => string.Equals(a, b, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
     public void KillAllProcesses()
     {
         foreach (var key in _processes.Keys.ToArray())

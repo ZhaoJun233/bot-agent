@@ -34,7 +34,7 @@ withDefaults(defineProps<{
   place-items: center;
   width: 44px;
   height: 44px;
-  border-radius: 50%;
+  border-radius: 0;
   background: var(--surface);
   border: 1px solid var(--border);
   color: var(--text-soft);

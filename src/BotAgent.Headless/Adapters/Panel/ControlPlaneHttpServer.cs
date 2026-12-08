@@ -14,6 +14,7 @@ internal sealed class ControlPlaneHttpServer : IAsyncDisposable, IDisposable
     private readonly KestrelInboundHttpServer _transport;
     private readonly CancellationTokenSource _shutdown = new();
     private Func<IInboundHttpContext, Task>? _business;
+    private AgentSessionStreamHandler? _agentStream;
     private int _disposed;
 
     internal ControlPlaneHttpServer(int port, ZbaEndpoint endpoint)
@@ -40,13 +41,49 @@ internal sealed class ControlPlaneHttpServer : IAsyncDisposable, IDisposable
             throw new InvalidOperationException("business_http_already_attached");
     }
 
-    internal void DetachBusiness() => Interlocked.Exchange(ref _business, null);
+    internal void DetachBusiness()
+    {
+        DetachAgentStream();
+        Interlocked.Exchange(ref _business, null);
+    }
+
+    internal void AttachAgentStream(AgentSessionStreamHandler handler)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ArgumentNullException.ThrowIfNull(handler);
+        var prev = Interlocked.Exchange(ref _agentStream, handler);
+        prev?.Dispose();
+    }
+
+    internal void DetachAgentStream()
+        => Interlocked.Exchange(ref _agentStream, null)?.Dispose();
 
     private async Task DispatchAsync(IInboundHttpContext context)
     {
         var path = context.Request.Path;
         if (path.StartsWith("/zba/", StringComparison.OrdinalIgnoreCase))
         {
+            if (_endpoint.TryMatchAgentSessionStream(context.Request.Method, path, out _))
+            {
+                try
+                {
+                    var handler = Volatile.Read(ref _agentStream);
+                    if (handler is not null)
+                    {
+                        await handler.HandleAsync(context, _shutdown.Token).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await HandleUnavailableAgentStreamAsync(context, _shutdown.Token).ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    context.Response.Close();
+                }
+                return;
+            }
+
             var maxBodyBytes = _endpoint.MaxBodyBytesFor(context.Request.Method, path);
             try { await ZbaInboundHttpAdapter.HandleAsync(context, _endpoint, maxBodyBytes, _shutdown.Token); }
             finally { context.Response.Close(); }
@@ -81,6 +118,18 @@ internal sealed class ControlPlaneHttpServer : IAsyncDisposable, IDisposable
         _shutdown.Cancel();
         await _transport.StopAsync(ct).ConfigureAwait(false);
         _shutdown.Dispose();
+    }
+
+    private async Task HandleUnavailableAgentStreamAsync(IInboundHttpContext context, CancellationToken ct)
+    {
+        var req = context.Request;
+        var headers = new Dictionary<string, string>(req.GetAllHeaders(), StringComparer.OrdinalIgnoreCase);
+        var auth = _endpoint.AuthorizeAgentSessionStream(
+            req.Method, req.Path, req.RawQuery, headers, req.RemoteAddress?.ToString(), req.ContentLength);
+        var response = auth.Ok
+            ? _endpoint.CreateErrorResponse(503, "business_unavailable", "业务模块尚未就绪。")
+            : auth.ErrorResponse!;
+        await AgentSessionStreamHandler.WriteResponseAsync(context, response, ct).ConfigureAwait(false);
     }
 
     public ValueTask DisposeAsync() => new(StopAsync());

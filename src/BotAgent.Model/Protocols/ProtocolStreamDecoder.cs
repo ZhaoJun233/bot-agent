@@ -17,7 +17,7 @@ internal sealed class ProtocolStreamDecoder(ModelProtocol protocol)
             var root = JsonNode.Parse(data) as JsonObject ?? throw new ModelFault("model_malformed_response");
             if (root["error"] is not null || ProtocolJson.Text(root["type"]) is "error" or "response.failed")
                 throw new ModelFault("model_upstream_error");
-            if (protocol is ModelProtocol.OpenAiChat or ModelProtocol.AzureOpenAi) return root;
+            if (protocol is ModelProtocol.OpenAiChat or ModelProtocol.AzureOpenAi) return DecodeOpenAiChat(root);
             return DecodeNative(root);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException or ArgumentOutOfRangeException)
@@ -70,12 +70,44 @@ internal sealed class ProtocolStreamDecoder(ModelProtocol protocol)
         return chunk;
     }
 
+    private static JsonObject DecodeOpenAiChat(JsonObject root)
+    {
+        if (root["choices"]?[0]?["delta"] is not JsonObject delta) return root;
+        if (delta["reasoning"] is JsonValue rv && rv.TryGetValue<string>(out var rStr) && !string.IsNullOrEmpty(rStr))
+            return root;
+
+        if (delta["reasoning_content"] is JsonValue rcv && rcv.TryGetValue<string>(out var rc) && !string.IsNullOrEmpty(rc))
+        {
+            delta["reasoning"] = rc;
+            return root;
+        }
+
+        if (delta["content"] is JsonArray contentArr)
+        {
+            using var deltaDoc = JsonDocument.Parse(delta.ToJsonString());
+            var reasoning = ModelChoiceContentExtractor.ExtractReasoningElement(deltaDoc.RootElement);
+            if (!string.IsNullOrEmpty(reasoning))
+            {
+                delta["reasoning"] = reasoning;
+            }
+            else if (contentArr.Count == 0)
+            {
+                return root;
+            }
+        }
+        return root;
+    }
+
     private void Responses(JsonObject root, JsonObject delta)
     {
         switch (ProtocolJson.Text(root["type"]))
         {
             case "response.output_text.delta":
                 delta["content"] = root["delta"]?.DeepClone();
+                break;
+            case "response.reasoning_summary_text.delta":
+            case "response.reasoning_text.delta":
+                delta["reasoning"] = root["delta"]?.DeepClone();
                 break;
             case "response.output_item.added":
                 if (ProtocolJson.Text(root["item"]?["type"]) == "function_call")
@@ -92,12 +124,17 @@ internal sealed class ProtocolStreamDecoder(ModelProtocol protocol)
         if (ProtocolJson.Text(root["type"]) == "content_block_start")
         {
             var block = root["content_block"];
-            if (ProtocolJson.Text(block?["type"]) == "tool_use")
+            var blockType = ProtocolJson.Text(block?["type"]);
+            if (blockType == "tool_use")
                 delta["tool_calls"] = Tool(root["index"], block?["id"], block?["name"], JsonValue.Create(""));
+            else if (blockType == "thinking" && block?["thinking"] is { } startThinking && ProtocolJson.Text(startThinking).Length > 0)
+                delta["reasoning"] = startThinking.DeepClone();
             else if (block?["text"] is { } text) delta["content"] = text.DeepClone();
         }
         if (ProtocolJson.Text(root["type"]) == "content_block_delta")
         {
+            if (root["delta"]?["thinking"] is { } thinking && ProtocolJson.Text(thinking).Length > 0)
+                delta["reasoning"] = thinking.DeepClone();
             if (root["delta"]?["text"] is { } text) delta["content"] = text.DeepClone();
             if (root["delta"]?["partial_json"] is { } args) delta["tool_calls"] = Tool(root["index"], null, null, args);
         }

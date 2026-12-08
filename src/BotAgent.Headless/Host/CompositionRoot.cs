@@ -80,6 +80,7 @@ internal sealed record AppGraph(
     internal TurnTraceStore? Traces { get; init; }
     internal StorageModule.BotAgent.Adapters.Persistence.AgentSessionRepository? SessionRepository { get; init; }
     internal BotAgent.Engine.Agent.AgentSessionCoordinator? SessionCoordinator { get; init; }
+    internal BotAgent.Domain.Ports.IAgentLiveStreamHub? LiveStreamHub { get; init; }
     internal BotAgent.Headless.Adapters.Execution.ExecutionNodeHub? ExecutionNodeHub { get; init; }
     private readonly object _disposeGate = new();
     private Task? _disposeTask;
@@ -324,6 +325,7 @@ internal static partial class CompositionRoot
         public Action<BotAgent.Domain.Agent.ToolSuspensionState>? OnToolApprovalWaiting { get; set; }
         public Action<string, string, string?, string?>? OnAgentSessionEvent { get; set; }
         public BotAgent.Engine.Agent.AgentSessionCoordinator? SessionCoordinator { get; set; }
+        public BotAgent.Domain.Ports.IAgentLiveStreamHub? LiveStreamHub { get; set; }
         public BotAgent.Engine.Agent.ISubagentOrchestrator? SubagentOrchestrator { get; set; }
         public AgentSessionStore Sessions { get; set; } = null!;
         public ServerAgentRunner ServerAgent { get; set; } = null!;
@@ -427,6 +429,7 @@ internal static partial class CompositionRoot
                 Traces = Traces,
                 SessionRepository = SessionRepository,
                 SessionCoordinator = SessionCoordinator,
+                LiveStreamHub = LiveStreamHub,
                 ExecutionNodeHub = ExecutionNodeHub
             };
         }

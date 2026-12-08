@@ -59,7 +59,7 @@ public static class ModelProtocolAdapter
             if (protocol is ModelProtocol.OpenAiChat or ModelProtocol.AzureOpenAi)
             {
                 ModelFault.ValidateEnvelope(json);
-                return json;
+                return NormalizeOpenAiReasoning(json);
             }
             var root = JsonNode.Parse(json) as JsonObject ?? throw new ModelFault("model_malformed_response");
             if (root["error"] is not null) throw new ModelFault("model_upstream_error");
@@ -76,6 +76,29 @@ public static class ModelProtocolAdapter
         {
             throw new ModelFault("model_malformed_response");
         }
+    }
+
+    private static string NormalizeOpenAiReasoning(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var rootEl = doc.RootElement;
+        if (!rootEl.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0)
+            return json;
+        if (!choices[0].TryGetProperty("message", out var msg) || msg.ValueKind != JsonValueKind.Object)
+            return json;
+        if (msg.TryGetProperty("reasoning", out var existing) && existing.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(existing.GetString()))
+            return json;
+
+        var extracted = ModelChoiceContentExtractor.ExtractReasoningElement(msg);
+        if (string.IsNullOrEmpty(extracted)) return json;
+
+        if (JsonNode.Parse(json) is JsonObject obj
+            && obj["choices"]?[0]?["message"] is JsonObject msgNode)
+        {
+            msgNode["reasoning"] = extracted;
+            return obj.ToJsonString();
+        }
+        return json;
     }
 
     internal static HttpRequestMessage CreateDiscoveryRequest(ModelProviderRoute route, string? cursor)

@@ -175,10 +175,10 @@ a {
   color: var(--accent-deep);
 }
 code {
-  border-radius: var(--radius-sm);
-  background: var(--neutral-bg);
+  border-radius: 0;
+  background: var(--code-bg);
   color: var(--text);
-  padding: 2px 6px;
+  padding: 1px 5px;
   font: 0.85em var(--font-mono);
   overflow-wrap: anywhere;
 }

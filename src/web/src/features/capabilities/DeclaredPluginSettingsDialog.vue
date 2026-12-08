@@ -226,13 +226,13 @@ onBeforeUnmount(() => { endSession(); alive = false })
 
 <style scoped>
 .muted, .field-hint { color: var(--text-muted); font-size: 0.8125rem; line-height: 1.7; }
-.notice { overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin-block: 12px; background: var(--surface-muted); color: var(--text-muted); font-size: 0.8125rem; line-height: 1.65; }
+.notice { overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: 0; padding: 12px 14px; margin-block: 12px; background: var(--surface-muted); color: var(--text-muted); font-size: 0.8125rem; line-height: 1.65; }
 .notice.warn { background: var(--warn-bg); color: var(--warn-text); border-color: var(--border-strong); }
 .notice.bad { background: var(--bad-bg); color: var(--bad-text); border-color: var(--border-strong); }
 .notice p { margin: 0 0 8px; }
 .settings-panel { display: grid; gap: 12px; min-width: 0; }
 .settings-panel h3 { margin: 0; font-size: 0.875rem; overflow-wrap: anywhere; }
 .settings-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-button { min-height: 36px; border-radius: 8px; }
+button { min-height: 36px; border-radius: 0; }
 @media (max-width: 767px) { .settings-actions > button { flex: 1 1 auto; }button { min-height: 44px; } }
 </style>

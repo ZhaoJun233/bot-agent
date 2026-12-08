@@ -78,6 +78,39 @@ public static class ModelChoiceContentExtractor
         return sb.Length == 0 ? null : sb.ToString();
     }
 
+    public static string? ExtractReasoningElement(JsonElement message)
+    {
+        if (message.ValueKind != JsonValueKind.Object) return null;
+
+        if (message.TryGetProperty("reasoning", out var reasoningEl) && reasoningEl.ValueKind == JsonValueKind.String)
+        {
+            var r = reasoningEl.GetString();
+            if (!string.IsNullOrEmpty(r)) return r;
+        }
+
+        if (message.TryGetProperty("reasoning_content", out var rcEl) && rcEl.ValueKind == JsonValueKind.String)
+        {
+            var rc = rcEl.GetString();
+            if (!string.IsNullOrEmpty(rc)) return rc;
+        }
+
+        if (message.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
+        {
+            var sb = new StringBuilder();
+            foreach (var part in content.EnumerateArray())
+            {
+                if (part.ValueKind != JsonValueKind.Object || !IsThoughtBlock(part)) continue;
+                if (part.TryGetProperty("text", out var textProp) && textProp.ValueKind == JsonValueKind.String)
+                    sb.Append(textProp.GetString());
+                else if (part.TryGetProperty("thinking", out var thinkProp) && thinkProp.ValueKind == JsonValueKind.String)
+                    sb.Append(thinkProp.GetString());
+            }
+            if (sb.Length > 0) return sb.ToString();
+        }
+
+        return null;
+    }
+
     private static bool IsThoughtBlock(JsonElement part)
     {
         if (part.TryGetProperty("thought", out var thoughtFlag) && thoughtFlag.ValueKind == JsonValueKind.True)

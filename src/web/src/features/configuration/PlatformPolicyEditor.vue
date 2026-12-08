@@ -208,7 +208,7 @@ legend {
 }
 .dirty-tag {
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: 0;
   background: var(--accent-soft);
   color: var(--accent-deep);
   font-size: var(--text-xs);

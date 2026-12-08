@@ -61,6 +61,7 @@ export * from './zba-workspace'
 import {
   isAgentActionResult,
   isAgentAttemptPage,
+  isAgentDirectoryListResponse,
   isAgentInputListResponse,
   isAgentRolloutEntryView,
   isAgentRolloutPage,
@@ -73,6 +74,7 @@ import {
   type ZbaAgentActionResult,
   type ZbaAgentApprovalModeRequest,
   type ZbaAgentAttemptPage,
+  type ZbaAgentDirectoryListResponse,
   type ZbaAgentForkRequest,
   type ZbaAgentInputListResponse,
   type ZbaAgentInputRequest,
@@ -84,6 +86,7 @@ import {
   type ZbaAgentSessionCreateRequest,
   type ZbaAgentSessionPage,
   type ZbaAgentSessionSummary,
+  type ZbaAgentSessionTargetRequest,
   type ZbaWorkspaceApprovalDefaultResponse,
   type ZbaWorkspaceApprovalMode,
   type ZbaSubagentControlRequest,
@@ -1996,6 +1999,50 @@ export class ZbaClient {
       headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
       body: JSON.stringify(req),
     }, 'required', isSubagentControlResult)
+  }
+
+  listAgentDirectories(targetId?: string, path?: string): Promise<ZbaAgentDirectoryListResponse> {
+    const params = new URLSearchParams()
+    const trimmedTarget = typeof targetId === 'string' ? targetId.trim() : ''
+    const trimmedPath = typeof path === 'string' ? path.trim() : ''
+    if (trimmedTarget.length > 0) params.set('targetId', trimmedTarget)
+    if (trimmedPath.length > 0) params.set('path', trimmedPath)
+    const suffix = params.size > 0 ? `?${params.toString()}` : ''
+    return this.request(`/agent/directories${suffix}`, { method: 'GET' }, 'required', isAgentDirectoryListResponse)
+  }
+
+  updateAgentSessionTarget(
+    sessionId: string,
+    req: { targetId: string; cwd?: string | null },
+    idempotencyKey = `ag-${newNonce()}`
+  ): Promise<ZbaAgentSessionSummary> {
+    const body: ZbaAgentSessionTargetRequest = {
+      targetId: req.targetId,
+      cwd: req.cwd ?? '',
+    }
+    return this.request(`/agent/sessions/${encodeURIComponent(sessionId)}/target`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(body),
+    }, 'required', isAgentSessionSummary)
+  }
+
+  /**
+   * 通过 Bearer 请求头建立 Agent 实时流 SSE 响应，严禁把令牌放进 URL Query 或使用 EventSource。
+   */
+  openAgentSessionStreamResponse(sessionId: string, afterSeq: number, signal: AbortSignal): Promise<Response> {
+    const safeAfter = Number.isFinite(afterSeq) && afterSeq > 0 ? Math.floor(afterSeq) : 0
+    const headers = new Headers({ Accept: 'text/event-stream' })
+    if (this.token.length > 0) {
+      headers.set('Authorization', `Bearer ${this.token}`)
+    }
+    const url = `${this.baseUrl}/agent/sessions/${encodeURIComponent(sessionId)}/stream?afterSeq=${safeAfter}`
+    return this.fetchImpl(url, {
+      method: 'GET',
+      headers,
+      signal,
+      cache: 'no-store',
+    })
   }
 
   /** ZbaScope.Read：只读态也可安全获取总特性开关与节点在线摘要。 */

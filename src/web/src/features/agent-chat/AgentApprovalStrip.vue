@@ -2,22 +2,18 @@
 import { computed } from 'vue'
 import type { ZbaApprovalSummary } from '../../api/zba'
 import { remainingTime } from '../../shared/friendly'
-import AppIcon from '../../shared/ui/AppIcon.vue'
 
 const props = withDefaults(defineProps<{
   approvals: readonly ZbaApprovalSummary[]
   busy: boolean
   fullAccess?: boolean
-  showFullAccessBanner?: boolean
 }>(), {
   fullAccess: false,
-  showFullAccessBanner: false,
 })
 
 const emit = defineEmits<{
   decide: [approvalId: string, approve: boolean]
   'open-drawer': []
-  'revert-controlled': []
 }>()
 
 const firstApproval = computed(() => props.approvals[0] ?? null)
@@ -80,29 +76,6 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
       </button>
     </div>
   </section>
-
-  <section
-    v-else-if="props.fullAccess && props.showFullAccessBanner"
-    class="agw-full-access-banner"
-    role="status"
-    data-testid="agent-full-access-banner"
-  >
-    <div class="agw-banner-copy">
-      <AppIcon name="bolt" :size="14" />
-      <span>
-        <strong>完全权限免审批生效中</strong> · 本会话及子代理后续工具将自动放行并记录审计
-      </span>
-    </div>
-    <button
-      type="button"
-      class="agw-banner-revert"
-      :disabled="props.busy"
-      data-testid="agent-full-access-revert"
-      @click="emit('revert-controlled')"
-    >
-      切回审批受控
-    </button>
-  </section>
 </template>
 
 <style scoped>
@@ -112,7 +85,7 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
   align-items: center;
   justify-content: space-between;
   gap: 4px 10px;
-  padding: 6px 12px;
+  padding: 4px 12px;
   border: 0;
   border-left: 3px solid var(--signal-red);
   border-radius: 0;
@@ -170,57 +143,30 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
   line-height: 1.35;
 }
 
-.agw-full-access-banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 12px;
-  padding: 6px 12px;
-  border-left: 3px solid var(--signal-red);
-  background: var(--signal-red-bg);
-  color: var(--signal-red-text);
-  font-size: var(--text-sm);
-  min-width: 0;
-}
-
-.agw-banner-copy {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  line-height: 1.35;
-}
-
-.agw-banner-revert {
-  min-height: 26px;
-  padding: 2px 10px;
-  border: 1px solid var(--signal-red);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--signal-red-text);
-  font-size: var(--text-sm);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
 .agw-approval-actions {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
+  align-items: stretch;
+  gap: 0;
+  border: 1px solid var(--border);
+  background: var(--bg);
   flex: none;
 }
 
 .agw-approval-actions button {
   min-height: 28px;
-  padding: 3px 10px;
+  padding: 2px 10px;
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+}
+
+.agw-approval-actions button:last-child {
+  border-right: 0;
 }
 
 .agw-approval-detail-btn {
-  padding: 4px 8px;
-  border: 0;
-  border-radius: var(--radius-sm);
+  padding: 2px 10px;
   background: transparent;
   color: var(--text-muted);
   font-size: var(--text-sm);
@@ -229,13 +175,8 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
 
 @media (hover: hover) and (pointer: fine) {
   .agw-approval-detail-btn:hover:not(:disabled) {
-    background: var(--surface);
+    background: var(--surface-hover);
     color: var(--text);
-  }
-  .agw-banner-revert:hover:not(:disabled) {
-    background: var(--signal-red);
-    border-color: var(--signal-red);
-    color: var(--on-signal-red);
   }
 }
 

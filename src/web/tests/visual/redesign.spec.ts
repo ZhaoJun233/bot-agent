@@ -168,8 +168,8 @@ for (const vp of viewports) {
       }
       await shot(page, `${vp.width}-${theme}-01b-agent-chat-draft`, false)
 
-      // Inspector 4-tab companion dock (>= 1480px) or drawer overlay (< 1480px)
-      if (vp.width >= 1480) {
+      // Inspector 4-tab companion dock (>= 1440px auto, 1180-1439px manual dock) or drawer overlay (< 1180px)
+      if (vp.width >= 1440) {
         await expect(page.getByTestId('agent-companion-dock')).toBeVisible()
         await page.getByTestId('agent-open-hub-status').click()
         await expect(page.getByTestId('agent-companion-dock')).toBeVisible()
@@ -179,6 +179,13 @@ for (const vp of viewports) {
         await expect(page.getByTestId('agent-companion-dock')).toHaveCount(0)
         await noOverflow(page)
         await shot(page, `${vp.width}-${theme}-01e-agent-expanded`, false)
+      } else if (vp.width >= 1180) {
+        await page.getByTestId('agent-open-hub-status').click()
+        await expect(page.getByTestId('agent-companion-dock')).toBeVisible()
+        await noOverflow(page)
+        await shot(page, `${vp.width}-${theme}-01c-agent-drawer`, false)
+        await page.getByTestId('agent-companion-collapse').click()
+        await expect(page.getByTestId('agent-companion-dock')).toHaveCount(0)
       } else {
         await page.getByTestId('agent-open-hub-status').click()
         await expect(page.getByTestId('agent-inspector-drawer')).toBeVisible()
@@ -648,7 +655,7 @@ for (const vp of richViewports) {
       await expect(page.getByTestId('inspector-attempts-panel')).toBeVisible()
       await noOverflow(page)
       await shot(page, `${vp.width}-${theme}-rich-attempts-drawer`, false)
-      if (vp.width < 1480) {
+      if (vp.width < 1180) {
         await page.keyboard.press('Escape')
       }
 
@@ -798,18 +805,20 @@ test('appearance 1440 dark full_access live contrast & screenshot verification',
   expect(await measureElementContrast('[data-testid="agent-full-access-submit"]'), '.agw-fa-submit:hover contrast >= 4.5').toBeGreaterThanOrEqual(4.5)
   await shot(page, '1440-dark-full-access-modal', false)
 
-  // 2. Confirm full_access and verify switch, send button, and banner revert AA contrast (normal + hover)
+  // 2. Confirm full_access -> zero banner mounted; verify switch and send button AA contrast (normal + hover)
   await page.getByTestId('agent-full-access-submit').click()
-  await expect(page.getByTestId('agent-full-access-banner')).toBeVisible()
+  await expect(page.getByTestId('agent-full-access-banner')).toHaveCount(0)
   await expect(page.getByTestId('agent-approval-mode-switch')).toBeEnabled()
   await page.getByTestId('wc-input-text').fill('验证免审批发送按钮对比度')
-  // Wait for 150ms CSS button color/background transitions to settle before measuring final state contrast
+  // Wait for 140ms CSS button color/background transitions to settle before measuring final state contrast
   await expect.poll(() => measureElementContrast('[data-testid="agent-approval-mode-switch"]'), {
     message: '.agw-perm-btn--full contrast >= 4.5',
     timeout: 2_000,
   }).toBeGreaterThanOrEqual(4.5)
-  expect(await measureElementContrast('[data-testid="wc-input-submit"]'), '.agw-composer-submit.is-full-access contrast >= 4.5').toBeGreaterThanOrEqual(4.5)
-  expect(await measureElementContrast('[data-testid="agent-full-access-revert"]'), '.agw-banner-revert contrast >= 4.5').toBeGreaterThanOrEqual(4.5)
+  await expect.poll(() => measureElementContrast('[data-testid="wc-input-submit"]'), {
+    message: '.agw-composer-submit.is-full-access contrast >= 4.5',
+    timeout: 2_000,
+  }).toBeGreaterThanOrEqual(4.5)
   await page.getByTestId('agent-approval-mode-switch').hover()
   await expect.poll(() => measureElementContrast('[data-testid="agent-approval-mode-switch"]'), {
     message: '.agw-perm-btn--full:hover contrast >= 4.5',
@@ -820,14 +829,30 @@ test('appearance 1440 dark full_access live contrast & screenshot verification',
     message: '.agw-composer-submit.is-full-access:hover contrast >= 4.5',
     timeout: 2_000,
   }).toBeGreaterThanOrEqual(4.5)
-  await page.getByTestId('agent-full-access-revert').hover()
-  await expect.poll(() => measureElementContrast('[data-testid="agent-full-access-revert"]'), {
-    message: '.agw-banner-revert:hover contrast >= 4.5',
-    timeout: 2_000,
-  }).toBeGreaterThanOrEqual(4.5)
   await noOverflow(page)
   await shot(page, '1440-dark-full-access-active', false)
 })
+
+for (const theme of ['light', 'dark', 'paper', 'graphite'] as const) {
+  test(`4-theme preset AA contrast & hairline auth/chat check: ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.addInitScript((value) => localStorage.setItem('botagent-appearance', value), theme)
+    await page.goto('/web/')
+    await expect(page.getByTestId('auth-gate')).toBeVisible()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+    await assertThemeContrast(page)
+    await noOverflow(page)
+    await shot(page, `1440-${theme}-auth-preset`, false)
+
+    await page.getByTestId('token-input').fill(ADMIN_TOKEN)
+    await page.getByTestId('connect-button').click()
+    await page.getByTestId('agent-unlock-admin').click()
+    await expect(page.getByTestId('wc-console')).toBeVisible()
+    await expect(page.getByTestId('agent-companion-dock')).toBeVisible()
+    await noOverflow(page)
+    await shot(page, `1440-${theme}-chat-preset`, false)
+  })
+}
 
 const pluginUiViewports = [
   { width: 1440, height: 900 },

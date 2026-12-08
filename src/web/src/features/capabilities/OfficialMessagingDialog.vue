@@ -101,7 +101,7 @@ onBeforeUnmount(() => { epoch++ })
 .observation p { color: var(--text-muted); font-size: 13px; }
 .observation button { flex-shrink: 0; }
 .capability-list { display: grid; gap: 12px; }
-.messaging-row { border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; }
+.messaging-row { border: 1px solid var(--border); border-radius: 0; padding: 16px 18px; }
 .row-title { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .row-title h3 { margin: 0; font-size: 15px; }
 .implementation { color: var(--text-muted); white-space: nowrap; font-size: 12px; }

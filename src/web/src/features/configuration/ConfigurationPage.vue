@@ -1999,7 +1999,7 @@ defineExpose({
 .config-textarea { min-height: 7.5rem; height: auto; padding: 10px 12px; line-height: 1.6; }
 .char-count { font-size: var(--text-xs); color: var(--text-soft); justify-self: end; }
 .cleared-state { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 12px; border-radius: var(--radius); background: var(--warn-bg); color: var(--warn-text); font-size: var(--text-sm); font-weight: 500; }
-.dirty-pill { display: inline-block; margin-top: 4px; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-deep); font-size: var(--text-xs); font-weight: 600; }
+.dirty-pill { display: inline-block; margin-top: 4px; padding: 1px 7px; border-radius: 0; background: var(--accent-soft); color: var(--accent-deep); font-size: var(--text-xs); font-weight: 600; }
 .field-inline-error { margin: 6px 0 0; font-size: var(--text-xs); color: var(--bad-text); font-weight: 500; }
 .meta-label { display: block; color: var(--text-soft); font-size: var(--text-xs); margin-bottom: 4px; }
 .config-input { font-size: var(--text-base); min-height: 36px; padding-block: 5px; }
@@ -2020,7 +2020,7 @@ defineExpose({
 .provider-url { grid-column: 1 / span 2; }
 .provider-model, .provider-url { overflow-wrap: anywhere; }
 .secret-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.secret-list li { display: grid; min-width: 0; align-content: start; padding: 16px; border: 1px solid var(--border); border-radius: 12px; }
+.secret-list li { display: grid; min-width: 0; align-content: start; padding: 16px; border: 1px solid var(--border); border-radius: 0; }
 .secret-list li:last-child { border: 1px solid var(--border); }
 .secret-head { gap: 8px; }
 .secret-slot { font-weight: 600; }

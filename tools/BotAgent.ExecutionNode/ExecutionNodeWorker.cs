@@ -128,6 +128,7 @@ public sealed class ExecutionNodeWorker : IAsyncDisposable
                 "process.stdin" => Ok(rpc.RequestId, await executor.WriteStdinAsync(Deserialize(rpc.PayloadJson, NodeJsonContext.Default.NodeWriteStdinRequest), ct).ConfigureAwait(false), NodeJsonContext.Default.TargetProcessIoResult),
                 "process.terminate" => Ok(rpc.RequestId, new NodeBoolResult(executor.TerminateProcess(Deserialize(rpc.PayloadJson, NodeJsonContext.Default.NodeTerminateProcessRequest))), NodeJsonContext.Default.NodeBoolResult),
                 "workspace.discover" => Ok(rpc.RequestId, executor.DiscoverWorkspace(Deserialize(rpc.PayloadJson, NodeJsonContext.Default.NodeDiscoverRequest)), NodeJsonContext.Default.WorkspaceDiscoveryResult),
+                ExecutionNodeProtocolLimits.OpListDirectories => Ok(rpc.RequestId, executor.ListDirectories(Deserialize(rpc.PayloadJson, NodeJsonContext.Default.NodeListDirectoriesRequest)), NodeJsonContext.Default.TargetDirectoryListResult),
                 _ => new NodeRpcResponse(rpc.RequestId, false, "{}", "unsupported_rpc_op"),
             };
         }

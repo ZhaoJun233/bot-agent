@@ -4,7 +4,7 @@ import { ZbaRequestError, type ZbaClient } from '../../api/zba'
 import { isSafePluginUiEntryUrl, type ZbaPluginUiSession } from '../../api/plugin-ui'
 import ManagementDialog from '../../shared/ui/ManagementDialog.vue'
 import ErrorNotice from '../../shared/ui/ErrorNotice.vue'
-import { useTheme } from '../../shared/ui/theme'
+import { resolveColorScheme, useTheme } from '../../shared/ui/theme'
 import { acquireScheduler } from '../../shared/sync/event-scheduler'
 import { toUiError, type UiError } from '../../shared/ui/ui-error'
 import {
@@ -32,7 +32,7 @@ const emit = defineEmits<{
 }>()
 
 const { theme: appTheme } = useTheme()
-const effectiveTheme = computed<'light' | 'dark'>(() => props.theme ?? appTheme.value)
+const effectiveTheme = computed<'light' | 'dark'>(() => props.theme ?? resolveColorScheme(appTheme.value))
 
 const loading = ref(true)
 const error = ref<UiError | null>(null)

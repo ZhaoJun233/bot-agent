@@ -8,9 +8,10 @@ internal static class ProtocolJson
     internal static JsonNode Arguments(JsonNode? node) => node is JsonValue ? JsonNode.Parse(Text(node)) ?? new JsonObject() : node?.DeepClone() ?? new JsonObject();
     internal static JsonArray Parts(JsonNode? content) => content is JsonArray a ? (JsonArray)a.DeepClone()
         : content is null ? new() : new(new JsonObject { ["type"] = "text", ["text"] = Text(content) });
-    internal static JsonObject Envelope(string text, JsonArray calls, JsonNode? usage = null, string? finish = null)
+    internal static JsonObject Envelope(string text, JsonArray calls, JsonNode? usage = null, string? finish = null, string? reasoning = null)
     {
         var message = new JsonObject { ["role"] = "assistant", ["content"] = text };
+        if (!string.IsNullOrEmpty(reasoning)) message["reasoning"] = reasoning;
         if (calls.Count > 0) message["tool_calls"] = calls;
         return new JsonObject { ["choices"] = new JsonArray(new JsonObject { ["index"] = 0, ["message"] = message, ["finish_reason"] = finish ?? (calls.Count > 0 ? "tool_calls" : "stop") }), ["usage"] = usage?.DeepClone() };
     }

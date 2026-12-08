@@ -507,10 +507,14 @@ internal static partial class CompositionRoot
             },
             onWaiting: s => a.OnToolApprovalWaiting?.Invoke(s));
         a.ToolApprovals = toolApprovals;
+        var liveStreamHub = new BotAgent.Engine.Agent.AgentLiveStreamHub();
+        a.OwnedTransports.Add(liveStreamHub);
+        a.LiveStreamHub = liveStreamHub;
         var execLoop = new BotAgent.Engine.Agent.AgentExecutionLoop(
             sessionRepo, a.AgentModel, targetRegistry, envBuilder, toolApprovals,
             () => BotAgent.Adapters.Time.Clock.Now,
-            () => a.Box.Current.EnableApprovals);
+            () => a.Box.Current.EnableApprovals,
+            liveStreamHub);
         a.ExecutionLoop = execLoop;
         a.SessionRepository = sessionRepo;
         a.SubagentStore = subagentRepo;
@@ -537,7 +541,8 @@ internal static partial class CompositionRoot
                     await subagentOrch.HandleChildRunOutcomeAsync(sid, rid, ok, susp, err, tok).ConfigureAwait(false);
                 if (!susp && wakeDispatcher is not null)
                     await wakeDispatcher.FlushDueBuffersAsync(sid, tok).ConfigureAwait(false);
-            });
+            },
+            liveStream: liveStreamHub);
         subagentOrch = new BotAgent.Engine.Agent.SubagentOrchestrator(
             sessionRepo,
             subagentRepo,

@@ -187,8 +187,8 @@ defineExpose({ resetEditing })
 .agw-queue-strip {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 4px 12px;
+  gap: 1px;
+  padding: 3px 12px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -230,7 +230,7 @@ defineExpose({ resetEditing })
   align-items: center;
   justify-content: space-between;
   gap: 2px 10px;
-  padding: 3px 0;
+  padding: 2px 0;
   border-bottom: 1px solid var(--border-subtle);
   min-width: 0;
 }
@@ -261,7 +261,7 @@ defineExpose({ resetEditing })
 .agw-queue-kind {
   padding: 1px 6px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: var(--neutral-bg);
   color: var(--neutral-text);
   font-weight: 600;
@@ -301,7 +301,7 @@ defineExpose({ resetEditing })
   min-height: var(--control-sm);
   padding: 5px 8px;
   border: 1px solid var(--border-input);
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: var(--surface);
   color: var(--text);
   font-size: var(--text-sm);
@@ -322,10 +322,10 @@ defineExpose({ resetEditing })
 }
 
 .agw-queue-actions .agw-queue-act {
-  min-height: 26px;
-  padding: 2px 6px;
+  min-height: 22px;
+  padding: 1px 6px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: transparent;
   color: var(--text-muted);
   font-size: var(--text-sm);

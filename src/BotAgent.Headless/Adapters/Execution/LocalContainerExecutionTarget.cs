@@ -177,6 +177,12 @@ public sealed class LocalContainerExecutionTarget : IExecutionTarget, IDisposabl
         return ValueTask.FromResult(_discovery.Discover(binding.Cwd, allowlistedRoots));
     }
 
+    public ValueTask<TargetDirectoryListResult> ListDirectoriesAsync(string? requestedPath, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(LocalDirectoryProbe.ListDirectories(TargetId, _defaultWorkingRoot(), requestedPath));
+    }
+
     public void Dispose() => _processes.Dispose();
 
     private static async ValueTask<TargetFileWriteResult> WriteUtf8TextAsync(string resolvedPath, string content, CancellationToken ct)

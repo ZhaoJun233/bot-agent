@@ -1306,7 +1306,7 @@ defineExpose({
 
 <style scoped>
 .tasks { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
-.tasks .panel { min-width: 0; margin: 0; padding: 20px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-1); }
+.tasks .panel { min-width: 0; margin: 0; padding: 20px; border: 1px solid var(--border); border-radius: 0; background: var(--surface); box-shadow: none; }
 .heading-actions { flex-wrap: wrap; }
 .task-workspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
 .tasks .task-composer { border-top: 2px solid var(--accent-brand); }
@@ -1365,7 +1365,7 @@ defineExpose({
 .task-tools-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 12px; }
 /* Right slide-over drawer kept inside component DOM for seamless focus and test queries */
 .task-drawer-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; justify-content: flex-end; background: rgba(11, 20, 30, 0.48); animation: backdrop-in var(--duration) var(--ease-out); }
-.tasks .task-drawer { display: flex; flex-direction: column; width: min(620px, 100vw); height: 100dvh; max-height: 100dvh; padding: 0; border-radius: var(--radius-lg) 0 0 var(--radius-lg); border-right: 0; box-shadow: var(--shadow-2); animation: drawer-slide-in var(--duration-slow) var(--ease-drawer); }
+.tasks .task-drawer { display: flex; flex-direction: column; width: min(620px, 100vw); height: 100dvh; max-height: 100dvh; padding: 0; border-radius: 0; border-right: 0; box-shadow: none; animation: drawer-slide-in var(--duration-slow) var(--ease-drawer); }
 .task-drawer-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 20px 24px 14px; border-bottom: 1px solid var(--border-subtle); }
 .task-drawer-head .icon-close { width: 36px; min-width: 36px; height: 36px; min-height: 36px; padding: 0; font-size: 1.375rem; line-height: 1; }
 .task-drawer-body { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 24px; display: grid; align-content: start; gap: 16px; }

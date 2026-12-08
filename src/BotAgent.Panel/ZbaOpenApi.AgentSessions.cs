@@ -11,7 +11,7 @@ internal static partial class ZbaOpenApi
             ("title", String()), ("status", String()), ("isCurrent", Boolean()),
             ("activeRunId", NullableString()), ("headSeq", Integer()), ("compactionEpoch", Integer()),
             ("rolloutBytes", Integer()), ("softLimitWarning", Boolean()), ("targetId", String()),
-            ("updatedAt", DateTimeString()), ("approvalMode", String()));
+            ("updatedAt", DateTimeString()), ("approvalMode", String()), ("cwd", String()));
         schemas["ZbaAgentSessionPage"] = Object(
             ("items", Array(Ref("ZbaAgentSessionSummary"))),
             ("workspaceTotalBytes", Integer()),
@@ -86,5 +86,20 @@ internal static partial class ZbaOpenApi
         schemas["ZbaSubagentControlResult"] = Object(
             ("ok", Boolean()), ("childSessionId", String()), ("action", String()),
             ("state", String()), ("reasonCode", String()));
+        schemas["ZbaAgentDirectoryEntry"] = Object(
+            ("name", String()), ("fullPath", String()), ("hasWorkspaceMarker", Boolean()));
+        schemas["ZbaAgentDirectoryListResponse"] = Object(
+            ("ok", Boolean()), ("targetId", String()), ("currentPath", String()),
+            ("parentPath", NullableString()), ("suggestedRoots", Array(String())),
+            ("directories", Array(Ref("ZbaAgentDirectoryEntry"))), ("errorCode", NullableString()));
+        schemas["ZbaAgentSessionTargetRequest"] = RequiredObject(["targetId"],
+            ("targetId", String()), ("cwd", NullableString()), ("idempotencyKey", NullableString()));
+        schemas["ZbaAgentStreamFrame"] = Object(
+            ("seq", Integer()), ("sessionId", String()), ("runId", String()),
+            ("stepIndex", Integer()), ("kind", String()), ("timestamp", DateTimeString()),
+            ("text", NullableString()), ("toolCallId", NullableString()),
+            ("toolName", NullableString()), ("argumentsJson", NullableString()),
+            ("ok", NullableBoolean()), ("durationMs", NullableInteger()),
+            ("autoApproved", NullableBoolean()), ("reasonCode", NullableString()));
     }
 }

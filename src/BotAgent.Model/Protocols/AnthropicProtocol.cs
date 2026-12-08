@@ -110,14 +110,16 @@ internal static class AnthropicProtocol
     internal static JsonObject Response(JsonObject root)
     {
         if (root["content"] is not JsonArray content) throw new ModelFault("model_malformed_response");
-        var text = new StringBuilder(); var calls = new JsonArray();
+        var text = new StringBuilder(); var reasoning = new StringBuilder(); var calls = new JsonArray();
         foreach (var part in ProtocolJson.Objects(content))
         {
-            if (ProtocolJson.Text(part["type"]) == "text") text.Append(ProtocolJson.Text(part["text"]));
-            if (ProtocolJson.Text(part["type"]) == "tool_use") calls.Add(ProtocolJson.Call(ProtocolJson.Text(part["id"]), ProtocolJson.Text(part["name"]), part["input"]));
+            var partType = ProtocolJson.Text(part["type"]);
+            if (partType == "text") text.Append(ProtocolJson.Text(part["text"]));
+            if (partType == "thinking") reasoning.Append(ProtocolJson.Text(part["thinking"]));
+            if (partType == "tool_use") calls.Add(ProtocolJson.Call(ProtocolJson.Text(part["id"]), ProtocolJson.Text(part["name"]), part["input"]));
         }
         if (content.Count == 0) return new JsonObject { ["choices"] = new JsonArray() };
         var usage = root["usage"] as JsonObject;
-        return ProtocolJson.Envelope(text.ToString(), calls, usage is null ? null : ProtocolJson.Usage(usage, "input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"), ProtocolJson.Text(root["stop_reason"]) == "max_tokens" ? "length" : null);
+        return ProtocolJson.Envelope(text.ToString(), calls, usage is null ? null : ProtocolJson.Usage(usage, "input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"), ProtocolJson.Text(root["stop_reason"]) == "max_tokens" ? "length" : null, reasoning.ToString());
     }
 }

@@ -848,7 +848,7 @@ describe('AgentWorkspaceView Phase 2 UI', () => {
     expect(wrapper.find('[data-testid="agent-draft-model"]').exists()).toBe(true)
   })
 
-  it('supports inline full-access approval switch with Q2 in-flight approval preservation, draft approval override, and >=1480px companion collapse widening', async () => {
+  it('supports inline full-access approval switch with Q2 in-flight approval preservation, draft approval override, and >=1440px companion dock resize/collapse without banners or chat SignalLineTrack', async () => {
     const origWidth = window.innerWidth
     Object.defineProperty(window, 'innerWidth', { value: 1520, writable: true, configurable: true })
     try {
@@ -865,14 +865,17 @@ describe('AgentWorkspaceView Phase 2 UI', () => {
       mounted.push(wrapper)
       await flushPromises()
 
-      // >=1480px auto-docks companion panel & renders 3-stop SignalLineTrack
+      // >=1440px auto-docks companion panel with left/right resizers, and never mounts #/chat SignalLineTrack
       expect(wrapper.find('[data-testid="agent-companion-dock"]').exists()).toBe(true)
       expect(wrapper.find('[data-testid="agent-inspector-drawer"]').exists()).toBe(false)
-      expect(wrapper.get('[data-testid="agent-signal-line"]').text()).toContain('审批闸口挂起')
+      expect(wrapper.find('[data-testid="agent-left-resizer"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="agent-right-resizer"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="agent-signal-line"]').exists()).toBe(false)
 
-      // Collapsing companion dock widens reading column & dock stack to 1120px class
+      // Collapsing companion dock hides right resizer and widens reading column & dock stack
       await wrapper.get('[data-testid="agent-companion-collapse"]').trigger('click')
       expect(wrapper.find('[data-testid="agent-companion-dock"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="agent-right-resizer"]').exists()).toBe(false)
       expect(wrapper.get('.agw-reading-col').classes()).toContain('is-expanded-reading')
       expect(wrapper.get('.agw-dock-stack').classes()).toContain('is-expanded-reading')
 
@@ -889,21 +892,21 @@ describe('AgentWorkspaceView Phase 2 UI', () => {
       expect(client.updateAgentSessionApprovalMode).toHaveBeenCalledWith('ws-main', 'full_access')
       expect(wrapper.find('[data-testid="agent-approval-strip"]').exists()).toBe(true)
       expect(wrapper.find('[data-testid="agent-approval-full-access-note"]').exists()).toBe(true)
-      expect(wrapper.get('[data-testid="agent-signal-line"]').text()).toContain('在途审批末次确认')
+      expect(wrapper.find('[data-testid="agent-signal-line"]').exists()).toBe(false)
 
-      // Approving in-flight approval transitions to full-access banner & bypass badge
+      // Approving in-flight approval removes strip completely with NO full-access banner; state converges on mode switch & sidebar badge
       await wrapper.get('[data-testid="agent-approval-approve-apr-1"]').trigger('click')
       await flushPromises()
       expect(wrapper.find('[data-testid="agent-approval-strip"]').exists()).toBe(false)
-      expect(wrapper.find('[data-testid="agent-full-access-banner"]').exists()).toBe(true)
-      expect(wrapper.get('[data-testid="agent-signal-line"]').text()).toContain('免审批自动放行')
+      expect(wrapper.find('[data-testid="agent-full-access-banner"]').exists()).toBe(false)
+      expect(wrapper.get('[data-testid="agent-approval-mode-switch"]').attributes('data-approval-mode')).toBe('full_access')
 
       // One-click revert back to controlled without confirmation modal
       await wrapper.get('[data-testid="agent-approval-mode-switch"]').trigger('click')
       await flushPromises()
       expect(wrapper.find('[data-testid="agent-full-access-confirm"]').exists()).toBe(false)
       expect(client.updateAgentSessionApprovalMode).toHaveBeenLastCalledWith('ws-main', 'tool_level')
-      expect(wrapper.get('[data-testid="agent-signal-line"]').text()).toContain('审批受控闸口')
+      expect(wrapper.get('[data-testid="agent-approval-mode-switch"]').attributes('data-approval-mode')).toBe('tool_level')
 
       // Draft approvalMode selection passes explicit approvalMode in createAgentSession
       await wrapper.get('[data-testid="agent-new-session"]').trigger('click')
@@ -1018,9 +1021,10 @@ describe('AgentWorkspaceView Phase 2 UI', () => {
     expect(wrapper.get('[data-testid="agent-thread-item-ws-main"]').text()).toContain('空闲')
     expect(wrapper.get('[data-testid="agent-thread-item-ws-second"]').text()).toContain('运行中')
 
-    // Foreign approvals (group:10001 & ws-second) do NOT populate ws-main approval strip or block full-access banner
+    // Foreign approvals (group:10001 & ws-second) do NOT populate ws-main approval strip or render full-access banner
     expect(wrapper.find('[data-testid="agent-approval-strip"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="agent-full-access-banner"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="agent-full-access-banner"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="agent-approval-mode-switch"]').attributes('data-approval-mode')).toBe('full_access')
 
     // Real sub.approvalMode overrides parent sessionApprovalMode inside drawer
     await wrapper.get('[data-testid="wc-subagents-toggle"]').trigger('click')

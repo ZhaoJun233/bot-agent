@@ -290,17 +290,17 @@ onBeforeUnmount(() => { endSession(); alive = false })
 
 <style scoped>
 .muted, .field-hint { color: var(--text-muted); font-size: 0.8125rem; line-height: 1.7; }
-.notice { overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin-block: 12px; background: var(--surface-muted); color: var(--text-muted); font-size: 0.8125rem; line-height: 1.65; }
+.notice { overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: 0; padding: 12px 14px; margin-block: 12px; background: var(--surface-muted); color: var(--text-muted); font-size: 0.8125rem; line-height: 1.65; }
 .notice.warn { background: var(--warn-bg); color: var(--warn-text); border-color: var(--border-strong); }
 .notice.bad { background: var(--bad-bg); color: var(--bad-text); border-color: var(--border-strong); }
 .notice p { margin: 0 0 8px; }
-.source-panel { border: 1px solid var(--border); border-radius: 8px; padding: 18px; margin: 22px 0; display: grid; gap: 12px; min-width: 0; background: var(--surface); }
+.source-panel { border: 1px solid var(--border); border-radius: 0; padding: 18px; margin: 22px 0; display: grid; gap: 12px; min-width: 0; background: var(--surface); }
 .source-panel { background: var(--surface-muted); }
 .source-panel h3 { margin: 0; font-size: 0.875rem; overflow-wrap: anywhere; letter-spacing: -.01em; }
 .source-panel .field-hint { margin: 0; font-size: 0.75rem; }
 .source-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
 .source-row .grow { flex: 1 1 260px; display: grid; gap: 6px; font-size: 0.75rem; font-weight: 600; color: var(--text-muted); min-width: 0; }
-.source-row input { width: 100%; min-width: 0; min-height: 36px; border-radius: 8px; background: var(--surface); }
-button { min-height: 36px; border-radius: 8px; }
+.source-row input { width: 100%; min-width: 0; min-height: 36px; border-radius: 0; background: var(--surface); }
+button { min-height: 36px; border-radius: 0; }
 @media (max-width: 767px) { .source-panel { padding: 14px; }.source-row > button { flex: 1 1 auto; }button, .source-row input { min-height: 44px; } }
 </style>

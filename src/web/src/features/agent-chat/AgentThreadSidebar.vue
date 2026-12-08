@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { ZbaAgentSessionSummary, ZbaApprovalSummary } from '../../api/zba'
 import { sessionStateName } from '../../shared/friendly'
 import AppIcon from '../../shared/ui/AppIcon.vue'
 import BrandMark from '../../shared/ui/BrandMark.vue'
 import ThemeToggle from '../../shared/ui/ThemeToggle.vue'
+import type { ExecutionTargetOption } from './use-agent-session-store'
 
 const props = withDefaults(defineProps<{
   sessions: readonly ZbaAgentSessionSummary[]
@@ -22,14 +23,29 @@ const props = withDefaults(defineProps<{
   alertLabel: string | null
   active?: boolean
   subagentParentMap?: Readonly<Record<string, string>>
+  executionTargets?: readonly ExecutionTargetOption[]
+  activeTargetId?: string
+  activeCwd?: string
+  widthPx?: number
+  isRunning?: boolean
+  fullAccess?: boolean
 }>(), {
   active: true,
   subagentParentMap: undefined,
+  executionTargets: () => [],
+  activeTargetId: 'local.container',
+  activeCwd: '',
+  widthPx: undefined,
+  isRunning: false,
+  fullAccess: false,
 })
 
 const emit = defineEmits<{
   'new-draft': []
   'select-session': [sessionId: string]
+  'select-target': [targetId: string]
+  'focus-cwd': []
+  'open-quick-status': []
   'open-search': [trigger: HTMLElement | null]
   'toggle-archived': [value: boolean]
   'fork-session': [sessionId: string]
@@ -41,6 +57,10 @@ const emit = defineEmits<{
   lock: []
   'close-mobile': []
 }>()
+
+const targetsOpen = ref(true)
+const cwdOpen = ref(true)
+const sessionsOpen = ref(true)
 
 const activeSessions = computed(() =>
   props.sessions.filter((item) => item.status !== 'archived')
@@ -84,6 +104,16 @@ const settingsSubline = computed(() => {
   return parts.join(' · ')
 })
 
+const sidebarStyle = computed(() => {
+  if (props.rail || !props.widthPx) return undefined
+  return {
+    width: `${props.widthPx}px`,
+    flexBasis: `${props.widthPx}px`,
+  }
+})
+
+const hasBoltAlert = computed(() => props.fullAccess || props.pendingApprovals.length > 0)
+
 function isActiveThread(sessionId: string): boolean {
   return !props.isDraftMode && props.selectedSessionId === sessionId
 }
@@ -105,238 +135,369 @@ function handleOpenSearch(event: MouseEvent): void {
   <aside
     class="agw-sidebar"
     :class="{ 'is-rail': props.rail, 'is-mobile-open': props.mobileOpen }"
+    :style="sidebarStyle"
     aria-label="会话线程与导航"
     data-testid="agent-thread-sidebar"
   >
     <div class="agw-sidebar-head">
+      <button
+        type="button"
+        class="agw-cell-btn agw-rail-toggle"
+        data-testid="sidebar-rail-toggle"
+        :aria-expanded="!props.rail"
+        :aria-label="props.rail ? '展开侧栏' : '收起侧栏'"
+        :title="props.rail ? '展开侧栏' : '收起侧栏'"
+        @click="emit('toggle-rail')"
+      >
+        <AppIcon :name="props.rail ? 'chevron-right' : 'chevron-left'" :size="15" />
+      </button>
+
       <div class="agw-brand">
-        <span class="agw-brand-badge" aria-hidden="true">
-          <BrandMark :size="20" />
-        </span>
+        <BrandMark :size="18" class="agw-hide-on-rail" />
         <strong class="agw-brand-name">BotAgent</strong>
       </div>
 
-      <div class="agw-head-btns">
-        <button
-          type="button"
-          class="agw-icon-btn agw-rail-toggle"
-          data-testid="sidebar-rail-toggle"
-          :aria-expanded="!props.rail"
-          :aria-label="props.rail ? '展开侧栏' : '收起侧栏'"
-          :title="props.rail ? '展开侧栏' : '收起侧栏'"
-          @click="emit('toggle-rail')"
-        >
-          <AppIcon name="sidebar" :size="16" />
-        </button>
-
-        <button
-          type="button"
-          class="agw-icon-btn agw-mobile-close"
-          data-testid="agent-mobile-drawer-close"
-          aria-label="关闭线程栏"
-          @click="emit('close-mobile')"
-        >
-          <AppIcon name="close" :size="16" />
-        </button>
-      </div>
-    </div>
-
-    <div class="agw-sidebar-actions">
       <button
         type="button"
-        class="btn primary agw-action-primary"
-        :disabled="props.busy || !props.canWrite"
-        aria-label="新建会话"
-        title="新建会话"
-        data-testid="agent-new-session"
-        @click="emit('new-draft')"
-      >
-        <AppIcon name="plus" :size="16" />
-        <span class="agw-hide-on-rail">新建会话</span>
-      </button>
-
-      <button
-        type="button"
-        class="agw-action-search"
+        class="agw-cell-btn agw-quick-bolt agw-hide-on-rail"
+        :class="{ 'is-bypass': props.fullAccess, 'is-warn': !props.fullAccess && props.pendingApprovals.length > 0 }"
         :disabled="!props.canWrite"
-        aria-label="检索历史"
-        data-testid="agent-search-trigger"
-        title="检索历史 (Ctrl+K)"
-        @click="handleOpenSearch"
+        aria-label="权限与中枢状态"
+        :title="hasBoltAlert ? `检视中枢状态 · 待审批 ${props.pendingApprovals.length}` : '检视权限与中枢状态'"
+        data-testid="agent-sidebar-status-shortcut"
+        @click="emit('open-quick-status')"
       >
-        <AppIcon name="search" :size="15" />
-        <span class="agw-hide-on-rail">检索</span>
-        <kbd v-if="!props.rail" class="agw-kbd">Ctrl+K</kbd>
+        <AppIcon name="bolt" :size="15" />
+      </button>
+
+      <button
+        type="button"
+        class="agw-cell-btn agw-mobile-close"
+        data-testid="agent-mobile-drawer-close"
+        aria-label="关闭线程栏"
+        title="关闭线程栏"
+        @click="emit('close-mobile')"
+      >
+        <AppIcon name="close" :size="15" />
       </button>
     </div>
 
-    <div v-if="props.canWrite" class="agw-thread-scroll agw-hide-on-rail">
-      <div class="agw-thread-group-head">
-        <span>活跃会话</span>
-        <span class="agw-mono">{{ activeSessions.length }}</span>
+    <div class="agw-sidebar-scroll">
+      <!-- Desktop Rail quick stack (hidden when expanded or on mobile drawer) -->
+      <div class="agw-rail-only-stack">
+        <button
+          type="button"
+          class="agw-cell-btn"
+          :disabled="props.busy || !props.canWrite"
+          aria-label="新建会话（图标栏）"
+          title="新建会话"
+          @click="emit('new-draft')"
+        >
+          <AppIcon name="plus" :size="15" />
+        </button>
+        <button
+          type="button"
+          class="agw-cell-btn"
+          :disabled="!props.canWrite"
+          aria-label="检索历史（图标栏）"
+          title="检索历史 (Ctrl+K)"
+          @click="handleOpenSearch"
+        >
+          <AppIcon name="search" :size="15" />
+        </button>
       </div>
 
-      <ul v-if="activeSessions.length > 0" class="agw-thread-list" data-testid="agent-active-threads">
-        <li
-          v-for="session in activeSessions"
-          :key="session.sessionId"
-          class="agw-thread-row"
-          :class="{ 'is-active': isActiveThread(session.sessionId) }"
-          :data-testid="`agent-thread-item-${session.sessionId}`"
-        >
-          <button
-            type="button"
-            class="agw-thread-main"
-            :aria-current="isActiveThread(session.sessionId) ? 'true' : undefined"
-            @click="emit('select-session', session.sessionId)"
-          >
-            <span class="agw-thread-title">{{ session.title }}</span>
-            <span class="agw-thread-meta">
-              <span>{{ sessionStateName(session.status, session.activeRunId) }}</span>
-              <span class="agw-mono">第 {{ session.headSeq }} 步</span>
-              <span
-                v-if="approvalSessionIds.has(session.sessionId) && session.approvalMode === 'full_access'"
-                class="agw-thread-warn"
-                data-testid="agent-thread-perm-badge"
-              >
-                待确认 · 免审批
-              </span>
-              <span v-else-if="approvalSessionIds.has(session.sessionId)" class="agw-thread-warn">待审批</span>
-              <span
-                v-else-if="session.approvalMode === 'full_access'"
-                class="agw-thread-bypass"
-                data-testid="agent-thread-bypass-badge"
-              >
-                免审批
-              </span>
-              <span v-else-if="session.softLimitWarning" class="agw-thread-warn">容量预警</span>
-            </span>
-          </button>
-
-          <div class="agw-thread-actions">
+      <template v-if="props.canWrite">
+        <!-- 1. Execution Targets Accordion -->
+        <section class="agw-acc-section agw-hide-on-rail" data-testid="agent-sidebar-targets">
+          <div class="agw-acc-head">
             <button
               type="button"
-              class="agw-thread-act"
-              :disabled="props.busy"
-              :data-testid="`agent-thread-fork-${session.sessionId}`"
-              @click.stop="emit('fork-session', session.sessionId)"
+              class="agw-acc-toggle"
+              :aria-expanded="targetsOpen"
+              @click="targetsOpen = !targetsOpen"
             >
-              分叉
+              <AppIcon :name="targetsOpen ? 'chevron-down' : 'chevron-right'" :size="12" />
+              <span>执行节点</span>
             </button>
+            <span class="agw-acc-count agw-mono">{{ props.executionTargets.length }}</span>
+          </div>
+
+          <div v-if="targetsOpen && props.executionTargets.length > 0" class="agw-acc-body">
             <button
+              v-for="target in props.executionTargets"
+              :key="target.targetId"
               type="button"
-              class="agw-thread-act"
-              :disabled="props.busy"
-              :data-testid="`agent-thread-archive-${session.sessionId}`"
-              @click.stop="emit('archive-session', session.sessionId)"
+              class="agw-nav-item"
+              :class="{ 'is-selected': props.activeTargetId === target.targetId }"
+              :disabled="props.busy || props.isRunning"
+              :title="props.isRunning ? '会话运行中禁止切换节点/目录以防执行漂移' : target.label"
+              :data-testid="`agent-sidebar-target-${target.targetId}`"
+              @click="emit('select-target', target.targetId)"
             >
-              归档
+              <span class="agw-nav-item-main">
+                <span class="agw-nav-item-title">{{ target.label }}</span>
+                <span class="agw-nav-item-sub agw-mono">
+                  <span class="agw-status-dot" :class="{ 'is-idle': !target.connected }" />
+                  <span>{{ target.kind === 'local' ? '本地容器' : target.connected ? '在线' : '离线' }}</span>
+                </span>
+              </span>
             </button>
           </div>
-        </li>
-      </ul>
+        </section>
 
-      <p v-else class="agw-thread-empty">暂无活跃会话，可点击上方「新建会话」开始。</p>
-
-      <label class="agw-archived-toggle">
-        <input
-          type="checkbox"
-          :checked="props.includeArchived"
-          :disabled="props.busy"
-          data-testid="wc-include-archived"
-          @change="emit('toggle-archived', ($event.target as HTMLInputElement).checked)"
-        />
-        <span>显示已归档会话</span>
-      </label>
-
-      <ul v-if="props.includeArchived && archivedSessions.length > 0" class="agw-thread-list" data-testid="agent-archived-threads">
-        <li
-          v-for="session in archivedSessions"
-          :key="session.sessionId"
-          class="agw-thread-row is-archived"
-          :class="{ 'is-active': isActiveThread(session.sessionId) }"
-          :data-testid="`agent-thread-item-${session.sessionId}`"
-        >
-          <button
-            type="button"
-            class="agw-thread-main"
-            :aria-current="isActiveThread(session.sessionId) ? 'true' : undefined"
-            @click="emit('select-session', session.sessionId)"
-          >
-            <span class="agw-thread-title">{{ session.title }}</span>
-            <span class="agw-thread-meta">
-              <span>已归档</span>
-              <span class="agw-mono">第 {{ session.headSeq }} 步</span>
-              <span
-                v-if="session.approvalMode === 'full_access'"
-                class="agw-thread-bypass"
-              >
-                免审批
-              </span>
-            </span>
-          </button>
-
-          <div class="agw-thread-actions">
+        <!-- 2. Working Directory Accordion -->
+        <section class="agw-acc-section agw-hide-on-rail" data-testid="agent-sidebar-cwd">
+          <div class="agw-acc-head">
             <button
               type="button"
-              class="agw-thread-act"
-              :disabled="props.busy"
-              :data-testid="`agent-thread-restore-${session.sessionId}`"
-              @click.stop="emit('restore-session', session.sessionId)"
+              class="agw-acc-toggle"
+              :aria-expanded="cwdOpen"
+              @click="cwdOpen = !cwdOpen"
             >
-              恢复
+              <AppIcon :name="cwdOpen ? 'chevron-down' : 'chevron-right'" :size="12" />
+              <span>工作目录</span>
+            </button>
+            <button
+              type="button"
+              class="agw-acc-mini-btn"
+              :disabled="props.busy || props.isRunning"
+              aria-label="切换工作目录"
+              :title="props.isRunning ? '会话运行中禁止切换节点/目录以防执行漂移' : '设置或浏览工作目录'"
+              @click="emit('focus-cwd')"
+            >
+              <AppIcon name="folder-open" :size="13" />
             </button>
           </div>
-        </li>
-      </ul>
+
+          <div v-if="cwdOpen" class="agw-acc-body">
+            <button
+              type="button"
+              class="agw-cwd-row"
+              :disabled="props.busy || props.isRunning"
+              :title="props.isRunning ? '会话运行中禁止切换节点/目录以防执行漂移' : (props.activeCwd || '默认受控工作区')"
+              data-testid="agent-sidebar-cwd-trigger"
+              @click="emit('focus-cwd')"
+            >
+              <AppIcon name="folder" :size="14" />
+              <span class="agw-cwd-path agw-mono">{{ props.activeCwd || '默认受控工作区' }}</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 3. Sessions Accordion -->
+        <section class="agw-acc-section agw-acc-section--grow agw-hide-on-rail" data-testid="agent-sidebar-sessions">
+          <div class="agw-acc-head">
+            <button
+              type="button"
+              class="agw-acc-toggle"
+              :aria-expanded="sessionsOpen"
+              @click="sessionsOpen = !sessionsOpen"
+            >
+              <AppIcon :name="sessionsOpen ? 'chevron-down' : 'chevron-right'" :size="12" />
+              <span>会话列表</span>
+            </button>
+
+            <div class="agw-acc-head-tools">
+              <label class="agw-acc-check" title="显示已归档会话">
+                <input
+                  type="checkbox"
+                  :checked="props.includeArchived"
+                  :disabled="props.busy"
+                  aria-label="显示已归档会话"
+                  data-testid="wc-include-archived"
+                  @change="emit('toggle-archived', ($event.target as HTMLInputElement).checked)"
+                />
+                <span class="agw-mono">{{ activeSessions.length }}</span>
+              </label>
+
+              <button
+                type="button"
+                class="agw-acc-mini-btn"
+                :disabled="!props.canWrite"
+                aria-label="检索历史"
+                data-testid="agent-search-trigger"
+                title="检索历史 (Ctrl+K)"
+                @click="handleOpenSearch"
+              >
+                <AppIcon name="search" :size="13" />
+              </button>
+
+              <button
+                type="button"
+                class="agw-acc-mini-btn agw-acc-new-btn"
+                :disabled="props.busy || !props.canWrite"
+                aria-label="新建会话"
+                title="新建会话"
+                data-testid="agent-new-session"
+                @click="emit('new-draft')"
+              >
+                <AppIcon name="plus" :size="14" />
+              </button>
+            </div>
+          </div>
+
+          <div v-if="sessionsOpen" class="agw-acc-body">
+            <ul v-if="activeSessions.length > 0" class="agw-thread-list" data-testid="agent-active-threads">
+              <li
+                v-for="session in activeSessions"
+                :key="session.sessionId"
+                class="agw-thread-row"
+                :class="{ 'is-active': isActiveThread(session.sessionId) }"
+                :data-testid="`agent-thread-item-${session.sessionId}`"
+              >
+                <button
+                  type="button"
+                  class="agw-thread-main"
+                  :aria-current="isActiveThread(session.sessionId) ? 'true' : undefined"
+                  @click="emit('select-session', session.sessionId)"
+                >
+                  <span class="agw-thread-title">{{ session.title }}</span>
+                  <span class="agw-thread-meta">
+                    <span>{{ sessionStateName(session.status, session.activeRunId) }}</span>
+                    <span class="agw-mono">第 {{ session.headSeq }} 步</span>
+                    <span
+                      v-if="approvalSessionIds.has(session.sessionId) && session.approvalMode === 'full_access'"
+                      class="agw-thread-warn"
+                      data-testid="agent-thread-perm-badge"
+                    >
+                      待确认 · 免审批
+                    </span>
+                    <span v-else-if="approvalSessionIds.has(session.sessionId)" class="agw-thread-warn">待审批</span>
+                    <span
+                      v-else-if="session.approvalMode === 'full_access'"
+                      class="agw-thread-bypass"
+                      data-testid="agent-thread-bypass-badge"
+                    >
+                      <AppIcon name="bolt" :size="11" />免审批
+                    </span>
+                    <span v-else-if="session.softLimitWarning" class="agw-thread-warn">容量预警</span>
+                  </span>
+                </button>
+
+                <div class="agw-thread-actions">
+                  <button
+                    type="button"
+                    class="agw-thread-act"
+                    :disabled="props.busy"
+                    aria-label="独立分叉会话"
+                    title="独立分叉"
+                    :data-testid="`agent-thread-fork-${session.sessionId}`"
+                    @click.stop="emit('fork-session', session.sessionId)"
+                  >
+                    <AppIcon name="fork" :size="14" />
+                  </button>
+                  <button
+                    type="button"
+                    class="agw-thread-act"
+                    :disabled="props.busy"
+                    aria-label="归档会话"
+                    title="归档会话"
+                    :data-testid="`agent-thread-archive-${session.sessionId}`"
+                    @click.stop="emit('archive-session', session.sessionId)"
+                  >
+                    <AppIcon name="archive" :size="14" />
+                  </button>
+                </div>
+              </li>
+            </ul>
+
+            <p v-else class="agw-thread-empty">暂无活跃会话，点击上方 + 新建。</p>
+
+            <ul
+              v-if="props.includeArchived && archivedSessions.length > 0"
+              class="agw-thread-list agw-thread-list--archived"
+              data-testid="agent-archived-threads"
+            >
+              <li
+                v-for="session in archivedSessions"
+                :key="session.sessionId"
+                class="agw-thread-row is-archived"
+                :class="{ 'is-active': isActiveThread(session.sessionId) }"
+                :data-testid="`agent-thread-item-${session.sessionId}`"
+              >
+                <button
+                  type="button"
+                  class="agw-thread-main"
+                  :aria-current="isActiveThread(session.sessionId) ? 'true' : undefined"
+                  @click="emit('select-session', session.sessionId)"
+                >
+                  <span class="agw-thread-title">{{ session.title }}</span>
+                  <span class="agw-thread-meta">
+                    <span>已归档</span>
+                    <span class="agw-mono">第 {{ session.headSeq }} 步</span>
+                    <span v-if="session.approvalMode === 'full_access'" class="agw-thread-bypass">免审批</span>
+                  </span>
+                </button>
+
+                <div class="agw-thread-actions">
+                  <button
+                    type="button"
+                    class="agw-thread-act"
+                    :disabled="props.busy"
+                    aria-label="恢复会话"
+                    title="恢复会话"
+                    :data-testid="`agent-thread-restore-${session.sessionId}`"
+                    @click.stop="emit('restore-session', session.sessionId)"
+                  >
+                    <AppIcon name="restore" :size="14" />
+                  </button>
+                </div>
+              </li>
+            </ul>
+          </div>
+        </section>
+      </template>
+
+      <div v-else class="agw-hide-on-rail agw-readonly-wrap">
+        <p class="agw-thread-empty" data-testid="agent-sidebar-readonly-note">
+          只读模式下已隐藏私有会话列表。
+        </p>
+      </div>
     </div>
 
-    <div v-else class="agw-thread-scroll agw-hide-on-rail">
-      <p class="agw-thread-empty" data-testid="agent-sidebar-readonly-note">
-        只读模式下已隐藏私有会话列表。
-      </p>
-    </div>
-
+    <!-- Bottom 36px Flush 4-Cell Icon Footer -->
     <div class="agw-sidebar-foot">
       <button
         type="button"
-        class="agw-settings-btn"
+        class="agw-cell-btn agw-foot-btn"
         aria-label="设置中心"
         data-testid="open-settings-hub"
-        title="设置中心"
+        :title="settingsSubline ? `设置中心 · ${settingsSubline}` : '设置中心'"
         @click="emit('open-settings')"
       >
         <AppIcon name="settings" :size="16" />
-        <span class="agw-settings-copy agw-hide-on-rail">
-          <strong>设置中心</strong>
-          <span v-if="settingsSubline" class="agw-settings-alert">{{ settingsSubline }}</span>
-        </span>
+        <span v-if="settingsSubline" class="agw-dot-alert" aria-hidden="true" />
+        <span v-if="settingsSubline" class="sr-only">{{ settingsSubline }}</span>
       </button>
 
-      <div class="agw-foot-controls">
-        <button
-          type="button"
-          class="agw-mode-pill agw-hide-on-rail"
-          :data-mode="props.mode"
-          :data-testid="props.active ? 'global-admin-toggle' : 'agent-admin-toggle'"
-          @click="emit('toggle-admin')"
-        >
-          {{ props.mode === 'admin' ? '管理员模式' : '只读模式' }}
-        </button>
+      <button
+        type="button"
+        class="agw-cell-btn agw-foot-btn"
+        :class="{ 'is-active': props.mode === 'admin' }"
+        :data-mode="props.mode"
+        :aria-label="props.mode === 'admin' ? '管理员模式（点击退回只读）' : '只读模式（点击切换管理员）'"
+        :title="props.mode === 'admin' ? '管理员模式 · 点击退回只读' : '只读模式 · 点击切换管理员'"
+        :data-testid="props.active ? 'global-admin-toggle' : 'agent-admin-toggle'"
+        @click="emit('toggle-admin')"
+      >
+        <AppIcon :name="props.mode === 'admin' ? 'shield' : 'profile'" :size="16" />
+      </button>
 
+      <div class="agw-foot-theme-cell">
         <ThemeToggle :test-id="props.active ? 'theme-toggle' : 'agent-theme-toggle'" />
-
-        <button
-          type="button"
-          class="agw-icon-btn"
-          data-testid="lock-session"
-          aria-label="锁定会话"
-          title="锁定并清除内存令牌"
-          @click="emit('lock')"
-        >
-          <AppIcon name="lock" :size="16" />
-        </button>
       </div>
+
+      <button
+        type="button"
+        class="agw-cell-btn agw-foot-btn"
+        data-testid="lock-session"
+        aria-label="锁定会话"
+        title="锁定并清除内存令牌"
+        @click="emit('lock')"
+      >
+        <AppIcon name="lock" :size="16" />
+      </button>
     </div>
   </aside>
 </template>
@@ -352,191 +513,292 @@ function handleOpenSearch(event: MouseEvent): void {
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px 12px;
-  border-right: 1px solid var(--rail-border);
   background: var(--rail-bg);
   color: var(--rail-text);
+  border-right: 1px solid var(--border);
   box-sizing: border-box;
   min-width: 0;
-  transition: width var(--duration) var(--ease-out);
+  transition: width var(--duration) var(--ease-out), flex-basis var(--duration) var(--ease-out);
 }
 
-@media (min-width: 901px) {
-  .agw-sidebar.is-rail {
-    width: var(--sidebar-rail);
-    flex-basis: var(--sidebar-rail);
-    padding: 12px 8px;
-    align-items: center;
-  }
+.agw-cell-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--rail-muted);
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
 
-  .agw-sidebar.is-rail .agw-hide-on-rail {
-    display: none;
-  }
+.agw-cell-btn.is-active {
+  background: var(--accent-wash);
+  color: var(--primary);
+}
 
-  .agw-sidebar.is-rail .agw-sidebar-head {
-    flex-direction: column;
-    gap: 8px;
-  }
+.agw-quick-bolt.is-bypass {
+  background: var(--signal-red-bg);
+  color: var(--signal-red-text);
+}
 
-  .agw-sidebar.is-rail .agw-brand-name {
-    display: none;
-  }
-
-  .agw-sidebar.is-rail .agw-sidebar-actions,
-  .agw-sidebar.is-rail .agw-foot-controls {
-    flex-direction: column;
-    width: 100%;
-    align-items: center;
-  }
-
-  .agw-sidebar.is-rail .agw-action-primary,
-  .agw-sidebar.is-rail .agw-action-search,
-  .agw-sidebar.is-rail .agw-settings-btn {
-    width: 36px;
-    min-width: 36px;
-    padding: 0;
-    justify-content: center;
-  }
+.agw-quick-bolt.is-warn {
+  background: var(--warn-bg);
+  color: var(--warn-text);
 }
 
 .agw-sidebar-head {
+  height: 40px;
+  flex: 0 0 40px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--rail-border);
-  width: 100%;
+  align-items: stretch;
+  border-bottom: 1px solid var(--border);
+  background: var(--rail-bg);
+}
+
+.agw-rail-toggle {
+  width: 40px;
+  flex: 0 0 40px;
+  border-right: 1px solid var(--border);
 }
 
 .agw-brand {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
-  gap: 9px;
-  min-width: 0;
-}
-
-.agw-brand-badge {
-  width: 30px;
-  height: 30px;
-  display: inline-grid;
-  place-items: center;
-  border-radius: var(--radius-sm);
-  background: var(--primary);
-  color: var(--on-primary);
-  flex: none;
+  gap: 8px;
+  padding: 0 12px;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
 .agw-brand-name {
-  font-size: var(--text-heading);
+  font-size: 13px;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: 0.04em;
   color: var(--rail-text);
 }
 
-.agw-head-btns {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.agw-icon-btn {
-  width: 32px;
-  min-width: 32px;
-  height: 32px;
-  min-height: 32px;
-  padding: 0;
-  display: inline-grid;
-  place-items: center;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--rail-muted);
-}
-
-.agw-sidebar-foot :deep(.theme-toggle) {
-  color: var(--rail-muted);
-  border-color: transparent;
-  background: transparent;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .agw-icon-btn:hover:not(:disabled),
-  .agw-sidebar-foot :deep(.theme-toggle:hover:not(:disabled)) {
-    background: var(--rail-surface);
-    color: var(--rail-text);
-    border-color: transparent;
-  }
+.agw-quick-bolt {
+  width: 40px;
+  flex: 0 0 40px;
+  border-left: 1px solid var(--border);
 }
 
 .agw-mobile-close {
   display: none;
+  width: 40px;
+  flex: 0 0 40px;
+  border-left: 1px solid var(--border);
 }
 
-.agw-sidebar-actions {
-  display: flex;
-  gap: 6px;
-  width: 100%;
-}
-
-.agw-action-primary {
-  flex: 1 1 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: var(--control-h);
-}
-
-.agw-action-search {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: var(--control-h);
-  padding-inline: 10px;
-  border: 1px solid var(--rail-border);
-  border-radius: var(--radius-sm);
-  background: var(--rail-surface);
-  color: var(--rail-muted);
-  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .agw-action-search:hover:not(:disabled) {
-    color: var(--rail-text);
-    background: var(--rail-hover);
-    border-color: var(--rail-border);
-  }
-}
-
-.agw-kbd {
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  color: var(--rail-muted);
-}
-
-.agw-thread-scroll {
+.agw-sidebar-scroll {
   flex: 1 1 auto;
   min-height: 0;
-  width: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
 
-.agw-thread-group-head {
+.agw-rail-only-stack {
+  display: none;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.agw-rail-only-stack .agw-cell-btn {
+  width: 100%;
+  height: 40px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* Accordion Sections */
+.agw-acc-section {
+  border-bottom: 1px solid var(--border);
+}
+
+.agw-acc-section--grow {
+  flex: 1 1 auto;
+  border-bottom: 0;
+}
+
+.agw-acc-head {
+  height: 32px;
   display: flex;
-  align-items: center;
+  align-items: stretch;
   justify-content: space-between;
-  padding: 2px 4px;
-  font-size: var(--text-sm);
-  font-weight: 600;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--rail-muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.agw-acc-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 31px;
+  padding: 0 8px 0 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+}
+
+.agw-acc-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px;
+  font-size: 11px;
   color: var(--rail-muted);
 }
 
+.agw-acc-head-tools {
+  display: inline-flex;
+  align-items: stretch;
+  flex: none;
+}
+
+.agw-acc-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border-left: 1px solid var(--border-subtle);
+  color: var(--rail-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.agw-acc-check input[type="checkbox"] {
+  width: 13px;
+  height: 13px;
+  min-width: 13px;
+  min-height: 13px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+.agw-acc-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 31px;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+  color: var(--rail-muted);
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+.agw-acc-new-btn {
+  color: var(--primary);
+}
+
+.agw-acc-body {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Execution Targets & CWD rows */
+.agw-nav-item,
+.agw-cwd-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 11px;
+  border: 0;
+  border-left: 3px solid transparent;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+  color: var(--rail-text);
+  text-align: left;
+  transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+}
+
+.agw-nav-item:last-child,
+.agw-cwd-row:last-child {
+  border-bottom: 0;
+}
+
+.agw-nav-item.is-selected {
+  background: var(--accent-wash);
+  border-left-color: var(--primary);
+}
+
+.agw-nav-item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.agw-nav-item-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--rail-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agw-nav-item-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--rail-muted);
+}
+
+.agw-status-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  background: var(--signal-teal);
+}
+
+.agw-status-dot.is-idle {
+  background: var(--text-soft);
+}
+
+.agw-cwd-row {
+  min-height: 36px;
+  border-left-color: var(--signal-teal);
+  color: var(--rail-muted);
+}
+
+.agw-cwd-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--rail-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Threads */
 .agw-mono {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -548,7 +810,10 @@ function handleOpenSearch(event: MouseEvent): void {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+}
+
+.agw-thread-list--archived {
+  border-top: 1px solid var(--border);
 }
 
 .agw-thread-row {
@@ -556,29 +821,29 @@ function handleOpenSearch(event: MouseEvent): void {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 7px 8px;
-  border-left: 2px solid transparent;
-  border-radius: var(--radius-sm);
-  transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+  padding: 8px 8px 8px 11px;
+  border-left: 3px solid transparent;
+  border-bottom: 1px solid var(--border-subtle);
   min-width: 0;
+  transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .agw-thread-row:hover {
-    background: var(--rail-hover);
-  }
+.agw-thread-row:last-child {
+  border-bottom: 0;
 }
 
 .agw-thread-row.is-active {
-  border-left-color: var(--rail-active-bar);
-  background: var(--rail-surface);
+  background: var(--accent-wash);
+  border-left-color: var(--primary);
 }
 
 .agw-thread-main {
   flex: 1 1 auto;
   min-width: 0;
+  min-height: 0;
   padding: 0;
   border: 0;
+  border-radius: 0;
   background: transparent;
   color: var(--rail-text);
   text-align: left;
@@ -589,16 +854,7 @@ function handleOpenSearch(event: MouseEvent): void {
 
 .agw-thread-main:active:not(:disabled) {
   background: transparent;
-  border-color: transparent;
   transform: none;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .agw-thread-main:hover:not(:disabled) {
-    background: transparent;
-    border-color: transparent;
-    transform: none;
-  }
 }
 
 .agw-thread-title {
@@ -614,24 +870,27 @@ function handleOpenSearch(event: MouseEvent): void {
 
 .agw-thread-row.is-active .agw-thread-title {
   font-weight: 600;
-  color: var(--rail-text);
 }
 
 .agw-thread-meta {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
-  font-size: var(--text-sm);
+  font-size: 11.5px;
   color: var(--rail-muted);
 }
 
 .agw-thread-warn {
-  color: var(--rail-warn);
+  color: var(--warn-text);
   font-weight: 600;
 }
 
 .agw-thread-bypass {
-  color: var(--rail-danger);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--signal-red-text);
   font-weight: 600;
 }
 
@@ -639,19 +898,13 @@ function handleOpenSearch(event: MouseEvent): void {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   opacity: 0;
   transition: opacity var(--duration-fast) var(--ease-out);
 }
 
 .agw-thread-row:focus-within .agw-thread-actions {
   opacity: 1;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .agw-thread-row:hover .agw-thread-actions {
-    opacity: 1;
-  }
 }
 
 @media (hover: none), (pointer: coarse) {
@@ -661,136 +914,150 @@ function handleOpenSearch(event: MouseEvent): void {
 }
 
 .agw-thread-act {
-  min-height: 24px;
-  padding: 2px 6px;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
+  display: inline-grid;
+  place-items: center;
   background: transparent;
   color: var(--rail-muted);
-  font-size: var(--text-sm);
   transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .agw-thread-act:hover:not(:disabled) {
-    background: var(--rail-surface);
-    color: var(--rail-text);
-  }
-}
-
 .agw-thread-empty {
-  margin: 4px;
+  margin: 10px 12px;
   font-size: var(--text-sm);
   line-height: 1.55;
   color: var(--rail-muted);
 }
 
-.agw-archived-toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 6px;
-  padding: 4px;
-  font-size: var(--text-sm);
-  color: var(--rail-muted);
-  cursor: pointer;
+.agw-readonly-wrap {
+  padding: 4px 0;
 }
 
-.agw-archived-toggle input[type="checkbox"] {
-  width: 16px;
-  height: 16px;
-  min-width: 16px;
-  min-height: 16px;
-  margin: 0;
-  accent-color: var(--rail-active-bar);
-  flex: none;
-}
-
+/* Bottom 36px 4-Cell Icon Footer */
 .agw-sidebar-foot {
   margin-top: auto;
-  width: 100%;
-  padding-top: 10px;
-  border-top: 1px solid var(--rail-border);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  height: 36px;
+  flex: 0 0 36px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 1px solid var(--border);
+  background: var(--surface);
 }
 
-.agw-settings-btn {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  min-height: var(--control-h);
-  border: 1px solid var(--rail-border);
-  border-radius: var(--radius-sm);
-  background: var(--rail-surface);
-  color: var(--rail-text);
-  text-align: left;
-  transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .agw-settings-btn:hover:not(:disabled) {
-    background: var(--rail-hover);
-    border-color: var(--rail-active-bar);
-  }
-}
-
-.agw-settings-copy {
-  flex: 1 1 auto;
+.agw-foot-btn,
+.agw-foot-theme-cell {
   min-width: 0;
+  height: 100%;
+  border-right: 1px solid var(--border);
+}
+
+.agw-foot-btn:last-child {
+  border-right: 0;
+}
+
+.agw-foot-theme-cell {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: stretch;
+  justify-content: stretch;
 }
 
-.agw-settings-copy strong {
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--rail-text);
-}
-
-.agw-settings-alert {
-  font-size: var(--text-sm);
-  color: var(--rail-warn);
-  overflow-wrap: anywhere;
-}
-
-.agw-foot-controls {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.agw-mode-pill {
-  flex: 1 1 auto;
-  min-height: 32px;
-  padding: 4px 8px;
-  border: 1px solid var(--rail-border);
-  border-radius: var(--radius-sm);
-  background: var(--rail-surface);
+.agw-foot-theme-cell :deep(.theme-toggle) {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 35px;
+  border: 0;
+  border-radius: 0;
   color: var(--rail-muted);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  text-align: center;
-  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+}
+
+.agw-dot-alert {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 6px;
+  height: 6px;
+  background: var(--signal-red);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .agw-mode-pill:hover:not(:disabled) {
-    background: var(--rail-hover);
+  .agw-cell-btn:hover:not(:disabled),
+  .agw-acc-mini-btn:hover:not(:disabled),
+  .agw-nav-item:hover:not(:disabled),
+  .agw-cwd-row:hover:not(:disabled),
+  .agw-foot-theme-cell :deep(.theme-toggle:hover:not(:disabled)) {
+    background: var(--surface-hover);
     color: var(--rail-text);
   }
+
+  .agw-quick-bolt.is-bypass:hover:not(:disabled) {
+    background: var(--signal-red);
+    color: var(--on-signal-red);
+  }
+
+  .agw-thread-row:hover {
+    background: var(--surface-hover);
+  }
+
+  .agw-thread-row:hover .agw-thread-actions {
+    opacity: 1;
+  }
+
+  .agw-thread-act:hover:not(:disabled) {
+    background: var(--bg);
+    color: var(--rail-text);
+  }
+
+  .agw-thread-main:hover:not(:disabled) {
+    background: transparent;
+  }
 }
 
-.agw-mode-pill[data-mode="admin"] {
-  background: var(--rail-surface);
-  border-color: var(--rail-active-bar);
-  color: var(--rail-text);
-  font-weight: 600;
+/* Desktop Rail Mode (44px compact icon rail) */
+@media (min-width: 901px) {
+  .agw-sidebar.is-rail {
+    width: var(--sidebar-rail);
+    flex-basis: var(--sidebar-rail);
+  }
+
+  .agw-sidebar.is-rail .agw-hide-on-rail,
+  .agw-sidebar.is-rail .agw-brand,
+  .agw-sidebar.is-rail .agw-brand-name {
+    display: none;
+  }
+
+  .agw-sidebar.is-rail .agw-rail-toggle {
+    width: 100%;
+    flex: 1 1 auto;
+    border-right: 0;
+  }
+
+  .agw-sidebar.is-rail .agw-rail-only-stack {
+    display: flex;
+  }
+
+  .agw-sidebar.is-rail .agw-sidebar-foot {
+    height: auto;
+    flex-basis: auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: 36px;
+  }
+
+  .agw-sidebar.is-rail .agw-foot-btn,
+  .agw-sidebar.is-rail .agw-foot-theme-cell {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .agw-sidebar.is-rail .agw-foot-btn:last-child {
+    border-bottom: 0;
+  }
 }
 
 @media (max-width: 900px) {
@@ -800,7 +1067,7 @@ function handleOpenSearch(event: MouseEvent): void {
     inset: 0;
     z-index: 44;
     background: var(--bg);
-    opacity: 0.72;
+    opacity: 0.4;
   }
 
   .agw-sidebar {
@@ -809,23 +1076,14 @@ function handleOpenSearch(event: MouseEvent): void {
     left: 0;
     bottom: 0;
     z-index: 45;
-    width: min(296px, 88vw);
-    visibility: hidden;
+    width: min(296px, 88vw) !important;
+    flex-basis: auto !important;
     transform: translateX(-100%);
-    transition: transform var(--duration) var(--ease), visibility 0s linear var(--duration);
-    box-shadow: var(--shadow-2);
-  }
-
-  .agw-sidebar.is-rail {
-    width: min(296px, 88vw);
-    padding: 12px;
-    align-items: stretch;
+    transition: transform var(--duration) var(--ease-drawer);
   }
 
   .agw-sidebar.is-mobile-open {
-    visibility: visible;
     transform: translateX(0);
-    transition: transform var(--duration) var(--ease), visibility 0s;
   }
 
   .agw-rail-toggle {
@@ -833,11 +1091,14 @@ function handleOpenSearch(event: MouseEvent): void {
   }
 
   .agw-mobile-close {
-    display: inline-grid;
+    display: inline-flex;
   }
 
-  .agw-thread-actions {
-    opacity: 1;
+  .agw-thread-act {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
   }
 }
 </style>

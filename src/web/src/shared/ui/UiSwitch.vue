@@ -69,7 +69,7 @@ function onChange(event: Event): void {
   margin: 0;
   flex: none;
   border: 1px solid var(--border-input);
-  border-radius: 999px;
+  border-radius: 0;
   background: var(--border-strong);
   cursor: pointer;
   position: relative;
@@ -81,9 +81,9 @@ function onChange(event: Event): void {
   width: 18px;
   height: 18px;
   margin: 2px;
-  border-radius: 50%;
+  border-radius: 0;
   background: #ffffff;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.25);
+  box-shadow: none;
   transition: transform var(--duration-fast) var(--ease);
 }
 .ui-switch-input:checked {

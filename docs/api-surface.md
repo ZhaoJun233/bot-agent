@@ -13,7 +13,7 @@
 
 ---
 
-## 一、ZBA 契约（127 条路由条目，`/zba/v1/*`）
+## 一、ZBA 契约（130 条路由条目，`/zba/v1/*`）
 
 下表对应当前宿主的显式组合。三个配额端点与六个 schema 由 `contracts/quota/QuotaHttpContract.cs` 提供；通用 Panel 不隐式注册配额路由。路由、meta 能力、405 Allow 与 OpenAPI 使用同一冻结目录，见 [HTTP 契约注册](architecture/http-contract-registration.md)。D2 已落地运行期独立插件 UI 会话/资产交付（`/zba/v1/plugins/{id}/ui/...`）与多包组合事务（`/zba/v1/plugins/bundle/...`）；按 [ADR-0011](decisions/0011-plugin-spi-v2-legacy-retirement-and-testkit.md)（Q10），宿主永久不向第三方插件开放动态注册任意业务 HTTP 路由的能力。
 
@@ -134,6 +134,9 @@
 | `POST` | `/zba/v1/agent/sessions/{id}/archive` | Admin · 需令牌 | `agent.sessions.archive` | 归档指定 WorkConsole 会话 |
 | `POST` | `/zba/v1/agent/sessions/{id}/restore` | Admin · 需令牌 | `agent.sessions.restore` | 恢复已归档的 WorkConsole 会话 |
 | `PATCH` | `/zba/v1/agent/sessions/{id}/approval-mode` | Admin · 需令牌 | `agent.sessions.approvalMode.update` | 切换 `workspace:owner` 会话权限模式（`tool_level` / `full_access`，仅对后续新工具生效并由子代理继承） |
+| `PATCH` | `/zba/v1/agent/sessions/{id}/target` | Admin · 需令牌 | `agent.sessions.target.update` | 空闲时热切换 `workspace:owner` 会话的执行节点 `targetId` 与工作目录 `cwd`（运行中返回 `409 session_busy`） |
+| `GET` | `/zba/v1/agent/directories` | Admin · 需令牌 | `agent.directories.list` | 只读枚举执行目标下的安全直接子目录与推荐工作区根路径（严禁返回普通文件名，过滤常见私密目录） |
+| `GET` | `/zba/v1/agent/sessions/{id}/stream` | Admin · 需令牌 | `agent.sessions.stream` | 通过 Fail-Closed Bearer-SSE 实时推流 Agent 会话运行事件（支持 `afterSeq` 环形补齐） |
 | `GET` | `/zba/v1/agent/sessions/{id}/rollout` | Read · 需令牌 | `agent.sessions.rollout` | 按 Compaction 纪元与游标分页读取 Rollout 轨迹（`limit <= 200`） |
 | `GET` | `/zba/v1/agent/sessions/{id}/attempts` | Read · 需令牌 | `agent.sessions.attempts` | 读取模型调用尝试与协议回退诊断列表（`limit <= 200`） |
 | `GET` | `/zba/v1/agent/sessions/{id}/subagents` | Read · 需令牌 | `agent.sessions.subagents.list` | 列出当前根会话直属 1 层异步子代理列表 |

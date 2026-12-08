@@ -38,6 +38,10 @@ internal static partial class CompositionRoot
             {
                 if (business.Zba is null) throw new InvalidOperationException("business_zba_missing");
                 Server.AttachBusiness(business.Web);
+                if (business.LiveStreamHub is not null && business.SessionRepository is not null)
+                {
+                    Server.AttachAgentStream(new(Plane.Endpoint, ManagedAuthorization, business.LiveStreamHub, business.SessionRepository));
+                }
                 Assembly.PluginRuntime.RuntimeAdoptionEnabled = true;
             }
             Plane.Backend.CompleteStartup(business?.Zba?.Backend);

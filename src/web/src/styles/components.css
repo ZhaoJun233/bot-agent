@@ -169,7 +169,7 @@ td.mono {
 .ov-pill-dot {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: 0;
   background: currentColor;
   flex: none;
 }
@@ -299,7 +299,7 @@ td.mono {
 .sig-dot {
   width: 9px;
   height: 9px;
-  border-radius: 50%;
+  border-radius: 0;
   flex: none;
   background: var(--primary);
   border: 2px solid var(--surface);
@@ -437,7 +437,7 @@ td.mono {
   flex: none;
   width: 38px;
   height: 38px;
-  border-radius: 50%;
+  border-radius: 0;
   background: var(--ok-bg);
   color: var(--ok-text);
 }
@@ -598,7 +598,7 @@ td.mono {
   width: 7px;
   height: 7px;
   margin-top: 6px;
-  border-radius: 50%;
+  border-radius: 0;
   background: var(--bad-text);
 }
 .ov-error-title {
@@ -986,11 +986,11 @@ tr.dirty td {
 }
 .chip {
   font-size: var(--text-sm);
-  border-color: var(--border-subtle);
+  border-color: var(--border);
   background: var(--surface);
   color: var(--text-muted);
   padding: 6px 12px;
-  border-radius: 999px;
+  border-radius: 0;
 }
 .chip.active {
   background: var(--accent-soft);

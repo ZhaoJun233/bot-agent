@@ -16,7 +16,8 @@ public sealed record ZbaAgentSessionSummary(
     bool SoftLimitWarning,
     string TargetId,
     DateTimeOffset UpdatedAt,
-    string ApprovalMode = "tool_level")
+    string ApprovalMode = "tool_level",
+    string Cwd = "")
 {
     public override string ToString() => "ZbaAgentSessionSummary";
 }
@@ -257,4 +258,61 @@ public sealed record ZbaSubagentControlResult(
     string ReasonCode)
 {
     public override string ToString() => "ZbaSubagentControlResult";
+}
+
+public sealed record ZbaAgentDirectoryEntry(
+    string Name,
+    string FullPath,
+    bool HasWorkspaceMarker)
+{
+    public override string ToString() => "ZbaAgentDirectoryEntry";
+}
+
+public sealed record ZbaAgentDirectoryListResponse(
+    bool Ok,
+    string TargetId,
+    string CurrentPath,
+    string? ParentPath,
+    IReadOnlyList<string> SuggestedRoots,
+    IReadOnlyList<ZbaAgentDirectoryEntry> Directories,
+    string? ErrorCode = null)
+{
+    public override string ToString() => "ZbaAgentDirectoryListResponse";
+}
+
+public sealed record ZbaAgentSessionTargetRequest(
+    [property: JsonRequired] string TargetId,
+    string? Cwd = null,
+    string? IdempotencyKey = null)
+{
+    public override string ToString() => "ZbaAgentSessionTargetRequest";
+}
+
+public sealed record ZbaAgentStreamFrame(
+    long Seq,
+    string SessionId,
+    string RunId,
+    int StepIndex,
+    string Kind,
+    DateTimeOffset Timestamp,
+    string? Text = null,
+    string? ToolCallId = null,
+    string? ToolName = null,
+    string? ArgumentsJson = null,
+    bool? Ok = null,
+    long? DurationMs = null,
+    bool? AutoApproved = null,
+    string? ReasonCode = null)
+{
+    public override string ToString() => "ZbaAgentStreamFrame";
+}
+
+public sealed record ZbaStreamAuthResult(
+    bool Ok,
+    string? SessionId,
+    long AfterSeq,
+    ConfigurationCaller? Caller,
+    ZbaResponse? ErrorResponse)
+{
+    public override string ToString() => "ZbaStreamAuthResult";
 }

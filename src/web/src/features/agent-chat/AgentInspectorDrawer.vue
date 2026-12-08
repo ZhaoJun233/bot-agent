@@ -30,9 +30,11 @@ const props = withDefaults(defineProps<{
   canWrite: boolean
   disabled: boolean
   docked?: boolean
+  widthPx?: number
   sessionApprovalMode?: ZbaWorkspaceApprovalMode
 }>(), {
   docked: false,
+  widthPx: undefined,
   sessionApprovalMode: 'tool_level',
 })
 
@@ -51,6 +53,14 @@ const drawerRef = ref<HTMLElement | null>(null)
 const subagentDrafts = reactive<Record<string, string>>({})
 
 useModalIsolation(drawerRef, () => props.open && !props.docked)
+
+const drawerStyle = computed(() => {
+  if (!props.docked || !props.widthPx) return undefined
+  return {
+    width: `${props.widthPx}px`,
+    flexBasis: `${props.widthPx}px`,
+  }
+})
 
 const channelSummary = computed(() => {
   const components = props.status?.components ?? []
@@ -125,65 +135,88 @@ defineExpose({ clearDrafts })
     ref="drawerRef"
     class="agw-inspector-drawer"
     :class="{ 'is-docked': props.docked }"
+    :style="drawerStyle"
     :role="props.docked ? 'complementary' : 'dialog'"
     :aria-modal="props.docked ? undefined : 'true'"
     :aria-label="props.docked ? '实时检视伴随栏' : '上下文检视抽屉'"
     :data-testid="props.docked ? 'agent-companion-dock' : 'agent-inspector-drawer'"
   >
-    <div class="agw-drawer-top">
-      <h2>{{ props.docked ? '实时检视伴随栏' : '上下文检视' }}</h2>
+    <!-- Unified 40px Flush Hairline Tab Strip -->
+    <div class="agw-drawer-tabs-bar">
+      <div class="agw-drawer-tabs" role="tablist" aria-label="检视面板">
+        <button
+          type="button"
+          role="tab"
+          class="agw-drawer-tab"
+          :aria-selected="props.activeTab === 'subagents'"
+          :aria-label="`子代理 (${props.subagents.length})`"
+          :title="`子代理 (${props.subagents.length})`"
+          data-testid="inspector-tab-subagents"
+          @click="emit('update:activeTab', 'subagents')"
+        >
+          <AppIcon name="subagent" :size="15" />
+          <span class="agw-tab-word">子代理</span>
+          <span v-if="props.subagents.length > 0" class="agw-tab-badge agw-mono">{{ props.subagents.length }}</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          class="agw-drawer-tab"
+          :aria-selected="props.activeTab === 'approvals'"
+          :aria-label="`待审批 (${props.approvals.length})`"
+          :title="`待审批 (${props.approvals.length})`"
+          data-testid="inspector-tab-approvals"
+          @click="emit('update:activeTab', 'approvals')"
+        >
+          <AppIcon name="shield" :size="15" />
+          <span class="agw-tab-word">审批</span>
+          <span
+            v-if="props.approvals.length > 0"
+            class="agw-tab-badge agw-tab-badge--warn agw-mono"
+          >
+            {{ props.approvals.length }}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          class="agw-drawer-tab"
+          :aria-selected="props.activeTab === 'attempts'"
+          aria-label="调用诊断"
+          title="调用诊断"
+          data-testid="inspector-tab-attempts"
+          @click="emit('update:activeTab', 'attempts')"
+        >
+          <AppIcon name="traces" :size="15" />
+          <span class="agw-tab-word">诊断</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          class="agw-drawer-tab"
+          :aria-selected="props.activeTab === 'hub'"
+          aria-label="中枢状态"
+          title="中枢状态"
+          data-testid="inspector-tab-hub"
+          @click="emit('update:activeTab', 'hub')"
+        >
+          <AppIcon name="hub" :size="15" />
+          <span class="agw-tab-word">中枢</span>
+        </button>
+      </div>
+
       <button
         type="button"
         :class="props.docked ? 'agw-companion-collapse' : 'agw-drawer-close'"
         :data-testid="props.docked ? 'agent-companion-collapse' : 'wc-sub-close'"
         :aria-label="props.docked ? '收起伴随栏' : '关闭检视抽屉'"
+        :title="props.docked ? '收起伴随栏' : '关闭检视抽屉'"
         @click="emit('close')"
       >
-        <span v-if="props.docked">收起</span>
-        <AppIcon name="close" :size="props.docked ? 14 : 16" />
-      </button>
-    </div>
-
-    <div class="agw-drawer-tabs" role="tablist" aria-label="检视面板">
-      <button
-        type="button"
-        role="tab"
-        class="agw-drawer-tab"
-        :aria-selected="props.activeTab === 'subagents'"
-        data-testid="inspector-tab-subagents"
-        @click="emit('update:activeTab', 'subagents')"
-      >
-        子代理 ({{ props.subagents.length }})
-      </button>
-      <button
-        type="button"
-        role="tab"
-        class="agw-drawer-tab"
-        :aria-selected="props.activeTab === 'approvals'"
-        data-testid="inspector-tab-approvals"
-        @click="emit('update:activeTab', 'approvals')"
-      >
-        待审批 ({{ props.approvals.length }})
-      </button>
-      <button
-        type="button"
-        role="tab"
-        class="agw-drawer-tab"
-        :aria-selected="props.activeTab === 'attempts'"
-        data-testid="inspector-tab-attempts"
-        @click="emit('update:activeTab', 'attempts')"
-      >
-        调用诊断
-      </button>
-      <button
-        type="button"
-        role="tab"
-        class="agw-drawer-tab"
-        :aria-selected="props.activeTab === 'hub'"
-        data-testid="inspector-tab-hub"
-        @click="emit('update:activeTab', 'hub')"
-      >
-        中枢状态
+        <AppIcon :name="props.docked ? 'chevron-right' : 'close'" :size="15" />
       </button>
     </div>
 
@@ -201,16 +234,19 @@ defineExpose({ clearDrafts })
               data-testid="wc-sub-include-archived"
               @change="emit('update:includeArchivedSubagents', ($event.target as HTMLInputElement).checked)"
             />
-            显示已归档
+            <span>显示已归档</span>
           </label>
           <button
             type="button"
             class="agw-drawer-ghost"
             :disabled="props.disabled || !props.selectedSessionId"
+            aria-label="刷新子代理"
+            title="刷新子代理"
             data-testid="wc-sub-refresh"
             @click="emit('refresh-subagents')"
           >
-            刷新
+            <AppIcon name="refresh" :size="14" />
+            <span>刷新</span>
           </button>
         </div>
 
@@ -259,37 +295,49 @@ defineExpose({ clearDrafts })
                   type="button"
                   class="btn primary"
                   :disabled="props.disabled || sub.state === 'archived' || !(subagentDrafts[sub.childSessionId] ?? '').trim()"
+                  aria-label="发送指令"
+                  title="发送指令"
                   :data-testid="`wc-sub-send-${sub.childSessionId}`"
                   @click="invokeSubagent(sub.childSessionId, 'send')"
                 >
-                  发送
+                  <AppIcon name="send" :size="13" />
+                  <span>发送</span>
                 </button>
                 <button
                   type="button"
                   class="tonal"
                   :disabled="props.disabled || sub.state === 'archived' || !(subagentDrafts[sub.childSessionId] ?? '').trim()"
+                  aria-label="引导子代理"
+                  title="优先引导"
                   :data-testid="`wc-sub-steer-${sub.childSessionId}`"
                   @click="invokeSubagent(sub.childSessionId, 'steer')"
                 >
-                  引导
+                  <AppIcon name="steer" :size="13" />
+                  <span>引导</span>
                 </button>
                 <button
                   type="button"
                   class="tonal"
                   :disabled="props.disabled || sub.state === 'archived'"
+                  aria-label="停止子代理"
+                  title="停止运行"
                   :data-testid="`wc-sub-stop-${sub.childSessionId}`"
                   @click="invokeSubagent(sub.childSessionId, 'stop')"
                 >
-                  停止
+                  <AppIcon name="stop" :size="13" />
+                  <span>停止</span>
                 </button>
                 <button
                   type="button"
                   class="danger"
                   :disabled="props.disabled || sub.state === 'archived'"
+                  aria-label="归档子代理"
+                  title="归档子代理"
                   :data-testid="`wc-sub-archive-${sub.childSessionId}`"
                   @click="invokeSubagent(sub.childSessionId, 'archive')"
                 >
-                  归档
+                  <AppIcon name="archive" :size="13" />
+                  <span>归档</span>
                 </button>
               </div>
             </div>
@@ -306,6 +354,19 @@ defineExpose({ clearDrafts })
         class="agw-drawer-panel"
         data-testid="inspector-approvals-panel"
       >
+        <div class="agw-panel-bar">
+          <span class="agw-panel-note">工具执行审批队列</span>
+          <button
+            type="button"
+            class="agw-drawer-ghost"
+            data-testid="inspector-goto-tasks"
+            @click="emit('open-settings', 'tasks')"
+          >
+            <span>后台任务</span>
+            <AppIcon name="external" :size="13" />
+          </button>
+        </div>
+
         <ul v-if="props.approvals.length > 0" class="agw-drawer-list">
           <li
             v-for="item in props.approvals"
@@ -315,7 +376,7 @@ defineExpose({ clearDrafts })
           >
             <div class="agw-item-head">
               <strong class="agw-mono">{{ item.toolId }}</strong>
-              <span class="agw-state-tag">{{ remainingTime(item.expiresAt) }}</span>
+              <span class="agw-state-tag agw-mono">{{ remainingTime(item.expiresAt) }}</span>
             </div>
             <p class="agw-item-summary">{{ item.summary }}</p>
             <div class="agw-btn-row">
@@ -326,7 +387,8 @@ defineExpose({ clearDrafts })
                 :data-testid="`inspector-approve-${item.id}`"
                 @click="emit('decide-approval', item.id, true)"
               >
-                同意放行
+                <AppIcon name="check" :size="13" />
+                <span>同意放行</span>
               </button>
               <button
                 type="button"
@@ -335,22 +397,14 @@ defineExpose({ clearDrafts })
                 :data-testid="`inspector-reject-${item.id}`"
                 @click="emit('decide-approval', item.id, false)"
               >
-                拒绝
+                <AppIcon name="close" :size="13" />
+                <span>拒绝</span>
               </button>
             </div>
           </li>
         </ul>
 
         <p v-else class="agw-empty-copy">当前没有待审批的工具调用请求。</p>
-
-        <button
-          type="button"
-          class="link-button agw-link-btn"
-          data-testid="inspector-goto-tasks"
-          @click="emit('open-settings', 'tasks')"
-        >
-          查看全部后台任务与审批 →
-        </button>
       </section>
 
       <section
@@ -364,10 +418,13 @@ defineExpose({ clearDrafts })
             type="button"
             class="agw-drawer-ghost"
             :disabled="props.disabled || !props.selectedSessionId"
+            aria-label="刷新调用诊断"
+            title="刷新明细"
             data-testid="inspector-attempts-refresh"
             @click="emit('refresh-attempts')"
           >
-            刷新明细
+            <AppIcon name="refresh" :size="14" />
+            <span>刷新</span>
           </button>
         </div>
 
@@ -414,6 +471,10 @@ defineExpose({ clearDrafts })
         class="agw-drawer-panel"
         data-testid="inspector-hub-panel"
       >
+        <div class="agw-panel-bar">
+          <span class="agw-panel-note">工作台运行与中枢状态</span>
+        </div>
+
         <div class="agw-hub-summary">
           <div v-if="props.selectedSessionId" class="agw-hub-row">
             <span>当前会话权限</span>
@@ -450,7 +511,8 @@ defineExpose({ clearDrafts })
             data-testid="inspector-goto-platforms"
             @click="emit('open-settings', 'platforms')"
           >
-            Bot 与消息通道
+            <span>Bot 与消息通道</span>
+            <AppIcon name="chevron-right" :size="14" />
           </button>
           <button
             type="button"
@@ -458,7 +520,8 @@ defineExpose({ clearDrafts })
             data-testid="inspector-goto-execution-nodes"
             @click="emit('open-settings', 'execution-nodes')"
           >
-            执行节点
+            <span>执行节点</span>
+            <AppIcon name="chevron-right" :size="14" />
           </button>
           <button
             type="button"
@@ -466,7 +529,8 @@ defineExpose({ clearDrafts })
             data-testid="inspector-goto-personal"
             @click="emit('open-settings', 'personal')"
           >
-            自动化与个人
+            <span>自动化与个人</span>
+            <AppIcon name="chevron-right" :size="14" />
           </button>
           <button
             type="button"
@@ -474,7 +538,8 @@ defineExpose({ clearDrafts })
             data-testid="inspector-goto-overview"
             @click="emit('open-settings', 'overview')"
           >
-            系统健康概览
+            <span>系统健康概览</span>
+            <AppIcon name="chevron-right" :size="14" />
           </button>
         </div>
       </section>
@@ -488,7 +553,7 @@ defineExpose({ clearDrafts })
   inset: 0;
   z-index: 49;
   background: var(--bg);
-  opacity: 0.24;
+  opacity: 0.35;
 }
 
 .agw-inspector-drawer {
@@ -497,14 +562,15 @@ defineExpose({ clearDrafts })
   right: 0;
   bottom: 0;
   z-index: 50;
-  width: min(360px, 100vw);
+  width: min(380px, 100vw);
   display: flex;
   flex-direction: column;
-  background: var(--surface);
+  background: var(--bg);
   border-left: 1px solid var(--border);
-  box-shadow: var(--shadow-2);
   box-sizing: border-box;
   min-width: 0;
+  container-type: inline-size;
+  container-name: inspector;
   animation: drawer-slide-in var(--duration) var(--ease-drawer);
 }
 
@@ -517,10 +583,10 @@ defineExpose({ clearDrafts })
   width: var(--companion-w);
   flex: 0 0 var(--companion-w);
   height: 100%;
-  background: var(--bg-soft);
+  background: var(--bg);
   border-left: 1px solid var(--border);
-  box-shadow: none;
   animation: none;
+  transition: width var(--duration) var(--ease-out), flex-basis var(--duration) var(--ease-out);
 }
 
 @keyframes drawer-slide-in {
@@ -528,88 +594,95 @@ defineExpose({ clearDrafts })
   to { opacity: 1; clip-path: inset(0 0 0 0); }
 }
 
-.agw-drawer-top {
+.agw-drawer-tabs-bar {
+  height: 40px;
+  flex: 0 0 40px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 44px;
-  padding: 6px 16px;
+  align-items: stretch;
   border-bottom: 1px solid var(--border);
+  background: var(--bg);
 }
 
-.agw-drawer-top h2 {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: 700;
+.agw-drawer-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-.agw-drawer-close {
-  width: 32px;
-  min-width: 32px;
-  height: 32px;
-  min-height: 32px;
+.agw-drawer-tab {
+  min-width: 40px;
+  min-height: 39px;
+  height: 100%;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+.agw-drawer-tab[aria-selected="true"] {
+  background: var(--accent-wash);
+  color: var(--accent-deep);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--primary);
+}
+
+.agw-tab-word {
+  display: none;
+}
+
+@container inspector (min-width: 420px) {
+  .agw-tab-word {
+    display: inline;
+  }
+}
+
+.agw-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--signal-teal-bg);
+  color: var(--signal-teal);
+}
+
+.agw-tab-badge--warn {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.agw-drawer-close,
+.agw-companion-collapse {
+  width: 40px;
+  min-width: 40px;
+  min-height: 39px;
+  height: 100%;
   padding: 0;
   display: inline-grid;
   place-items: center;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: transparent;
   color: var(--text-muted);
   transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 
-.agw-companion-collapse {
-  min-height: 28px;
-  padding: 2px 8px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .agw-drawer-close:hover:not(:disabled),
-  .agw-companion-collapse:hover:not(:disabled) {
-    background: var(--surface-muted);
-    color: var(--text);
-  }
-}
-
 .agw-perm-inherit-full {
   color: var(--signal-red-text);
-  font-weight: 600;
-}
-
-.agw-drawer-tabs {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-}
-
-.agw-drawer-tab {
-  min-height: 38px;
-  padding: 6px 4px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.agw-drawer-tab[aria-selected="true"] {
-  color: var(--accent-deep);
-  border-bottom-color: var(--primary);
-  background: var(--surface);
   font-weight: 600;
 }
 
@@ -618,31 +691,57 @@ defineExpose({ clearDrafts })
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 14px 16px;
+  padding: 0;
 }
 
 .agw-drawer-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
   min-width: 0;
 }
 
 .agw-panel-bar {
+  height: 32px;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  align-items: stretch;
   justify-content: space-between;
-  gap: 8px;
+  padding-left: 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
 }
 
 .agw-panel-note,
 .agw-inline-check {
-  font-size: var(--text-sm);
+  font-size: 12px;
+  font-weight: 600;
   color: var(--text-muted);
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.agw-inline-check input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  min-width: 14px;
+  min-height: 14px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+.agw-drawer-ghost {
+  min-height: 31px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 
 .agw-drawer-list {
@@ -657,18 +756,14 @@ defineExpose({ clearDrafts })
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: 12px;
+  border-bottom: 1px solid var(--border);
   min-width: 0;
 }
 
-.agw-drawer-item:last-child {
-  border-bottom: 0;
-}
-
 .agw-drawer-item.is-highlighted {
-  padding-left: 10px;
-  border-left: 2px solid var(--primary);
+  border-left: 3px solid var(--primary);
+  background: var(--surface);
 }
 
 .agw-item-head {
@@ -680,12 +775,12 @@ defineExpose({ clearDrafts })
 }
 
 .agw-state-tag {
-  padding: 2px 7px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: var(--surface-muted);
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--surface);
   color: var(--text-muted);
-  font-size: var(--text-sm);
+  font-size: 11.5px;
   font-weight: 500;
 }
 
@@ -694,7 +789,7 @@ defineExpose({ clearDrafts })
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  font-size: var(--text-sm);
+  font-size: 12px;
   color: var(--text-muted);
   overflow-wrap: anywhere;
 }
@@ -702,28 +797,9 @@ defineExpose({ clearDrafts })
 .agw-tool-chip {
   font-family: var(--font-mono);
   padding: 1px 6px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: var(--surface-muted);
+  border-radius: 0;
+  background: var(--code-bg);
   color: var(--text);
-}
-
-.agw-drawer-ghost {
-  min-height: 28px;
-  padding: 3px 8px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .agw-drawer-ghost:hover:not(:disabled) {
-    background: var(--surface-muted);
-    color: var(--text);
-  }
 }
 
 .agw-item-summary,
@@ -734,6 +810,11 @@ defineExpose({ clearDrafts })
   font-size: var(--text-sm);
   line-height: 1.55;
   overflow-wrap: anywhere;
+}
+
+.agw-empty-copy {
+  padding: 16px 12px;
+  color: var(--text-muted);
 }
 
 .agw-warn-copy {
@@ -753,10 +834,10 @@ defineExpose({ clearDrafts })
 
 .agw-sub-controls input {
   width: 100%;
-  min-height: var(--control-sm);
-  padding: 5px 8px;
-  border: 1px solid var(--border-input);
-  border-radius: var(--radius-sm);
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 0;
   background: var(--surface);
   color: var(--text);
   font-size: var(--text-sm);
@@ -766,13 +847,24 @@ defineExpose({ clearDrafts })
 .agw-btn-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  border: 1px solid var(--border);
+  width: fit-content;
 }
 
 .agw-btn-row button {
-  min-height: var(--control-sm);
-  padding-inline: 10px;
-  font-size: var(--text-sm);
+  min-height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.agw-btn-row button:last-child {
+  border-right: 0;
 }
 
 .agw-mono {
@@ -790,7 +882,7 @@ defineExpose({ clearDrafts })
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 0;
+  padding: 10px 12px;
   border-bottom: 1px solid var(--border-subtle);
   font-size: var(--text-sm);
 }
@@ -800,32 +892,46 @@ defineExpose({ clearDrafts })
 }
 
 .agw-hub-links {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
 }
 
 .agw-hub-link-btn {
-  min-height: var(--control-h);
-  padding: 6px 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   border: 0;
-  border-radius: var(--radius-sm);
-  background: var(--surface-muted);
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: var(--surface);
   color: var(--text);
   font-size: var(--text-sm);
-  font-weight: 500;
-  text-align: center;
-  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+  text-align: left;
+  transition: background-color var(--duration-fast) var(--ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
+  .agw-drawer-tab:hover:not(:disabled),
+  .agw-drawer-close:hover:not(:disabled),
+  .agw-companion-collapse:hover:not(:disabled),
+  .agw-drawer-ghost:hover:not(:disabled),
   .agw-hub-link-btn:hover:not(:disabled) {
-    background: var(--accent-soft);
-    color: var(--accent-deep);
+    background: var(--surface-hover);
+    color: var(--text);
   }
 }
 
-.agw-link-btn {
-  align-self: flex-start;
+@media (max-width: 640px) {
+  .agw-inspector-drawer {
+    width: 100vw;
+  }
+
+  .agw-btn-row button {
+    min-height: 36px;
+  }
 }
 </style>

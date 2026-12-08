@@ -182,6 +182,22 @@ public static class Program
             Check(wr.Ok && ed.Ok && rd.Ok && rd.Content == "alpha gamma alpha" && !esc.Ok && esc.ErrorCode == "path_outside_work_root",
                 "Remote write/edit_file/read work and path traversal outside WorkRoot is blocked");
 
+            // Harness Phase 1: fs.list_dirs RPC over live WebSocket (safe subdirs only, secrets/files excluded, escape blocked)
+            var safeSubDir = Path.Combine(remoteRoot, "proj-a");
+            Directory.CreateDirectory(Path.Combine(safeSubDir, ".git"));
+            Directory.CreateDirectory(Path.Combine(remoteRoot, ".ssh"));
+            Directory.CreateDirectory(Path.Combine(remoteRoot, "ops", "secrets"));
+            var remoteDirs = await remoteTarget.ListDirectoriesAsync(remoteRoot);
+            var remoteDirEsc = await remoteTarget.ListDirectoriesAsync(Path.Combine(remoteRoot, ".."));
+            var remoteDirSec = await remoteTarget.ListDirectoriesAsync(Path.Combine(remoteRoot, ".ssh"));
+            Check(remoteDirs.Ok
+                && remoteDirs.Directories.Any(d => d.Name == "proj-a" && d.HasWorkspaceMarker)
+                && !remoteDirs.Directories.Any(d => d.Name == "hello.txt")
+                && !remoteDirs.Directories.Any(d => d.Name == ".ssh")
+                && !remoteDirEsc.Ok && remoteDirEsc.ErrorCode == "path_outside_work_root"
+                && !remoteDirSec.Ok && remoteDirSec.ErrorCode == "path_forbidden",
+                "Harness Phase 1 RemoteNodeExecutionTarget fs.list_dirs returns safe subdirs, excludes files/secrets, and blocks escape");
+
             // Ephemeral per-command token lifecycle over real HTTP callback:
             // Run a short background script that outputs $BOTAGENT_EPHEMERAL_API_TOKEN to stdout so test can probe HTTP callback live!
             using var http = new HttpClient();
@@ -286,6 +302,43 @@ public static class Program
             var stillWorks = await p2Target!.BindAsync(remoteRoot);
             Check(listNodesBefore.Connected && stillWorks.TargetId == "node:dev-p2",
                 "P2-7 Malformed inner JSON frames in HandleIncomingFrame are ignored without tearing down connection");
+
+            // Harness Phase 1: simulated legacy worker returning unsupported_rpc_op degrades gracefully to dir_probe_unsupported + Hello.AgentHome
+            var legacyHome = "/srv/legacy-agent-home";
+            var legacyPairing = hub.CreatePairing("legacy-1", ttlSeconds: 120);
+            var webJson = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+            using (var legacyWs = new System.Net.WebSockets.ClientWebSocket())
+            {
+                await legacyWs.ConnectAsync(new Uri(baseWs + "/ws/execution-nodes"), CancellationToken.None);
+                var helloAuth = new NodeAuthHello("legacy-1", legacyPairing.RawToken, hub.ServerPinSha256,
+                    new NodeHello("1.0.0", "legacy-boot", "Linux", "X64", "sh", legacyHome));
+                var authBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(
+                    new NodeEnvelope("h1", "auth.hello", JsonSerializer.Serialize(helloAuth, webJson)), webJson));
+                await legacyWs.SendAsync(authBytes, System.Net.WebSockets.WebSocketMessageType.Text, true, CancellationToken.None);
+
+                var buf = new byte[8192];
+                await legacyWs.ReceiveAsync(buf, CancellationToken.None); // auth.ack
+                await WaitUntilAsync(() => registry.TryGet("node:legacy-1", out _), TimeSpan.FromSeconds(5));
+                registry.TryGet("node:legacy-1", out var legacyTarget);
+
+                var responder = Task.Run(async () =>
+                {
+                    var res = await legacyWs.ReceiveAsync(buf, CancellationToken.None);
+                    var env = JsonSerializer.Deserialize<NodeEnvelope>(Encoding.UTF8.GetString(buf, 0, res.Count), webJson)!;
+                    var rpc = JsonSerializer.Deserialize<NodeRpcRequest>(env.PayloadJson, webJson)!;
+                    var rpcResp = new NodeRpcResponse(rpc.RequestId, false, "{}", "unsupported_rpc_op");
+                    var respBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(
+                        new NodeEnvelope(rpc.RequestId, "rpc.response", JsonSerializer.Serialize(rpcResp, webJson)), webJson));
+                    await legacyWs.SendAsync(respBytes, System.Net.WebSockets.WebSocketMessageType.Text, true, CancellationToken.None);
+                });
+
+                var unsuppRes = await legacyTarget!.ListDirectoriesAsync(null);
+                await responder;
+                Check(!unsuppRes.Ok && unsuppRes.ErrorCode == "dir_probe_unsupported"
+                    && unsuppRes.SuggestedRoots.Contains(legacyHome),
+                    "Harness Phase 1 RemoteNodeExecutionTarget returns dir_probe_unsupported and Hello.AgentHome for older workers");
+                await hub.KillNodeAsync("legacy-1", "test_cleanup");
+            }
 
             hub.Dispose();
             await taskP2.WaitAsync(TimeSpan.FromSeconds(3));

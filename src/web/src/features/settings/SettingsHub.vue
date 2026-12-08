@@ -5,6 +5,7 @@ import type { ZbaClient, ZbaHealth, ZbaMeta, ZbaStatus } from '../../api/zba'
 import type { SettingsSectionId } from '../../shared/router/hash-route'
 import AppIcon from '../../shared/ui/AppIcon.vue'
 import BrandMark from '../../shared/ui/BrandMark.vue'
+import ThemePresetMenu from '../../shared/ui/ThemePresetMenu.vue'
 import ThemeToggle from '../../shared/ui/ThemeToggle.vue'
 import type { UiError } from '../../shared/ui/ui-error'
 import SystemConfigurationPage from '../configuration/SystemConfigurationPage.vue'
@@ -439,7 +440,10 @@ defineExpose({
             </div>
           </details>
 
-          <ThemeToggle :test-id="props.active ? 'theme-toggle' : 'settings-theme-toggle'" />
+          <div class="settings-theme-pair">
+            <ThemePresetMenu compact />
+            <ThemeToggle :test-id="props.active ? 'theme-toggle' : 'settings-theme-toggle'" />
+          </div>
 
           <button type="button" class="tonal" data-testid="lock" @click="emit('lock', $event)">
             <AppIcon name="lock" :size="15" />
@@ -614,9 +618,9 @@ defineExpose({
   width: var(--settings-sidebar-w, var(--sidebar-w));
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 16px 12px 14px;
-  border-right: 1px solid var(--rail-border);
+  gap: 0;
+  padding: 0;
+  border-right: 1px solid var(--border);
   background: var(--rail-bg);
   color: var(--rail-text);
   overflow-y: auto;
@@ -624,33 +628,38 @@ defineExpose({
 }
 
 .settings-sidebar-brand {
+  height: 40px;
+  flex: 0 0 40px;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 2px 4px 12px;
-  border-bottom: 1px solid var(--rail-border);
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
 }
 
 .settings-brand-copy strong {
-  display: block;
-  font: 700 var(--text-heading)/1.25 var(--font-sans);
-  letter-spacing: -0.02em;
+  display: inline;
+  font: 700 13px/1.25 var(--font-sans);
+  letter-spacing: 0.03em;
   color: var(--rail-text);
 }
 
 .settings-brand-copy span {
-  display: block;
-  font-size: var(--text-sm);
+  display: inline;
+  margin-left: 6px;
+  font-size: var(--text-xs);
   color: var(--rail-muted);
 }
 
 .settings-back-btn {
   width: 100%;
   justify-content: flex-start;
-  padding: 8px 10px;
-  border: 1px solid var(--rail-border);
-  border-radius: var(--radius-sm);
-  background: var(--rail-surface);
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--surface);
   color: var(--rail-text);
   font-size: var(--text-sm);
   font-weight: 500;
@@ -659,21 +668,26 @@ defineExpose({
 .settings-nav {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 0;
   flex: 1;
 }
 
 .settings-nav-group {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
+  border-bottom: 1px solid var(--border);
 }
 
 .settings-nav-group-label {
-  margin: 4px 8px 2px;
-  font-size: var(--text-sm);
+  margin: 0;
+  padding: 6px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 11px;
+  letter-spacing: 0.05em;
   color: var(--rail-muted);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .settings-nav-item {
@@ -682,9 +696,11 @@ defineExpose({
   align-items: center;
   gap: 9px;
   min-height: 36px;
-  padding: 6px 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  padding: 7px 12px;
+  border: 0;
+  border-left: 3px solid transparent;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
   background: transparent;
   color: var(--rail-muted);
   font-size: var(--text-sm);
@@ -693,9 +709,13 @@ defineExpose({
   width: 100%;
 }
 
+.settings-nav-item:last-child {
+  border-bottom: 0;
+}
+
 .settings-nav-item.active {
-  background: var(--rail-surface);
-  border-color: var(--rail-border);
+  background: var(--accent-wash);
+  border-left-color: var(--primary);
   color: var(--rail-text);
   font-weight: 600;
 }
@@ -715,12 +735,24 @@ defineExpose({
 .settings-sidebar-footer {
   display: flex;
   justify-content: space-between;
-  padding: 10px 6px 0;
-  border-top: 1px solid var(--rail-border);
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   color: var(--rail-muted);
+}
+
+.settings-theme-pair {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  min-height: 32px;
+}
+
+.settings-theme-pair > * + * {
+  border-left: 1px solid var(--border);
 }
 
 .settings-frame {

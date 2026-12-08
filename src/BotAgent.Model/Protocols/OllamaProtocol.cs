@@ -35,6 +35,8 @@ internal static class OllamaProtocol
         if (root["message"] is not JsonObject message) throw new ModelFault("model_malformed_response");
         var calls = new JsonArray();
         foreach (var call in ProtocolJson.Array(message["tool_calls"]).OfType<JsonObject>()) calls.Add(ProtocolJson.Call(ProtocolJson.Text(call["id"]) is { Length: > 0 } id ? id : "call_" + calls.Count, ProtocolJson.Text(call["function"]?["name"]), call["function"]?["arguments"]));
-        return ProtocolJson.Envelope(ProtocolJson.Text(message["content"]), calls, ProtocolJson.Usage(root, "prompt_eval_count", "eval_count"), ProtocolJson.Text(root["done_reason"]) == "length" ? "length" : null);
+        var reasoning = ProtocolJson.Text(message["thinking"]);
+        if (string.IsNullOrEmpty(reasoning)) reasoning = ProtocolJson.Text(message["reasoning"]);
+        return ProtocolJson.Envelope(ProtocolJson.Text(message["content"]), calls, ProtocolJson.Usage(root, "prompt_eval_count", "eval_count"), ProtocolJson.Text(root["done_reason"]) == "length" ? "length" : null, reasoning);
     }
 }

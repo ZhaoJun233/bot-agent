@@ -13,17 +13,25 @@ const props = withDefaults(defineProps<{
   attachedTop?: boolean
   approvalMode?: ZbaWorkspaceApprovalMode
   canToggleApprovalMode?: boolean
+  modelLabel?: string
+  cwdLabel?: string
+  telemetryText?: string
 }>(), {
   attachedTop: false,
   approvalMode: 'tool_level',
   canToggleApprovalMode: true,
+  modelLabel: '默认模型',
+  cwdLabel: '',
+  telemetryText: '',
 })
 
 const emit = defineEmits<{
   'update:modelValue': [text: string]
   'update:kind': [kind: ZbaAgentInputKind]
   'toggle-approval-mode': []
+  'focus-cwd': []
   submit: []
+  stop: []
 }>()
 
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
@@ -32,7 +40,7 @@ function syncTextareaHeight(): void {
   const el = textareaRef.value
   if (!el) return
   el.style.height = 'auto'
-  const nextHeight = Math.min(180, Math.max(36, el.scrollHeight))
+  const nextHeight = Math.min(160, Math.max(54, el.scrollHeight))
   el.style.height = `${nextHeight}px`
 }
 
@@ -47,6 +55,13 @@ const canSubmit = computed(() =>
 const submitLabel = computed(() => {
   if (props.isDraftMode || effectiveKind.value === 'prompt') return '发送'
   return effectiveKind.value === 'steer' ? '优先插队' : '顺延排队'
+})
+
+const modeHintText = computed(() => {
+  if (props.isRunning && !props.isDraftMode) return '运行中 · 优先插队'
+  if (effectiveKind.value === 'steer') return '优先插队'
+  if (effectiveKind.value === 'followup') return '顺延排队'
+  return '直接发送'
 })
 
 const isFullAccess = computed(() => props.approvalMode === 'full_access')
@@ -109,87 +124,135 @@ function handleSubmit(): void {
     data-testid="wc-composer"
     @submit.prevent="handleSubmit"
   >
-    <textarea
-      ref="textareaRef"
-      :value="props.modelValue"
-      rows="1"
-      class="agw-composer-input"
-      placeholder="输入指令、追问或运行中优先插队引导（Enter 发送，Shift+Enter 换行）"
-      :disabled="props.disabled"
-      data-testid="wc-input-text"
-      @input="handleInput"
-      @keydown="handleKeydown"
-    />
+    <div class="agw-composer-upper">
+      <textarea
+        ref="textareaRef"
+        :value="props.modelValue"
+        rows="1"
+        class="agw-composer-input"
+        placeholder="输入指令、追问或运行中插队引导（Enter 发送，Shift+Enter 换行）"
+        :disabled="props.disabled"
+        data-testid="wc-input-text"
+        @input="handleInput"
+        @keydown="handleKeydown"
+      />
 
-    <div class="agw-composer-bar">
-      <div class="agw-composer-modes">
-        <div
-          class="segmented-control"
-          role="group"
-          aria-label="发送模式"
-          data-testid="agent-composer-mode"
+      <div
+        class="agw-composer-side-cells"
+        role="group"
+        aria-label="发送模式"
+        data-testid="agent-composer-mode"
+      >
+        <button
+          type="button"
+          class="agw-mini-cell"
+          :class="{ 'is-active': effectiveKind === 'prompt' }"
+          :aria-pressed="effectiveKind === 'prompt'"
+          :disabled="props.disabled"
+          aria-label="直接发送"
+          title="直接发送"
+          data-testid="agent-mode-prompt"
+          @click="selectKind('prompt')"
         >
-          <button
-            type="button"
-            class="segmented-control-item"
-            :aria-pressed="effectiveKind === 'prompt'"
-            :disabled="props.disabled"
-            data-testid="agent-mode-prompt"
-            @click="selectKind('prompt')"
-          >
-            直接发送
-          </button>
-          <button
-            type="button"
-            class="segmented-control-item"
-            :aria-pressed="effectiveKind === 'steer'"
-            :disabled="props.disabled || props.isDraftMode"
-            data-testid="agent-mode-steer"
-            @click="selectKind('steer')"
-          >
-            优先插队
-          </button>
-          <button
-            type="button"
-            class="segmented-control-item"
-            :aria-pressed="effectiveKind === 'followup'"
-            :disabled="props.disabled || props.isDraftMode"
-            data-testid="agent-mode-followup"
-            @click="selectKind('followup')"
-          >
-            顺延排队
-          </button>
-        </div>
+          <AppIcon name="spark" :size="14" />
+        </button>
 
         <button
           type="button"
-          class="agw-perm-btn"
-          :class="isFullAccess ? 'agw-perm-btn--full' : 'agw-perm-btn--controlled'"
-          :data-approval-mode="props.approvalMode"
-          :aria-pressed="isFullAccess"
-          :disabled="props.disabled || props.archived || !props.canToggleApprovalMode"
-          :title="isFullAccess ? '当前为完全权限免审批，点击一键退回审批受控' : '点击切换为完全权限免审批模式'"
-          data-testid="agent-approval-mode-switch"
-          @click="emit('toggle-approval-mode')"
+          class="agw-mini-cell"
+          :class="{ 'is-active': effectiveKind === 'steer' }"
+          :aria-pressed="effectiveKind === 'steer'"
+          :disabled="props.disabled || props.isDraftMode"
+          aria-label="优先插队"
+          title="优先插队（Steer）"
+          data-testid="agent-mode-steer"
+          @click="selectKind('steer')"
         >
-          <AppIcon :name="isFullAccess ? 'bolt' : 'shield'" :size="14" />
-          <span>{{ isFullAccess ? '免审批 · 退回受控' : '审批受控' }}</span>
+          <AppIcon name="steer" :size="14" />
         </button>
 
-        <span v-if="props.isRunning && !props.isDraftMode" class="agw-running-tip">
-          运行中已切至优先插队
-        </span>
+        <button
+          type="button"
+          class="agw-mini-cell"
+          :class="{ 'is-active': effectiveKind === 'followup' }"
+          :aria-pressed="effectiveKind === 'followup'"
+          :disabled="props.disabled || props.isDraftMode"
+          aria-label="顺延排队"
+          title="顺延排队（Follow-up）"
+          data-testid="agent-mode-followup"
+          @click="selectKind('followup')"
+        >
+          <AppIcon name="queue" :size="14" />
+        </button>
+
+        <button
+          type="button"
+          class="agw-mini-cell"
+          :disabled="props.disabled || (props.isRunning && !props.isDraftMode)"
+          aria-label="工作目录"
+          :title="props.isRunning && !props.isDraftMode ? '会话运行中禁止切换节点/目录以防执行漂移' : (props.cwdLabel ? `工作目录：${props.cwdLabel}` : '工作目录')"
+          data-testid="agent-composer-cwd-trigger"
+          @click="emit('focus-cwd')"
+        >
+          <AppIcon name="folder" :size="14" />
+        </button>
+      </div>
+    </div>
+
+    <div class="agw-composer-bar">
+      <div class="agw-composer-model agw-mono" :title="`模型配置：${props.modelLabel}`">
+        {{ props.modelLabel || '默认模型' }}
       </div>
 
       <button
-        type="submit"
-        class="btn primary agw-composer-submit"
-        :class="{ 'is-full-access': isFullAccess }"
-        :disabled="!canSubmit"
-        data-testid="wc-input-submit"
+        type="button"
+        class="agw-perm-btn"
+        :class="isFullAccess ? 'agw-perm-btn--full' : 'agw-perm-btn--controlled'"
+        :data-approval-mode="props.approvalMode"
+        :aria-pressed="isFullAccess"
+        :aria-label="isFullAccess ? '免审批生效中，点击一键退回审批受控' : '审批受控，点击切换为完全权限免审批'"
+        :disabled="props.disabled || props.archived || !props.canToggleApprovalMode"
+        :title="isFullAccess ? '免审批生效中 · 点击一键退回受控' : '审批受控 · 点击切换为免审批'"
+        data-testid="agent-approval-mode-switch"
+        @click="emit('toggle-approval-mode')"
       >
-        {{ submitLabel }}
+        <AppIcon :name="isFullAccess ? 'bolt' : 'shield'" :size="15" />
       </button>
+
+      <div class="agw-composer-spacer">
+        <span :class="{ 'agw-running-tip': props.isRunning && !props.isDraftMode }">{{ modeHintText }}</span>
+      </div>
+
+      <div class="agw-composer-actions">
+        <button
+          type="submit"
+          class="agw-submit-cell agw-composer-submit"
+          :class="{ 'is-full-access': isFullAccess }"
+          :disabled="!canSubmit"
+          :aria-label="submitLabel"
+          :title="submitLabel"
+          data-testid="wc-input-submit"
+        >
+          <AppIcon name="send" :size="15" />
+        </button>
+
+        <button
+          v-if="props.isRunning"
+          type="button"
+          class="agw-submit-cell agw-stop-cell"
+          :disabled="props.disabled"
+          aria-label="停止当前运行"
+          title="停止当前运行"
+          data-testid="agent-composer-stop"
+          @click="emit('stop')"
+        >
+          <AppIcon name="stop" :size="14" />
+        </button>
+      </div>
+    </div>
+
+    <div v-if="props.telemetryText" class="agw-telemetry-bar agw-mono" data-testid="wc-telemetry-bar">
+      <span class="agw-telemetry-text">{{ props.telemetryText }}</span>
     </div>
   </form>
 </template>
@@ -199,9 +262,10 @@ function handleSubmit(): void {
   margin: 0;
   padding: 10px 14px;
   border: 0;
-  border-left: 2px solid var(--border-strong);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-  background: var(--surface-muted);
+  border-top: 1px solid var(--border);
+  border-left: 3px solid var(--border-strong);
+  border-radius: 0;
+  background: var(--surface);
   color: var(--text-muted);
   font-size: var(--text-sm);
 }
@@ -209,32 +273,27 @@ function handleSubmit(): void {
 .agw-composer {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 6px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  box-shadow: var(--shadow-1);
-  transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--bg);
   min-width: 0;
 }
 
-.agw-composer.is-attached-top {
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
-}
-
-.agw-composer:focus-within {
-  background: var(--surface);
-  border-color: var(--primary);
+.agw-composer-upper {
+  display: flex;
+  align-items: stretch;
+  min-height: 64px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
 }
 
 .agw-composer-input {
-  width: 100%;
+  flex: 1 1 auto;
   min-width: 0;
-  min-height: 36px;
-  max-height: 180px;
-  padding: 4px 2px 2px;
+  min-height: 46px;
+  max-height: 160px;
+  padding: 7px 14px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -251,96 +310,227 @@ function handleSubmit(): void {
   outline: none;
 }
 
-.agw-composer-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 10px;
-  padding-top: 2px;
+.agw-composer-side-cells {
+  flex: 0 0 68px;
+  display: grid;
+  grid-template-columns: repeat(2, 34px);
+  grid-template-rows: repeat(2, minmax(32px, 1fr));
+  border-left: 1px solid var(--border);
+  background: var(--surface);
 }
 
-.agw-composer-modes {
-  display: flex;
-  flex-wrap: wrap;
+.agw-mini-cell {
+  width: 100%;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  display: inline-flex;
   align-items: center;
-  gap: 6px 8px;
-  min-width: 0;
+  justify-content: center;
+  background: transparent;
+  color: var(--text-muted);
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+.agw-mini-cell:nth-child(2n) {
+  border-right: 0;
+}
+
+.agw-mini-cell:nth-child(n+3) {
+  border-bottom: 0;
+}
+
+.agw-mini-cell.is-active {
+  background: var(--accent-wash);
+  color: var(--accent-deep);
+}
+
+.agw-composer-bar {
+  height: 32px;
+  flex: 0 0 32px;
+  display: flex;
+  align-items: stretch;
+  background: var(--surface);
+}
+
+.agw-composer-model {
+  display: inline-flex;
+  align-items: center;
+  max-width: 180px;
+  padding: 0 12px;
+  border-right: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .agw-perm-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  min-height: 28px;
-  padding: 2px 10px;
-  border-radius: var(--radius-sm);
+  justify-content: center;
+  min-width: 38px;
+  min-height: 32px;
+  height: 100%;
+  padding: 0 10px;
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
   font-size: var(--text-sm);
   font-weight: 600;
-  white-space: nowrap;
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 
 .agw-perm-btn--controlled {
-  background: var(--surface-muted);
-  border-color: var(--border);
+  background: transparent;
   color: var(--text-muted);
 }
 
 .agw-perm-btn--full {
-  background: var(--signal-red);
-  border-color: var(--signal-red);
-  color: var(--on-signal-red);
+  background: var(--signal-red-bg);
+  color: var(--signal-red-text);
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .agw-perm-btn--controlled:hover:not(:disabled) {
-    background: var(--accent);
-    border-color: var(--primary);
-    color: var(--accent-deep);
-  }
-  .agw-perm-btn--full:hover:not(:disabled) {
-    background: var(--signal-red-hover);
-    border-color: var(--signal-red-hover);
-    color: var(--on-signal-red);
-  }
-  .agw-composer-submit.is-full-access:hover:not(:disabled) {
-    background: var(--signal-red-hover);
-    border-color: var(--signal-red-hover);
-    color: var(--on-signal-red);
-  }
+.agw-composer-spacer {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.agw-composer-submit {
-  min-height: var(--control-sm);
-  padding: 4px 14px;
-  font-size: var(--text-sm);
+.agw-running-tip {
+  color: var(--warn-text);
+  font-weight: 600;
+}
+
+.agw-composer-actions {
+  display: flex;
+  align-items: stretch;
+  border-left: 1px solid var(--border);
+}
+
+.agw-submit-cell {
+  min-width: 44px;
+  min-height: 32px;
+  height: 100%;
+  padding: 0 12px;
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  color: var(--primary);
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+.agw-submit-cell:last-child {
+  border-right: 0;
+}
+
+.agw-composer-submit:not(:disabled) {
+  background: var(--accent-wash);
+  color: var(--accent-deep);
 }
 
 .agw-composer-submit.is-full-access {
   background: var(--signal-red);
-  border-color: var(--signal-red);
   color: var(--on-signal-red);
 }
 
-.agw-running-tip {
-  font-size: var(--text-sm);
-  color: var(--warn-text);
+.agw-stop-cell {
+  color: var(--signal-red-text);
 }
 
-@media (max-width: 1160px) {
-  .agw-running-tip {
-    display: none;
+.agw-telemetry-bar {
+  height: 20px;
+  flex: 0 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  padding: 0 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+}
+
+.agw-telemetry-text {
+  display: block;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+
+.agw-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .agw-mini-cell:hover:not(:disabled),
+  .agw-perm-btn--controlled:hover:not(:disabled) {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+
+  .agw-perm-btn--full:hover:not(:disabled) {
+    background: var(--signal-red);
+    color: var(--on-signal-red);
+  }
+
+  .agw-composer-submit:hover:not(:disabled) {
+    background: var(--primary);
+    color: var(--on-primary);
+  }
+
+  .agw-composer-submit.is-full-access:hover:not(:disabled) {
+    background: var(--signal-red-hover);
+    color: var(--on-signal-red);
+  }
+
+  .agw-stop-cell:hover:not(:disabled) {
+    background: var(--signal-red-bg);
   }
 }
 
 @media (max-width: 640px) {
-  .agw-composer {
-    padding: 6px 10px;
-    gap: 2px;
+  .agw-composer-side-cells {
+    flex: 0 0 72px;
+    grid-template-columns: repeat(2, 36px);
+    grid-template-rows: repeat(2, minmax(36px, 1fr));
   }
 
-  .agw-composer-input {
-    min-height: 34px;
+  .agw-mini-cell {
+    min-width: 36px;
+    min-height: 36px;
+  }
+
+  .agw-composer-bar {
+    height: 38px;
+    flex-basis: 38px;
+  }
+
+  .agw-perm-btn,
+  .agw-submit-cell {
+    min-width: 40px;
+    min-height: 36px;
   }
 }
 </style>

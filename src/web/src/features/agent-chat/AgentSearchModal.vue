@@ -160,7 +160,7 @@ onBeforeUnmount(() => {
 
 .agw-search-dialog {
   width: min(620px, 100%);
-  border-radius: var(--radius-lg);
+  border-radius: 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -188,7 +188,7 @@ onBeforeUnmount(() => {
   display: inline-grid;
   place-items: center;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: transparent;
   color: var(--text-muted);
 }
@@ -206,7 +206,7 @@ onBeforeUnmount(() => {
   min-height: var(--control-h);
   padding: 6px 10px;
   border: 1px solid var(--border-input);
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: var(--surface);
   color: var(--text);
   font-size: var(--text-body);
@@ -244,7 +244,7 @@ onBeforeUnmount(() => {
   gap: 4px;
   padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: var(--surface);
   color: var(--text);
   text-align: left;

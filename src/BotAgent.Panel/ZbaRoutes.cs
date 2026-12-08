@@ -70,6 +70,9 @@ internal static class ZbaRoutes
         new("POST", "/zba/v1/agent/sessions/{id}/archive", ZbaScope.Admin, false, "agent.sessions.archive", "Archive an agent session", "ZbaAgentOptionalActionRequest", "ZbaAgentSessionSummary"),
         new("POST", "/zba/v1/agent/sessions/{id}/restore", ZbaScope.Admin, false, "agent.sessions.restore", "Restore an archived agent session", "ZbaAgentOptionalActionRequest", "ZbaAgentSessionSummary"),
         new("PATCH", "/zba/v1/agent/sessions/{id}/approval-mode", ZbaScope.Admin, false, "agent.sessions.approvalMode.update", "Update workspace:owner session approval mode for subsequent tool calls", "ZbaAgentApprovalModeRequest", "ZbaAgentSessionSummary"),
+        new("PATCH", "/zba/v1/agent/sessions/{id}/target", ZbaScope.Admin, false, "agent.sessions.target.update", "Hot-switch execution target and cwd on an idle workspace:owner session", "ZbaAgentSessionTargetRequest", "ZbaAgentSessionSummary"),
+        new("GET", "/zba/v1/agent/directories", ZbaScope.Admin, false, "agent.directories.list", "List safe subdirectories on an execution target without exposing files", null, "ZbaAgentDirectoryListResponse"),
+        new("GET", "/zba/v1/agent/sessions/{id}/stream", ZbaScope.Admin, false, "agent.sessions.stream", "Stream live execution events for an authorized agent session over Bearer SSE", null, "ZbaAgentStreamFrame"),
         new("GET", "/zba/v1/agent/sessions/{id}/rollout", ZbaScope.Read, false, "agent.sessions.rollout", "Paginate rollout history entries for an authorized session", null, "ZbaAgentRolloutPage"),
         new("GET", "/zba/v1/agent/sessions/{id}/attempts", ZbaScope.Read, false, "agent.sessions.attempts", "List bounded model attempts recorded for a session", null, "ZbaAgentAttemptPage"),
         new("GET", "/zba/v1/agent/sessions/{id}/subagents", ZbaScope.Read, false, "agent.sessions.subagents.list", "List direct 1-layer subagents under a root session", null, "ZbaSubagentListResponse"),
@@ -103,6 +106,8 @@ internal static class ZbaRoutes
         "agent.sessions.rollout" => new[] { "epoch", "beforeSeq", "limit" },
         "agent.sessions.attempts" => new[] { "limit" },
         "agent.sessions.subagents.list" => new[] { "includeArchived" },
+        "agent.directories.list" => new[] { "targetId", "path" },
+        "agent.sessions.stream" => new[] { "afterSeq" },
         "wakes.list" => new[] { "targetSessionId" },
         _ => Array.Empty<string>()
     };

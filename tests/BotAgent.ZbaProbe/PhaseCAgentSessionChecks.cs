@@ -25,7 +25,7 @@ internal static class PhaseCAgentSessionChecks
             return endpoint.ProcessAsync(new ZbaRequest(method, path, query ?? string.Empty, headers, body, "203.0.113.10")).AsTask();
         }
 
-        // 1. OpenAPI includes all 19 /zba/v1/agent/sessions* paths
+        // 1. OpenAPI includes all /zba/v1/agent/* paths
         var oa = await Send("GET", "/zba/v1/openapi.json", "c-read-tok");
         var oaRoot = JsonDocument.Parse(oa.Body).RootElement;
         var oaJson = oaRoot.GetProperty("paths");
@@ -35,11 +35,16 @@ internal static class PhaseCAgentSessionChecks
             && oaJson.TryGetProperty("/zba/v1/agent/sessions/search", out _)
             && oaJson.TryGetProperty("/zba/v1/agent/sessions/default-approval-mode", out _)
             && oaJson.TryGetProperty("/zba/v1/agent/sessions/{id}/approval-mode", out _)
+            && oaJson.TryGetProperty("/zba/v1/agent/sessions/{id}/target", out _)
+            && oaJson.TryGetProperty("/zba/v1/agent/directories", out _)
+            && oaJson.TryGetProperty("/zba/v1/agent/sessions/{id}/stream", out _)
             && oaJson.TryGetProperty("/zba/v1/agent/sessions/{id}/rollout", out _)
             && oaJson.TryGetProperty("/zba/v1/agent/sessions/{id}/subagents/{childId}/control", out _)
+            && oaSchemas.GetProperty("ZbaAgentSessionSummary").GetProperty("properties").TryGetProperty("cwd", out _)
+            && oaSchemas.TryGetProperty("ZbaAgentStreamFrame", out _)
             && oaSchemas.GetProperty("ZbaSubagentSummary").GetProperty("properties").TryGetProperty("approvalMode", out _)
             && oaSchemas.GetProperty("ZbaApprovalSummary").GetProperty("properties").TryGetProperty("parentSessionId", out _),
-            "Phase C OpenAPI exports all /zba/v1/agent/sessions* contracts and new subagent/approval fields");
+            "Phase C + Harness Phase 1 OpenAPI exports all /zba/v1/agent/* contracts and fields");
 
         // 2. Auth & idempotency enforcement
         check((await Send("POST", "/zba/v1/agent/sessions", "c-read-tok", "{}", idempKey: "c-key-read")).Status == 403,
@@ -132,6 +137,62 @@ internal static class PhaseCAgentSessionChecks
             && idempConflictSess.Status == 409 && Encoding.UTF8.GetString(idempConflictSess.Body).Contains("idempotency_conflict")
             && defConflict.Status == 409 && Encoding.UTF8.GetString(defConflict.Body).Contains("idempotency_conflict"),
             "Round1 fix: approval-mode & default-approval-mode idempotency keys fingerprint target session/mode (409 on conflict)");
+
+        // 6. Harness Phase 1 directory probe & idle target hot-switch contracts (positive + Fail-Closed)
+        check((await Send("GET", "/zba/v1/agent/directories", "c-read-tok", query: "?targetId=local.container")).Status == 403,
+            "Harness Phase 1 read token denied on GET /zba/v1/agent/directories (403)");
+        check((await Send("GET", "/zba/v1/agent/directories", "c-admin-tok", query: "?targetId=local.container&bogus=1")).Status == 400,
+            "Harness Phase 1 unknown query param rejected on GET /zba/v1/agent/directories (400)");
+        var dirsOk = await Send("GET", "/zba/v1/agent/directories", "c-admin-tok", query: "?targetId=local.container&path=/workspace");
+        check(dirsOk.Status == 200 && Encoding.UTF8.GetString(dirsOk.Body).Contains("\"currentPath\":\"/workspace\""),
+            "Harness Phase 1 admin GET /zba/v1/agent/directories succeeds");
+
+        check((await Send("PATCH", "/zba/v1/agent/sessions/s-idle/target", "c-read-tok", """{"targetId":"local.container","cwd":"/workspace"}""", idempKey: "t-target-read")).Status == 403,
+            "Harness Phase 1 read token denied on PATCH /target (403)");
+        check((await Send("PATCH", "/zba/v1/agent/sessions/s-idle/target", "c-admin-tok", """{"targetId":"local.container","cwd":"/workspace"}""")).Status == 400,
+            "Harness Phase 1 missing Idempotency-Key rejected on PATCH /target (400)");
+        var targetIdleOk = await Send("PATCH", "/zba/v1/agent/sessions/s-idle/target", "c-admin-tok",
+            """{"targetId":"node:remote-1","cwd":"/srv/app"}""", idempKey: "t-target-idle-ok");
+        var targetBusy = await Send("PATCH", "/zba/v1/agent/sessions/s-1/target", "c-admin-tok",
+            """{"targetId":"node:remote-1","cwd":"/srv/app"}""", idempKey: "t-target-busy");
+        var targetSub = await Send("PATCH", "/zba/v1/agent/sessions/sub-1/target", "c-admin-tok",
+            """{"targetId":"local.container","cwd":"/workspace"}""", idempKey: "t-target-sub");
+        var targetConflict = await Send("PATCH", "/zba/v1/agent/sessions/s-idle/target", "c-admin-tok",
+            """{"targetId":"local.container","cwd":"/other"}""", idempKey: "t-target-idle-ok");
+        check(targetIdleOk.Status == 200
+            && Encoding.UTF8.GetString(targetIdleOk.Body).Contains("\"targetId\":\"node:remote-1\"")
+            && Encoding.UTF8.GetString(targetIdleOk.Body).Contains("\"cwd\":\"/srv/app\"")
+            && targetBusy.Status == 409 && Encoding.UTF8.GetString(targetBusy.Body).Contains("session_busy")
+            && targetSub.Status == 403 && Encoding.UTF8.GetString(targetSub.Body).Contains("scope_not_allowed")
+            && targetConflict.Status == 409 && Encoding.UTF8.GetString(targetConflict.Body).Contains("idempotency_conflict"),
+            "Harness Phase 1 PATCH /target supports idle switch and enforces 409 session_busy / 403 scope / 409 idempotency_conflict");
+
+        // 7. Harness Phase 2 Bearer-SSE stream endpoint & Fail-Closed auth contracts
+        check((await Send("GET", "/zba/v1/agent/sessions/s-1/stream", "c-read-tok")).Status == 403,
+            "Harness Phase 2 read token denied on GET /agent/sessions/{id}/stream (403 forbidden)");
+        var noAuthStream = await endpoint.ProcessAsync(new ZbaRequest(
+            "GET", "/zba/v1/agent/sessions/s-1/stream", string.Empty,
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), [], "203.0.113.10"));
+        check(noAuthStream.Status == 401,
+            "Harness Phase 2 missing Bearer token rejected on GET /stream (401 unauthorized)");
+        const string forbiddenQueryKey = "token";
+        check((await Send("GET", "/zba/v1/agent/sessions/s-1/stream", "c-admin-tok", query: $"?{forbiddenQueryKey}={options.AdminToken}")).Status == 400,
+            "Harness Phase 2 URL query token rejected on GET /stream (400 unknown_query_parameter)");
+        check((await Send("GET", "/zba/v1/agent/sessions/s-1/stream", "c-admin-tok", query: "?afterSeq=-1")).Status == 400,
+            "Harness Phase 2 negative afterSeq rejected on GET /stream (400 invalid_afterSeq)");
+        var streamOk = await Send("GET", "/zba/v1/agent/sessions/s-1/stream", "c-admin-tok", query: "?afterSeq=0");
+        check(streamOk.Status == 200 && streamOk.ContentType.StartsWith("text/event-stream", StringComparison.Ordinal),
+            "Harness Phase 2 admin GET /stream?afterSeq=0 succeeds with text/event-stream");
+        var streamAuth = endpoint.AuthorizeAgentSessionStream(
+            "GET", "/zba/v1/agent/sessions/s-1/stream", "?afterSeq=12",
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Authorization"] = "Bearer c-admin-tok" },
+            "203.0.113.10", 0);
+        check(streamAuth.Ok && streamAuth.SessionId == "s-1" && streamAuth.AfterSeq == 12
+            && endpoint.IsStreamStillAuthorized("GET", "/zba/v1/agent/sessions/s-1/stream",
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Authorization"] = "Bearer c-admin-tok" }, "203.0.113.10")
+            && !endpoint.IsStreamStillAuthorized("GET", "/zba/v1/agent/sessions/s-1/stream",
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Authorization"] = "Bearer c-read-tok" }, "203.0.113.10"),
+            "Harness Phase 2 ZbaEndpoint stream auth helpers validate Bearer + afterSeq and recheck admin scope");
     }
 
     private sealed class InMemoryAgentZbaBackend : IZbaBackend
@@ -140,6 +201,7 @@ internal static class PhaseCAgentSessionChecks
         private bool _busy;
         private readonly Dictionary<string, string> _approvalModeReceipts = new(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _defaultApprovalReceipts = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _targetSwitchReceipts = new(StringComparer.Ordinal);
         public ValueTask<ZbaHealth> GetHealthAsync(CancellationToken ct = default) => _inner.GetHealthAsync(ct);
         public ValueTask<ZbaStatus> GetStatusAsync(ConfigurationCaller c, CancellationToken ct = default) => _inner.GetStatusAsync(c, ct);
         public ValueTask<ZbaSessionPage> ListSessionsAsync(ConfigurationCaller c, string s, int l, string? cur, CancellationToken ct = default) => _inner.ListSessionsAsync(c, s, l, cur, ct);
@@ -243,5 +305,22 @@ internal static class PhaseCAgentSessionChecks
             => ValueTask.FromResult(new ZbaSubagentListResponse(id, []));
         public ValueTask<ZbaSubagentControlResult> ControlAgentSubagentAsync(ConfigurationCaller c, string id, string childId, ZbaSubagentControlRequest r, string k, CancellationToken ct = default)
             => ValueTask.FromResult(new ZbaSubagentControlResult(true, childId, r.Action, "stopped", "ok"));
+        public ValueTask<ZbaAgentDirectoryListResponse> ListAgentDirectoriesAsync(ConfigurationCaller c, string? targetId, string? path, CancellationToken ct = default)
+        {
+            var resolvedTarget = string.IsNullOrWhiteSpace(targetId) ? "local.container" : targetId.Trim();
+            var cur = string.IsNullOrWhiteSpace(path) ? "/workspace" : path.Trim();
+            return ValueTask.FromResult(new ZbaAgentDirectoryListResponse(
+                true, resolvedTarget, cur, "/", ["/workspace"], [new ZbaAgentDirectoryEntry("bot", cur + "/bot", true)], null));
+        }
+        public ValueTask<ZbaAgentSessionSummary> UpdateAgentSessionTargetAsync(ConfigurationCaller c, string id, ZbaAgentSessionTargetRequest r, string k, CancellationToken ct = default)
+        {
+            if (id.StartsWith("sub-", StringComparison.Ordinal)) throw new ZbaBackendException(403, "scope_not_allowed", "workspace owner only");
+            if (id == "s-1" && _busy) throw new ZbaBackendException(409, "session_busy", "busy");
+            var fp = $"{id}:{r.TargetId}:{r.Cwd ?? ""}";
+            if (_targetSwitchReceipts.TryGetValue(k, out var existing) && existing != fp)
+                throw new ZbaBackendException(409, "idempotency_conflict", "conflict");
+            _targetSwitchReceipts[k] = fp;
+            return ValueTask.FromResult(new ZbaAgentSessionSummary(id, "workspace_owner", "workspace:owner", "S1", "active", false, null, 2, 1, 10, false, r.TargetId, Program.FixedNow, "tool_level", r.Cwd ?? string.Empty));
+        }
     }
 }

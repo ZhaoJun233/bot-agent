@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using BotAgent.Domain.Agent;
 using BotAgent.Domain.Ports;
 using Microsoft.Data.Sqlite;
@@ -18,7 +19,7 @@ internal sealed class AgentRolloutRepository
         (long headSeq, int epoch) = ReadHeadAndEpoch(conn, sessionId);
         var nextSeq = headSeq + 1;
         var effectiveEpoch = entry.CompactionEpoch > 0 ? entry.CompactionEpoch : epoch;
-        var shouldCap = entry.Kind == AgentRolloutKind.ToolResult || entry.Truncated;
+        var shouldCap = entry.Kind is AgentRolloutKind.ToolResult or AgentRolloutKind.Reasoning || entry.Truncated;
         (string storedText, long originalBytes, bool truncated) = shouldCap
             ? ResolveTruncatedPayload(entry)
             : (entry.ContentText ?? string.Empty, Encoding.UTF8.GetByteCount(entry.ContentText ?? string.Empty), false);
@@ -26,6 +27,8 @@ internal sealed class AgentRolloutRepository
         var createdUnix = entry.CreatedUnix > 0 ? entry.CreatedUnix : now.ToUnixTimeSeconds();
         var sourceSessionId = string.IsNullOrWhiteSpace(entry.SourceSessionId) ? sessionId : entry.SourceSessionId;
         var entryId = string.IsNullOrWhiteSpace(entry.EntryId) ? Guid.NewGuid().ToString("N") : entry.EntryId;
+        var persistedKind = ToPersistedKind(entry.Kind);
+        var persistedPayload = ToPersistedPayload(entry.Kind, entry.PayloadJson);
 
         AppDatabase.Exec(conn, """
             INSERT INTO agent_rollout_entries(
@@ -34,9 +37,9 @@ internal sealed class AgentRolloutRepository
             VALUES($sid, $seq, $eid, $kind, $role, $run, $tcid, $tname, $text, $payload, $bytes, $trunc, $epoch, $src, $created);
             """,
             ("$sid", sessionId), ("$seq", nextSeq), ("$eid", entryId),
-            ("$kind", AgentRolloutCodecs.ToDbValue(entry.Kind)), ("$role", AgentRolloutCodecs.ToDbValue(entry.Role)),
+            ("$kind", persistedKind), ("$role", AgentRolloutCodecs.ToDbValue(entry.Role)),
             ("$run", entry.RunId ?? string.Empty), ("$tcid", entry.ToolCallId), ("$tname", entry.ToolName),
-            ("$text", storedText), ("$payload", string.IsNullOrWhiteSpace(entry.PayloadJson) ? "{}" : entry.PayloadJson),
+            ("$text", storedText), ("$payload", persistedPayload),
             ("$bytes", originalBytes), ("$trunc", truncated ? 1 : 0),
             ("$epoch", effectiveEpoch), ("$src", sourceSessionId), ("$created", createdUnix));
 
@@ -366,22 +369,67 @@ internal sealed class AgentRolloutRepository
         return (text, originalBytes, truncated || entry.Truncated);
     }
 
-    private static AgentRolloutEntry ReadEntry(SqliteDataReader r) => new()
+    private static AgentRolloutEntry ReadEntry(SqliteDataReader r)
     {
-        SessionId = r.GetString(0),
-        Seq = r.GetInt64(1),
-        EntryId = r.GetString(2),
-        Kind = AgentRolloutCodecs.ParseKind(r.GetString(3)),
-        Role = AgentRolloutCodecs.ParseRole(r.GetString(4)),
-        RunId = r.GetString(5),
-        ToolCallId = r.IsDBNull(6) ? null : r.GetString(6),
-        ToolName = r.IsDBNull(7) ? null : r.GetString(7),
-        ContentText = r.GetString(8),
-        PayloadJson = r.GetString(9),
-        ContentBytes = r.GetInt64(10),
-        Truncated = r.GetInt32(11) != 0,
-        CompactionEpoch = r.GetInt32(12),
-        SourceSessionId = r.GetString(13),
-        CreatedUnix = r.GetInt64(14),
-    };
+        var rawKind = AgentRolloutCodecs.ParseKind(r.GetString(3));
+        var payload = r.GetString(9);
+        var kind = rawKind == AgentRolloutKind.SystemNotice && IsReasoningPayload(payload)
+            ? AgentRolloutKind.Reasoning
+            : rawKind;
+        return new()
+        {
+            SessionId = r.GetString(0),
+            Seq = r.GetInt64(1),
+            EntryId = r.GetString(2),
+            Kind = kind,
+            Role = AgentRolloutCodecs.ParseRole(r.GetString(4)),
+            RunId = r.GetString(5),
+            ToolCallId = r.IsDBNull(6) ? null : r.GetString(6),
+            ToolName = r.IsDBNull(7) ? null : r.GetString(7),
+            ContentText = r.GetString(8),
+            PayloadJson = payload,
+            ContentBytes = r.GetInt64(10),
+            Truncated = r.GetInt32(11) != 0,
+            CompactionEpoch = r.GetInt32(12),
+            SourceSessionId = r.GetString(13),
+            CreatedUnix = r.GetInt64(14),
+        };
+    }
+
+    // Zero-migration bridge: v16 CHECK(kind IN (...)) disallows 'reasoning', so persist as 'system_notice' + _rolloutKind marker.
+    private static string ToPersistedKind(AgentRolloutKind kind)
+        => kind == AgentRolloutKind.Reasoning ? "system_notice" : AgentRolloutCodecs.ToDbValue(kind);
+
+    private static string ToPersistedPayload(AgentRolloutKind kind, string? rawPayload)
+    {
+        if (kind != AgentRolloutKind.Reasoning)
+            return string.IsNullOrWhiteSpace(rawPayload) ? "{}" : rawPayload;
+
+        JsonObject? obj = null;
+        if (!string.IsNullOrWhiteSpace(rawPayload))
+        {
+            try { obj = JsonNode.Parse(rawPayload) as JsonObject; }
+            catch (JsonException) { obj = null; }
+        }
+        obj ??= new JsonObject();
+        obj["_rolloutKind"] = "reasoning";
+        return obj.ToJsonString();
+    }
+
+    private static bool IsReasoningPayload(string payload)
+    {
+        if (!payload.Contains("\"_rolloutKind\"", StringComparison.Ordinal)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(payload);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("_rolloutKind", out var prop)
+                && prop.ValueKind == JsonValueKind.String
+                && string.Equals(prop.GetString(), "reasoning", StringComparison.Ordinal);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
 }

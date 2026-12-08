@@ -38,6 +38,7 @@ public sealed class AgentExecutionLoop
     private readonly ToolApprovalCoordinator _approvals;
     private readonly Func<DateTimeOffset> _now;
     private readonly Func<bool> _approvalsEnabled;
+    private readonly IAgentLiveStreamHub? _liveStream;
 
     public AgentExecutionLoop(
         IAgentSessionRepository sessions,
@@ -46,7 +47,8 @@ public sealed class AgentExecutionLoop
         EnvironmentSnapshotBuilder envBuilder,
         ToolApprovalCoordinator approvals,
         Func<DateTimeOffset> now,
-        Func<bool>? approvalsEnabled = null)
+        Func<bool>? approvalsEnabled = null,
+        IAgentLiveStreamHub? liveStream = null)
     {
         _sessions = sessions ?? throw new ArgumentNullException(nameof(sessions));
         _model = model ?? throw new ArgumentNullException(nameof(model));
@@ -55,6 +57,7 @@ public sealed class AgentExecutionLoop
         _approvals = approvals ?? throw new ArgumentNullException(nameof(approvals));
         _now = now ?? throw new ArgumentNullException(nameof(now));
         _approvalsEnabled = approvalsEnabled ?? (() => true);
+        _liveStream = liveStream;
     }
 
     public async ValueTask<AgentLoopResult> RunTurnAsync(
@@ -126,7 +129,13 @@ public sealed class AgentExecutionLoop
         }
 
         var preparedCall = call with { ArgumentsJson = normalized };
+        using var resumeEmitter = new AgentStepStreamEmitter(_liveStream, session.SessionId, resumeRunId, suspension.StepIndex, _now);
+        resumeEmitter.EmitToolCallStarted(preparedCall, autoApproved: false);
+        var execStartTick = Stopwatch.GetTimestamp();
         var (ok, output, truncated, err) = await tool.ExecuteAsync(preparedCall, frozenBinding, ct).ConfigureAwait(false);
+        var execMs = (long)Math.Max(0, Math.Round(Stopwatch.GetElapsedTime(execStartTick).TotalMilliseconds));
+        if (ok) resumeEmitter.EmitToolCallOutput(preparedCall, output);
+        resumeEmitter.EmitToolCallCompleted(preparedCall, ok, execMs, autoApproved: false, reasonCode: ok ? null : err);
         AppendToolResult(session.SessionId, resumeRunId, preparedCall.CallId, preparedCall.ToolName, ok ? output : $"tool_failed:{err}", truncated, ok);
 
         return await RunLoopStepsAsync(
@@ -160,19 +169,27 @@ public sealed class AgentExecutionLoop
             var rollout = ReadCurrentEpochMessages(session);
             var effectiveSystem = BuildEffectiveSystemPrompt(systemPrompt, rollout);
 
+            using var emitter = new AgentStepStreamEmitter(_liveStream, session.SessionId, runId, step, _now);
+            emitter.EmitStepStarted();
+
             var sw = Stopwatch.StartNew();
-            var modelResponse = await _model.CompleteAgentTurnAsync(new AgentModelRequest(
+            var modelResponse = await _model.StreamAgentTurnAsync(new AgentModelRequest(
                 session.ModelProfileId, effectiveSystem, rollout, toolSchemas,
                 options.PreferredProtocol, options.MaxTokens, options.Temperature,
-                options.ReasoningEffort, $"{session.ScopeKind}:{session.SessionId}"), ct).ConfigureAwait(false);
+                options.ReasoningEffort, $"{session.ScopeKind}:{session.SessionId}"),
+                emitter.OnModelChunkAsync,
+                ct).ConfigureAwait(false);
             sw.Stop();
 
+            emitter.CompleteModelPhase(modelResponse, sw.ElapsedMilliseconds);
             RecordModelAttempt(session.SessionId, runId, step, modelResponse, sw.ElapsedMilliseconds);
 
             if (!modelResponse.Ok)
             {
                 return new(false, false, false, null, modelResponse.SafeErrorSummary ?? "model_failed", modelResponse.ErrorCode);
             }
+
+            AgentStepStreamEmitter.PersistReasoningIfAny(_sessions, session.SessionId, runId, modelResponse.ReasoningText, _now());
 
             if (modelResponse.ToolCalls.Count == 0)
             {
@@ -181,7 +198,7 @@ public sealed class AgentExecutionLoop
             }
 
             var stepOutcome = await DispatchToolBatchAsync(
-                session, runId, step, binding, toolMap, modelResponse.ToolCalls, options, ct).ConfigureAwait(false);
+                session, runId, step, binding, toolMap, modelResponse.ToolCalls, options, emitter, ct).ConfigureAwait(false);
             if (stepOutcome is not null)
             {
                 return stepOutcome;
@@ -222,6 +239,7 @@ public sealed class AgentExecutionLoop
         IReadOnlyDictionary<string, IAgentTool> toolMap,
         IReadOnlyList<AgentToolCall> rawCalls,
         AgentLoopOptions options,
+        AgentStepStreamEmitter emitter,
         CancellationToken ct)
     {
         var readOnlyBatch = new List<(IAgentTool Tool, AgentToolCall Call)>();
@@ -230,6 +248,8 @@ public sealed class AgentExecutionLoop
         {
             if (!toolMap.TryGetValue(rawCall.ToolName, out var tool))
             {
+                emitter.EmitToolCallStarted(rawCall);
+                emitter.EmitToolCallCompleted(rawCall, ok: false, durationMs: 0, reasonCode: "unknown_tool");
                 AppendToolCall(session.SessionId, runId, rawCall);
                 AppendToolResult(session.SessionId, runId, rawCall.CallId, rawCall.ToolName, "unknown_tool", false, false);
                 continue;
@@ -237,6 +257,8 @@ public sealed class AgentExecutionLoop
 
             if (!tool.TryPrepare(rawCall, binding, out var normalized, out var prepErr))
             {
+                emitter.EmitToolCallStarted(rawCall);
+                emitter.EmitToolCallCompleted(rawCall, ok: false, durationMs: 0, reasonCode: $"invalid_arguments:{prepErr}");
                 AppendToolCall(session.SessionId, runId, rawCall);
                 AppendToolResult(session.SessionId, runId, rawCall.CallId, rawCall.ToolName, $"invalid_arguments:{prepErr}", false, false);
                 continue;
@@ -262,11 +284,9 @@ public sealed class AgentExecutionLoop
                 AppendToolCall(session.SessionId, runId, call);
             }
 
-            var results = await Task.WhenAll(readOnlyBatch.Select(async item =>
-            {
-                var res = await item.Tool.ExecuteAsync(item.Call, binding, ct).ConfigureAwait(false);
-                return (item.Call, res);
-            })).ConfigureAwait(false);
+            var results = await Task.WhenAll(readOnlyBatch.Select(item =>
+                ExecuteToolWithStreamAsync(item.Tool, item.Call, binding, emitter, autoApproved: false, ct)))
+                .ConfigureAwait(false);
 
             foreach (var (call, res) in results)
             {
@@ -287,11 +307,12 @@ public sealed class AgentExecutionLoop
             {
                 var suspension = _approvals.SuspendForApproval(
                     liveSession, runId, step, call, normalized, binding, options.ApprovalTtlSeconds);
+                emitter.EmitApprovalWaiting(call, suspension);
                 return new(false, false, true, suspension.SuspensionId, $"waiting_approval:{suspension.ApprovalRequestId}", "waiting_approval");
             }
 
             var autoApproved = requiresGate && effectiveGranularity == ApprovalGranularity.FullAccess;
-            var res = await tool.ExecuteAsync(call, binding, ct).ConfigureAwait(false);
+            var (_, res) = await ExecuteToolWithStreamAsync(tool, call, binding, emitter, autoApproved, ct).ConfigureAwait(false);
             AppendToolResult(
                 session.SessionId,
                 runId,
@@ -304,6 +325,23 @@ public sealed class AgentExecutionLoop
         }
 
         return null;
+    }
+
+    private static async Task<(AgentToolCall Call, (bool Ok, string Output, bool Truncated, string? ErrorCode) Result)> ExecuteToolWithStreamAsync(
+        IAgentTool tool,
+        AgentToolCall call,
+        ExecutionBinding binding,
+        AgentStepStreamEmitter emitter,
+        bool autoApproved,
+        CancellationToken ct)
+    {
+        emitter.EmitToolCallStarted(call, autoApproved);
+        var startTick = Stopwatch.GetTimestamp();
+        var res = await tool.ExecuteAsync(call, binding, ct).ConfigureAwait(false);
+        var elapsedMs = (long)Math.Max(0, Math.Round(Stopwatch.GetElapsedTime(startTick).TotalMilliseconds));
+        if (res.Ok) emitter.EmitToolCallOutput(call, res.Output);
+        emitter.EmitToolCallCompleted(call, res.Ok, elapsedMs, autoApproved, res.Ok ? null : res.ErrorCode);
+        return (call, res);
     }
 
     private ApprovalGranularity ResolveEffectiveGranularity(AgentSessionRecord liveSession)

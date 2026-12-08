@@ -368,6 +368,12 @@ internal static class Program
             => Req("PATCH", route.Template.Replace("{id}", "ws-smoke"), "{\"approvalMode\":\"full_access\"}", AdminToken, idempotencyKey: "agent-route-smoke-8"),
         "agent.sessions.defaultApprovalMode.update"
             => Req("PATCH", route.Template, "{\"approvalMode\":\"tool_level\"}", AdminToken, idempotencyKey: "agent-route-smoke-9"),
+        "agent.sessions.target.update"
+            => Req("PATCH", route.Template.Replace("{id}", "ws-smoke"), "{\"targetId\":\"local.container\",\"cwd\":\"/workspace\"}", AdminToken, idempotencyKey: "agent-route-smoke-10"),
+        "agent.directories.list"
+            => Req("GET", route.Template, token: AdminToken, query: "?targetId=local.container"),
+        "agent.sessions.stream"
+            => Req("GET", route.Template.Replace("{id}", "ws-smoke"), token: AdminToken),
         "wakes.list" => Req("GET", route.Template, token: AdminToken),
         "wakes.create" => Req("POST", route.Template, "{\"targetSessionId\":\"ws-smoke\",\"displayName\":\"Smoke\",\"authMode\":\"bearer\"}", AdminToken, idempotencyKey: "wake-route-smoke-1"),
         "wakes.update" => Req("PATCH", route.Template.Replace("{id}", "wk-1"), "{\"enabled\":true}", AdminToken, idempotencyKey: "wake-route-smoke-2"),

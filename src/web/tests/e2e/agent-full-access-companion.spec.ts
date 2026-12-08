@@ -16,7 +16,7 @@ async function cleanupFullAccessE2E(request: APIRequestContext): Promise<void> {
   }
 }
 
-test('Phase 3: >=1480px companion dock, 1120px collapsed width, inline full-access persistence & Q2 pending approval retention', async ({ page, request }) => {
+test('Phase 3: >=1440px companion dock, resizers, inline full-access without banner & Q2 pending approval retention', async ({ page, request }) => {
   const pageErrors: string[] = []
   page.on('pageerror', err => pageErrors.push(err.message))
   await page.setViewportSize({ width: 1520, height: 900 })
@@ -27,19 +27,39 @@ test('Phase 3: >=1480px companion dock, 1120px collapsed width, inline full-acce
     await page.getByTestId('agent-unlock-admin').click()
     await expect(page.getByTestId('wc-console')).toBeVisible()
 
-    // 1. >= 1480px docks companion panel by default; collapsing widens reading column to 1120px
+    // 1. >= 1440px docks companion panel by default; left & right resizers adjust width and dblclick resets
     const companionDock = page.getByTestId('agent-companion-dock')
     await expect(companionDock).toBeVisible()
-    const dockedReadingWidth = (await page.locator('.agw-reading-col').boundingBox())!.width
+    const leftResizer = page.getByTestId('agent-left-resizer')
+    const rightResizer = page.getByTestId('agent-right-resizer')
+    await expect(leftResizer).toBeVisible()
+    await expect(rightResizer).toBeVisible()
 
+    const initialDockWidth = (await companionDock.boundingBox())!.width
+    await rightResizer.focus()
+    await page.keyboard.press('Shift+ArrowLeft')
+    await expect.poll(async () => (await companionDock.boundingBox())!.width).toBeGreaterThan(initialDockWidth)
+    await rightResizer.dblclick()
+    await expect.poll(async () => (await companionDock.boundingBox())!.width).toBe(initialDockWidth)
+
+    const dockedReadingWidth = (await page.locator('.agw-reading-col').boundingBox())!.width
     await page.getByTestId('agent-companion-collapse').click()
     await expect(companionDock).toHaveCount(0)
     await expect(page.locator('.agw-reading-col')).toHaveClass(/is-expanded-reading/)
     await expect.poll(async () => (await page.locator('.agw-reading-col').boundingBox())!.width)
       .toBeGreaterThan(dockedReadingWidth)
 
-    // 2. Resizing to 1280px hides docked companion and uses overlay drawer + Escape close
-    await page.setViewportSize({ width: 1280, height: 840 })
+    // 2. Resizing to 1180px (1180-1439px) keeps companion collapsed by default and supports manual dock + zero overflow; 1080px (< 1180px) uses overlay drawer + Escape close
+    await page.setViewportSize({ width: 1180, height: 820 })
+    await expect(companionDock).toHaveCount(0)
+    await page.getByTestId('agent-companion-toggle').click()
+    await expect(companionDock).toBeVisible()
+    await expect(page.getByTestId('agent-right-resizer')).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1)
+    await page.getByTestId('agent-companion-collapse').click()
+    await expect(companionDock).toHaveCount(0)
+
+    await page.setViewportSize({ width: 1080, height: 840 })
     await expect(companionDock).toHaveCount(0)
     await page.getByTestId('agent-open-hub-status').click()
     await expect(page.getByTestId('agent-inspector-drawer')).toBeVisible()
@@ -60,30 +80,31 @@ test('Phase 3: >=1480px companion dock, 1120px collapsed width, inline full-acce
     await expect(createdRow).toBeVisible()
     const createdId = ((await createdRow.getAttribute('data-testid')) ?? '').replace('agent-thread-item-', '')
 
-    // SignalLineTrack renders live status
-    await expect(page.getByTestId('agent-signal-line')).toContainText('审批受控闸口')
+    // #/chat never mounts SignalLineTrack
+    await expect(page.getByTestId('agent-signal-line')).toHaveCount(0)
 
-    // Click composer switch -> confirm modal -> PATCH persists -> banner & sidebar badge appear
+    // Click composer switch -> confirm modal -> PATCH persists -> ZERO top banner; converges on mode switch, sidebar badge & hub tab
     await page.getByTestId('agent-approval-mode-switch').click()
     await expect(page.getByTestId('agent-full-access-confirm')).toBeVisible()
     await page.getByTestId('agent-full-access-submit').click()
-    await expect(page.getByTestId('agent-full-access-banner')).toBeVisible()
+    await expect(page.getByTestId('agent-full-access-banner')).toHaveCount(0)
+    await expect(page.getByTestId('agent-approval-mode-switch')).toHaveAttribute('data-approval-mode', 'full_access')
     await expect(createdRow.getByTestId('agent-thread-bypass-badge')).toHaveText('免审批')
-    await expect(page.getByTestId('agent-signal-line')).toContainText('免审批自动放行')
+    await page.getByTestId('inspector-tab-hub').click()
+    await expect(page.getByTestId('inspector-hub-panel')).toContainText('完全权限 · 免审批')
 
     // Reload browser & reconnect -> real backend returns full_access from SQLite
     await page.reload()
     await connectToApp(page, ADMIN_TOKEN)
     await page.getByTestId('agent-unlock-admin').click()
     await page.getByTestId(`agent-thread-item-${createdId}`).locator('.agw-thread-main').click()
-    await expect(page.getByTestId('agent-full-access-banner')).toBeVisible()
+    await expect(page.getByTestId('agent-full-access-banner')).toHaveCount(0)
     await expect(page.getByTestId('agent-approval-mode-switch')).toHaveAttribute('data-approval-mode', 'full_access')
 
     // One-click instant revert back to controlled without modal
     await page.getByTestId('agent-approval-mode-switch').click()
     await expect(page.getByTestId('agent-full-access-confirm')).toHaveCount(0)
     await expect(page.getByTestId('agent-approval-mode-switch')).toHaveAttribute('data-approval-mode', 'tool_level')
-    await expect(page.getByTestId('agent-signal-line')).toContainText('审批受控闸口')
 
     // 4. Q2 in-flight pending approval stays visible when toggling to full_access, and desktop rich dock height <= 220px
     let approved = false
@@ -120,12 +141,12 @@ test('Phase 3: >=1480px companion dock, 1120px collapsed width, inline full-acce
     await page.getByTestId('agent-full-access-submit').click()
     await expect(page.getByTestId('agent-approval-strip')).toBeVisible()
     await expect(page.getByTestId('agent-approval-full-access-note')).toBeVisible()
-    await expect(page.getByTestId('agent-signal-line')).toContainText('在途审批末次确认')
 
-    // Approving clears strip and switches to full-access banner
+    // Approving clears strip without mounting a full-access banner
     await page.getByTestId('agent-approval-approve-apr-e2e-fa-1').click()
     await expect(page.getByTestId('agent-approval-strip')).toHaveCount(0)
-    await expect(page.getByTestId('agent-full-access-banner')).toBeVisible()
+    await expect(page.getByTestId('agent-full-access-banner')).toHaveCount(0)
+    await expect(page.getByTestId('agent-approval-mode-switch')).toHaveAttribute('data-approval-mode', 'full_access')
 
     // 5. Mobile 390x844 & 320x700 checks (single-line header <=48px, no overflow, dock <=44dvh)
     for (const vp of [{ width: 390, height: 844 }, { width: 320, height: 700 }]) {

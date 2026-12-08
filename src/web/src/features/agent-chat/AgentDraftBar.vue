@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { ZbaWorkspaceApprovalMode } from '../../api/zba'
+import AppIcon from '../../shared/ui/AppIcon.vue'
 import type { AgentDraftConfig, ExecutionTargetOption } from './use-agent-session-store'
 
 const props = withDefaults(defineProps<{
@@ -14,9 +15,11 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   'create-empty': []
+  'open-cwd-picker': []
 }>()
 
 const extraOpen = ref(false)
+const cwdInputRef = ref<HTMLInputElement | null>(null)
 
 const selectedApprovalMode = computed<ZbaWorkspaceApprovalMode>(
   () => props.draftConfig.approvalMode ?? props.workspaceDefaultApprovalMode
@@ -33,6 +36,13 @@ function targetOptionText(target: ExecutionTargetOption): string {
   const apiText = target.apiEnabled ? '已授权' : '未启用'
   return `${target.label} · ${onlineText} · ${apiText}`
 }
+
+function focusCwd(): void {
+  extraOpen.value = true
+  cwdInputRef.value?.focus()
+}
+
+defineExpose({ focusCwd })
 </script>
 
 <template>
@@ -79,15 +89,29 @@ function targetOptionText(target: ExecutionTargetOption): string {
       />
 
       <div class="agw-draft-extra" :class="{ 'is-open': extraOpen }">
-        <input
-          v-model="props.draftConfig.cwd"
-          type="text"
-          aria-label="工作目录"
-          placeholder="工作目录（可选）"
-          :disabled="props.busy"
-          class="agw-draft-control agw-draft-cwd"
-          data-testid="agent-draft-cwd"
-        />
+        <div class="agw-draft-cwd-group">
+          <input
+            ref="cwdInputRef"
+            v-model="props.draftConfig.cwd"
+            type="text"
+            aria-label="工作目录"
+            placeholder="工作目录（可选）"
+            :disabled="props.busy"
+            class="agw-draft-control agw-draft-cwd"
+            data-testid="agent-draft-cwd"
+          />
+          <button
+            type="button"
+            class="agw-draft-cwd-browse"
+            :disabled="props.busy"
+            aria-label="浏览宿主机或节点工作目录"
+            title="浏览或自检测工作目录"
+            data-testid="agent-draft-cwd-browse"
+            @click="emit('open-cwd-picker')"
+          >
+            <AppIcon name="folder-open" :size="13" />
+          </button>
+        </div>
 
         <input
           v-model="props.draftConfig.modelProfileId"
@@ -104,20 +128,25 @@ function targetOptionText(target: ExecutionTargetOption): string {
         type="button"
         class="agw-draft-ghost agw-draft-more-btn"
         :aria-expanded="extraOpen"
+        aria-label="切换目录与模型输入"
+        title="目录与模型"
         data-testid="agent-draft-more-toggle"
         @click="extraOpen = !extraOpen"
       >
-        {{ extraOpen ? '收起选项 ▴' : '目录与模型 ▾' }}
+        <AppIcon name="sliders" :size="14" />
+        <span>{{ extraOpen ? '收起' : '更多' }}</span>
       </button>
 
       <button
         type="button"
         class="agw-draft-ghost agw-draft-create"
         :disabled="props.busy"
+        title="立即创建空会话"
         data-testid="wc-create-session"
         @click="emit('create-empty')"
       >
-        直接创建空会话
+        <AppIcon name="plus" :size="14" />
+        <span>创建空会话</span>
       </button>
     </div>
   </section>
@@ -127,49 +156,45 @@ function targetOptionText(target: ExecutionTargetOption): string {
 .agw-draft-bar {
   padding: 0;
   border: 0;
-  background: transparent;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
   min-width: 0;
 }
 
 .agw-draft-row {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  align-items: stretch;
+  min-height: 32px;
   min-width: 0;
 }
 
 .agw-draft-control {
   min-width: 0;
-  height: 30px;
-  min-height: 30px;
-  padding: 3px 8px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: var(--surface-muted);
+  height: 32px;
+  min-height: 32px;
+  padding: 2px 8px;
+  border: 0;
+  border-right: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
   color: var(--text);
-  font-size: var(--text-sm);
+  font-size: 12px;
   box-sizing: border-box;
-  transition: border-color var(--duration-fast) var(--ease), background-color var(--duration-fast) var(--ease);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .agw-draft-control:hover:not(:disabled) {
-    border-color: var(--border);
-  }
+  transition: background-color var(--duration-fast) var(--ease-out);
 }
 
 .agw-draft-control:focus {
-  background: var(--surface);
-  border-color: var(--primary);
-  outline: none;
+  background: var(--bg);
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
 }
 
 .agw-draft-target {
-  flex: 0 1 190px;
+  flex: 0 1 180px;
 }
 
 .agw-draft-approval {
-  flex: 0 1 142px;
+  flex: 0 1 136px;
 }
 
 .agw-draft-title {
@@ -180,60 +205,92 @@ function targetOptionText(target: ExecutionTargetOption): string {
   display: contents;
 }
 
+.agw-draft-cwd-group {
+  flex: 1.1 1 138px;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+}
+
 .agw-draft-cwd {
-  flex: 0.9 1 100px;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--font-mono);
+}
+
+.agw-draft-cwd-browse {
+  flex: 0 0 30px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-right: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 
 .agw-draft-model {
-  flex: 0.8 1 90px;
+  flex: 0.8 1 96px;
 }
 
 .agw-draft-ghost {
   flex: none;
-  min-height: 30px;
-  padding: 3px 8px;
+  min-height: 32px;
+  padding: 2px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-left: 1px solid var(--border-subtle);
+  border-radius: 0;
   background: transparent;
   color: var(--text-muted);
-  font-size: var(--text-sm);
+  font-size: 12px;
   white-space: nowrap;
-  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .agw-draft-ghost:hover:not(:disabled) {
-    background: var(--surface-muted);
-    color: var(--text);
-  }
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 
 .agw-draft-more-btn {
   display: none;
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .agw-draft-control:hover:not(:disabled),
+  .agw-draft-cwd-browse:hover:not(:disabled),
+  .agw-draft-ghost:hover:not(:disabled) {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+}
+
 @media (max-width: 640px) {
   .agw-draft-row {
     flex-wrap: wrap;
-    gap: 6px;
   }
 
-  .agw-draft-target {
-    flex: 1 1 44%;
+  .agw-draft-control {
+    border-bottom: 1px solid var(--border-subtle);
   }
 
+  .agw-draft-target,
   .agw-draft-approval {
-    flex: 1 1 44%;
+    flex: 1 1 50%;
   }
 
   .agw-draft-title {
     flex: 1 1 100%;
+    border-right: 0;
   }
 
   .agw-draft-more-btn {
     display: inline-flex;
-    align-items: center;
     order: 2;
+    border-left: 0;
+    border-right: 1px solid var(--border-subtle);
   }
 
   .agw-draft-create {
@@ -246,7 +303,6 @@ function targetOptionText(target: ExecutionTargetOption): string {
     order: 4;
     width: 100%;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
   }
 
   .agw-draft-extra.is-open {

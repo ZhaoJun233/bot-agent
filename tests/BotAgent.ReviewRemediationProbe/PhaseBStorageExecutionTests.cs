@@ -1,11 +1,17 @@
 extern alias StorageModule;
 
 using System.Net;
+using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using BotAgent.Domain.Agent;
+using BotAgent.Domain.Configuration;
 using BotAgent.Domain.Model;
 using BotAgent.Domain.Ports;
 using BotAgent.Headless.Adapters.Execution;
+using BotAgent.Panel;
+using BotAgent.Services;
+using BotAgent.Services.Settings;
 using Microsoft.Data.Sqlite;
 using StorageDatabase = StorageModule::BotAgent.Adapters.Persistence.AppDatabase;
 using StorageEnvRepo = StorageModule::BotAgent.Adapters.Persistence.AgentEnvSnapshotStore;
@@ -19,8 +25,197 @@ internal static class PhaseBStorageExecutionTests
     public static async Task RunAsync(Action<bool, string> check)
     {
         VerifyV17ConstraintsAndCascade(check);
+        VerifyReasoningRolloutBridge(check);
         await VerifyLocalContainerExecutionTargetAsync(check);
+        await VerifyLocalDirectoryProbeAndHostTargetSwitchAsync(check);
         await VerifyAgentModelClientFallbackAsync(check);
+    }
+
+    private static void VerifyReasoningRolloutBridge(Action<bool, string> check)
+    {
+        var now = new DateTimeOffset(2026, 12, 7, 11, 0, 0, TimeSpan.Zero);
+        var sessions = new StorageSessionRepo();
+        var owner = new AgentAccessContext(AgentScopeKind.WorkspaceOwner, "workspace:owner", IsOwner: true);
+        var session = sessions.CreateSession(owner, new AgentSessionRecord
+        {
+            SessionId = "s-p1-reason", ScopeKind = AgentScopeKind.WorkspaceOwner, ScopeKey = "workspace:owner", Cwd = "/tmp"
+        }, now);
+
+        try
+        {
+            var oversizedReasoning = new string('R', AgentRetentionPolicy.MaxToolOutputBytes + 2048);
+            var appended = sessions.AppendRollout(session.SessionId, new AgentRolloutEntry
+            {
+                SessionId = session.SessionId,
+                EntryId = "r-entry-1",
+                Kind = AgentRolloutKind.Reasoning,
+                Role = AgentRolloutRole.Assistant,
+                RunId = "run-r1",
+                ContentText = oversizedReasoning,
+                SourceSessionId = session.SessionId,
+            }, now);
+            sessions.AppendRollout(session.SessionId, new AgentRolloutEntry
+            {
+                SessionId = session.SessionId,
+                EntryId = "u-entry-1",
+                Kind = AgentRolloutKind.UserInput,
+                Role = AgentRolloutRole.User,
+                RunId = "run-r1",
+                ContentText = "search_needle_user_msg",
+                SourceSessionId = session.SessionId,
+            }, now);
+
+            var page = sessions.ReadRolloutPage(owner, session.SessionId, -1, null, 20);
+            var forked = sessions.ForkDetached(owner, session.SessionId, "s-p1-reason-fork", "Forked", page.HeadSeq, now);
+            var forkedPage = sessions.ReadRolloutPage(owner, forked.SessionId, -1, null, 20);
+            var hits = sessions.SearchRollout(owner, "RRRR", [session.SessionId], 20);
+
+            check(appended.Kind == AgentRolloutKind.Reasoning
+                && appended.Truncated
+                && Encoding.UTF8.GetByteCount(appended.ContentText) == AgentRetentionPolicy.MaxToolOutputBytes
+                && page.Items.Any(e => e.EntryId == "r-entry-1" && e.Kind == AgentRolloutKind.Reasoning)
+                && forkedPage.Items.Any(e => e.Kind == AgentRolloutKind.Reasoning)
+                && hits.Count == 0,
+                "Harness Phase 1 SQLite Reasoning rollout persists without schema error, caps at 32 KiB, survives fork, and is excluded from search");
+        }
+        finally
+        {
+            StorageDatabase.Write(conn =>
+            {
+                StorageDatabase.Exec(conn, "DELETE FROM agent_sessions WHERE session_id IN ('s-p1-reason', 's-p1-reason-fork');");
+            });
+        }
+    }
+
+    private static async Task VerifyLocalDirectoryProbeAndHostTargetSwitchAsync(Action<bool, string> check)
+    {
+        var probeRoot = Path.Combine(Path.GetTempPath(), "botagent-dirprobe-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(probeRoot);
+        var gitProj = Path.Combine(probeRoot, "alpha-git-repo");
+        var plainDir = Path.Combine(probeRoot, "00-plain");
+        var sshDir = Path.Combine(probeRoot, ".ssh");
+        var kubeDir = Path.Combine(probeRoot, ".kube");
+        var opsSecretsDir = Path.Combine(probeRoot, "ops", "secrets");
+        Directory.CreateDirectory(Path.Combine(gitProj, ".git"));
+        Directory.CreateDirectory(plainDir);
+        Directory.CreateDirectory(sshDir);
+        Directory.CreateDirectory(kubeDir);
+        Directory.CreateDirectory(opsSecretsDir);
+        await File.WriteAllTextAsync(Path.Combine(probeRoot, "secret-regular-file.txt"), "top-secret");
+
+        for (var i = 0; i < 85; i++)
+        {
+            Directory.CreateDirectory(Path.Combine(probeRoot, $"z-extra-{i:D2}"));
+        }
+
+        using var procMgr = new BoundedAsyncProcessManager();
+        using var localTarget = new LocalContainerExecutionTarget(() => probeRoot, processes: procMgr);
+        try
+        {
+            var listed = await localTarget.ListDirectoriesAsync(probeRoot);
+            check(listed.Ok
+                && listed.Directories.Count == 80
+                && listed.Directories[0].Name == "alpha-git-repo"
+                && listed.Directories[0].HasWorkspaceMarker
+                && !listed.Directories.Any(d => d.Name == "secret-regular-file.txt")
+                && !listed.Directories.Any(d => d.Name is ".ssh" or ".kube" or ".gnupg" or ".aws"),
+                "Harness Phase 1 LocalContainerExecutionTarget.ListDirectoriesAsync filters secrets, hides files, prioritizes workspace markers, and caps at 80");
+
+            var nullRes = await localTarget.ListDirectoriesAsync(probeRoot + "\0bad");
+            var sshRes = await localTarget.ListDirectoriesAsync(sshDir);
+            var opsSecRes = await localTarget.ListDirectoriesAsync(opsSecretsDir);
+            check(!nullRes.Ok && nullRes.ErrorCode == "invalid_path"
+                && !sshRes.Ok && sshRes.ErrorCode == "path_forbidden"
+                && !opsSecRes.Ok && opsSecRes.ErrorCode == "path_forbidden",
+                "Harness Phase 1 directory probe rejects invalid characters and direct sensitive paths fail-closed");
+
+            // Wire real ZbaHostBackend + ExecutionTargetRegistry + AgentSessionRepository
+            var now = new DateTimeOffset(2026, 12, 7, 11, 15, 0, TimeSpan.Zero);
+            var box = new SettingsBox(new AppSettings());
+            var hotReload = new SettingsHotReload(box, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!);
+            var authType = typeof(SettingsHotReload).GetNestedType("ConfigurationRequestAuthorization", BindingFlags.NonPublic)!;
+            var auth = Activator.CreateInstance(authType, nonPublic: true)!;
+            typeof(SettingsHotReload).GetField("_configurationAuthorization", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(hotReload, auth);
+
+            var headlessAsm = typeof(LocalContainerExecutionTarget).Assembly;
+            var eventBufferType = headlessAsm.GetType("BotAgent.Adapters.Panel.Zba.ZbaEventBuffer", throwOnError: true)!;
+            var events = Activator.CreateInstance(
+                eventBufferType,
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public,
+                null,
+                [null, false],
+                null)!;
+            var backendType = headlessAsm.GetType("BotAgent.Adapters.Panel.Zba.ZbaHostBackend", throwOnError: true)!;
+            var backendCtor = backendType.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)[0];
+            var ctorArgs = new object?[backendCtor.GetParameters().Length];
+            ctorArgs[0] = box;
+            ctorArgs[1] = hotReload;
+            ctorArgs[8] = (Func<bool>)(() => true);
+            ctorArgs[9] = (Func<DateTimeOffset>)(() => now);
+            ctorArgs[10] = now;
+            ctorArgs[11] = "2.4.0-test";
+            ctorArgs[12] = events;
+            var backendObj = backendCtor.Invoke(ctorArgs);
+            var backend = (IZbaBackend)backendObj;
+
+            var registry = new ExecutionTargetRegistry();
+            registry.Register(localTarget, "local", "Local Container");
+            var sessions = new StorageSessionRepo();
+            backendType.GetMethod("AttachAgentSessions", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(backendObj, [sessions, null, null, null, null]);
+            backendType.GetMethod("AttachExecutionNodes", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(backendObj, [null, registry]);
+
+            var owner = new AgentAccessContext(AgentScopeKind.WorkspaceOwner, "workspace:owner", IsOwner: true);
+            sessions.CreateSession(owner, new AgentSessionRecord
+            {
+                SessionId = "s-p1-idle", ScopeKind = AgentScopeKind.WorkspaceOwner, ScopeKey = "workspace:owner", Cwd = probeRoot
+            }, now);
+            sessions.CreateSession(owner, new AgentSessionRecord
+            {
+                SessionId = "s-p1-busy", ScopeKind = AgentScopeKind.WorkspaceOwner, ScopeKey = "workspace:owner", Cwd = probeRoot, ActiveRunId = "run-live"
+            }, now);
+            sessions.CreateSession(owner, new AgentSessionRecord
+            {
+                SessionId = "s-p1-sub", ScopeKind = AgentScopeKind.Subagent, ScopeKey = "workspace:owner", ParentSessionId = "s-p1-idle"
+            }, now);
+
+            var admin = new ConfigurationCaller("zba", "p1-admin", "bot",
+                ConfigurationAccess.ReadOverview | ConfigurationAccess.ReadEditable |
+                ConfigurationAccess.SaveConfiguration | ConfigurationAccess.EditAllowedSecrets |
+                ConfigurationAccess.ValidateConfiguration);
+            var switched = await backend.UpdateAgentSessionTargetAsync(
+                admin, "s-p1-idle", new ZbaAgentSessionTargetRequest("local.container", gitProj), "k-p1-1");
+            var replayed = await backend.UpdateAgentSessionTargetAsync(
+                admin, "s-p1-idle", new ZbaAgentSessionTargetRequest("local.container", gitProj), "k-p1-1");
+            var persisted = sessions.GetSession(owner, "s-p1-idle");
+
+            var busyRejected = false;
+            try { await backend.UpdateAgentSessionTargetAsync(admin, "s-p1-busy", new ZbaAgentSessionTargetRequest("local.container", gitProj), "k-p1-2"); }
+            catch (ZbaBackendException ex) when (ex.Status == 409 && ex.Code == "session_busy") { busyRejected = true; }
+
+            var subRejected = false;
+            try { await backend.UpdateAgentSessionTargetAsync(admin, "s-p1-sub", new ZbaAgentSessionTargetRequest("local.container", gitProj), "k-p1-3"); }
+            catch (ZbaBackendException ex) when (ex.Status == 403 && ex.Code == "scope_not_allowed") { subRejected = true; }
+
+            var conflictRejected = false;
+            try { await backend.UpdateAgentSessionTargetAsync(admin, "s-p1-idle", new ZbaAgentSessionTargetRequest("local.container", plainDir), "k-p1-1"); }
+            catch (ZbaBackendException ex) when (ex.Status == 409 && ex.Code == "idempotency_conflict") { conflictRejected = true; }
+
+            var hostDirForbidden = false;
+            try { await backend.ListAgentDirectoriesAsync(admin, "local.container", sshDir); }
+            catch (ZbaBackendException ex) when (ex.Status == 403 && ex.Code == "path_forbidden") { hostDirForbidden = true; }
+
+            check(switched.Cwd == gitProj && replayed.Cwd == gitProj && persisted?.Cwd == gitProj
+                && busyRejected && subRejected && conflictRejected && hostDirForbidden,
+                "Harness Phase 1 ZbaHostBackend persists idle target switch via UpdateTarget and enforces 409 busy / 403 scope / 409 conflict / 403 path_forbidden");
+        }
+        finally
+        {
+            StorageDatabase.Write(conn => StorageDatabase.Exec(conn, "DELETE FROM agent_sessions WHERE session_id IN ('s-p1-idle', 's-p1-busy', 's-p1-sub');"));
+            if (Directory.Exists(probeRoot)) Directory.Delete(probeRoot, recursive: true);
+        }
     }
 
     private static void VerifyV17ConstraintsAndCascade(Action<bool, string> check)

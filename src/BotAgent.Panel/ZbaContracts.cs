@@ -591,6 +591,14 @@ public interface IZbaBackend
         ConfigurationCaller caller, string sessionId, ZbaAgentApprovalModeRequest request, string idempotencyKey, CancellationToken ct = default)
         => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
 
+    ValueTask<ZbaAgentSessionSummary> UpdateAgentSessionTargetAsync(
+        ConfigurationCaller caller, string sessionId, ZbaAgentSessionTargetRequest request, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaAgentDirectoryListResponse> ListAgentDirectoriesAsync(
+        ConfigurationCaller caller, string? targetId, string? path, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
     ValueTask<ZbaWorkspaceApprovalDefaultResponse> UpdateWorkspaceDefaultApprovalModeAsync(
         ConfigurationCaller caller, ZbaAgentApprovalModeRequest request, string idempotencyKey, CancellationToken ct = default)
         => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");

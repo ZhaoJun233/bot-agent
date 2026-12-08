@@ -22,12 +22,13 @@ public sealed partial class WebUiServer
     }
 
     /// <summary>Every queued frame rechecks its originating authorization, not the newest login.</summary>
-    private sealed class SseClient : IDisposable
+    internal sealed class SseClient : IDisposable
     {
         private readonly Stream _stream;
         private readonly Func<bool> _authorized;
         private readonly object _authorizationGate;
         private readonly TimeSpan _writeTimeout;
+        private readonly bool _disposeStream;
         private readonly SemaphoreSlim _writeGate = new(1, 1);
         private readonly CancellationTokenSource _closed = new();
         private readonly Channel<string> _queue;
@@ -37,11 +38,14 @@ public sealed partial class WebUiServer
         public SseClient(Stream stream, Func<bool> authorized) : this(stream, authorized, new object(), SseWriteTimeout) { }
         public SseClient(Stream stream, Func<bool> authorized, object authorizationGate) : this(stream, authorized, authorizationGate, SseWriteTimeout) { }
         internal SseClient(Stream stream, Func<bool> authorized, object authorizationGate, TimeSpan writeTimeout)
+            : this(stream, authorized, authorizationGate, writeTimeout, disposeStream: true) { }
+        internal SseClient(Stream stream, Func<bool> authorized, object authorizationGate, TimeSpan writeTimeout, bool disposeStream)
         {
             _stream = stream;
             _authorized = authorized;
             _authorizationGate = authorizationGate;
             _writeTimeout = writeTimeout > TimeSpan.Zero ? writeTimeout : SseWriteTimeout;
+            _disposeStream = disposeStream;
             _queue = Channel.CreateBounded<string>(
                 new BoundedChannelOptions(SseClientQueueCapacity)
                 {
@@ -61,6 +65,7 @@ public sealed partial class WebUiServer
         public Task SendCommentAsync(string comment) => WriteRawAsync($": {comment}\n\n");
 
         public bool TryEnqueueEvent(string @event, string data) => TryEnqueueRaw($"event: {@event}\ndata: {data}\n\n");
+        public bool TryEnqueueEventWithId(long id, string @event, string data) => TryEnqueueRaw($"id: {id}\nevent: {@event}\ndata: {data}\n\n");
         public bool TryEnqueueComment(string comment) => TryEnqueueRaw($": {comment}\n\n");
 
         private bool TryEnqueueRaw(string payload)
@@ -132,7 +137,10 @@ public sealed partial class WebUiServer
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             _queue.Writer.TryComplete();
             _closed.Cancel();
-            try { _stream.Dispose(); } catch { /* disconnected */ }
+            if (_disposeStream)
+            {
+                try { _stream.Dispose(); } catch { /* disconnected */ }
+            }
             // Writers may still release the gate; disposing it here races in-flight frames.
         }
     }

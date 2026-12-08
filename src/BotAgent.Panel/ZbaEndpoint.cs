@@ -43,6 +43,7 @@ public sealed partial class ZbaEndpoint
         "plugins.bundle.preview",
         "plugins.bundle.apply",
         "providers.models",
+        "agent.sessions.stream",
         "traces.list",
         "logs.list",
         "logs.feed",
@@ -194,7 +195,7 @@ public sealed partial class ZbaEndpoint
                 "plugins.bundle.preview" => await HandlePluginBundlePreviewAsync(CreateCaller(principal!), request, requestId, ct).ConfigureAwait(false),
                 "plugins.bundle.apply" => await HandlePluginBundleApplyAsync(CreateCaller(principal!), request, requestId, ct).ConfigureAwait(false),
                 "providers.models" => await HandleProviderModelsAsync(CreateCaller(principal!), match.Values["key"], requestId, ct).ConfigureAwait(false),
-                var op when op.StartsWith("agent.sessions.", StringComparison.Ordinal)
+                var op when op.StartsWith("agent.", StringComparison.Ordinal)
                     => await HandleAgentSessionRouteAsync(match, CreateCaller(principal!), request, query, requestId, ct).ConfigureAwait(false),
                 var op when op.StartsWith("wakes.", StringComparison.Ordinal)
                     => await HandleWakeRouteAsync(match, principal, request, query, requestId, ct).ConfigureAwait(false),
