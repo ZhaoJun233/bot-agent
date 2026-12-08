@@ -21,8 +21,7 @@ test('sidebar collapses to an icon rail and remembers the choice', async ({ page
   const settingsBtn = page.getByRole('button', { name: '设置中心', exact: true })
   await expect(settingsBtn).toHaveAccessibleName('设置中心')
   await expect(settingsBtn).toHaveAttribute('title', /.+/)
-  const mainStage = (await page.locator('.agw-main-stage').boundingBox())!
-  expect(mainStage.x).toBeLessThanOrEqual(64)
+  await expect.poll(async () => (await page.locator('.agw-main-stage').boundingBox())!.x).toBeLessThanOrEqual(64)
 
   await settingsBtn.click()
   await expect(page.getByTestId('settings-hub')).toBeVisible()
