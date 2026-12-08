@@ -8,24 +8,8 @@ public static class SensitiveDirectoryFilter
 {
     private static readonly HashSet<string> SensitiveNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".ssh",
-        ".gnupg",
-        ".gpg",
-        ".aws",
-        ".kube",
-        ".azure",
-        ".gcloud",
-        ".docker",
-        ".npm",
-        ".pki",
-        ".vault-token",
-        "secrets",
-        "private",
-        "credentials",
-        "keychain",
-        "keychains",
-        "System Volume Information",
-        "$Recycle.Bin",
+        ".ssh", ".gnupg", ".gpg", ".aws", ".kube", ".azure", ".gcloud", ".docker", ".npm", ".pki", ".vault-token",
+        "secrets", "private", "credentials", "keychain", "keychains", "System Volume Information", "$Recycle.Bin",
     };
 
     public static bool HasInvalidPathChars(string? path)
@@ -41,26 +25,28 @@ public static class SensitiveDirectoryFilter
     }
 
     public static bool IsSensitiveDirectoryName(string? name)
-        => !string.IsNullOrWhiteSpace(name) && SensitiveNames.Contains(name.Trim());
+        => !string.IsNullOrWhiteSpace(name) && SensitiveNames.Contains(NormalizeSegmentForSensitiveMatch(name));
 
     public static bool IsUncOrDevicePath(string? path, bool? isWindowsOverride = null)
     {
         if (string.IsNullOrWhiteSpace(path)) return false;
-        var trimmed = path.Trim();
-        if (trimmed.StartsWith("\\\\", StringComparison.Ordinal))
+        var s = path.TrimStart();
+        if (s.StartsWith("\\\\", StringComparison.Ordinal))
             return true;
         return (isWindowsOverride ?? OperatingSystem.IsWindows())
-            && trimmed.StartsWith("//", StringComparison.Ordinal);
+            && s.Length >= 2 && IsWinSep(s[0]) && IsWinSep(s[1]);
     }
 
     public static bool IsExtendedOrNtDevicePrefix(string? path, bool? isWindowsOverride = null)
     {
         if (string.IsNullOrWhiteSpace(path)) return false;
-        var trimmed = path.Trim();
+        var s = path.TrimStart();
         var isWindows = isWindowsOverride ?? OperatingSystem.IsWindows();
-        return trimmed.StartsWith(@"\\?\", StringComparison.Ordinal)
-            || trimmed.StartsWith("//?/", StringComparison.Ordinal)
-            || (isWindows && trimmed.StartsWith(@"\??\", StringComparison.Ordinal));
+        if (s.StartsWith(@"\\?\", StringComparison.Ordinal) || s.StartsWith("//?/", StringComparison.Ordinal))
+            return true;
+        return isWindows && s.Length >= 4
+            && ((IsWinSep(s[0]) && IsWinSep(s[1]) && s[2] == '?' && IsWinSep(s[3]))
+                || (IsWinSep(s[0]) && s[1] == '?' && s[2] == '?' && IsWinSep(s[3])));
     }
 
     public static bool TrySanitizeRawLinkTarget(string? rawTarget, out string sanitized, bool? isWindowsOverride = null)
@@ -69,24 +55,26 @@ public static class SensitiveDirectoryFilter
         if (string.IsNullOrWhiteSpace(rawTarget) || HasInvalidPathChars(rawTarget))
             return false;
 
-        var trimmed = rawTarget.Trim();
+        var candidate = rawTarget;
         var isWindows = isWindowsOverride ?? OperatingSystem.IsWindows();
-        if (trimmed.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("//?/UNC/", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("//?/Volume{", StringComparison.OrdinalIgnoreCase)
-            || (isWindows && (trimmed.StartsWith(@"\??\UNC\", StringComparison.OrdinalIgnoreCase)
-                || trimmed.StartsWith(@"\??\Volume{", StringComparison.OrdinalIgnoreCase))))
+        if (candidate.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)
+            || candidate.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase)
+            || candidate.StartsWith("//?/UNC/", StringComparison.OrdinalIgnoreCase)
+            || candidate.StartsWith("//?/Volume{", StringComparison.OrdinalIgnoreCase)
+            || (isWindows && (candidate.StartsWith(@"\??\UNC\", StringComparison.OrdinalIgnoreCase)
+                || candidate.StartsWith(@"\??\Volume{", StringComparison.OrdinalIgnoreCase))))
         {
             return false;
         }
 
-        if (IsExtendedOrNtDevicePrefix(trimmed, isWindows))
+        if (IsExtendedOrNtDevicePrefix(candidate, isWindows))
         {
-            if (isWindows && trimmed.Length >= 6 && char.IsAsciiLetter(trimmed[4]) && trimmed[5] == ':')
+            if (isWindows
+                && (candidate.StartsWith(@"\\?\", StringComparison.Ordinal) || candidate.StartsWith(@"\??\", StringComparison.Ordinal))
+                && candidate.Length >= 6 && char.IsAsciiLetter(candidate[4]) && candidate[5] == ':')
             {
-                if (trimmed.Length == 6) trimmed = trimmed[4..] + "\\";
-                else if (trimmed[6] is '\\' or '/') trimmed = trimmed[4..];
+                if (candidate.Length == 6) candidate = candidate[4..] + "\\";
+                else if (IsWinSep(candidate[6])) candidate = candidate[4..];
                 else return false;
             }
             else
@@ -95,16 +83,16 @@ public static class SensitiveDirectoryFilter
             }
         }
 
-        if (IsUncOrDevicePath(trimmed, isWindows))
+        if (IsUncOrDevicePath(candidate, isWindows))
             return false;
 
-        if (isWindows && trimmed.Length >= 2 && char.IsAsciiLetter(trimmed[0]) && trimmed[1] == ':'
-            && (trimmed.Length == 2 || (trimmed[2] != '\\' && trimmed[2] != '/')))
+        if (isWindows && candidate.Length >= 2 && char.IsAsciiLetter(candidate[0]) && candidate[1] == ':'
+            && (candidate.Length == 2 || !IsWinSep(candidate[2])))
         {
             return false;
         }
 
-        sanitized = trimmed;
+        sanitized = candidate;
         return true;
     }
 
@@ -122,58 +110,61 @@ public static class SensitiveDirectoryFilter
             return false;
 
         var seps = isWindows ? new[] { '\\', '/' } : new[] { '/' };
+        string[] rawSegments;
         if (isWindows)
         {
-            if (clean.Length >= 3 && char.IsAsciiLetter(clean[0]) && clean[1] == ':' && (clean[2] == '\\' || clean[2] == '/'))
+            if (clean.Length >= 3 && char.IsAsciiLetter(clean[0]) && clean[1] == ':' && IsWinSep(clean[2]))
             {
                 startDir = $"{char.ToUpperInvariant(clean[0])}:\\";
-                segments = clean[3..].Split(seps, StringSplitOptions.RemoveEmptyEntries);
-                return true;
+                rawSegments = clean[3..].Split(seps, StringSplitOptions.RemoveEmptyEntries);
             }
-
-            if (clean[0] == '\\' || clean[0] == '/')
+            else if (IsWinSep(clean[0]))
             {
-                var baseClean = basePhysicalDir.Trim();
-                if (baseClean.Length < 2 || !char.IsAsciiLetter(baseClean[0]) || baseClean[1] != ':')
+                if (string.IsNullOrEmpty(basePhysicalDir) || basePhysicalDir.Length < 2
+                    || !char.IsAsciiLetter(basePhysicalDir[0]) || basePhysicalDir[1] != ':')
+                {
                     return false;
-                startDir = $"{char.ToUpperInvariant(baseClean[0])}:\\";
-                segments = clean[1..].Split(seps, StringSplitOptions.RemoveEmptyEntries);
-                return true;
+                }
+                startDir = $"{char.ToUpperInvariant(basePhysicalDir[0])}:\\";
+                rawSegments = clean[1..].Split(seps, StringSplitOptions.RemoveEmptyEntries);
             }
-
+            else
+            {
+                if (string.IsNullOrWhiteSpace(basePhysicalDir))
+                    return false;
+                startDir = TrimTrailingSeparatorsPreservingRoot(basePhysicalDir, isWindows);
+                rawSegments = clean.Split(seps, StringSplitOptions.RemoveEmptyEntries);
+            }
+        }
+        else if (clean[0] == '/')
+        {
+            startDir = "/";
+            rawSegments = clean.Split(seps, StringSplitOptions.RemoveEmptyEntries);
+        }
+        else
+        {
             if (string.IsNullOrWhiteSpace(basePhysicalDir))
                 return false;
             startDir = TrimTrailingSeparatorsPreservingRoot(basePhysicalDir, isWindows);
-            segments = clean.Split(seps, StringSplitOptions.RemoveEmptyEntries);
-            return true;
+            rawSegments = clean.Split(seps, StringSplitOptions.RemoveEmptyEntries);
         }
 
-        if (clean[0] == '/')
-        {
-            startDir = "/";
-            segments = clean.Split(seps, StringSplitOptions.RemoveEmptyEntries);
-            return true;
-        }
-
-        if (string.IsNullOrWhiteSpace(basePhysicalDir))
-            return false;
-        startDir = TrimTrailingSeparatorsPreservingRoot(basePhysicalDir, isWindows);
-        segments = clean.Split(seps, StringSplitOptions.RemoveEmptyEntries);
-        return true;
+        return TryNormalizeDecomposedSegments(rawSegments, isWindows, out segments);
     }
 
     public static string TrimTrailingSeparatorsPreservingRoot(string path, bool? isWindowsOverride = null)
     {
-        var trimmed = path.Trim();
+        if (string.IsNullOrEmpty(path)) return string.Empty;
         var isWindows = isWindowsOverride ?? OperatingSystem.IsWindows();
         if (isWindows)
         {
-            var stripped = trimmed.TrimEnd('\\', '/');
+            var stripped = path.TrimEnd('\\', '/');
             if (stripped.Length == 2 && char.IsAsciiLetter(stripped[0]) && stripped[1] == ':')
                 return stripped + "\\";
             return stripped;
         }
-        return trimmed == "/" ? "/" : trimmed.TrimEnd('/');
+        var posixStripped = path.TrimEnd('/');
+        return posixStripped.Length == 0 && path[0] == '/' ? "/" : posixStripped;
     }
 
     public static string StepParent(string physicalPath, bool? isWindowsOverride = null)
@@ -196,42 +187,6 @@ public static class SensitiveDirectoryFilter
         return idx <= 0 ? "/" : normalized[..idx];
     }
 
-    public static bool TryNormalizeLinkTargetPath(string? targetPath, out string normalized)
-    {
-        normalized = string.Empty;
-        if (string.IsNullOrWhiteSpace(targetPath)) return false;
-        var trimmed = targetPath.Trim();
-        if (trimmed.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("//?/UNC/", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("//?/Volume{", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        if ((trimmed.StartsWith(@"\\?\", StringComparison.Ordinal) || trimmed.StartsWith("//?/", StringComparison.Ordinal))
-            && trimmed.Length >= 6 && char.IsLetter(trimmed[4]) && trimmed[5] == ':')
-        {
-            trimmed = trimmed[4..];
-        }
-
-        if (IsUncOrDevicePath(trimmed))
-            return false;
-
-        try
-        {
-            var full = Path.GetFullPath(trimmed);
-            if (IsUncOrDevicePath(full))
-                return false;
-            normalized = full;
-            return true;
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return false;
-        }
-    }
-
     public static bool IsSensitivePath(string? fullPath)
     {
         if (string.IsNullOrWhiteSpace(fullPath)) return false;
@@ -244,7 +199,7 @@ public static class SensitiveDirectoryFilter
             : 0;
         foreach (var raw in rawSegments)
         {
-            var seg = raw.Trim();
+            var seg = NormalizeSegmentForSensitiveMatch(raw);
             if (seg.Length == 0 || seg == ".") continue;
             if (seg == "..")
             {
@@ -261,11 +216,11 @@ public static class SensitiveDirectoryFilter
     {
         for (var i = 0; i < segments.Count; i++)
         {
-            var seg = segments[i];
+            var seg = NormalizeSegmentForSensitiveMatch(segments[i]);
             if (IsSensitiveDirectoryName(seg)) return true;
             if (i + 1 < segments.Count && string.Equals(seg, "ops", StringComparison.OrdinalIgnoreCase))
             {
-                var next = segments[i + 1];
+                var next = NormalizeSegmentForSensitiveMatch(segments[i + 1]);
                 if (string.Equals(next, "secrets", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(next, "backups", StringComparison.OrdinalIgnoreCase))
                 {
@@ -274,5 +229,50 @@ public static class SensitiveDirectoryFilter
             }
         }
         return false;
+    }
+
+    private static bool IsWinSep(char ch) => ch is '\\' or '/';
+
+    private static string NormalizeSegmentForSensitiveMatch(string raw)
+    {
+        var s = raw.Trim();
+        return s is "." or ".." ? s : s.TrimEnd('.', ' ');
+    }
+
+    private static bool HasWindowsInvalidSegmentChars(string seg)
+    {
+        foreach (var ch in seg)
+        {
+            if (ch < 0x20 || ch is '<' or '>' or ':' or '"' or '|' or '?' or '*' or '\\' or '/')
+                return true;
+        }
+        return false;
+    }
+
+    private static bool TryNormalizeDecomposedSegments(string[] rawSegments, bool isWindows, out string[] normalizedSegments)
+    {
+        if (!isWindows)
+        {
+            normalizedSegments = rawSegments;
+            return true;
+        }
+
+        normalizedSegments = Array.Empty<string>();
+        var result = new string[rawSegments.Length];
+        for (var i = 0; i < rawSegments.Length; i++)
+        {
+            var rawSeg = rawSegments[i];
+            if (HasWindowsInvalidSegmentChars(rawSeg)) return false;
+            if (rawSeg is "." or "..")
+            {
+                result[i] = rawSeg;
+                continue;
+            }
+            var norm = rawSeg.TrimEnd('.', ' ');
+            if (norm.Length == 0) return false;
+            result[i] = norm;
+        }
+        normalizedSegments = result;
+        return true;
     }
 }

@@ -489,6 +489,97 @@ public static class Program
                         && !nodeBakAlias.Ok && nodeBakAlias.ErrorCode == "path_forbidden";
                 }
 
+                // Round4 BE P1-1/P1-2 pure cross-platform path filter checks (POSIX whitespace, Windows trailing dots/ADS/mixed-slashes)
+                var r4PosixWhitespaceOk =
+                    SensitiveDirectoryFilter.TrimTrailingSeparatorsPreservingRoot("/work/evil ", isWindowsOverride: false) == "/work/evil "
+                    && SensitiveDirectoryFilter.TrimTrailingSeparatorsPreservingRoot("/work/evil /", isWindowsOverride: false) == "/work/evil "
+                    && SensitiveDirectoryFilter.TrimTrailingSeparatorsPreservingRoot("/", isWindowsOverride: false) == "/"
+                    && SensitiveDirectoryFilter.StepParent("/work/a/b/ ", isWindowsOverride: false) == "/work/a/b"
+                    && SensitiveDirectoryFilter.TrySanitizeRawLinkTarget("../outside ", out var r4RawTarget, isWindowsOverride: false)
+                    && r4RawTarget == "../outside "
+                    && SensitiveDirectoryFilter.TryDecomposeRawPath("evil /.", "/work", out var r4PosixStart, out var r4PosixSegs, isWindowsOverride: false)
+                    && r4PosixStart == "/work" && r4PosixSegs.SequenceEqual(["evil ", "."]);
+                var r4WinDotsAndAdsOk =
+                    SensitiveDirectoryFilter.IsSensitiveDirectoryName(".ssh.")
+                    && SensitiveDirectoryFilter.IsSensitiveDirectoryName(".ssh. .")
+                    && SensitiveDirectoryFilter.IsSensitivePath(@"C:\work\.ssh.")
+                    && SensitiveDirectoryFilter.IsSensitivePath(@"C:\work\ops.\backups.")
+                    && SensitiveDirectoryFilter.IsSensitivePath("ops/./backups.")
+                    && SensitiveDirectoryFilter.IsUncOrDevicePath(@"\/example.com\share", isWindowsOverride: true)
+                    && SensitiveDirectoryFilter.IsUncOrDevicePath(@"/\example.com/share", isWindowsOverride: true)
+                    && SensitiveDirectoryFilter.IsExtendedOrNtDevicePrefix(@"\/?\C:\work", isWindowsOverride: true)
+                    && SensitiveDirectoryFilter.IsExtendedOrNtDevicePrefix(@"/??/C:/work", isWindowsOverride: true)
+                    && SensitiveDirectoryFilter.TryDecomposeRawPath(@"C:\work\.ssh.", @"C:\base", out _, out var r4WinDotSegs, isWindowsOverride: true)
+                    && r4WinDotSegs.SequenceEqual(["work", ".ssh"])
+                    && !SensitiveDirectoryFilter.TryDecomposeRawPath("leaf-link.txt:ads", @"C:\work", out _, out _, isWindowsOverride: true)
+                    && !SensitiveDirectoryFilter.TryDecomposeRawPath("dangling.txt::$DATA", @"C:\work", out _, out _, isWindowsOverride: true)
+                    && !SensitiveDirectoryFilter.TryDecomposeRawPath("...", @"C:\work", out _, out _, isWindowsOverride: true)
+                    && !SensitiveDirectoryFilter.TryDecomposeRawPath(".. ", @"C:\work", out _, out _, isWindowsOverride: true)
+                    && !SensitiveDirectoryFilter.TrySanitizeRawLinkTarget(@"\/example.com\share", out _, isWindowsOverride: true)
+                    && !SensitiveDirectoryFilter.TrySanitizeRawLinkTarget(@"\/?\C:\work", out _, isWindowsOverride: true);
+                Check(r4PosixWhitespaceOk && r4WinDotsAndAdsOk,
+                    $"Round4 BE P1-1/P1-2 pure SensitiveDirectoryFilter checks posixWhitespace={r4PosixWhitespaceOk} winDotsAds={r4WinDotsAndAdsOk}");
+
+                if (OperatingSystem.IsWindows())
+                {
+                    var nSshDotWin = executor.ListDirectories(new NodeListDirectoriesRequest(".ssh."));
+                    var nBakDotWin = executor.ListDirectories(new NodeListDirectoriesRequest(@"ops\backups."));
+                    var lSshDotWin = await localContainer.ListDirectoriesAsync(Path.Combine(workRoot, ".ssh."));
+                    var lOpsDotWin = await localContainer.ListDirectoriesAsync(Path.Combine(workRoot, "ops.", "backups"));
+                    var nMixUnc1 = executor.ListDirectories(new NodeListDirectoriesRequest(@"\/example.com\share"));
+                    var nMixUnc2 = executor.ListDirectories(new NodeListDirectoriesRequest(@"/\example.com/share"));
+                    var lMixUnc1 = await localContainer.ListDirectoriesAsync(@"\/example.com\share");
+                    var lMixUnc2 = await localContainer.ListDirectoriesAsync(@"/\example.com/share");
+                    Check(!nSshDotWin.Ok && nSshDotWin.ErrorCode == "path_forbidden"
+                        && !nBakDotWin.Ok && nBakDotWin.ErrorCode == "path_forbidden"
+                        && !lSshDotWin.Ok && lSshDotWin.ErrorCode == "path_forbidden"
+                        && !lOpsDotWin.Ok && lOpsDotWin.ErrorCode == "path_forbidden"
+                        && !nMixUnc1.Ok && nMixUnc1.ErrorCode == "path_forbidden"
+                        && !nMixUnc2.Ok && nMixUnc2.ErrorCode == "path_forbidden"
+                        && !lMixUnc1.Ok && lMixUnc1.ErrorCode == "path_forbidden"
+                        && !lMixUnc2.Ok && lMixUnc2.ErrorCode == "path_forbidden",
+                        "Round4 BE P1-2 Windows trailing-dot sensitive directories and mixed-slash UNC paths return path_forbidden");
+                }
+                else
+                {
+                    var evilSpaceDir = Path.Combine(workRoot, "evil ");
+                    var evilSpaceSshDir = Path.Combine(workRoot, "evil-ssh ");
+                    var evil2SpaceDir = Path.Combine(workRoot, "evil2 ");
+                    var evilLinkNormalDir = Path.Combine(workRoot, "evil-link");
+                    Directory.CreateDirectory(evilSpaceDir);
+                    Directory.CreateDirectory(evilSpaceSshDir);
+                    Directory.CreateDirectory(evil2SpaceDir);
+                    Directory.CreateDirectory(evilLinkNormalDir);
+
+                    Directory.CreateSymbolicLink(Path.Combine(workRoot, "evil"), outsideDir);
+                    Directory.CreateSymbolicLink(Path.Combine(workRoot, "evil-ssh"), sshTargetDir);
+                    Directory.CreateSymbolicLink(Path.Combine(workRoot, "evil2"), outsideFile);
+                    Directory.CreateSymbolicLink(Path.Combine(workRoot, "evil-hop"), Path.Combine("evil2 ", "."));
+                    Directory.CreateSymbolicLink(Path.Combine(workRoot, "evil-link "), outsideDir);
+
+                    var nEvilSpaceList = executor.ListDirectories(new NodeListDirectoriesRequest("evil /."));
+                    var lEvilSpaceSsh = await localContainer.ListDirectoriesAsync(Path.Combine(workRoot, "evil-ssh ", "."));
+                    var evilSpaceBind = executor.Bind("evil /.");
+                    var rEvilHop = await executor.ReadFileAsync(new NodeFileReadRequest(binding, "evil-hop", 128), CancellationToken.None);
+                    var wEvilHop = await executor.WriteFileAsync(new NodeFileWriteRequest(binding, "evil-hop", "PWNED"), CancellationToken.None);
+                    var nRootSpaceLinks = executor.ListDirectories(new NodeListDirectoriesRequest(workRoot));
+                    var nReverseSpaceLink = executor.ListDirectories(new NodeListDirectoriesRequest("evil-link "));
+
+                    var posixSingleOk = nEvilSpaceList.Ok
+                        && nEvilSpaceList.CurrentPath.EndsWith("evil ", StringComparison.Ordinal)
+                        && !nEvilSpaceList.Directories.Any(d => d.Name == "nested")
+                        && lEvilSpaceSsh.Ok
+                        && lEvilSpaceSsh.CurrentPath.EndsWith("evil-ssh ", StringComparison.Ordinal)
+                        && evilSpaceBind.Cwd.EndsWith("evil ", StringComparison.Ordinal);
+                    var posixDoubleOk = !rEvilHop.Ok
+                        && !wEvilHop.Ok
+                        && await File.ReadAllTextAsync(outsideFile, Encoding.UTF8) == "ORIGINAL_OUTSIDE_SECRET";
+                    var posixReverseOk = !nRootSpaceLinks.Directories.Any(d => d.Name == "evil-link ")
+                        && !nReverseSpaceLink.Ok && nReverseSpaceLink.ErrorCode == "path_outside_work_root";
+                    Check(posixSingleOk && posixDoubleOk && posixReverseOk,
+                        $"Round4 BE P1-1 POSIX trailing-space preservation single={posixSingleOk} double={posixDoubleOk} reverse={posixReverseOk}");
+                }
+
                 // Executor whose _workRoot ends with /ops + request "backups" -> path_forbidden
                 var opsRootPath = Path.Combine(baseDir, "ops");
                 Directory.CreateDirectory(Path.Combine(opsRootPath, "backups"));
@@ -672,6 +763,27 @@ public static class Program
 
                         Check(escapeAOk && escapeBOk && positiveOk,
                             $"Round3 BE P1-1 hop/.. escapeA={escapeAOk} escapeB={escapeBOk} positive={positiveOk}");
+
+                        if (OperatingSystem.IsWindows())
+                        {
+                            var aliasSshTrailingDot = Path.Combine(workRoot, "alias-ssh-trailingdot");
+                            var aliasBakTrailingDot = Path.Combine(workRoot, "alias-bak-trailingdot");
+                            Directory.CreateSymbolicLink(aliasSshTrailingDot, ".ssh.");
+                            Directory.CreateSymbolicLink(aliasBakTrailingDot, @"ops\backups.");
+                            var lRootTD = await localContainer.ListDirectoriesAsync(workRoot);
+                            var nRootTD = executor.ListDirectories(new NodeListDirectoriesRequest(workRoot));
+                            var lSshTD = await localContainer.ListDirectoriesAsync(aliasSshTrailingDot);
+                            var nSshTD = executor.ListDirectories(new NodeListDirectoriesRequest("alias-ssh-trailingdot"));
+                            var lBakTD = await localContainer.ListDirectoriesAsync(aliasBakTrailingDot);
+                            var nBakTD = executor.ListDirectories(new NodeListDirectoriesRequest("alias-bak-trailingdot"));
+                            Check(!lRootTD.Directories.Any(d => d.Name is "alias-ssh-trailingdot" or "alias-bak-trailingdot")
+                                && !nRootTD.Directories.Any(d => d.Name is "alias-ssh-trailingdot" or "alias-bak-trailingdot")
+                                && !lSshTD.Ok && lSshTD.ErrorCode == "path_forbidden"
+                                && !nSshTD.Ok && nSshTD.ErrorCode == "path_forbidden"
+                                && !lBakTD.Ok && lBakTD.ErrorCode == "path_forbidden"
+                                && !nBakTD.Ok && nBakTD.ErrorCode == "path_forbidden",
+                                "Round4 BE P1-2 Windows symlink targets with trailing dots are hidden and return path_forbidden");
+                        }
                     }
                     else
                     {
@@ -694,11 +806,24 @@ public static class Program
                     "Round1 BE P1-1/P1-2/P2-1 LocalDirectoryProbe & NodeLocalExecutor block symlink/junction sensitive aliases, folded ops/backups, and UNC paths");
                 Check(multiHopVerified,
                     "Round2 BE P1-1 LocalDirectoryProbe & NodeLocalExecutor block multi-hop/intermediate symlinks across hop/sub and current-ops/backups");
+
+                if (OperatingSystem.IsWindows())
+                {
+                    // Non-elevated junction junction-ads regression (no DevMode symlink privilege required)
+                    var wJuncAds = await executor.WriteFileAsync(new NodeFileWriteRequest(binding, "hop-outside:ads", "PWNED_JUNC_ADS"), CancellationToken.None);
+                    Check(!wJuncAds.Ok && wJuncAds.ErrorCode == "path_outside_work_root",
+                        "Round4 BE P1-2 Windows blocks NTFS ADS write via directory junction");
+                }
             }
             else
             {
                 Check(false, "Directory symlink/junction creation failed in test harness");
             }
+
+            // Round4 BE P2-1 non-symlink structural IO guard: writing directly onto a directory path returns structured error without throwing
+            var wDirTarget = await executor.WriteFileAsync(new NodeFileWriteRequest(binding, "workspace-ok", "DATA"), CancellationToken.None);
+            Check(!wDirTarget.Ok && wDirTarget.ErrorCode == "file_write_io_error",
+                "Round4 BE P2-1 NodeLocalExecutor WriteFileAsync returns structured error when targeting existing directory");
 
             // 2. Leaf symlink, dangling symlink & symlink loop checks (always available on Linux CI; run when permitted on Windows)
             var fileSymlinkOk = false;
@@ -728,6 +853,36 @@ public static class Program
                 var wDangling = await executor.WriteFileAsync(new NodeFileWriteRequest(binding, "dangling.txt", "PWNED_DANGLING"), CancellationToken.None);
                 Check(!wDangling.Ok && wDangling.ErrorCode == "path_outside_work_root" && !File.Exists(outsideNew),
                     "P0-2 NodeLocalExecutor blocks write through dangling symlink escaping WorkRoot");
+
+                if (OperatingSystem.IsWindows())
+                {
+                    var wLeafAds = await executor.WriteFileAsync(new NodeFileWriteRequest(binding, "leaf-link.txt:ads", "PWNED_FILE_ADS"), CancellationToken.None);
+                    var wDanglingAds = await executor.WriteFileAsync(new NodeFileWriteRequest(binding, "dangling.txt:ads", "PWNED_DANGLING_ADS"), CancellationToken.None);
+                    Check(!wLeafAds.Ok && wLeafAds.ErrorCode == "path_outside_work_root"
+                        && !wDanglingAds.Ok && wDanglingAds.ErrorCode == "path_outside_work_root"
+                        && !File.Exists(outsideNew),
+                        "Round4 BE P1-2 Windows blocks NTFS ADS writes through leaf and dangling symlinks");
+                }
+
+                // Round4 BE P2-1: file symlink as intermediate segment updates parentMissing properly without File/Directory mismatch or IOException
+                var okTargetPath = Path.Combine(workRoot, "ok-target.txt");
+                var otherTargetPath = Path.Combine(workRoot, "other-target.txt");
+                var fileLinkIntermediate = Path.Combine(workRoot, "file-link.txt");
+                await File.WriteAllTextAsync(okTargetPath, "OK_TARGET", Encoding.UTF8);
+                await File.WriteAllTextAsync(otherTargetPath, "OTHER_TARGET", Encoding.UTF8);
+                File.CreateSymbolicLink(fileLinkIntermediate, "ok-target.txt");
+
+                var rDirectFileDotDot = await executor.ReadFileAsync(new NodeFileReadRequest(binding, Path.Combine("ok-target.txt", "..", "other-target.txt"), 128), CancellationToken.None);
+                var rLinkFileDotDot = await executor.ReadFileAsync(new NodeFileReadRequest(binding, Path.Combine("file-link.txt", "..", "other-target.txt"), 128), CancellationToken.None);
+                var rLinkFileDot = await executor.ReadFileAsync(new NodeFileReadRequest(binding, Path.Combine("file-link.txt", "."), 128), CancellationToken.None);
+                var wLinkFileChild = await executor.WriteFileAsync(new NodeFileWriteRequest(binding, Path.Combine("file-link.txt", "child.txt"), "DATA"), CancellationToken.None);
+                var rLinkFileDirect = await executor.ReadFileAsync(new NodeFileReadRequest(binding, "file-link.txt", 128), CancellationToken.None);
+                Check(!rDirectFileDotDot.Ok && rDirectFileDotDot.ErrorCode == "path_outside_work_root"
+                    && !rLinkFileDotDot.Ok && rLinkFileDotDot.ErrorCode == "path_outside_work_root"
+                    && !rLinkFileDot.Ok && rLinkFileDot.ErrorCode == "path_outside_work_root"
+                    && !wLinkFileChild.Ok && wLinkFileChild.ErrorCode == "path_outside_work_root"
+                    && rLinkFileDirect.Ok && rLinkFileDirect.Content == "OK_TARGET",
+                    "Round4 BE P2-1 NodeLocalExecutor blocks ../child traversal through intermediate file symlink without IOException");
 
                 var loopA = Path.Combine(workRoot, "loop-a.txt");
                 var loopB = Path.Combine(workRoot, "loop-b.txt");

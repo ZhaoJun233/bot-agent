@@ -146,15 +146,22 @@ public sealed class NodeLocalExecutor : IDisposable
         var bytes = Encoding.UTF8.GetByteCount(req.Content);
         if (bytes > MaxWriteBytes) return new(false, bytes, "write_size_limit_exceeded");
 
-        var parent = Path.GetDirectoryName(resolved);
-        if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
-        if (!TryResolveContainedRealPath(resolved, _realWorkRoot, directoryOnly: false, requireSensitiveCheck: false, out var verifiedPath, out _)
-            || string.IsNullOrWhiteSpace(verifiedPath))
+        try
         {
-            return new(false, 0, "path_outside_work_root");
+            var parent = Path.GetDirectoryName(resolved);
+            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+            if (!TryResolveContainedRealPath(resolved, _realWorkRoot, directoryOnly: false, requireSensitiveCheck: false, out var verifiedPath, out _)
+                || string.IsNullOrWhiteSpace(verifiedPath))
+            {
+                return new(false, 0, "path_outside_work_root");
+            }
+            await File.WriteAllTextAsync(verifiedPath, req.Content, new UTF8Encoding(false), ct).ConfigureAwait(false);
+            return new(true, bytes, null);
         }
-        await File.WriteAllTextAsync(verifiedPath, req.Content, new UTF8Encoding(false), ct).ConfigureAwait(false);
-        return new(true, bytes, null);
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new(false, 0, "file_write_io_error");
+        }
     }
 
     public async ValueTask<TargetFileWriteResult> EditFileAsync(NodeFileEditRequest req, CancellationToken ct)
@@ -425,7 +432,7 @@ public sealed class NodeLocalExecutor : IDisposable
             return new(false, _targetId, string.Empty, null, suggested, Array.Empty<TargetDirectoryEntry>(), "path_forbidden");
         }
 
-        var rawRequested = string.IsNullOrWhiteSpace(req.RequestedPath) ? _realWorkRoot : req.RequestedPath.Trim();
+        var rawRequested = string.IsNullOrWhiteSpace(req.RequestedPath) ? _realWorkRoot : req.RequestedPath;
         if (!TryResolveContainedRealPath(rawRequested, _realWorkRoot, directoryOnly: true, requireSensitiveCheck: true, out var realDir, out var resolveError)
             || string.IsNullOrWhiteSpace(realDir))
         {
@@ -528,14 +535,13 @@ public sealed class NodeLocalExecutor : IDisposable
         if (string.IsNullOrWhiteSpace(path))
             return defaultToRoot ? _realWorkRoot : null;
 
-        var trimmed = path.Trim();
-        if (SensitiveDirectoryFilter.IsUncOrDevicePath(trimmed) || SensitiveDirectoryFilter.IsExtendedOrNtDevicePrefix(trimmed))
+        if (SensitiveDirectoryFilter.IsUncOrDevicePath(path) || SensitiveDirectoryFilter.IsExtendedOrNtDevicePrefix(path))
             return null;
 
         var basePhysicalDir = _realWorkRoot;
         if (!string.IsNullOrWhiteSpace(baseDir))
         {
-            if (!TryResolveContainedRealPath(baseDir.Trim(), _realWorkRoot, directoryOnly: true, requireSensitiveCheck: false, out var resolvedBase, out _)
+            if (!TryResolveContainedRealPath(baseDir, _realWorkRoot, directoryOnly: true, requireSensitiveCheck: false, out var resolvedBase, out _)
                 || string.IsNullOrWhiteSpace(resolvedBase))
             {
                 return null;
@@ -543,7 +549,7 @@ public sealed class NodeLocalExecutor : IDisposable
             basePhysicalDir = resolvedBase;
         }
 
-        if (!TryResolveContainedRealPath(trimmed, basePhysicalDir, directoryOnly: false, requireSensitiveCheck: false, out var realPath, out _)
+        if (!TryResolveContainedRealPath(path, basePhysicalDir, directoryOnly: false, requireSensitiveCheck: false, out var realPath, out _)
             || string.IsNullOrWhiteSpace(realPath))
         {
             return null;
@@ -620,7 +626,7 @@ public sealed class NodeLocalExecutor : IDisposable
         try
         {
             var enteredWorkRoot = IsWithinWorkRoot(SensitiveDirectoryFilter.TrimTrailingSeparatorsPreservingRoot(current));
-            var parentMissing = !Directory.Exists(current);
+            var parentMissing = directoryOnly ? !Directory.Exists(current) : (!Directory.Exists(current) && !File.Exists(current));
             foreach (var seg in segments)
             {
                 if (seg == ".")
@@ -641,7 +647,7 @@ public sealed class NodeLocalExecutor : IDisposable
                         return false;
                     }
                     current = SensitiveDirectoryFilter.StepParent(current);
-                    parentMissing = !Directory.Exists(current);
+                    parentMissing = directoryOnly ? !Directory.Exists(current) : (!Directory.Exists(current) && !File.Exists(current));
                     var normalizedStepped = SensitiveDirectoryFilter.TrimTrailingSeparatorsPreservingRoot(current);
                     if (enforceContainment && enteredWorkRoot && !IsWithinWorkRoot(normalizedStepped))
                     {
@@ -691,7 +697,7 @@ public sealed class NodeLocalExecutor : IDisposable
                 }
 
                 current = resolvedTarget!;
-                parentMissing = !Directory.Exists(current);
+                parentMissing = directoryOnly ? !Directory.Exists(current) : (!Directory.Exists(current) && !File.Exists(current));
                 enteredWorkRoot |= IsWithinWorkRoot(SensitiveDirectoryFilter.TrimTrailingSeparatorsPreservingRoot(current));
             }
 

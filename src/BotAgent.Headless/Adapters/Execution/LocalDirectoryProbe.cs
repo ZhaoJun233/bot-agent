@@ -23,11 +23,11 @@ internal static class LocalDirectoryProbe
         {
             rawCandidate = suggested.Count > 0
                 ? suggested[0]
-                : (string.IsNullOrWhiteSpace(defaultWorkingRoot) ? Directory.GetCurrentDirectory() : defaultWorkingRoot.Trim());
+                : (string.IsNullOrWhiteSpace(defaultWorkingRoot) ? Directory.GetCurrentDirectory() : defaultWorkingRoot);
         }
         else
         {
-            rawCandidate = requestedPath.Trim();
+            rawCandidate = requestedPath;
         }
 
         if (SensitiveDirectoryFilter.IsUncOrDevicePath(rawCandidate)
@@ -135,14 +135,14 @@ internal static class LocalDirectoryProbe
         void TryAdd(string? candidate)
         {
             if (string.IsNullOrWhiteSpace(candidate)) return;
-            var trimmed = candidate.Trim();
-            if (SensitiveDirectoryFilter.IsUncOrDevicePath(trimmed)
-                || SensitiveDirectoryFilter.IsExtendedOrNtDevicePrefix(trimmed)
-                || SensitiveDirectoryFilter.IsSensitivePath(trimmed))
+            var candidatePath = candidate;
+            if (SensitiveDirectoryFilter.IsUncOrDevicePath(candidatePath)
+                || SensitiveDirectoryFilter.IsExtendedOrNtDevicePrefix(candidatePath)
+                || SensitiveDirectoryFilter.IsSensitivePath(candidatePath))
             {
                 return;
             }
-            if (!TryResolveSafeRealDirectoryPath(trimmed, out var realPath, out var forbidden) || forbidden || string.IsNullOrWhiteSpace(realPath)) return;
+            if (!TryResolveSafeRealDirectoryPath(candidatePath, out var realPath, out var forbidden) || forbidden || string.IsNullOrWhiteSpace(realPath)) return;
             if (!IsReadableDirectory(realPath)) return;
             if (seen.Add(realPath)) roots.Add(realPath);
         }
@@ -214,8 +214,7 @@ internal static class LocalDirectoryProbe
         if (string.IsNullOrWhiteSpace(rawPath) || SensitiveDirectoryFilter.HasInvalidPathChars(rawPath))
             return false;
 
-        var trimmed = rawPath.Trim();
-        if (SensitiveDirectoryFilter.IsUncOrDevicePath(trimmed) || SensitiveDirectoryFilter.IsSensitivePath(trimmed))
+        if (SensitiveDirectoryFilter.IsUncOrDevicePath(rawPath) || SensitiveDirectoryFilter.IsSensitivePath(rawPath))
         {
             forbidden = true;
             return false;
@@ -223,9 +222,9 @@ internal static class LocalDirectoryProbe
 
         var hops = 0;
         var basePhysicalDir = string.Empty;
-        if (!SensitiveDirectoryFilter.TryDecomposeRawPath(trimmed, string.Empty, out _, out _))
+        if (!SensitiveDirectoryFilter.TryDecomposeRawPath(rawPath, string.Empty, out _, out _))
         {
-            if (SensitiveDirectoryFilter.IsExtendedOrNtDevicePrefix(trimmed))
+            if (SensitiveDirectoryFilter.IsExtendedOrNtDevicePrefix(rawPath))
             {
                 forbidden = true;
                 return false;
@@ -240,7 +239,7 @@ internal static class LocalDirectoryProbe
             basePhysicalDir = realCwd;
         }
 
-        return TryResolveSafeRealDirectoryPathCore(trimmed, basePhysicalDir, false, ref hops, out realPath, out forbidden);
+        return TryResolveSafeRealDirectoryPathCore(rawPath, basePhysicalDir, false, ref hops, out realPath, out forbidden);
     }
 
     private static bool TryResolveSafeRealDirectoryPathCore(
@@ -275,7 +274,7 @@ internal static class LocalDirectoryProbe
 
         try
         {
-            var parentMissing = !new DirectoryInfo(current).Exists;
+            var parentMissing = !new DirectoryInfo(current).Exists && !new FileInfo(current).Exists;
             foreach (var seg in segments)
             {
                 if (seg == ".")
@@ -296,7 +295,7 @@ internal static class LocalDirectoryProbe
                         return false;
                     }
                     current = SensitiveDirectoryFilter.StepParent(current);
-                    parentMissing = !new DirectoryInfo(current).Exists;
+                    parentMissing = !new DirectoryInfo(current).Exists && !new FileInfo(current).Exists;
                     if (SensitiveDirectoryFilter.IsUncOrDevicePath(current) || SensitiveDirectoryFilter.IsSensitivePath(current))
                     {
                         forbidden = true;
