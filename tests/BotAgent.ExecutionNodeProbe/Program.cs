@@ -580,6 +580,98 @@ public static class Program
                             && !nLoopRead.Ok && nLoopRead.ErrorCode == "path_outside_work_root";
                         Check(dotBypassOk,
                             $"Round2 BE P1-1 dot/loop checks lSshDot={lSshDot.ErrorCode} nSshDot={nSshDot.ErrorCode} nOutDot={nOutDotList.ErrorCode}/{nOutDotRead.ErrorCode} loop={lLoop.ErrorCode}/{nLoopList.ErrorCode}/{nLoopRead.ErrorCode}");
+
+                        // Round3 BE P1-1: hop/.. and hop/../backups lexical-folding bypass checks + pure decomposition + safe positive internal link check
+                        var decompPosixOk = SensitiveDirectoryFilter.TryDecomposeRawPath("hop/..", "/work", out var posixStart, out var posixSegs, isWindowsOverride: false)
+                            && posixStart == "/work" && posixSegs.Length == 2 && posixSegs[0] == "hop" && posixSegs[1] == "..";
+                        var decompWinExtOk = SensitiveDirectoryFilter.TryDecomposeRawPath(@"\\?\C:\work\hop\..\backups", @"C:\base", out var winStart, out var winSegs, isWindowsOverride: true)
+                            && winStart == @"C:\" && winSegs.SequenceEqual(["work", "hop", "..", "backups"]);
+                        var decompRejectsOk = !SensitiveDirectoryFilter.TrySanitizeRawLinkTarget(@"\\?\UNC\example.com\share", out _, isWindowsOverride: true)
+                            && !SensitiveDirectoryFilter.TrySanitizeRawLinkTarget(@"\\?\Volume{00000000-0000-0000-0000-000000000000}\work", out _, isWindowsOverride: true)
+                            && !SensitiveDirectoryFilter.TrySanitizeRawLinkTarget(@"\??\GLOBALROOT\Device", out _, isWindowsOverride: true)
+                            && !SensitiveDirectoryFilter.TrySanitizeRawLinkTarget("C:rel", out _, isWindowsOverride: true);
+                        Check(decompPosixOk && decompWinExtOk && decompRejectsOk,
+                            "Round3 BE P1-1 SensitiveDirectoryFilter preserves raw hop/.. segments and rejects UNC/Volume/device prefixes");
+
+                        var hopOutsideSub = Path.Combine(workRoot, "hop-outside-sub");
+                        var aliasOutDotDot = Path.Combine(workRoot, "alias-outside-dotdot");
+                        var aliasOutAbsDotDot = Path.Combine(workRoot, "alias-outside-abs-dotdot");
+                        var hopSshSub = Path.Combine(workRoot, "hop-ssh-sub");
+                        var aliasSshDotDot = Path.Combine(workRoot, "alias-ssh-dotdot");
+                        var opsLogsDir = Path.Combine(workRoot, "ops", "logs");
+                        var hopOpsLogs = Path.Combine(workRoot, "hop-ops-logs");
+                        var aliasOpsDotDotBak = Path.Combine(workRoot, "alias-ops-dotdot-bak");
+                        var aliasOpsAbsDotDotBak = Path.Combine(workRoot, "alias-ops-abs-dotdot-bak");
+                        var safeSubDir = Path.Combine(workRoot, "safe-sub");
+                        var safeToWorkspace = Path.Combine(safeSubDir, "to-workspace");
+                        Directory.CreateDirectory(opsLogsDir);
+                        Directory.CreateDirectory(safeSubDir);
+                        await File.WriteAllTextAsync(Path.Combine(safeWsDir, "ok.txt"), "SAFE_OK", Encoding.UTF8);
+
+                        Directory.CreateSymbolicLink(hopOutsideSub, outsideSubDir);
+                        Directory.CreateSymbolicLink(aliasOutDotDot, Path.Combine("hop-outside-sub", ".."));
+                        Directory.CreateSymbolicLink(aliasOutAbsDotDot, Path.Combine(workRoot, "hop-outside-sub", ".."));
+                        Directory.CreateSymbolicLink(hopSshSub, sshSubDir);
+                        Directory.CreateSymbolicLink(aliasSshDotDot, Path.Combine("hop-ssh-sub", ".."));
+                        Directory.CreateSymbolicLink(hopOpsLogs, opsLogsDir);
+                        Directory.CreateSymbolicLink(aliasOpsDotDotBak, Path.Combine("hop-ops-logs", "..", "backups"));
+                        Directory.CreateSymbolicLink(aliasOpsAbsDotDotBak, Path.Combine(workRoot, "hop-ops-logs", "..", "backups"));
+                        Directory.CreateSymbolicLink(safeToWorkspace, Path.Combine("..", "workspace-ok"));
+
+                        var lRootDotDot = await localContainer.ListDirectoriesAsync(workRoot);
+                        var nRootDotDot = executor.ListDirectories(new NodeListDirectoriesRequest(workRoot));
+                        var nOutDDList = executor.ListDirectories(new NodeListDirectoriesRequest("alias-outside-dotdot"));
+                        var nOutDDRead = await executor.ReadFileAsync(new NodeFileReadRequest(binding, Path.Combine("alias-outside-dotdot", "secret.txt"), 128), CancellationToken.None);
+                        var nOutDDWrite = await executor.WriteFileAsync(new NodeFileWriteRequest(binding, Path.Combine("alias-outside-dotdot", "pwned.txt"), "PWNED"), CancellationToken.None);
+                        var nOutDDEdit = await executor.EditFileAsync(new NodeFileEditRequest(binding, Path.Combine("alias-outside-dotdot", "secret.txt"), "ORIGINAL", "PWNED", false), CancellationToken.None);
+                        var nOutDDBind = executor.Bind("alias-outside-dotdot");
+                        var nOutAbsDDRead = await executor.ReadFileAsync(new NodeFileReadRequest(binding, Path.Combine("alias-outside-abs-dotdot", "secret.txt"), 128), CancellationToken.None);
+                        var nDirectDDList = executor.ListDirectories(new NodeListDirectoriesRequest(Path.Combine("hop-outside-sub", "..")));
+                        var nDirectDDRead = await executor.ReadFileAsync(new NodeFileReadRequest(binding, Path.Combine("hop-outside-sub", "..", "secret.txt"), 128), CancellationToken.None);
+                        var nDirectDDWrite = await executor.WriteFileAsync(new NodeFileWriteRequest(binding, Path.Combine("hop-outside-sub", "..", "pwned-direct.txt"), "PWNED"), CancellationToken.None);
+
+                        var lSshDD = await localContainer.ListDirectoriesAsync(aliasSshDotDot);
+                        var nSshDD = executor.ListDirectories(new NodeListDirectoriesRequest("alias-ssh-dotdot"));
+                        var lOpsDD = await localContainer.ListDirectoriesAsync(aliasOpsDotDotBak);
+                        var nOpsDD = executor.ListDirectories(new NodeListDirectoriesRequest("alias-ops-dotdot-bak"));
+                        var lOpsAbsDD = await localContainer.ListDirectoriesAsync(aliasOpsAbsDotDotBak);
+                        var nOpsAbsDD = executor.ListDirectories(new NodeListDirectoriesRequest("alias-ops-abs-dotdot-bak"));
+                        var lDirectOpsDD = await localContainer.ListDirectoriesAsync(Path.Combine(hopOpsLogs, "..", "backups"));
+                        var nDirectOpsDD = executor.ListDirectories(new NodeListDirectoriesRequest(Path.Combine("hop-ops-logs", "..", "backups")));
+
+                        var safeRead = await executor.ReadFileAsync(new NodeFileReadRequest(binding, Path.Combine("safe-sub", "to-workspace", "ok.txt"), 128), CancellationToken.None);
+                        var lSafeList = await localContainer.ListDirectoriesAsync(safeSubDir);
+                        var nSafeList = executor.ListDirectories(new NodeListDirectoriesRequest("safe-sub"));
+
+                        var escapeAOk = !nRootDotDot.Directories.Any(d => d.Name is "alias-outside-dotdot" or "alias-outside-abs-dotdot" or "hop-outside-sub")
+                            && !nOutDDList.Ok && nOutDDList.ErrorCode == "path_outside_work_root"
+                            && !nOutDDRead.Ok && nOutDDRead.ErrorCode == "path_outside_work_root"
+                            && !nOutDDWrite.Ok && nOutDDWrite.ErrorCode == "path_outside_work_root"
+                            && !nOutDDEdit.Ok && nOutDDEdit.ErrorCode == "path_outside_work_root"
+                            && nOutDDBind.Cwd == binding.Cwd
+                            && !nOutAbsDDRead.Ok && nOutAbsDDRead.ErrorCode == "path_outside_work_root"
+                            && !nDirectDDList.Ok && nDirectDDList.ErrorCode == "path_outside_work_root"
+                            && !nDirectDDRead.Ok && nDirectDDRead.ErrorCode == "path_outside_work_root"
+                            && !nDirectDDWrite.Ok && nDirectDDWrite.ErrorCode == "path_outside_work_root"
+                            && await File.ReadAllTextAsync(outsideFile, Encoding.UTF8) == "ORIGINAL_OUTSIDE_SECRET"
+                            && !File.Exists(Path.Combine(outsideDir, "pwned.txt"))
+                            && !File.Exists(Path.Combine(outsideDir, "pwned-direct.txt"));
+                        var escapeBOk = !lRootDotDot.Directories.Any(d => d.Name is "alias-ssh-dotdot" or "alias-ops-dotdot-bak" or "alias-ops-abs-dotdot-bak")
+                            && !nRootDotDot.Directories.Any(d => d.Name is "alias-ssh-dotdot" or "alias-ops-dotdot-bak" or "alias-ops-abs-dotdot-bak")
+                            && !lSshDD.Ok && lSshDD.ErrorCode == "path_forbidden"
+                            && !nSshDD.Ok && nSshDD.ErrorCode == "path_forbidden"
+                            && !lOpsDD.Ok && lOpsDD.ErrorCode == "path_forbidden"
+                            && !nOpsDD.Ok && nOpsDD.ErrorCode == "path_forbidden"
+                            && !lOpsAbsDD.Ok && lOpsAbsDD.ErrorCode == "path_forbidden"
+                            && !nOpsAbsDD.Ok && nOpsAbsDD.ErrorCode == "path_forbidden"
+                            && !lDirectOpsDD.Ok && lDirectOpsDD.ErrorCode == "path_forbidden"
+                            && !nDirectOpsDD.Ok && nDirectOpsDD.ErrorCode == "path_forbidden";
+                        var positiveOk = safeRead.Ok && safeRead.Content == "SAFE_OK"
+                            && lSafeList.Ok && lSafeList.Directories.Any(d => d.Name == "to-workspace" && d.HasWorkspaceMarker && d.FullPath.EndsWith("workspace-ok", StringComparison.OrdinalIgnoreCase))
+                            && nSafeList.Ok && nSafeList.Directories.Any(d => d.Name == "to-workspace" && d.HasWorkspaceMarker && d.FullPath.EndsWith("workspace-ok", StringComparison.OrdinalIgnoreCase));
+
+                        Check(escapeAOk && escapeBOk && positiveOk,
+                            $"Round3 BE P1-1 hop/.. escapeA={escapeAOk} escapeB={escapeBOk} positive={positiveOk}");
                     }
                     else
                     {

@@ -18,26 +18,26 @@ internal static class LocalDirectoryProbe
         if (!string.IsNullOrEmpty(requestedPath) && SensitiveDirectoryFilter.HasInvalidPathChars(requestedPath))
             return Failure(targetId, string.Empty, null, suggested, "invalid_path");
 
-        string resolved;
+        string rawCandidate;
         if (string.IsNullOrWhiteSpace(requestedPath))
         {
-            resolved = suggested.Count > 0
+            rawCandidate = suggested.Count > 0
                 ? suggested[0]
                 : (string.IsNullOrWhiteSpace(defaultWorkingRoot) ? Directory.GetCurrentDirectory() : defaultWorkingRoot.Trim());
         }
         else
         {
-            var trimmed = requestedPath.Trim();
-            if (SensitiveDirectoryFilter.IsUncOrDevicePath(trimmed))
-                return Failure(targetId, string.Empty, null, suggested, "path_forbidden");
-            if (!TryGetFullPath(trimmed, out resolved))
-                return Failure(targetId, string.Empty, null, suggested, "invalid_path");
+            rawCandidate = requestedPath.Trim();
         }
 
-        if (SensitiveDirectoryFilter.IsUncOrDevicePath(resolved) || SensitiveDirectoryFilter.IsSensitivePath(resolved))
+        if (SensitiveDirectoryFilter.IsUncOrDevicePath(rawCandidate)
+            || SensitiveDirectoryFilter.IsExtendedOrNtDevicePrefix(rawCandidate)
+            || SensitiveDirectoryFilter.IsSensitivePath(rawCandidate))
+        {
             return Failure(targetId, string.Empty, null, suggested, "path_forbidden");
+        }
 
-        if (!TryResolveSafeRealDirectoryPath(resolved, out var realPath, out var forbidden) || realPath is null)
+        if (!TryResolveSafeRealDirectoryPath(rawCandidate, out var realPath, out var forbidden) || realPath is null)
         {
             if (forbidden)
                 return Failure(targetId, string.Empty, null, suggested, "path_forbidden");
@@ -46,7 +46,7 @@ internal static class LocalDirectoryProbe
 
         var dirInfo = new DirectoryInfo(realPath);
         if (!dirInfo.Exists)
-            return Failure(targetId, resolved, SafeParent(new DirectoryInfo(resolved)), suggested, "directory_not_found");
+            return Failure(targetId, dirInfo.FullName, SafeParent(dirInfo), suggested, "directory_not_found");
 
         var entries = ReadDirectSubdirectories(dirInfo);
         return new TargetDirectoryListResult(
@@ -76,7 +76,8 @@ internal static class LocalDirectoryProbe
                     continue;
                 }
 
-                if (IsReparsePointOrLink(sub))
+                var targetSub = sub;
+                if (IsReparsePointOrLink(sub, new FileInfo(sub.FullName)))
                 {
                     if (!TryResolveSafeRealDirectoryPath(sub.FullName, out var realSub, out var forbidden)
                         || forbidden
@@ -85,9 +86,13 @@ internal static class LocalDirectoryProbe
                     {
                         continue;
                     }
+
+                    targetSub = new DirectoryInfo(realSub);
+                    if (!targetSub.Exists)
+                        continue;
                 }
 
-                items.Add(new TargetDirectoryEntry(sub.Name, sub.FullName, HasWorkspaceMarker(sub)));
+                items.Add(new TargetDirectoryEntry(sub.Name, targetSub.FullName, HasWorkspaceMarker(targetSub)));
             }
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or SecurityException)
@@ -131,10 +136,13 @@ internal static class LocalDirectoryProbe
         {
             if (string.IsNullOrWhiteSpace(candidate)) return;
             var trimmed = candidate.Trim();
-            if (SensitiveDirectoryFilter.IsUncOrDevicePath(trimmed)) return;
-            if (!TryGetFullPath(trimmed, out var full)) return;
-            if (SensitiveDirectoryFilter.IsUncOrDevicePath(full) || SensitiveDirectoryFilter.IsSensitivePath(full)) return;
-            if (!TryResolveSafeRealDirectoryPath(full, out var realPath, out var forbidden) || forbidden || string.IsNullOrWhiteSpace(realPath)) return;
+            if (SensitiveDirectoryFilter.IsUncOrDevicePath(trimmed)
+                || SensitiveDirectoryFilter.IsExtendedOrNtDevicePrefix(trimmed)
+                || SensitiveDirectoryFilter.IsSensitivePath(trimmed))
+            {
+                return;
+            }
+            if (!TryResolveSafeRealDirectoryPath(trimmed, out var realPath, out var forbidden) || forbidden || string.IsNullOrWhiteSpace(realPath)) return;
             if (!IsReadableDirectory(realPath)) return;
             if (seen.Add(realPath)) roots.Add(realPath);
         }
@@ -185,12 +193,13 @@ internal static class LocalDirectoryProbe
             : null;
     }
 
-    private static bool IsReparsePointOrLink(DirectoryInfo dir)
+    private static bool IsReparsePointOrLink(DirectoryInfo dir, FileInfo file)
     {
         try
         {
-            if (dir.LinkTarget is not null) return true;
-            return dir.Exists && dir.Attributes.HasFlag(FileAttributes.ReparsePoint);
+            if (dir.LinkTarget is not null || file.LinkTarget is not null) return true;
+            if (dir.Exists && dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) return true;
+            return file.Exists && file.Attributes.HasFlag(FileAttributes.ReparsePoint);
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or SecurityException)
         {
@@ -198,21 +207,67 @@ internal static class LocalDirectoryProbe
         }
     }
 
-    internal static bool TryResolveSafeRealDirectoryPath(string fullPath, out string? realPath, out bool forbidden)
+    internal static bool TryResolveSafeRealDirectoryPath(string rawPath, out string? realPath, out bool forbidden)
     {
+        realPath = null;
+        forbidden = false;
+        if (string.IsNullOrWhiteSpace(rawPath) || SensitiveDirectoryFilter.HasInvalidPathChars(rawPath))
+            return false;
+
+        var trimmed = rawPath.Trim();
+        if (SensitiveDirectoryFilter.IsUncOrDevicePath(trimmed) || SensitiveDirectoryFilter.IsSensitivePath(trimmed))
+        {
+            forbidden = true;
+            return false;
+        }
+
         var hops = 0;
-        return TryResolveSafeRealDirectoryPathCore(fullPath, ref hops, out realPath, out forbidden);
+        var basePhysicalDir = string.Empty;
+        if (!SensitiveDirectoryFilter.TryDecomposeRawPath(trimmed, string.Empty, out _, out _))
+        {
+            if (SensitiveDirectoryFilter.IsExtendedOrNtDevicePrefix(trimmed))
+            {
+                forbidden = true;
+                return false;
+            }
+            if (!TryResolveSafeRealDirectoryPathCore(Directory.GetCurrentDirectory(), string.Empty, false, ref hops, out var realCwd, out var cwdForbidden)
+                || cwdForbidden
+                || string.IsNullOrWhiteSpace(realCwd))
+            {
+                forbidden = cwdForbidden;
+                return false;
+            }
+            basePhysicalDir = realCwd;
+        }
+
+        return TryResolveSafeRealDirectoryPathCore(trimmed, basePhysicalDir, false, ref hops, out realPath, out forbidden);
     }
 
     private static bool TryResolveSafeRealDirectoryPathCore(
-        string fullPath,
+        string rawPath,
+        string basePhysicalDir,
+        bool isLinkHop,
         ref int hops,
         out string? realPath,
         out bool forbidden)
     {
         realPath = null;
         forbidden = false;
-        if (SensitiveDirectoryFilter.IsUncOrDevicePath(fullPath) || SensitiveDirectoryFilter.IsSensitivePath(fullPath))
+        if (SensitiveDirectoryFilter.IsSensitivePath(rawPath))
+        {
+            forbidden = true;
+            return false;
+        }
+
+        if (!SensitiveDirectoryFilter.TryDecomposeRawPath(rawPath, basePhysicalDir, out var current, out var segments))
+        {
+            forbidden = isLinkHop
+                || SensitiveDirectoryFilter.IsUncOrDevicePath(rawPath)
+                || SensitiveDirectoryFilter.IsExtendedOrNtDevicePrefix(rawPath);
+            return false;
+        }
+
+        if (SensitiveDirectoryFilter.IsUncOrDevicePath(current) || SensitiveDirectoryFilter.IsSensitivePath(current))
         {
             forbidden = true;
             return false;
@@ -220,28 +275,43 @@ internal static class LocalDirectoryProbe
 
         try
         {
-            var root = Path.GetPathRoot(fullPath);
-            if (string.IsNullOrEmpty(root))
-                return false;
-
-            var current = root;
-            var relative = Path.GetRelativePath(root, fullPath);
-            if (relative == ".")
+            var parentMissing = !new DirectoryInfo(current).Exists;
+            foreach (var seg in segments)
             {
-                realPath = current;
-                return true;
-            }
+                if (seg == ".")
+                {
+                    if (!parentMissing && new FileInfo(current).Exists && !new DirectoryInfo(current).Exists)
+                    {
+                        forbidden = true;
+                        return false;
+                    }
+                    continue;
+                }
 
-            var parentMissing = false;
-            foreach (var seg in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
-            {
-                if (seg == ".") continue;
                 if (seg == "..")
+                {
+                    if (!parentMissing && new FileInfo(current).Exists && !new DirectoryInfo(current).Exists)
+                    {
+                        forbidden = true;
+                        return false;
+                    }
+                    current = SensitiveDirectoryFilter.StepParent(current);
+                    parentMissing = !new DirectoryInfo(current).Exists;
+                    if (SensitiveDirectoryFilter.IsUncOrDevicePath(current) || SensitiveDirectoryFilter.IsSensitivePath(current))
+                    {
+                        forbidden = true;
+                        return false;
+                    }
+                    continue;
+                }
+
+                if (!parentMissing && new FileInfo(current).Exists && !new DirectoryInfo(current).Exists)
                 {
                     forbidden = true;
                     return false;
                 }
 
+                var parentDir = current;
                 current = Path.Combine(current, seg);
                 if (SensitiveDirectoryFilter.IsSensitivePath(current) || SensitiveDirectoryFilter.IsUncOrDevicePath(current))
                 {
@@ -253,9 +323,10 @@ internal static class LocalDirectoryProbe
                     continue;
 
                 var dir = new DirectoryInfo(current);
-                if (!IsReparsePointOrLink(dir))
+                var file = new FileInfo(current);
+                if (!IsReparsePointOrLink(dir, file))
                 {
-                    if (!dir.Exists)
+                    if (!dir.Exists && !file.Exists)
                         parentMissing = true;
                     continue;
                 }
@@ -266,11 +337,10 @@ internal static class LocalDirectoryProbe
                     return false;
                 }
 
-                // Resolve one hop and recursively scan normalizedTarget from its root so Linux intermediate symlinks (e.g. hop/.) cannot bypass.
-                var target = dir.ResolveLinkTarget(returnFinalTarget: false);
-                if (target is null
-                    || !SensitiveDirectoryFilter.TryNormalizeLinkTargetPath(target.FullName, out var normalizedTarget)
-                    || !TryResolveSafeRealDirectoryPathCore(normalizedTarget, ref hops, out var resolvedTarget, out var targetForbidden)
+                // Expand unfolded LinkTarget from physical parent so intermediate symlinks before `..` (e.g. hop/..) cannot fold away.
+                var rawTarget = dir.LinkTarget ?? file.LinkTarget;
+                if (string.IsNullOrWhiteSpace(rawTarget)
+                    || !TryResolveSafeRealDirectoryPathCore(rawTarget, parentDir, true, ref hops, out var resolvedTarget, out var targetForbidden)
                     || targetForbidden
                     || string.IsNullOrWhiteSpace(resolvedTarget)
                     || !new DirectoryInfo(resolvedTarget).Exists)
@@ -280,9 +350,16 @@ internal static class LocalDirectoryProbe
                 }
 
                 current = resolvedTarget;
+                parentMissing = false;
             }
 
+            current = SensitiveDirectoryFilter.TrimTrailingSeparatorsPreservingRoot(current);
             if (SensitiveDirectoryFilter.IsUncOrDevicePath(current) || SensitiveDirectoryFilter.IsSensitivePath(current))
+            {
+                forbidden = true;
+                return false;
+            }
+            if (!parentMissing && new FileInfo(current).Exists && !new DirectoryInfo(current).Exists)
             {
                 forbidden = true;
                 return false;
@@ -294,20 +371,6 @@ internal static class LocalDirectoryProbe
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or SecurityException)
         {
             forbidden = true;
-            return false;
-        }
-    }
-
-    private static bool TryGetFullPath(string raw, out string fullPath)
-    {
-        fullPath = string.Empty;
-        try
-        {
-            fullPath = Path.GetFullPath(raw);
-            return true;
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-        {
             return false;
         }
     }

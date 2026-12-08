@@ -53,6 +53,149 @@ public static class SensitiveDirectoryFilter
             && trimmed.StartsWith("//", StringComparison.Ordinal);
     }
 
+    public static bool IsExtendedOrNtDevicePrefix(string? path, bool? isWindowsOverride = null)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var trimmed = path.Trim();
+        var isWindows = isWindowsOverride ?? OperatingSystem.IsWindows();
+        return trimmed.StartsWith(@"\\?\", StringComparison.Ordinal)
+            || trimmed.StartsWith("//?/", StringComparison.Ordinal)
+            || (isWindows && trimmed.StartsWith(@"\??\", StringComparison.Ordinal));
+    }
+
+    public static bool TrySanitizeRawLinkTarget(string? rawTarget, out string sanitized, bool? isWindowsOverride = null)
+    {
+        sanitized = string.Empty;
+        if (string.IsNullOrWhiteSpace(rawTarget) || HasInvalidPathChars(rawTarget))
+            return false;
+
+        var trimmed = rawTarget.Trim();
+        var isWindows = isWindowsOverride ?? OperatingSystem.IsWindows();
+        if (trimmed.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("//?/UNC/", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("//?/Volume{", StringComparison.OrdinalIgnoreCase)
+            || (isWindows && (trimmed.StartsWith(@"\??\UNC\", StringComparison.OrdinalIgnoreCase)
+                || trimmed.StartsWith(@"\??\Volume{", StringComparison.OrdinalIgnoreCase))))
+        {
+            return false;
+        }
+
+        if (IsExtendedOrNtDevicePrefix(trimmed, isWindows))
+        {
+            if (isWindows && trimmed.Length >= 6 && char.IsAsciiLetter(trimmed[4]) && trimmed[5] == ':')
+            {
+                if (trimmed.Length == 6) trimmed = trimmed[4..] + "\\";
+                else if (trimmed[6] is '\\' or '/') trimmed = trimmed[4..];
+                else return false;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        if (IsUncOrDevicePath(trimmed, isWindows))
+            return false;
+
+        if (isWindows && trimmed.Length >= 2 && char.IsAsciiLetter(trimmed[0]) && trimmed[1] == ':'
+            && (trimmed.Length == 2 || (trimmed[2] != '\\' && trimmed[2] != '/')))
+        {
+            return false;
+        }
+
+        sanitized = trimmed;
+        return true;
+    }
+
+    public static bool TryDecomposeRawPath(
+        string? rawPath,
+        string basePhysicalDir,
+        out string startDir,
+        out string[] segments,
+        bool? isWindowsOverride = null)
+    {
+        startDir = string.Empty;
+        segments = Array.Empty<string>();
+        var isWindows = isWindowsOverride ?? OperatingSystem.IsWindows();
+        if (!TrySanitizeRawLinkTarget(rawPath, out var clean, isWindows))
+            return false;
+
+        var seps = isWindows ? new[] { '\\', '/' } : new[] { '/' };
+        if (isWindows)
+        {
+            if (clean.Length >= 3 && char.IsAsciiLetter(clean[0]) && clean[1] == ':' && (clean[2] == '\\' || clean[2] == '/'))
+            {
+                startDir = $"{char.ToUpperInvariant(clean[0])}:\\";
+                segments = clean[3..].Split(seps, StringSplitOptions.RemoveEmptyEntries);
+                return true;
+            }
+
+            if (clean[0] == '\\' || clean[0] == '/')
+            {
+                var baseClean = basePhysicalDir.Trim();
+                if (baseClean.Length < 2 || !char.IsAsciiLetter(baseClean[0]) || baseClean[1] != ':')
+                    return false;
+                startDir = $"{char.ToUpperInvariant(baseClean[0])}:\\";
+                segments = clean[1..].Split(seps, StringSplitOptions.RemoveEmptyEntries);
+                return true;
+            }
+
+            if (string.IsNullOrWhiteSpace(basePhysicalDir))
+                return false;
+            startDir = TrimTrailingSeparatorsPreservingRoot(basePhysicalDir, isWindows);
+            segments = clean.Split(seps, StringSplitOptions.RemoveEmptyEntries);
+            return true;
+        }
+
+        if (clean[0] == '/')
+        {
+            startDir = "/";
+            segments = clean.Split(seps, StringSplitOptions.RemoveEmptyEntries);
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(basePhysicalDir))
+            return false;
+        startDir = TrimTrailingSeparatorsPreservingRoot(basePhysicalDir, isWindows);
+        segments = clean.Split(seps, StringSplitOptions.RemoveEmptyEntries);
+        return true;
+    }
+
+    public static string TrimTrailingSeparatorsPreservingRoot(string path, bool? isWindowsOverride = null)
+    {
+        var trimmed = path.Trim();
+        var isWindows = isWindowsOverride ?? OperatingSystem.IsWindows();
+        if (isWindows)
+        {
+            var stripped = trimmed.TrimEnd('\\', '/');
+            if (stripped.Length == 2 && char.IsAsciiLetter(stripped[0]) && stripped[1] == ':')
+                return stripped + "\\";
+            return stripped;
+        }
+        return trimmed == "/" ? "/" : trimmed.TrimEnd('/');
+    }
+
+    public static string StepParent(string physicalPath, bool? isWindowsOverride = null)
+    {
+        var isWindows = isWindowsOverride ?? OperatingSystem.IsWindows();
+        var normalized = TrimTrailingSeparatorsPreservingRoot(physicalPath, isWindows);
+        if (isWindows)
+        {
+            if (normalized.Length == 3 && char.IsAsciiLetter(normalized[0]) && normalized[1] == ':' && normalized[2] == '\\')
+                return normalized;
+            var sepIdx = normalized.LastIndexOfAny(['\\', '/']);
+            if (sepIdx < 0) return normalized;
+            if (sepIdx == 2 && char.IsAsciiLetter(normalized[0]) && normalized[1] == ':')
+                return normalized[..3];
+            return normalized[..sepIdx];
+        }
+
+        if (normalized == "/") return "/";
+        var idx = normalized.LastIndexOf('/');
+        return idx <= 0 ? "/" : normalized[..idx];
+    }
+
     public static bool TryNormalizeLinkTargetPath(string? targetPath, out string normalized)
     {
         normalized = string.Empty;
