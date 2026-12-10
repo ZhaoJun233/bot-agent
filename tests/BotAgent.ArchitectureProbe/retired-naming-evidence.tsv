@@ -6,7 +6,7 @@ build/package-release.py	85CF108883B4BB9934CDB439176F0BDCFC46229E6EB767457CC9D56
 docs/decisions/0001-composition-root-assembly-split.md	509BB55655521B46ADA698023FFCB9945278F029B7FDD0318E79F3F103156BC2	Historical release command, not an active deployment tool.
 docs/decisions/0008-incremental-persistence-io-isolation-and-turn-context.md	816B84C8FFC4D243DCF139A6AEA053A53C167F06CEFB454F3CC46B7CA6934D3E	Historical architecture record.
 docs/decisions/0011-plugin-spi-v2-legacy-retirement-and-testkit.md	D6BA29261587305B9DF7B8A46A5B93A795A12E370FE3708B19EC060B7091D696	Historical architecture record.
-docs/decisions/0017-legacy-naming-retirement.md	483AD8C13B0C1D36D12E495568C924904722D3FA558EB90A6F0E23880874082B	Naming retirement decision and migration obligations.
+docs/decisions/0017-legacy-naming-retirement.md	CD4ECE6AA5D4AC51E07E184726677E9442453A931E2358CC29A41602E98365B4	Naming retirement decision and migration obligations.
 src/BotAgent.Core/Domain/Rendering/ReplyAuditRules.cs	3AE285EC8E8A25667513331922842C8BFAD6C405C288B6568136EACA887E1931	Outbound data-loss prevention fingerprints.
 src/BotAgent.Headless/Host/StartupLegacyNamingGuard.cs	89E35777124F2A134D7B8D79E6C2E89D46085B480205A7753C320A2DF53C8963	Refuse old process keys or an orphaned database.
 src/BotAgent.Headless/Services/LogRotation.cs	53F2D3C7A92931DD8D5916998BC42FA492A8BA1F8C36DBCDF1852BE5FA443857	Q8: rotate or sweep expired historical archives only.
