@@ -149,7 +149,7 @@ internal static class ConfigurationContractTests
                     command.CommandText = "PRAGMA user_version";
                     // Physical migrations, including v15's independent metering and v16's agent session kernel, commit before
                     // the configuration module is written. Module state must still roll back.
-                    Check(Convert.ToInt64(command.ExecuteScalar()) == 19, "physical revision advanced only by the migration");
+                    Check(Convert.ToInt64(command.ExecuteScalar()) == 20, "physical revision advanced only by the migration");
                     StorageDatabase.Exec(connection, "DROP TRIGGER synthetic_module_fault;");
                 }
                 StorageDatabase.Initialize(path);
@@ -182,7 +182,7 @@ internal static class ConfigurationContractTests
     {
         var root = Path.Combine(Path.GetTempPath(), "botagent-configuration-governance-" + Guid.NewGuid().ToString("N"));
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
         var passed = 0;
         void Check(bool condition, string label) { if (!condition) throw new InvalidOperationException(label); passed++; }
         try
@@ -222,7 +222,7 @@ internal static class ConfigurationContractTests
                     "real receipt UTF8 budget holds at capacity"); // 5
                 var restore = Path.Combine(root, "capacity-restore");
                 Directory.CreateDirectory(Path.Combine(restore, "data"));
-                File.Copy(AppDatabase.VacuumIntoBackup(), Path.Combine(restore, "data", "qqchat.db"));
+                File.Copy(AppDatabase.VacuumIntoBackup(), Path.Combine(restore, "data", "botagent.db"));
                 var start = new ProcessStartInfo("dotnet")
                 { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
                 start.ArgumentList.Add(typeof(ConfigurationContractTests).Assembly.Location);
@@ -302,7 +302,7 @@ internal static class ConfigurationContractTests
                     "claims never mutate user configuration or secrets"); // 13
                 var restore = Path.Combine(root, "claim-restore");
                 Directory.CreateDirectory(Path.Combine(restore, "data"));
-                File.Copy(AppDatabase.VacuumIntoBackup(), Path.Combine(restore, "data", "qqchat.db"));
+                File.Copy(AppDatabase.VacuumIntoBackup(), Path.Combine(restore, "data", "botagent.db"));
                 var start = new ProcessStartInfo("dotnet")
                 { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
                 start.ArgumentList.Add(typeof(ConfigurationContractTests).Assembly.Location);
@@ -348,7 +348,7 @@ internal static class ConfigurationContractTests
             || !string.Equals(Path.GetDirectoryName(parent), Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
             return 1;
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", full);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", full);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", full);
         var passed = 0;
         void Check(bool condition, string label) { if (!condition) throw new InvalidOperationException(label); passed++; }
         try
@@ -413,7 +413,7 @@ internal static class ConfigurationContractTests
             || !string.Equals(Path.GetDirectoryName(parent), Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
             return 1;
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", full);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", full);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", full);
         var passed = 0;
         void Check(bool condition, string label) { if (!condition) throw new InvalidOperationException(label); passed++; }
         try
@@ -503,7 +503,7 @@ internal static class ConfigurationContractTests
             Environment.SetEnvironmentVariable(name, null);
         var root = Path.Combine(Path.GetTempPath(), "botagent-configuration-module-" + Guid.NewGuid().ToString("N"));
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
         Environment.SetEnvironmentVariable("BOTAGENT_FEISHU_VERIFICATION_TOKEN", "synthetic-environment-seed");
         var passed = 0;
         void Check(bool condition, string label)
@@ -626,7 +626,7 @@ internal static class ConfigurationContractTests
                         "actual explicit Delete commits irreversible seed suppression marker");
                     var restore = Path.Combine(root, "token-restore");
                     Directory.CreateDirectory(Path.Combine(restore, "data"));
-                    File.Copy(AppDatabase.VacuumIntoBackup(), Path.Combine(restore, "data", "qqchat.db"));
+                    File.Copy(AppDatabase.VacuumIntoBackup(), Path.Combine(restore, "data", "botagent.db"));
                     var start = new ProcessStartInfo("dotnet")
                     { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
                     start.ArgumentList.Add(typeof(ConfigurationContractTests).Assembly.Location);
@@ -682,7 +682,7 @@ internal static class ConfigurationContractTests
             || name.StartsWith("OPENAI_", StringComparison.OrdinalIgnoreCase)).ToArray())
             Environment.SetEnvironmentVariable(name, null);
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", full);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", full);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", full);
         Environment.SetEnvironmentVariable("BOTAGENT_FEISHU_VERIFICATION_TOKEN", "synthetic-restart-environment");
         var passed = 0;
         void Check(bool condition) { if (!condition) throw new InvalidOperationException("synthetic_token_restart_assertion"); passed++; }
@@ -729,7 +729,7 @@ internal static class ConfigurationContractTests
     {
         var root = Path.Combine(Path.GetTempPath(), "botagent-configuration-module-" + Guid.NewGuid().ToString("N"));
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
         var passed = 0;
         void Check(bool condition, string label)
         {
@@ -837,9 +837,9 @@ internal static class ConfigurationContractTests
             Console.WriteLine("PASS configuration real Host adapter " + label);
         }
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
-        foreach (var name in new[] { "BOTAGENT_MODEL", "QQCHAT_MODEL", "OPENAI_MODEL",
-            "BOTAGENT_BASE_URL", "QQCHAT_BASE_URL", "OPENAI_BASE_URL" })
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
+        foreach (var name in new[] { "BOTAGENT_MODEL", "OPENAI_MODEL",
+            "BOTAGENT_BASE_URL", "OPENAI_BASE_URL" })
             Environment.SetEnvironmentVariable(name, null);
         Environment.SetEnvironmentVariable("BOTAGENT_MODEL", "synthetic-env-model");
         Environment.SetEnvironmentVariable("BOTAGENT_BASE_URL", "https://example.com/env");
@@ -895,7 +895,7 @@ internal static class ConfigurationContractTests
             var noChanges = await StorageConfiguration.ConfigurationStorageBridge.SaveLegacyAsync(store, caller,
                 empty.Key, empty.Changes, empty.Secrets);
             Check(noChanges.Code == ConfigurationResultCode.NoChanges && noChanges.CurrentVersion.Value == initialVersion
-                && providers.Find("primary")?.SecretKeyRef == "env:QQCHAT_API_KEY", "all Keep cannot rewrite empty primary binding");
+                && providers.Find("primary")?.SecretKeyRef == "env:BOTAGENT_API_KEY", "all Keep cannot rewrite empty primary binding");
             Check(read.Code == ConfigurationResultCode.Ok && read.View is not null && read.Fields.Length == 128
                 && read.Fields.Select(rule => (int)rule.Id).Distinct().Count() == 128
                 && !read.Fields.Any(rule => rule.Id is ConfigurationFieldId.AgentDevices or ConfigurationFieldId.AgentMaxQueued
@@ -930,7 +930,7 @@ internal static class ConfigurationContractTests
                 "user facts differ from actual un-applied runtime");
             var existingPrimary = providers.Find("primary")!;
             SeedSyntheticProviderMetadata(new(existingPrimary.Id, existingPrimary.Priority, existingPrimary.Name,
-                existingPrimary.BaseUrl, existingPrimary.ModelName, "env:QQCHAT_API_KEY", existingPrimary.IsEnabled));
+                existingPrimary.BaseUrl, existingPrimary.ModelName, "env:BOTAGENT_API_KEY", existingPrimary.IsEnabled));
             using var rotated = SensitiveInput.FromUtf8(Encoding.UTF8.GetBytes("synthetic-host-rotated"));
             var rotation = await store.SaveAsync(caller, Request(secrets: ImmutableArray.Create(
                 SecretEdit.Replace(WritableSecretSlot.ModelApiKey, rotated))));
@@ -989,7 +989,7 @@ internal static class ConfigurationContractTests
             var denied = await store.ReadAsync(caller, ConfigurationReadKind.Editable);
             Check(denied.Code == ConfigurationResultCode.Forbidden && denied.View is null
                 && (await store.SaveAsync(caller, Request())).Code == ConfigurationResultCode.Forbidden, "trusted authorization denies forged flags");
-            Check(AppDatabase.FilePath == StorageDatabase.FilePath && StorageDatabase.Scalar<long>("PRAGMA user_version") == 19,
+            Check(AppDatabase.FilePath == StorageDatabase.FilePath && StorageDatabase.Scalar<long>("PRAGMA user_version") == 20,
                 "real adapter uses the sole bound Storage database");
             Console.WriteLine($"CFG_CHILD host passed={passed} failed=0");
             return 0;
@@ -1025,7 +1025,7 @@ internal static class ConfigurationContractTests
             passed++;
         }
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", full);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", full);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", full);
         try
         {
             ClockBindings.InitializePlatforms();
@@ -1257,7 +1257,7 @@ internal static class ConfigurationContractTests
     {
         var root = Path.Combine(Path.GetTempPath(), "botagent-configuration-publish-" + Guid.NewGuid().ToString("N"));
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
         var passed = 0;
         void Check(bool condition, string label)
         {
@@ -1413,7 +1413,7 @@ internal static class ConfigurationContractTests
     private static async Task<int?> ConfigurationHttpChildAsync()
     {
         var root = Path.Combine(Path.GetTempPath(), "botagent-configuration-http-" + Guid.NewGuid().ToString("N"));
-        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root); Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
         var passed = 0; Process? process = null; Task<string>? stdout = null; Task<string>? stderr = null;
         IDisposable? mock = null;
         void Check(bool condition, string label)
@@ -1451,12 +1451,12 @@ internal static class ConfigurationContractTests
                     start.Environment.Remove(name);
             foreach (var pair in new Dictionary<string, string>
             {
-                ["BOTAGENT_DATA_DIR"] = root, ["QQCHAT_DATA_DIR"] = root, ["QQCHAT_LOG_FILE"] = "0",
-                ["QQCHAT_API_KEY"] = "synthetic-env-model-key", ["QQCHAT_BASE_URL"] = $"http://127.0.0.1:{modelPort}/v1",
-                ["QQCHAT_MODEL"] = "synthetic-model", ["QQCHAT_UIN"] = "10001",
-                ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket", ["QQCHAT_ONEBOT_URL"] = $"http://127.0.0.1:{bridgePort}",
-                ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(), ["QQCHAT_HEALTH_BIND"] = "127.0.0.1",
-                ["QQCHAT_PANEL_TOKEN"] = "synthetic-http-panel-token", ["QQCHAT_PANEL_PASSWORD"] = "synthetic-http-password-123",
+                ["BOTAGENT_DATA_DIR"] = root, ["BOTAGENT_LOG_FILE"] = "0",
+                ["BOTAGENT_API_KEY"] = "synthetic-env-model-key", ["BOTAGENT_BASE_URL"] = $"http://127.0.0.1:{modelPort}/v1",
+                ["BOTAGENT_MODEL"] = "synthetic-model", ["BOTAGENT_QQ_UIN"] = "10001",
+                ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket", ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://127.0.0.1:{bridgePort}",
+                ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(), ["BOTAGENT_HEALTH_BIND"] = "127.0.0.1",
+                ["BOTAGENT_PANEL_TOKEN"] = "synthetic-http-panel-token", ["BOTAGENT_PANEL_PASSWORD"] = "synthetic-http-password-123",
                 ["BOTAGENT_ZBA_TOKEN"] = "synthetic-zba-admin-token", ["BOTAGENT_ZBA_READ_TOKEN"] = "synthetic-zba-read-token"
             }) start.Environment[pair.Key] = pair.Value;
             using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
@@ -1651,7 +1651,7 @@ internal static class ConfigurationContractTests
         foreach (var name in Environment.GetEnvironmentVariables().Keys.Cast<string>().Where(name =>
             new[] { "BOTAGENT_", "QQCHAT_", "OPENAI_", "FEISHU_" }.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))).ToArray())
             Environment.SetEnvironmentVariable(name, null);
-        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root); Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
         var passed = 0; var failed = 0;
         void Check(bool condition, string label)
         {
@@ -2058,7 +2058,7 @@ internal static class ConfigurationContractTests
                 "new_nonce_targets_never_overwrite_existing_evidence");
             Directory.CreateDirectory(root);
             var bundle = Bound(root, "bundle"); var runtime = Bound(root, "runtime");
-            var database = Bound(root, "runtime/data/qqchat.db");
+            var database = Bound(root, "runtime/data/botagent.db");
             Directory.CreateDirectory(Path.GetDirectoryName(database)!);
             void CopyBundle(string from, IReadOnlyDictionary<string, string> expected)
             {
@@ -2096,7 +2096,7 @@ internal static class ConfigurationContractTests
                 SqliteConnection.ClearAllPools();
                 foreach (var suffix in new[] { "", "-wal", "-shm" })
                 {
-                    var path = Bound(root, "runtime/data/qqchat.db" + suffix);
+                    var path = Bound(root, "runtime/data/botagent.db" + suffix);
                     if (File.Exists(path)) { using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { } File.Delete(path); }
                 }
                 File.Copy(original, database, overwrite: false);
@@ -2145,12 +2145,12 @@ internal static class ConfigurationContractTests
                         start.Environment.Remove(name);
                 foreach (var pair in new Dictionary<string, string>
                 {
-                    ["BOTAGENT_DATA_DIR"] = runtime, ["QQCHAT_DATA_DIR"] = runtime, ["QQCHAT_LOG_FILE"] = "0",
-                    ["QQCHAT_API_KEY"] = "synthetic-env-key", ["QQCHAT_BASE_URL"] = $"http://127.0.0.1:{modelPort}/v1",
-                    ["QQCHAT_MODEL"] = "synthetic-model", ["QQCHAT_UIN"] = "10001",
-                    ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket", ["QQCHAT_ONEBOT_URL"] = $"http://127.0.0.1:{bridgePort}",
-                    ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(), ["QQCHAT_HEALTH_BIND"] = "127.0.0.1",
-                    ["QQCHAT_PANEL_TOKEN"] = "synthetic-rollback-panel-token", ["QQCHAT_PANEL_PASSWORD"] = "synthetic-rollback-password-123",
+                    ["BOTAGENT_DATA_DIR"] = runtime, ["BOTAGENT_LOG_FILE"] = "0",
+                    ["BOTAGENT_API_KEY"] = "synthetic-env-key", ["BOTAGENT_BASE_URL"] = $"http://127.0.0.1:{modelPort}/v1",
+                    ["BOTAGENT_MODEL"] = "synthetic-model", ["BOTAGENT_QQ_UIN"] = "10001",
+                    ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket", ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://127.0.0.1:{bridgePort}",
+                    ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(), ["BOTAGENT_HEALTH_BIND"] = "127.0.0.1",
+                    ["BOTAGENT_PANEL_TOKEN"] = "synthetic-rollback-panel-token", ["BOTAGENT_PANEL_PASSWORD"] = "synthetic-rollback-password-123",
                     ["BOTAGENT_ZBA_TOKEN"] = "synthetic-rollback-zba-token"
                 }) start.Environment[pair.Key] = pair.Value;
                 process = Process.Start(start) ?? throw new InvalidOperationException("rollback_host_start_failed");
@@ -2250,7 +2250,7 @@ internal static class ConfigurationContractTests
     private static int WriteBoundariesChild()
     {
         var root = Path.Combine(Path.GetTempPath(), "botagent-configuration-writers-" + Guid.NewGuid().ToString("N"));
-        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root); Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
         var passed = 0;
         void Check(bool condition, string label)
         {
@@ -2367,7 +2367,7 @@ internal static class ConfigurationContractTests
     {
         var root = Path.Combine(Path.GetTempPath(), "botagent-configuration-legacy-version-" + Guid.NewGuid().ToString("N"));
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
         var passed = 0;
         void Check(bool condition, string label)
         {
@@ -2416,7 +2416,7 @@ internal static class ConfigurationContractTests
     {
         var root = Path.Combine(Path.GetTempPath(), "botagent-configuration-legacy-mood-" + Guid.NewGuid().ToString("N"));
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
         var passed = 0;
         void Check(bool condition, string label)
         {
@@ -2646,7 +2646,7 @@ internal static class ConfigurationContractTests
 
     private static async Task<int?> LegacyMoodReopenChildAsync(string root, string encodedKey)
     {
-        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root); Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
         try
         {
             ClockBindings.InitializeStorage(); var clock = new SyntheticClock(); Clock.Use(clock); AppDatabase.Initialize();
@@ -2724,7 +2724,7 @@ internal static class ConfigurationContractTests
                 || name.StartsWith("OPENAI_", StringComparison.OrdinalIgnoreCase)).ToArray())
                 Environment.SetEnvironmentVariable(name, null);
             Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", staging);
-            Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", staging);
+            Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", staging);
             Directory.CreateDirectory(staging);
             ClockBindings.InitializePlatforms(); ClockBindings.InitializeStorage();
             Clock.Use(new SyntheticClock());
@@ -2751,7 +2751,7 @@ internal static class ConfigurationContractTests
                 "preimage_legacy_facts_not_new_typed_state");
             var backup = Path.GetFullPath(AppDatabase.VacuumIntoBackup(staging, maxRetained: int.MaxValue));
             Check(string.Equals(Path.GetDirectoryName(backup), staging, StringComparison.OrdinalIgnoreCase)
-                && System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(backup), "^qqchat_daily_[0-9]{8}_[0-9]{6}_[0-9]{3}_[0-9a-f]{6}\\.db$")
+                && System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(backup), "^botagent_daily_[0-9]{8}_[0-9]{6}_[0-9]{3}_[0-9a-f]{6}\\.db$")
                 && File.Exists(backup) && (File.GetAttributes(backup) & FileAttributes.ReparsePoint) == 0,
                 "preimage_real_backup_return_path_bounded");
             File.Move(backup, preimage, overwrite: false);
@@ -2814,7 +2814,7 @@ internal static class ConfigurationContractTests
             Environment.SetEnvironmentVariable(name, null);
         var root = Path.Combine(Path.GetTempPath(), "botagent-configuration-policies-" + Guid.NewGuid().ToString("N"));
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
         var passed = 0;
         void Check(bool condition, string label)
         {
@@ -3051,7 +3051,7 @@ internal static class ConfigurationContractTests
             Environment.SetEnvironmentVariable(name, null);
         var root = Path.Combine(Path.GetTempPath(), "botagent-configuration-mood-" + Guid.NewGuid().ToString("N"));
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
         var passed = 0;
         void Check(bool condition, string label)
         {
@@ -3205,7 +3205,7 @@ internal static class ConfigurationContractTests
             Environment.SetEnvironmentVariable(name, null);
         var root = Path.Combine(Path.GetTempPath(), "botagent-configuration-provider-fence-" + Guid.NewGuid().ToString("N"));
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
         var passed = 0;
         void Check(bool condition, string label)
         { if (!condition) throw new InvalidOperationException(label); passed++; }
@@ -3283,7 +3283,7 @@ internal static class ConfigurationContractTests
             Environment.SetEnvironmentVariable(name, null);
         var root = Path.Combine(Path.GetTempPath(), "botagent-configuration-providers-" + Guid.NewGuid().ToString("N"));
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
         var passed = 0;
         void Check(bool condition, string label)
         {
@@ -3660,7 +3660,7 @@ internal static class ConfigurationContractTests
             Environment.SetEnvironmentVariable(name, null);
         var root = Path.Combine(Path.GetTempPath(), "botagent-configuration-primary-facts-" + Guid.NewGuid().ToString("N"));
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
         var passed = 0;
         void Check(bool condition, string label)
         {
@@ -3688,7 +3688,7 @@ internal static class ConfigurationContractTests
                     {
                         if (kind == SecretEditKind.Replace) return new SecretMetadata(slot, true, CredentialSource.Database);
                         var key = kind == SecretEditKind.Delete
-                            ? (Environment.GetEnvironmentVariable("QQCHAT_API_KEY") ?? Environment.GetEnvironmentVariable("OPENAI_API_KEY") ?? "").Trim()
+                            ? (Environment.GetEnvironmentVariable("BOTAGENT_API_KEY") ?? Environment.GetEnvironmentVariable("OPENAI_API_KEY") ?? "").Trim()
                             : runtime.Current.ApiKey;
                         var configured = !string.IsNullOrWhiteSpace(key);
                         return new SecretMetadata(slot, configured, configured ? CredentialSource.Environment : CredentialSource.None);
@@ -3725,7 +3725,7 @@ internal static class ConfigurationContractTests
             bool Unchanged((long Version, long Audits, string? Key, PersistedModelProvider? Provider, AppSettings Runtime) before)
                 => Version() == before.Version && Audits() == before.Audits && DatabaseKey() == before.Key
                     && providers.Find("primary") == before.Provider && ReferenceEquals(runtime.Current, before.Runtime);
-            Environment.SetEnvironmentVariable("QQCHAT_API_KEY", "synthetic-qqchat-key");
+            Environment.SetEnvironmentVariable("BOTAGENT_API_KEY", "synthetic-botagent-key");
             Environment.SetEnvironmentVariable("OPENAI_API_KEY", "synthetic-openai-key");
             var before = State();
             Check((await Save()).Code == ConfigurationResultCode.ValidationFailed, "missing_database_not_main_environment"); // 1
@@ -3750,24 +3750,24 @@ internal static class ConfigurationContractTests
                 && ReferenceEquals(runtime.Current, before.Runtime), "owned_replace_final_ref_not_published"); // 10
             Check((await Save(SecretEdit.Delete(WritableSecretSlot.ModelApiKey))).Code == ConfigurationResultCode.Ok,
                 "delete_rebind_environment_legal"); // 11
-            Check(DatabaseKey() is null && providers.Find("primary")?.SecretKeyRef == "env:QQCHAT_API_KEY"
+            Check(DatabaseKey() is null && providers.Find("primary")?.SecretKeyRef == "env:BOTAGENT_API_KEY"
                 && ReferenceEquals(runtime.Current, before.Runtime), "delete_final_environment_not_published"); // 12
             runtime.Apply(next => next.ApiKey = "");
-            Environment.SetEnvironmentVariable("QQCHAT_API_KEY", " ");
+            Environment.SetEnvironmentVariable("BOTAGENT_API_KEY", " ");
             Check((await Save()).Code == ConfigurationResultCode.Ok, "environment_reference_skips_blank_main_empty"); // 13
-            Environment.SetEnvironmentVariable("QQCHAT_API_KEY", "HTTPS://example.com/synthetic-key"); before = State();
+            Environment.SetEnvironmentVariable("BOTAGENT_API_KEY", "HTTPS://example.com/synthetic-key"); before = State();
             Check((await Save()).Code == ConfigurationResultCode.ValidationFailed, "raw_environment_url_unusable"); // 14
             Check(Unchanged(before), "raw_environment_rejection_atomic"); // 15
-            Environment.SetEnvironmentVariable("QQCHAT_API_KEY", " "); Environment.SetEnvironmentVariable("OPENAI_API_KEY", " ");
+            Environment.SetEnvironmentVariable("BOTAGENT_API_KEY", " "); Environment.SetEnvironmentVariable("OPENAI_API_KEY", " ");
             runtime.Apply(next => next.ApiKey = "synthetic-current-fallback-key");
             Check((await Save()).Code == ConfigurationResultCode.Ok, "environment_reference_current_fallback"); // 16
             Environment.SetEnvironmentVariable("OPENAI_API_KEY", "synthetic-openai-key"); before = State();
             Check((await Save(SecretEdit.Delete(WritableSecretSlot.ModelApiKey))).Code == ConfigurationResultCode.ValidationFailed,
                 "delete_main_blank_shadow_final_database_missing"); // 17
             Check(Unchanged(before), "delete_blank_shadow_atomic"); // 18
-            Environment.SetEnvironmentVariable("QQCHAT_API_KEY", null);
+            Environment.SetEnvironmentVariable("BOTAGENT_API_KEY", null);
             Check((await Save(SecretEdit.Delete(WritableSecretSlot.ModelApiKey))).Code == ConfigurationResultCode.Ok
-                && providers.Find("primary")?.SecretKeyRef == "env:QQCHAT_API_KEY", "delete_main_absent_environment_legal"); // 19
+                && providers.Find("primary")?.SecretKeyRef == "env:BOTAGENT_API_KEY", "delete_main_absent_environment_legal"); // 19
             bool Fact(StorageConfiguration.SecretMutation mutation, string name) =>
                 (bool)typeof(StorageConfiguration.SecretMutation).GetProperty(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(mutation)!;
             var model = observed.Single(mutation => mutation.Slot == WritableSecretSlot.ModelApiKey);
@@ -3827,8 +3827,8 @@ internal static class ConfigurationContractTests
             Environment.SetEnvironmentVariable("BOTAGENT_API_KEY", "synthetic-botagent-key");
             Environment.SetEnvironmentVariable("QQCHAT_OFFICIAL_APP_SECRET", "synthetic-official-key");
             foreach (var reference in new[] { "secret:agentServerKey", "secret:officialAppSecret", "secret: apiKey",
-                "SECRET:apiKey", "secret:apikey", "secret:", "env:QQCHAT_OFFICIAL_APP_SECRET", "env:BOTAGENT_API_KEY",
-                "env:OPENAI_API_KEY", "ENV:QQCHAT_API_KEY", "env:QQCHAT_API_KEY ", "synthetic-unknown" })
+                "SECRET:apiKey", "secret:apikey", "secret:", "env:QQCHAT_OFFICIAL_APP_SECRET", "env:QQCHAT_API_KEY",
+                "env:OPENAI_API_KEY", "ENV:BOTAGENT_API_KEY", "env:BOTAGENT_API_KEY ", "synthetic-unknown" })
             {
                 var before = secrets.LoadNames.Count;
                 Check(Resolve(reference) is null && Build(Provider(reference)) is null
@@ -3844,18 +3844,19 @@ internal static class ConfigurationContractTests
             Check(Resolve("secret:apiKey") is null && Build(Provider("secret:apiKey")) is null,
                 "synthetic_missing_database_no_environment_fallback"); // 15
             loadCount = secrets.LoadNames.Count;
-            Check(Resolve("env:QQCHAT_API_KEY") == "synthetic-botagent-key" && secrets.LoadNames.Count == loadCount,
+            Check(Resolve("env:BOTAGENT_API_KEY") == "synthetic-botagent-key" && secrets.LoadNames.Count == loadCount,
                 "synthetic_fixed_environment_canonical_priority"); // 16
             Environment.SetEnvironmentVariable("BOTAGENT_API_KEY", null);
-            Check(Resolve("env:QQCHAT_API_KEY") == "synthetic-qqchat-key", "synthetic_fixed_environment_legacy_compatibility");
-            Environment.SetEnvironmentVariable("QQCHAT_API_KEY", " ");
-            Check(Resolve("env:QQCHAT_API_KEY") == "synthetic-openai-key", "synthetic_skip_blank_environment"); // 17
+            Check(Resolve("env:BOTAGENT_API_KEY") == "synthetic-openai-key",
+                "synthetic_fixed_environment_ignores_legacy_qqchat");
+            Environment.SetEnvironmentVariable("BOTAGENT_API_KEY", " ");
+            Check(Resolve("env:BOTAGENT_API_KEY") == "synthetic-openai-key", "synthetic_skip_blank_environment"); // 17
             Environment.SetEnvironmentVariable("OPENAI_API_KEY", " ");
-            Check(Resolve("env:QQCHAT_API_KEY") == "synthetic-current-key", "synthetic_current_snapshot_fallback"); // 18
+            Check(Resolve("env:BOTAGENT_API_KEY") == "synthetic-current-key", "synthetic_current_snapshot_fallback"); // 18
             settings.ApiKey = "synthetic-next-key";
-            Check(Resolve("env:QQCHAT_API_KEY") == "synthetic-next-key", "synthetic_not_startup_snapshot"); // 19
+            Check(Resolve("env:BOTAGENT_API_KEY") == "synthetic-next-key", "synthetic_not_startup_snapshot"); // 19
             settings.ApiKey = "";
-            Check(Resolve("env:QQCHAT_API_KEY") == "" && Build(Provider("env:QQCHAT_API_KEY")) is null,
+            Check(Resolve("env:BOTAGENT_API_KEY") == "" && Build(Provider("env:BOTAGENT_API_KEY")) is null,
                 "synthetic_empty_current_no_route"); // 20
             secrets.Value = "synthetic-database-key";
             var primary = Build(Provider("secret:apiKey"));
@@ -3937,7 +3938,7 @@ internal static class ConfigurationContractTests
             Environment.SetEnvironmentVariable(name, null);
         var root = Path.Combine(Path.GetTempPath(), "botagent-configuration-routing-" + Guid.NewGuid().ToString("N"));
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
         var passed = 0;
         var warnings = new List<string>();
         var previousError = Console.Error;
@@ -4091,7 +4092,7 @@ internal static class ConfigurationContractTests
             Environment.SetEnvironmentVariable(name, null);
         var root = Path.Combine(Path.GetTempPath(), "botagent-configuration-aliases-" + Guid.NewGuid().ToString("N"));
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
         Environment.SetEnvironmentVariable("BOTAGENT_MODEL", "synthetic-env-model");
         Environment.SetEnvironmentVariable("BOTAGENT_BASE_URL", "https://example.com/fallback");
         var passed = 0;
@@ -4492,7 +4493,7 @@ internal static class ConfigurationContractTests
                 StorageConfiguration.ConfigurationStorageBridge.Activate(ClockBindings.Source, participant)));
             check("configuration activation rejects another participant", Throws<InvalidOperationException>(() =>
                 StorageConfiguration.ConfigurationStorageBridge.Activate(ClockBindings.Source, new SyntheticParticipant())));
-            check("configuration module migration preserves physical schema 19", AppDatabase.Scalar<long>("PRAGMA user_version") == 19
+            check("configuration module migration preserves physical schema 20", AppDatabase.Scalar<long>("PRAGMA user_version") == 20
                 && AppDatabase.GetMeta("configuration_schema") == "1");
             // #129 S3：空 instanceId 不是「野目标」，它本身就是内置驱动的身份
             // （qq.private / qq.official / local 三个驱动的 InstanceId 就是空串），所以冻结时原样保留；
@@ -4815,7 +4816,7 @@ internal static class ConfigurationContractTests
         var restoreRoot = Path.Combine(runtimeRoot, "configuration-restore");
         Directory.CreateDirectory(Path.Combine(restoreRoot, "data"));
         var backup = AppDatabase.VacuumIntoBackup();
-        File.Copy(backup, Path.Combine(restoreRoot, "data", "qqchat.db"));
+        File.Copy(backup, Path.Combine(restoreRoot, "data", "botagent.db"));
         var start = new ProcessStartInfo("dotnet")
         { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(typeof(ConfigurationContractTests).Assembly.Location);

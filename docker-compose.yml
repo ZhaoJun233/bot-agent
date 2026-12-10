@@ -9,21 +9,23 @@
 #  首次登录（一次性）：
 #    1) docker compose logs napcat   →  用手机 QQ 扫日志里的二维码
 #    2) 浏览器打开 http://<主机IP>:6099 →  WebUI 里开启「正向 WS」
-#       端口 3001，Token 与 .env 的 ONEBOT_TOKEN 一致
-#    3) docker compose restart qqchat   →  readyz 变 200
+#       端口 3001，Token 与 .env 的 BOTAGENT_QQ_ONEBOT_TOKEN 一致
+#    3) docker compose restart botagent   →  readyz 变 200
 #
 #  或者用反向 WS（不用登 WebUI 开端口，见文件底部的说明）
 #
-#  命名说明：环境变量 BOTAGENT_* 为规范名，QQCHAT_* 兼容旧部署（代码两者都读，规范名优先）；
-#  服务/网络名 qqchat 属于部署兼容名，N1 不改。数据库默认 botagent.db，旧 qqchat.db 自动回退。
+#  新部署的应用服务与网络均为 botagent。宿主只打开 botagent.db。
+#  已有部署先预检环境与数据目录；不要覆盖已有 Compose 拓扑或重建已登录的协议端。
 # ══════════════════════════════════════════════════════════════
+
+name: ${BOTAGENT_DEPLOY_COMPOSE_PROJECT:-botagent}
 
 services:
   # ─────────── QQ 协议端（Linux QQ + NapCat） ───────────
   napcat:
     # digest 钉死（#122）：这里只改 tag 不改 digest 等于没改。升级 NapCat 时两条一起改。
     image: mlikiowa/napcat-docker:latest@sha256:696e9574a0f6fb2f86cbecba8a32048f2a5823117dc9b13c6c02637ad890fa8b
-    container_name: qqchat-napcat
+    container_name: ${BOTAGENT_DEPLOY_NAPCAT_CONTAINER:-botagent-napcat}
     restart: unless-stopped
     # 日志上限：不用它的话 json-file 日志会把小硬盘吃满（实测 8.8G 盘跑到 90%）。
     # ⚠ 给已部署的 napcat 补这一段必须**重建容器**才生效 —— 那有可能要重新扫码登录，
@@ -44,9 +46,9 @@ services:
       # 快速登录：带上 QQ 号后，重启容器会复用 ./napcat/ntqq 里的登录态，无需重新扫码。
       # ⚠ 这两行（TZ / ACCOUNT）很容易在“把仓库版 compose 覆盖到部署目录”时被弄丢，
       #   丢了之后 ACCOUNT 为空 → NapCat 只能出二维码 → 需要人工重新扫码。
-      - ACCOUNT=${BOT_UIN:-}
+      - ACCOUNT=${BOTAGENT_QQ_UIN:-}
     ports:
-      # OneBot 正向 WS：机器人（qqchat 容器）通过内部网络访问，无需对宿主机暴露
+      # OneBot 正向 WS：机器人（botagent 容器）通过内部网络访问，无需对宿主机暴露
       - "127.0.0.1:3001:3001"
       # WebUI 管理面板：仅本机可访问。要用手机/外网扫码请改成 "6099:6099"
       - "127.0.0.1:6099:6099"
@@ -54,16 +56,16 @@ services:
       - ./napcat/config:/app/napcat/config          # NapCat / OneBot 配置
       - ./napcat/ntqq:/app/.config/QQ               # 登录态（重启免扫码）
     networks:
-      - qqchat
+      - botagent
 
   # ─────────── AI 机器人 ───────────
-  qqchat:
+  botagent:
     build:
       context: .
       dockerfile: src/BotAgent.Headless/Dockerfile
     # 本地构建产物：没有远端 digest 可钉（由本仓库 Dockerfile 构建），保留 :latest。
-    image: qqchat-agent:latest
-    container_name: qqchat-bot
+    image: ${BOTAGENT_DEPLOY_IMAGE_REPOSITORY:-botagent-agent}:latest
+    container_name: ${BOTAGENT_DEPLOY_APP_CONTAINER:-botagent-bot}
     restart: unless-stopped
     # 日志上限：日志只在 /data/logs 里自己轮转，但 docker 也会再收一份 stdout，
     # 小硬盘上不设上限迟早吃满（部署机实测磁盘 90%）。
@@ -83,9 +85,9 @@ services:
       - napcat
     # ── “透过 docker 操作服务器”的挂载（管理员 2026-09-18 要的能力；#131 起**默认关闭**）──
     # ④ docker.sock：agent 能用 `docker ps / logs / exec / run -v /:/host …` 看和改服务器
-    # ⑤ /opt/qqchat → /host/qqchat：直接就能读写部署目录（不用 pull 镜像、不用 socket）
+    # ⑤ /opt/botagent → /host/botagent：直接就能读写部署目录（不用 pull 镜像、不用 socket）
     # ⚠ 这两个挂载**当前刻意不启用**，#121 验收时发现本服务块里有两个 `volumes:` 键，
-    #   YAML 用后者覆盖前者 → docker.sock 与 /opt/qqchat 从来没真正挂上，现代 docker compose
+    #   YAML 用后者覆盖前者 → docker.sock 与 /opt/botagent 从来没真正挂上，现代 docker compose
     #   还会把整份文件判成非法（duplicate key）。#131 选定「保持禁用 + 如实提示」，与线上实际行为一致。
     # 要启用：取消下面三行注释，并**删掉本服务块后面那个 `volumes:` 键**（只保留一个），再重建容器。
     #   注意 docker.sock 等价于把宿主 root 交给容器里的进程（见 SECURITY.md 威胁模型第 1 条）。
@@ -93,119 +95,140 @@ services:
     #   serverDockerAvailable=false、启动日志印「docker 能力=不可用」。
     # volumes:
     #   - /var/run/docker.sock:/var/run/docker.sock
-    #   - /opt/qqchat:/host/qqchat
+    #   - ${BOTAGENT_DEPLOY_APP_DIR:-/opt/botagent}:${BOTAGENT_DEPLOY_MOUNT_DIR:-/host/botagent}
     environment:
+      BOTAGENT_DEPLOY_APP_DIR: ${BOTAGENT_DEPLOY_APP_DIR:-/opt/botagent}
+      BOTAGENT_DEPLOY_MOUNT_DIR: ${BOTAGENT_DEPLOY_MOUNT_DIR:-/host/botagent}
+      BOTAGENT_DEPLOY_APP_CONTAINER: ${BOTAGENT_DEPLOY_APP_CONTAINER:-botagent-bot}
+      BOTAGENT_DEPLOY_NAPCAT_CONTAINER: ${BOTAGENT_DEPLOY_NAPCAT_CONTAINER:-botagent-napcat}
+      BOTAGENT_DEPLOY_COMPOSE_PROJECT: ${BOTAGENT_DEPLOY_COMPOSE_PROJECT:-botagent}
+      BOTAGENT_DEPLOY_COMPOSE_SERVICE: ${BOTAGENT_DEPLOY_COMPOSE_SERVICE:-botagent}
+      BOTAGENT_DEPLOY_IMAGE_REPOSITORY: ${BOTAGENT_DEPLOY_IMAGE_REPOSITORY:-botagent-agent}
       # ---- 模型（OpenAI 兼容：DeepSeek / OpenAI / 通义 / 本地 Ollama 等）----
-      QQCHAT_BASE_URL: ${MODEL_BASE_URL:-https://api.openai.com/v1}
-      QQCHAT_API_KEY: ${MODEL_API_KEY:?请在 .env 里填 MODEL_API_KEY}
-      QQCHAT_MODEL: ${MODEL_NAME:-gpt-4o-mini}
-      QQCHAT_MAX_TOKENS: ${MAX_TOKENS:-2048}
+      BOTAGENT_BASE_URL: ${BOTAGENT_BASE_URL:-${OPENAI_BASE_URL:-https://api.openai.com/v1}}
+      BOTAGENT_API_KEY: ${BOTAGENT_API_KEY:-${OPENAI_API_KEY:?请在 .env 中配置模型密钥}}
+      BOTAGENT_MODEL: ${BOTAGENT_MODEL:-${OPENAI_MODEL:-gpt-4o-mini}}
+      BOTAGENT_MAX_TOKENS: ${BOTAGENT_MAX_TOKENS:-2048}
 
       # ---- QQ 通道：正向 WS 连到 napcat 容器 ----
-      QQCHAT_ONEBOT_PROTOCOL: ForwardWebSocket
-      QQCHAT_ONEBOT_URL: ws://napcat:3001
-      QQCHAT_ONEBOT_TOKEN: ${ONEBOT_TOKEN:-}
+      BOTAGENT_QQ_ONEBOT_PROTOCOL: ${BOTAGENT_QQ_ONEBOT_PROTOCOL:-ForwardWebSocket}
+      BOTAGENT_QQ_ONEBOT_URL: ${BOTAGENT_QQ_ONEBOT_URL:-ws://napcat:3001}
+      BOTAGENT_QQ_ONEBOT_TOKEN: ${BOTAGENT_QQ_ONEBOT_TOKEN:-}
 
       # ---- 机器人身份与行为 ----
-      QQCHAT_UIN: ${BOT_UIN:-}
-      QQCHAT_WHITELIST: ${WHITELIST:?请在 .env 里填 WHITELIST（* 表示全部，空值=忽略所有消息）}
-      QQCHAT_PERSONA: ${BOT_PERSONA:-}
-      QQCHAT_AI_MODE: ${AI_MODE:-1}
+      BOTAGENT_QQ_UIN: ${BOTAGENT_QQ_UIN:-}
+      BOTAGENT_WHITELIST: ${BOTAGENT_WHITELIST:?请在 .env 里填 BOTAGENT_WHITELIST（* 表示全部，空值=忽略所有消息）}
+      BOTAGENT_WHITELIST_GROUPS: ${BOTAGENT_WHITELIST_GROUPS:-}
+      BOTAGENT_WHITELIST_PRIVATES: ${BOTAGENT_WHITELIST_PRIVATES:-}
+      BOTAGENT_PERSONA: ${BOTAGENT_PERSONA:-}
+      BOTAGENT_AI_MODE: ${BOTAGENT_AI_MODE:-1}
 
       # ---- 回复节奏 ----
-      QQCHAT_GROUP_INTERJECTION_PROBABILITY: ${GROUP_INTERJECTION_PROBABILITY:-20}
-      QQCHAT_GROUP_INTERJECTION_COOLDOWN: ${GROUP_INTERJECTION_COOLDOWN:-30}
-      QQCHAT_GROUP_CONTINUATION_WAIT: ${GROUP_CONTINUATION_WAIT:-3}
-      QQCHAT_PRIVATE_CONTINUATION_WAIT: ${PRIVATE_CONTINUATION_WAIT:-1.5}
-      QQCHAT_SPLIT_REPLIES: ${SPLIT_REPLIES:-1}
-      QQCHAT_SEGMENT_DELAY_MS: ${SEGMENT_DELAY_MS:-700}
+      BOTAGENT_GROUP_INTERJECTION_PROBABILITY: ${BOTAGENT_GROUP_INTERJECTION_PROBABILITY:-20}
+      BOTAGENT_GROUP_INTERJECTION_COOLDOWN: ${BOTAGENT_GROUP_INTERJECTION_COOLDOWN:-30}
+      BOTAGENT_GROUP_CONTINUATION_WAIT: ${BOTAGENT_GROUP_CONTINUATION_WAIT:-3}
+      BOTAGENT_PRIVATE_CONTINUATION_WAIT: ${BOTAGENT_PRIVATE_CONTINUATION_WAIT:-1.5}
+      BOTAGENT_SPLIT_REPLIES: ${BOTAGENT_SPLIT_REPLIES:-1}
+      BOTAGENT_SEGMENT_DELAY_MS: ${BOTAGENT_SEGMENT_DELAY_MS:-700}
 
       # ---- 运维 ----
-      QQCHAT_HEALTH_PORT: 8080
-      QQCHAT_HEALTH_BIND: "+"
-      # 面板访问令牌（可选）。设了之后访问面板要带 ?token=xxx（会自动记住）；
-      # /healthz 与 /readyz 不受影响，容器健康检查照常工作。
+      BOTAGENT_HEALTH_PORT: ${BOTAGENT_HEALTH_PORT:-${HEALTH_PORT:-8080}}
+      BOTAGENT_HEALTH_BIND: "+"
+      # 状态端点凭据与 Web 控制台 ZBA Bearer 令牌独立。
       # 注意：这类变量必须写在本文件的 environment 里才会进容器 ——
       # .env 只用于 compose 的 ${VAR} 变量替换，不会自动传给容器。
-      QQCHAT_PANEL_TOKEN: ${PANEL_TOKEN:-}
+      BOTAGENT_PANEL_TOKEN: ${BOTAGENT_PANEL_TOKEN:-}
       # 首次启动初始化面板口令；初始化完成后可从 .env 移除，哈希保存在 secrets 表。
-      QQCHAT_PANEL_PASSWORD: ${PANEL_PASSWORD:-}
+      BOTAGENT_PANEL_PASSWORD: ${BOTAGENT_PANEL_PASSWORD:-}
+      BOTAGENT_ZBA_TOKEN: ${BOTAGENT_ZBA_TOKEN:-}
+      BOTAGENT_ZBA_READ_TOKEN: ${BOTAGENT_ZBA_READ_TOKEN:-}
       # 面板内扫码登录：机器人向 NapCat WebUI 取登录二维码（用户可以不出面板就扫码）
       # 令牌值见 napcat/config/webui.json 的 token 字段；不配也不影响消息通道，
       # 只是面板里那个「扫码登录」卡片会提示未配置。
-      QQCHAT_NAPCAT_WEBUI_URL: ${NAPCAT_WEBUI_URL:-http://napcat:6099}
-      QQCHAT_NAPCAT_WEBUI_TOKEN: ${NAPCAT_WEBUI_TOKEN:-}
+      BOTAGENT_NAPCAT_WEBUI_URL: ${BOTAGENT_NAPCAT_WEBUI_URL:-http://napcat:6099}
+      BOTAGENT_NAPCAT_WEBUI_TOKEN: ${BOTAGENT_NAPCAT_WEBUI_TOKEN:-}
 
       # ---- Agent（// 命令，服务器内置；cfg-0.3.3 起本机 pi 桥已移除）----
-      # 旧 AGENT_TOKEN/AGENT_TARGET/AGENT_HOST/AGENT_WORKDIR/AGENT_TIMEOUT/AGENT_MODEL/AGENT_DEVICES 不再生效。
-      QQCHAT_AGENT: ${AGENT_ENABLED:-0}
-      QQCHAT_AGENT_USERS: ${AGENT_USERS:-}
-      QQCHAT_AGENT_PREFIX: ${AGENT_PREFIX:-//}
-      QQCHAT_AGENT_SERVER: ${AGENT_SERVER:-1}
-      QQCHAT_AGENT_SERVER_TOOLS: ${AGENT_SERVER_TOOLS:-}
+      BOTAGENT_AGENT: ${BOTAGENT_AGENT:-0}
+      BOTAGENT_AGENT_USERS: ${BOTAGENT_AGENT_USERS:-}
+      BOTAGENT_AGENT_PREFIX: ${BOTAGENT_AGENT_PREFIX:-//}
+      BOTAGENT_AGENT_SERVER: ${BOTAGENT_AGENT_SERVER:-1}
+      BOTAGENT_AGENT_SERVER_TOOLS: ${BOTAGENT_AGENT_SERVER_TOOLS:-}
+      BOTAGENT_AGENT_SERVER_QQ_ACTIONS: ${BOTAGENT_AGENT_SERVER_QQ_ACTIONS:-}
+      BOTAGENT_AGENT_SERVER_CONTEXT: ${BOTAGENT_AGENT_SERVER_CONTEXT:-0}
+      BOTAGENT_AGENT_SERVER_DOCKER: ${BOTAGENT_AGENT_SERVER_DOCKER:-0}
       # 服务器 agent 自己的模型接口（留空 = 跟聊天用同一个）
-      QQCHAT_AGENT_SERVER_URL: ${AGENT_SERVER_URL:-}
-      QQCHAT_AGENT_SERVER_MODEL: ${AGENT_SERVER_MODEL:-}
-      QQCHAT_AGENT_SERVER_KEY: ${AGENT_SERVER_KEY:-}
-      QQCHAT_AGENT_MASK: ${AGENT_MASK:-1}
-      QQCHAT_AGENT_PROMPT: ${AGENT_PROMPT:-}
-      QQCHAT_AGENT_SERVER_WORKDIR: ${AGENT_SERVER_WORKDIR:-/data}
-      QQCHAT_AGENT_SERVER_STEPS: ${AGENT_SERVER_STEPS:-8}
-      QQCHAT_AGENT_SERVER_CMD_TIMEOUT: ${AGENT_SERVER_CMD_TIMEOUT:-60}
+      BOTAGENT_AGENT_SERVER_URL: ${BOTAGENT_AGENT_SERVER_URL:-}
+      BOTAGENT_AGENT_SERVER_MODEL: ${BOTAGENT_AGENT_SERVER_MODEL:-}
+      BOTAGENT_AGENT_SERVER_KEY: ${BOTAGENT_AGENT_SERVER_KEY:-}
+      BOTAGENT_AGENT_MASK: ${BOTAGENT_AGENT_MASK:-1}
+      BOTAGENT_AGENT_PROMPT: ${BOTAGENT_AGENT_PROMPT:-}
+      BOTAGENT_AGENT_SERVER_WORKDIR: ${BOTAGENT_AGENT_SERVER_WORKDIR:-/data}
+      BOTAGENT_AGENT_SERVER_STEPS: ${BOTAGENT_AGENT_SERVER_STEPS:-8}
+      BOTAGENT_AGENT_SERVER_CMD_TIMEOUT: ${BOTAGENT_AGENT_SERVER_CMD_TIMEOUT:-60}
+      BOTAGENT_PANEL_DEPLOY: ${BOTAGENT_PANEL_DEPLOY:-0}
+      BOTAGENT_PANEL_DEPLOY_URL: ${BOTAGENT_PANEL_DEPLOY_URL:-}
 
       # ---- Agent 运行（三个开关；默认 = 与以前逐字一致）----
       # 行为类配置：只在首次部署当种子，之后以面板保存的值（SQLite）为准。
       # 聊天侧有限步进循环的步数上限（1 = 与以前逐字一致；>1 才进循环，上限 3）
-      QQCHAT_MAX_AGENT_STEPS: ${MAX_AGENT_STEPS:-1}
+      BOTAGENT_MAX_AGENT_STEPS: ${BOTAGENT_MAX_AGENT_STEPS:-1}
       # 1 = `//` 任务每一步也过统一闸门（判定与老白名单一致）；关着 = 零行为变化
-      QQCHAT_AGENT_SERVER_GATE: ${AGENT_SERVER_GATE:-0}
+      BOTAGENT_AGENT_SERVER_GATE: ${BOTAGENT_AGENT_SERVER_GATE:-0}
       # 本地 HTTP 通道的名单（留空 = 整条通道不建；写短 id，服务端换算成 7e15 起号段）
-      QQCHAT_LOCAL_CHANNEL_IDS: ${LOCAL_CHANNEL_IDS:-}
+      BOTAGENT_LOCAL_CHANNEL_IDS: ${BOTAGENT_LOCAL_CHANNEL_IDS:-}
 
       # ---- 健康日报（默认关；纯服务器侧，定时私聊一条状态）----
-      QQCHAT_HEALTH_REPORT: ${HEALTH_REPORT:-0}
-      QQCHAT_HEALTH_REPORT_TIME: ${HEALTH_REPORT_TIME:-18:00}
-      QQCHAT_HEALTH_REPORT_TO: ${HEALTH_REPORT_TO:-}
+      BOTAGENT_HEALTH_REPORT: ${BOTAGENT_HEALTH_REPORT:-0}
+      BOTAGENT_HEALTH_REPORT_TIME: ${BOTAGENT_HEALTH_REPORT_TIME:-18:00}
+      BOTAGENT_HEALTH_REPORT_TO: ${BOTAGENT_HEALTH_REPORT_TO:-}
 
       # ---- 表情包（全库共用一份；行为类配置以 settings.json 为准，这里只当种子）----
-      QQCHAT_STICKERS: ${STICKERS:-1}
-      QQCHAT_STICKER_MAX: ${STICKER_MAX:-120}
-      QQCHAT_STICKER_CANDIDATES: ${STICKER_CANDIDATES:-6}
-      QQCHAT_STICKER_CURATE_INTERVAL: ${STICKER_CURATE_INTERVAL:-3600}
-      QQCHAT_STICKER_COOLDOWN: ${STICKER_COOLDOWN:-120}
-      QQCHAT_ENABLE_POKE: ${ENABLE_POKE:-1}
-      QQCHAT_POKE_COOLDOWN: ${POKE_COOLDOWN:-45}
-      QQCHAT_MOOD_TTL: ${MOOD_TTL:-7200}
+      BOTAGENT_STICKERS: ${BOTAGENT_STICKERS:-1}
+      BOTAGENT_STICKER_MAX: ${BOTAGENT_STICKER_MAX:-120}
+      BOTAGENT_STICKER_CANDIDATES: ${BOTAGENT_STICKER_CANDIDATES:-6}
+      BOTAGENT_STICKER_CURATE_INTERVAL: ${BOTAGENT_STICKER_CURATE_INTERVAL:-3600}
+      BOTAGENT_STICKER_COOLDOWN: ${BOTAGENT_STICKER_COOLDOWN:-120}
+      BOTAGENT_ENABLE_POKE: ${BOTAGENT_ENABLE_POKE:-1}
+      BOTAGENT_POKE_COOLDOWN: ${BOTAGENT_POKE_COOLDOWN:-45}
+      BOTAGENT_MOOD_TTL: ${BOTAGENT_MOOD_TTL:-7200}
       # 图片下载的 SSRF 防护默认开；只有“自建 NapCat 回内网地址”时才设 1
-      QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS: ${ALLOW_PRIVATE_IMAGE_HOSTS:-0}
+      BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS: ${BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS:-0}
       # ---- 语音消息（TTS）----
       # 下面这几项都属“行为配置”：只在**首次部署**（还没有 settings.json 时）当种子，
       # 之后 settings.json 是唯一所有者，改这里不会再生效 —— 要调请用面板「语音消息」卡片。
-      QQCHAT_ENABLE_VOICE: ${ENABLE_VOICE:-0}
-      QQCHAT_VOICE: ${TTS_VOICE:-zh_CN-huayan-medium}
-      QQCHAT_VOICE_SPEED: ${VOICE_SPEED:-100}
-      QQCHAT_VOICE_MAX_CHARS: ${VOICE_MAX_CHARS:-80}
-      QQCHAT_TTS_URL: ${TTS_URL:-http://tts:5000}
+      BOTAGENT_ENABLE_VOICE: ${BOTAGENT_ENABLE_VOICE:-0}
+      BOTAGENT_VOICE: ${BOTAGENT_VOICE:-zh_CN-huayan-medium}
+      BOTAGENT_VOICE_SPEED: ${BOTAGENT_VOICE_SPEED:-100}
+      BOTAGENT_VOICE_MAX_CHARS: ${BOTAGENT_VOICE_MAX_CHARS:-80}
+      BOTAGENT_TTS_URL: ${BOTAGENT_TTS_URL:-http://tts:5000}
       # ---- 官方通道（QQ 开放平台；与私域 NapCat 并存、互不串台）----
       # 开之前先在开放平台把服务器的**出口 IP** 加进白名单，否则连不上（正式环境）。
       # appid 写在这里没事，secret 是密钥（下面这行只从环境变量读，不落盘）。
-      QQCHAT_OFFICIAL: ${OFFICIAL_ENABLED:-0}
-      QQCHAT_OFFICIAL_APP_ID: ${OFFICIAL_APP_ID:-}
-      QQCHAT_OFFICIAL_APP_SECRET: ${OFFICIAL_APP_SECRET:-}
-      QQCHAT_OFFICIAL_SANDBOX: ${OFFICIAL_SANDBOX:-0}
+      BOTAGENT_OFFICIAL: ${BOTAGENT_OFFICIAL:-0}
+      BOTAGENT_OFFICIAL_APP_ID: ${BOTAGENT_OFFICIAL_APP_ID:-}
+      BOTAGENT_OFFICIAL_APP_SECRET: ${BOTAGENT_OFFICIAL_APP_SECRET:-}
+      BOTAGENT_OFFICIAL_SANDBOX: ${BOTAGENT_OFFICIAL_SANDBOX:-0}
       # 官方通道自己的白名单（写**别名号**，面板会话列表里能看到）；留空 = 全部接受。
       # ⚠ 别把真实群号写这儿 —— 那是私域那份名单的事。
-      QQCHAT_OFFICIAL_WHITELIST_GROUPS: ${OFFICIAL_WHITELIST_GROUPS:-}
-      QQCHAT_OFFICIAL_WHITELIST_PRIVATES: ${OFFICIAL_WHITELIST_PRIVATES:-}
+      BOTAGENT_OFFICIAL_WHITELIST_GROUPS: ${BOTAGENT_OFFICIAL_WHITELIST_GROUPS:-}
+      BOTAGENT_OFFICIAL_WHITELIST_PRIVATES: ${BOTAGENT_OFFICIAL_WHITELIST_PRIVATES:-}
+      BOTAGENT_FEISHU: ${BOTAGENT_FEISHU:-0}
+      BOTAGENT_FEISHU_APP_ID: ${BOTAGENT_FEISHU_APP_ID:-}
+      BOTAGENT_FEISHU_APP_SECRET: ${BOTAGENT_FEISHU_APP_SECRET:-}
+      BOTAGENT_FEISHU_VERIFICATION_TOKEN: ${BOTAGENT_FEISHU_VERIFICATION_TOKEN:-}
+      BOTAGENT_FEISHU_ENCRYPT_KEY: ${BOTAGENT_FEISHU_ENCRYPT_KEY:-}
+      BOTAGENT_FEISHU_WHITELIST: ${BOTAGENT_FEISHU_WHITELIST:-}
+      BOTAGENT_FEISHU_API_BASE: ${BOTAGENT_FEISHU_API_BASE:-}
       # ---- 联网搜索 ----
       # 同样是行为配置：只在首次部署当种子；之后请用面板「联网搜索」卡片调。
-      QQCHAT_WEB_SEARCH: ${WEB_SEARCH:-1}
-      QQCHAT_SEARCH_USE_MODEL: ${SEARCH_USE_MODEL:-1}
-      QQCHAT_SEARCH_SOURCES: ${SEARCH_SOURCES:-wiki|https://zh.wikipedia.org/w/api.php?action=query&list=search&srsearch={q}&format=json&srlimit=5&utf8=1}
-      QQCHAT_SEARCH_MAX_RESULTS: ${SEARCH_MAX_RESULTS:-5}
-      QQCHAT_SEARCH_TIMEOUT: ${SEARCH_TIMEOUT:-20}
-      QQCHAT_SEARCH_READ_CHARS: ${SEARCH_READ_CHARS:-1800}
-      QQCHAT_VERBOSE: ${VERBOSE:-1}
+      BOTAGENT_WEB_SEARCH: ${BOTAGENT_WEB_SEARCH:-1}
+      BOTAGENT_SEARCH_USE_MODEL: ${BOTAGENT_SEARCH_USE_MODEL:-1}
+      BOTAGENT_SEARCH_SOURCES: ${BOTAGENT_SEARCH_SOURCES:-wiki|https://zh.wikipedia.org/w/api.php?action=query&list=search&srsearch={q}&format=json&srlimit=5&utf8=1}
+      BOTAGENT_SEARCH_MAX_RESULTS: ${BOTAGENT_SEARCH_MAX_RESULTS:-5}
+      BOTAGENT_SEARCH_TIMEOUT: ${BOTAGENT_SEARCH_TIMEOUT:-20}
+      BOTAGENT_SEARCH_READ_CHARS: ${BOTAGENT_SEARCH_READ_CHARS:-1800}
+      BOTAGENT_VERBOSE: ${BOTAGENT_VERBOSE:-1}
       # ---- 内存（1 核 1G 的机器上得看着点）----
       # .NET 默认让 GC 堆随负载长，实测常驻 ~300MB；这两行是**软上限**（让 GC 更积极，
       # 不是 cgroup 硬杀），目标是把机器人压在 ~200MB 以内：聊天这种负载用不到更多。
@@ -217,7 +240,7 @@ services:
       - ./data:/data                                # 设置 / 会话 / 人物档案 / 日志
     ports:
       # 健康检查 / 状态，仅本机可访问（容器内 HEALTHCHECK 不受影响）
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${BOTAGENT_HEALTH_PORT:-${HEALTH_PORT:-8080}}:${BOTAGENT_HEALTH_PORT:-${HEALTH_PORT:-8080}}"
     healthcheck:
       test: ["CMD", "dotnet", "/app/BotAgent.Headless.dll", "--health"]
       interval: 30s
@@ -225,7 +248,7 @@ services:
       start_period: 15s
       retries: 3
     networks:
-      - qqchat
+      - botagent
 
   # ─────────── 语音合成（云端 TTS 旁路服务） ───────────
   # 为什么单独开一个容器：语音是“偶尔用”的能力 —— 它挂了只该影响语音（机器人会降级成发文字），
@@ -245,8 +268,8 @@ services:
       context: .
       dockerfile: tools/tts-cloud.Dockerfile
     # 本地构建产物：没有远端 digest 可钉（由本仓库 tools/tts-cloud.Dockerfile 构建），保留 :latest。
-    image: qqchat-tts:latest
-    container_name: qqchat-tts
+    image: botagent-tts:latest
+    container_name: botagent-tts
     restart: unless-stopped
     # 日志上限：与其它服务一致，小硬盘上不设上限迟早吃满
     logging:
@@ -270,9 +293,9 @@ services:
       - OPENAI_TTS_MODEL=${OPENAI_TTS_MODEL:-gpt-4o-mini-tts}
       - OPENAI_TTS_VOICE=${OPENAI_TTS_VOICE:-alloy}
       # 默认音色跟着云端走（老配置里的 Piper 名 zh_CN-* 云端不认，代理会回落到这个）
-      - DEFAULT_VOICE=${TTS_VOICE:-male-qn-qingse}
+      - DEFAULT_VOICE=${BOTAGENT_VOICE:-male-qn-qingse}
       - DEFAULT_FORMAT=${TTS_FORMAT:-wav}
-      - MAX_CHARS=${VOICE_MAX_CHARS:-300}
+      - MAX_CHARS=${BOTAGENT_VOICE_MAX_CHARS:-300}
       - CACHE_DIR=/cache
       - CACHE_MAX_MB=${TTS_CACHE_MB:-80}
       # 官方通道发语音要腾讯 SILK；把编码器塞进镜像要用构建参数（见该 Dockerfile 顶部）
@@ -283,24 +306,24 @@ services:
     ports:
       - "127.0.0.1:5010:5000"
     networks:
-      - qqchat
+      - botagent
 
 networks:
-  qqchat:
+  botagent:
     driver: bridge
 
 # ══════════════════════════════════════════════════════════════
 #  备选：反向 WebSocket（机器人监听 3001，NapCat 主动连入）
 #  优点：不必在 NapCat WebUI 里开正向 WS；改配置后两边都能重连。
 #
-#  1) 把 qqchat 服务的这两行改掉：
-#       QQCHAT_ONEBOT_PROTOCOL: ReverseWebSocket
-#       QQCHAT_ONEBOT_URL: http://0.0.0.0:3001
+#  1) 把 botagent 服务的这两行改掉：
+#       BOTAGENT_QQ_ONEBOT_PROTOCOL: ReverseWebSocket
+#       BOTAGENT_QQ_ONEBOT_URL: http://0.0.0.0:3001
 #     并给它加端口暴露：
 #       ports:
 #         - "3001:3001"
 #  2) 在 NapCat WebUI（http://<主机IP>:6099）→ 网络配置 → 添加「反向 WebSocket」
-#     URL 填 ws://qqchat:3001，Token 与 ONEBOT_TOKEN 一致
+#     URL 填 ws://botagent:3001，Token 与 BOTAGENT_QQ_ONEBOT_TOKEN 一致
 #
 #  ⚠️ Docker 版 NapCat 的限制：收不到语音与文件消息（纯文字/图片正常）。
 # ══════════════════════════════════════════════════════════════

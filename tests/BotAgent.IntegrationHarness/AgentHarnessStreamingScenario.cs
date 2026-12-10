@@ -56,20 +56,20 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = "10005",
-            ["QQCHAT_AGENT_SERVER"] = "1",
-            ["QQCHAT_AGENT_SERVER_TOOLS"] = "read,write,bash",
-            ["QQCHAT_AGENT_SERVER_WORKDIR"] = workRoot,
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_STICKERS"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = "10005",
+            ["BOTAGENT_AGENT_SERVER"] = "1",
+            ["BOTAGENT_AGENT_SERVER_TOOLS"] = "read,write,bash",
+            ["BOTAGENT_AGENT_SERVER_WORKDIR"] = workRoot,
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_STICKERS"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
             ["BOTAGENT_ZBA_TOKEN"] = adminToken,
             ["BOTAGENT_ZBA_READ_TOKEN"] = readToken,
         });
@@ -186,12 +186,12 @@ public static partial class Program
             DbProbe.Count(dataDir, $"SELECT COUNT(*) FROM agent_rollout_entries WHERE session_id='{sessionId}' AND kind='assistant_message';") >= 1,
             TimeSpan.FromSeconds(15));
         var rolloutRes = await ZbaAsync(http, "GET", $"{root}/agent/sessions/{sessionId}/rollout?limit=50", adminToken);
-        Check("★ /rollout 零迁移持久化还原 kind=reasoning 与 assistant_message 且保持 Schema v19",
+        Check("★ /rollout 零迁移持久化还原 kind=reasoning 与 assistant_message 且保持 Schema v20",
             rolloutRes.Status == 200
             && rolloutRes.Body.Contains("\"kind\":\"reasoning\"", StringComparison.Ordinal)
             && rolloutRes.Body.Contains("Inspecting demo-proj hello file.", StringComparison.Ordinal)
             && rolloutRes.Body.Contains("S179_STREAM_OK", StringComparison.Ordinal)
-            && DbProbe.Count(dataDir, "PRAGMA user_version;") == 19);
+            && DbProbe.Count(dataDir, "PRAGMA user_version;") == 20);
 
         // 6. Verify afterSeq reconnect tail replay from 512-frame bounded ring
         var midSeq = liveFrames[liveFrames.Count / 2].Seq;

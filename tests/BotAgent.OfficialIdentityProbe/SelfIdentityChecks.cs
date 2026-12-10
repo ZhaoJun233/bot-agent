@@ -113,7 +113,7 @@ internal static class SelfIdentityChecks
             using var f = new Fixture(); await Receive(f.Gateway, Message("one")); f.Gateway.Dispose();
             using var restarted = new OfficialBotGateway(new PlatformSettingsBox(Fixture.Options()), f.Http, () => new OfficialIdentityMap(f.Directory.Map), _ => { },
                 () => OfficialProbeContext.OpenLedger(f.Directory.Map));
-            var messages = new List<QqChatMessage>(); restarted.MessageReceived += messages.Add;
+            var messages = new List<InboundChatMessage>(); restarted.MessageReceived += messages.Add;
             f.Http.Status = HttpStatusCode.Forbidden; await Receive(restarted, Message("two"));
             Require(messages is [{ MentionedSelf: false }] && f.Http.StateCalls == 2, "restart trusted persisted proof");
         });
@@ -201,7 +201,7 @@ internal static class SelfIdentityChecks
         public PlatformOptions Settings { get; } = Options();
         public SelfHttp Http { get; } = new();
         public OfficialBotGateway Gateway { get; }
-        public List<QqChatMessage> Messages { get; } = new();
+        public List<InboundChatMessage> Messages { get; } = new();
         public List<string> Logs { get; } = new();
         public static PlatformOptions Options() => new() { OfficialEnabled = true, OfficialAppId = "app-A",
             OfficialAppSecret = "synthetic-secret", OfficialApiBase = "https://example.com", OfficialTokenUrl = "https://example.com/token" };

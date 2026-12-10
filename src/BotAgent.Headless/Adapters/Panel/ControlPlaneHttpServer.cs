@@ -22,7 +22,7 @@ internal sealed class ControlPlaneHttpServer : IAsyncDisposable, IDisposable
         _endpoint = endpoint;
         var password = new PanelPasswordStore(Path.Combine(AppPaths.DataDir, "panel-password"));
         var bind = !password.IsConfigured ? "127.0.0.1"
-            : EnvironmentAliases.Get("BOTAGENT_HEALTH_BIND", "QQCHAT_HEALTH_BIND")?.Trim() is { Length: > 0 } custom ? custom : "+";
+            : EnvironmentSelector.FirstNonEmpty("BOTAGENT_HEALTH_BIND")?.Trim() is { Length: > 0 } custom ? custom : "+";
         _transport = new(port, bind, DispatchAsync, message => FileLog.Write("Web", message));
     }
 

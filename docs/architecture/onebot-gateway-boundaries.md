@@ -13,7 +13,7 @@
 | 消息发送、群管理动作、失败日志与风控观察 | 网关内公开动作方法 | [OneBotActions](../../src/BotAgent.Platforms/OneBot/OneBotActions.cs)；网关保留转发入口 |
 | 图片地址刷新、表情、群/好友/成员/历史/消息查询 | 网关内查询方法 | [OneBotQueries](../../src/BotAgent.Platforms/OneBot/OneBotQueries.cs)；网关保留转发入口 |
 
-生命周期留在门面的原因是它同时拥有传输、生命周期信号、操作租约和连接事件。把这些状态再拆开，会增加停止顺序和回调之间的依赖。`GetSelfIdAsync` 更新连接账号，因而也留在门面。新增组件均为内部类型；`IQqChatSource`、`IPlatformHistorySource`、`IQqActions` 与网关的公开入口保持不变。
+生命周期留在门面的原因是它同时拥有传输、生命周期信号、操作租约和连接事件。把这些状态再拆开，会增加停止顺序和回调之间的依赖。`GetSelfIdAsync` 更新连接账号，因而也留在门面。新增组件均为内部类型；`IChatChannelSource`、`IPlatformHistorySource`、`IQqActions` 与网关的公开入口保持不变。
 
 ## 依赖与状态归属
 

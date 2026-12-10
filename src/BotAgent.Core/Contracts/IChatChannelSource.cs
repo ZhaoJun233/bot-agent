@@ -8,20 +8,20 @@ namespace BotAgent.Services.Qq;
 /// 既有通道消息源抽象（兼容外观 Facade）：供 QQ 私域、QQ 官方、本地通道及平台转接层使用。
 /// 通用核心已逐步通过 <see cref="Domain.Ports.IPlatformAdapter"/> 和 <see cref="Domain.Ports.IPlatformMessenger"/> 进行中立解耦。
 /// </summary>
-public interface IQqChatSource
+public interface IChatChannelSource
 {
     /// <summary>收到一条 QQ 入站消息（在后台线程触发，上层负责回 UI 线程）。</summary>
-    event Action<QqChatMessage>? MessageReceived;
+    event Action<InboundChatMessage>? MessageReceived;
 
     /// <summary>收到戳一戳（后台线程触发）。别人互戳也会报上来，是否回应由上层决定。</summary>
-    event Action<QqPokeEvent>? Poked;
+    event Action<ChannelPokeEvent>? Poked;
 
     /// <summary>
     /// 有人撤回了消息（后台线程触发）。
     /// 撤回不是消息，无法从正文里看出来 —— 只能靠 notice 事件同步给上层，
     /// 否则会话里会一直留着一条“群里已经看不到”的消息（模型还会拿它接话）。
     /// </summary>
-    event Action<QqRecallEvent>? MessageRecalled;
+    event Action<ChannelRecallEvent>? MessageRecalled;
 
     /// <summary>连接状态变化（true=在线）。</summary>
     event Action<bool>? ConnectionChanged;

@@ -10,7 +10,7 @@ namespace BotAgent.Platforms;
 /// </summary>
 public interface IPlatformInboundChatSource
 {
-    event Action<QqChatMessage, InboundMessage>? RichInboundReceived;
+    event Action<InboundChatMessage, InboundMessage>? RichInboundReceived;
 }
 
 /// <summary>
@@ -18,7 +18,7 @@ public interface IPlatformInboundChatSource
 /// </summary>
 public interface IPlatformSourceBinding
 {
-    IQqChatSource Source { get; }
+    IChatChannelSource Source { get; }
 }
 
 /// <summary>

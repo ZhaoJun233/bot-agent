@@ -18,13 +18,13 @@ public static partial class Program
         var directory = NewDataDir("s68-roles"); var panelPort = FreePort(18171); var botPort = FreePort(13071);
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = directory, ["QQCHAT_API_KEY"] = "sk-mock", ["QQCHAT_BASE_URL"] = model.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model", ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://127.0.0.1:{botPort}", ["QQCHAT_UIN"] = "10001", ["QQCHAT_WHITELIST"] = "66693",
-            ["QQCHAT_STICKERS"] = "0", ["QQCHAT_WEB_SEARCH"] = "0", ["QQCHAT_ENABLE_VOICE"] = "0", ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(), ["QQCHAT_HEALTH_BIND"] = "127.0.0.1", ["QQCHAT_OFFICIAL"] = "1",
-            ["QQCHAT_OFFICIAL_APP_ID"] = "100000003", ["QQCHAT_OFFICIAL_APP_SECRET"] = "test-secret-not-real",
-            ["QQCHAT_OFFICIAL_API_BASE"] = official.HttpBase, ["QQCHAT_OFFICIAL_TOKEN_URL"] = official.TokenUrl, ["QQCHAT_OFFICIAL_SANDBOX"] = "1",
+            ["BOTAGENT_DATA_DIR"] = directory, ["BOTAGENT_API_KEY"] = "sk-mock", ["BOTAGENT_BASE_URL"] = model.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model", ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://127.0.0.1:{botPort}", ["BOTAGENT_QQ_UIN"] = "10001", ["BOTAGENT_WHITELIST"] = "66693",
+            ["BOTAGENT_STICKERS"] = "0", ["BOTAGENT_WEB_SEARCH"] = "0", ["BOTAGENT_ENABLE_VOICE"] = "0", ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(), ["BOTAGENT_HEALTH_BIND"] = "127.0.0.1", ["BOTAGENT_OFFICIAL"] = "1",
+            ["BOTAGENT_OFFICIAL_APP_ID"] = "100000003", ["BOTAGENT_OFFICIAL_APP_SECRET"] = "test-secret-not-real",
+            ["BOTAGENT_OFFICIAL_API_BASE"] = official.HttpBase, ["BOTAGENT_OFFICIAL_TOKEN_URL"] = official.TokenUrl, ["BOTAGENT_OFFICIAL_SANDBOX"] = "1",
         });
         await WaitForPortAsync(panelPort, cts.Token, bot);
         Check("S68 official connected", await official.WaitForIdentifyAsync(1, TimeSpan.FromSeconds(15)));
@@ -61,8 +61,13 @@ public static partial class Program
         Check("S68 member removal revokes prior sender context", !afterRemoval.Contains("近期官方群角色"));
         Check("S68 official roles never trigger OneBot member lookup", protocol.MemberInfoHits == 0);
         await bot.StopAsync();
+        // The host is killed, so SQLite may need to recover its WAL before this read.
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        { DataSource = Path.Combine(directory, "data", "botagent.db"), Mode = SqliteOpenMode.ReadOnly }.ToString());
+        {
+            DataSource = Path.Combine(directory, "data", "botagent.db"),
+            Mode = SqliteOpenMode.ReadWrite,
+            Pooling = false,
+        }.ToString());
         await connection.OpenAsync(cts.Token);
         using var count = connection.CreateCommand(); count.CommandText = "SELECT COUNT(*) FROM member_roles";
         Check("S68 official role evidence never enters persistent private role table", Convert.ToInt64(await count.ExecuteScalarAsync(cts.Token)) == 0);

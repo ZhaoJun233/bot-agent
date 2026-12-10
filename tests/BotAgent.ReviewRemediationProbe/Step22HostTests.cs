@@ -63,7 +63,7 @@ internal static class Step22HostTests
             readSettings: () => rootValues,
             saveItemWithLimit: (scope, item, max) => store.SaveItem(scope, item, max));
 
-        var msg = new BotAgent.Services.OneBot.QqChatMessage(1, false, 20001, 0, "群友A", "todo", new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero), true)
+        var msg = new BotAgent.Services.OneBot.InboundChatMessage(1, false, 20001, 0, "群友A", "todo", new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero), true)
         {
             Envelope = new PlatformInboundEnvelope(
                 new PlatformMessageOrigin(

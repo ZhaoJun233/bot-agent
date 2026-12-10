@@ -21,14 +21,14 @@ internal static partial class Probe
     private static ConversationId Conversation(DriverKey driver, bool group, string id)
         => new(driver.PlatformId, driver.AccountScope, group ? ConversationKind.GroupChat : ConversationKind.PrivateChat, id);
 
-    private static IDisposable SourceLease(IQqChatSource source, DriverKey driver, long? target = null, long? message = null)
+    private static IDisposable SourceLease(IChatChannelSource source, DriverKey driver, long? target = null, long? message = null)
         => PlatformSourceExecution.Enter(new PlatformSourceLease(new Owner(), source,
             new PlatformMessageOrigin(driver, target is { } id && message is { } trigger
                 ? new MessageRef(Conversation(driver, true, id.ToString()), trigger.ToString()) : null), CancellationToken.None, () => true));
 
     private sealed class Owner : IPlatformSourceOwner
     {
-        public string? ConversationKey(QqChatMessage message, Func<string, bool> exists) => null;
+        public string? ConversationKey(InboundChatMessage message, Func<string, bool> exists) => null;
     }
 
     private static async Task PlatformChecks()

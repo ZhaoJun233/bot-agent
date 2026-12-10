@@ -31,7 +31,6 @@ internal static class ManagedOperationContractTests
     {
         var root = Path.Combine(Path.GetTempPath(), "botagent-managed-operations-" + Guid.NewGuid().ToString("N"));
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
         var checks = 0;
         void Check(bool condition)
         { if (!condition) throw new InvalidOperationException("synthetic_managed_assertion_" + checks); checks++; }
@@ -279,9 +278,7 @@ internal static class ManagedOperationContractTests
             || (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0
             || File.ReadAllText(Path.Combine(full, "synthetic-owner.txt")) != "managed-operation-fixture-v1") return 1;
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", full);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", full);
-        Environment.SetEnvironmentVariable("BOTAGENT_FILE_LOG", "0");
-        Environment.SetEnvironmentVariable("QQCHAT_FILE_LOG", "0");
+        Environment.SetEnvironmentVariable("BOTAGENT_LOG_FILE", "0");
         ClockBindings.InitializeStorage(); AppDatabase.Initialize();
         var clock = new SyntheticClock();
         var store = StorageConfiguration.ConfigurationStorageBridge.Activate(clock, new Participant());

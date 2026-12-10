@@ -39,7 +39,7 @@ internal sealed class ReplyQuoteContext
     /// <para>2026-09-19 修“引用机器人发的消息被吞”：IsSelf 以前只看内存表，部署重启（每次部署都会重启）
     /// 后表是空的 —— 群里“引用机器人上一句再说话”就不算直接对它说，于是整条被静默丢掉。</para>
     /// </summary>
-    public (string Name, string Text, bool Hit, bool IsSelf) Resolve(BotConversation conversation, QqChatMessage msg)
+    public (string Name, string Text, bool Hit, bool IsSelf) Resolve(BotConversation conversation, InboundChatMessage msg)
     {
         // 落盘的那份要在**查询之前**就绪：它是懒加载的，而重启后第一件事往往就是“有人引用了上一句”，
         // 那时候机器人还没发过任何消息（只在发送时加载的话，这里就会永远查不到 —— 2026-09-19 差点踩到）。

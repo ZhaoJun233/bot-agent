@@ -66,22 +66,22 @@ public static partial class Program
 
         Dictionary<string, string> BuildEnv() => new()
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_AGENT_USERS"] = userId.ToString(),
-            ["QQCHAT_AGENT"] = "1",
-            ["QQCHAT_AGENT_SERVER"] = "1",
-            ["QQCHAT_AGENT_SERVER_KEEP_CONTEXT"] = "1",
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_STICKERS"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_PANEL_TOKEN"] = SyntheticPanelToken,
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_AGENT_USERS"] = userId.ToString(),
+            ["BOTAGENT_AGENT"] = "1",
+            ["BOTAGENT_AGENT_SERVER"] = "1",
+            ["BOTAGENT_AGENT_SERVER_CONTEXT"] = "1",
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_STICKERS"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_PANEL_TOKEN"] = SyntheticPanelToken,
             ["BOTAGENT_ZBA_TOKEN"] = adminToken,
         };
 
@@ -91,8 +91,8 @@ public static partial class Program
             await WaitForPortAsync(botWsPort, cts.Token, bot);
             await WaitForPortAsync(panelPort, cts.Token, bot);
 
-            Check("★ v19 数据库版本升级成功且完成一次性 JSON 归档重命名",
-                DbProbe.Count(dataDir, "PRAGMA user_version;") == 19
+            Check("★ v20 数据库版本升级成功且完成一次性 JSON 归档重命名",
+                DbProbe.Count(dataDir, "PRAGMA user_version;") == 20
                 && !File.Exists(legacyJsonPath)
                 && File.Exists(migratedJsonPath)
                 && DbProbe.Text(dataDir, "SELECT value FROM meta WHERE key='agent_sessions_json_imported_v16';") is { Length: > 0 });
@@ -155,21 +155,21 @@ public static partial class Program
 
         Dictionary<string, string> BuildEnv() => new()
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_AGENT_USERS"] = userId.ToString(),
-            ["QQCHAT_AGENT"] = "1",
-            ["QQCHAT_AGENT_SERVER"] = "1",
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_STICKERS"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_PANEL_TOKEN"] = SyntheticPanelToken,
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_AGENT_USERS"] = userId.ToString(),
+            ["BOTAGENT_AGENT"] = "1",
+            ["BOTAGENT_AGENT_SERVER"] = "1",
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_STICKERS"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_PANEL_TOKEN"] = SyntheticPanelToken,
             ["BOTAGENT_ZBA_TOKEN"] = adminToken,
         };
 
@@ -240,18 +240,18 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         using (var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = "10003",
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_STICKERS"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_PANEL_TOKEN"] = SyntheticPanelToken,
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = "10003",
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_STICKERS"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_PANEL_TOKEN"] = SyntheticPanelToken,
         }))
         {
             await WaitForPortAsync(panelPort, cts.Token, bot);

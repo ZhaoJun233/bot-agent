@@ -19,16 +19,16 @@ public sealed partial class AppSettings : global::BotAgent.Platforms.PlatformOpt
 
     public string ModelBaseUrl { get; set; } = "https://api.openai.com/v1";
 
-    /// <summary>模型密钥。环境变量专属（QQCHAT_API_KEY），不写入 settings.json。</summary>
+    /// <summary>模型密钥。环境变量专属（BOTAGENT_API_KEY），不写入 settings.json。</summary>
     [JsonIgnore]
     public string ApiKey { get; set; } = string.Empty;
 
     public string Model { get; set; } = "gpt-4o-mini";
 
-    /// <summary>面板里改过的模型端点；空 = 用环境变量 QQCHAT_BASE_URL。</summary>
+    /// <summary>面板里改过的模型端点；空 = 用环境变量 BOTAGENT_BASE_URL。</summary>
     public string? ModelBaseUrlOverride { get; set; }
 
-    /// <summary>面板里改过的模型名；空 = 用环境变量 QQCHAT_MODEL。</summary>
+    /// <summary>面板里改过的模型名；空 = 用环境变量 BOTAGENT_MODEL。</summary>
     public string? ModelOverride { get; set; }
 
     /// <summary>

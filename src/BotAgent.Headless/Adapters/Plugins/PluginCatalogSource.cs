@@ -44,7 +44,7 @@ public sealed class PluginCatalogSource
     /// <summary>环境变量覆盖优先，缺省用公开市场索引；非法地址在读取时拒绝，而不是启动时抛错。</summary>
     public static string ConfiguredUrl()
     {
-        var configured = EnvironmentAliases.Get("BOTAGENT_PLUGIN_CATALOG_URL", "QQCHAT_PLUGIN_CATALOG_URL")?.Trim();
+        var configured = EnvironmentSelector.FirstNonEmpty("BOTAGENT_PLUGIN_CATALOG_URL")?.Trim();
         return string.IsNullOrEmpty(configured) ? DefaultUrl : configured;
     }
 

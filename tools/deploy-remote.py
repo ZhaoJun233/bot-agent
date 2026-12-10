@@ -4,20 +4,23 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import hashlib
+import importlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tarfile
-import tempfile
 import time
+from typing import NamedTuple
 import urllib.error
 import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import deployment_point as point
+from deployment_point import archive_plugins_dir, deployment_log_result, digest as sha256_file, log_offsets, vacuum_sqlite_snapshot
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -26,14 +29,6 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 _NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirect())
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open('rb') as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def docker_bin() -> str:
@@ -101,10 +96,114 @@ def resolve_bundle_assets(bundle_dir: Path) -> tuple[Path | None, Path | None, P
     return app_tar, web_tar, dockerfile
 
 
+class Topology(NamedTuple):
+    app: str = 'botagent-bot'
+    napcat: str = 'botagent-napcat'
+    project: str = 'botagent'
+    service: str = 'botagent'
+    repository: str = 'botagent-agent'
+
+    def validate(self) -> None:
+        if (not all(re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', name) for name in (self.app, self.napcat, self.service))
+                or not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', self.project)
+                or not re.fullmatch(r'(?:[a-z0-9][a-z0-9.-]*:[0-9]+/)?[a-z0-9]+(?:[._/-][a-z0-9]+)*', self.repository)
+                or self.app == self.napcat or self.service.lower() == 'napcat'):
+            raise ValueError('Invalid or protected deployment target')
+
+    def compose(self, app_dir: Path, *args: str, config_dir: Path | None = None) -> subprocess.CompletedProcess[str]:
+        env = dict(os.environ, COMPOSE_REMOVE_ORPHANS='0', BOTAGENT_DEPLOY_APP_DIR=str(app_dir), BOTAGENT_DEPLOY_APP_CONTAINER=self.app,
+                   BOTAGENT_DEPLOY_NAPCAT_CONTAINER=self.napcat, BOTAGENT_DEPLOY_COMPOSE_PROJECT=self.project,
+                   BOTAGENT_DEPLOY_COMPOSE_SERVICE=self.service, BOTAGENT_DEPLOY_IMAGE_REPOSITORY=self.repository)
+        directory = config_dir or app_dir
+        envfile = ['--env-file', str(directory / '.env')] if (directory / '.env').is_file() else []
+        return run_proc([docker_bin(), 'compose', '-p', self.project, '--project-directory', str(app_dir), *envfile,
+                         '-f', str(directory / 'docker-compose.yml'), *args], cwd=app_dir, env=env, timeout=120)
+
+    def model(self, app_dir: Path, config_dir=None, *, historical=False):
+        self.validate()
+        config = self.compose(app_dir, 'config', '--format', 'json', config_dir=config_dir)
+        if config.returncode != 0:
+            raise RuntimeError('Cannot resolve deployment Compose configuration')
+        model = json.loads(config.stdout)
+        service = model.get('services', {}).get(self.service, {})
+        if (model.get('name') != self.project or service.get('container_name') != self.app
+                or service.get('image') != self.repository + ':latest'):
+            raise RuntimeError('Deployment Compose target mismatch')
+        environment = service.get('environment', {})
+        if not isinstance(environment, dict) or (not historical and any(k.upper().startswith('QQCHAT_') for k in environment)):
+            raise RuntimeError('Retired or invalid rendered application environment; stage the application service migration')
+        return model
+
+    def check_target(self, app_dir: Path, *, historical=False):
+        model = self.model(app_dir, historical=historical)
+        self.check_owner()
+        return model
+
+    def check_owner(self):
+        self.validate()
+        fmt = '{{.Name}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}'
+        owner = docker(['inspect', '--format', fmt, self.app], timeout=20)
+        if owner.returncode != 0 or owner.stdout.strip() != f'/{self.app} {self.project} {self.service}':
+            raise RuntimeError('Container does not belong to the selected Compose service')
+
+    def transition(self, app_dir, stage):
+        migration = importlib.import_module('migrate-env-to-botagent')
+        old = self.check_target(app_dir, historical=True)
+        new = self.model(app_dir, stage)
+        before = old['services'][self.service].pop('environment', {})
+        after = new['services'][self.service].pop('environment', {})
+        if old != new:
+            raise ValueError('Transition changed fields outside the application environment')
+        for key, value in before.items():
+            if key.upper() in migration.DEAD_ENV_VARS:
+                continue
+            name = migration.resolve_legacy_key(key) or key
+            if name not in after or (value not in ('', None) and after[name] != value):
+                raise ValueError('Transition lost or changed an effective application setting')
+        text = (stage / '.env').read_text(encoding='utf-8-sig')
+        plan = migration._plan_env_transform(text)
+        if not plan['ok'] or plan['changed']:
+            raise ValueError('Staged env is not canonical')
+        return after
+
+    def check_running_environment(self, app_dir, runtime):
+        expected = self.model(app_dir, historical=True)['services'][self.service].get('environment', {})
+        if not any(key.upper().startswith('QQCHAT_') for key in expected):
+            raise ValueError('Transition needs the untouched old application environment')
+        result = docker(['inspect', '--format', '{{json .Config.Env}}', self.app], timeout=20)
+        actual = dict(item.split('=', 1) for item in json.loads(result.stdout)) if result.returncode == 0 else {}
+        if any(actual.get(key) != value for key, value in expected.items()):
+            raise ValueError('Old Compose no longer describes the running application environment')
+        root = actual.get('BOTAGENT_DATA_DIR') or actual.get('QQCHAT_DATA_DIR') or '/data'
+        mounts = docker(['inspect', '--format', '{{json .Mounts}}', self.app], timeout=20)
+        bindings = [m for m in json.loads(mounts.stdout) if m.get('Destination') == root] if not mounts.returncode else []
+        if (root != '/data' or len(bindings) != 1 or bindings[0].get('Type') != 'bind' or bindings[0].get('RW') is not True
+                or Path(bindings[0]['Source']).resolve() != runtime.resolve()):
+            raise ValueError('Transition requires the running writable runtime bind mount')
+
+    def recreate(self, app_dir: Path, networks: list[str]) -> list[str]:
+        res = self.compose(app_dir, 'up', '-d', '--no-deps', '--no-build', '--pull', 'never', self.service)
+        if res.returncode != 0:
+            raise RuntimeError('Failed to recreate application service')
+        current = container_networks(self.app)
+        missing = [net for net in networks if net not in current]
+        for net in missing:
+            docker_checked(['network', 'connect', net, self.app])
+        return missing
+
+
+def docker_checked(args: list[str]) -> None:
+    if docker(args, timeout=60).returncode:
+        raise RuntimeError(f'Docker {args[0]} failed')
+
+
 def container_identity(name: str) -> str | None:
-    res = docker(['inspect', '--format', '{{.Id}} {{.State.StartedAt}}', name], timeout=20)
+    res = docker(['inspect', '--format', '{{.Name}} {{.Id}} {{.State.StartedAt}} {{.RestartCount}}', name], timeout=20)
     if res.returncode != 0:
         return None
+    fields = res.stdout.strip().split()
+    if len(fields) != 4 or fields[0] != '/' + name or not fields[3].isdigit():
+        raise RuntimeError('Incomplete or aliased protected container identity')
     return res.stdout.strip()
 
 
@@ -118,12 +217,11 @@ def container_image_id(name: str) -> str:
 def container_networks(name: str) -> list[str]:
     res = docker(['inspect', '--format', '{{json .NetworkSettings.Networks}}', name], timeout=20)
     if res.returncode != 0 or not res.stdout.strip():
-        return []
-    try:
-        data = json.loads(res.stdout.strip())
-        return sorted(data.keys()) if isinstance(data, dict) else []
-    except json.JSONDecodeError:
-        return []
+        raise RuntimeError('Cannot capture application network membership')
+    data = json.loads(res.stdout)
+    if not isinstance(data, dict):
+        raise RuntimeError('Invalid application network membership')
+    return sorted(data)
 
 
 def check_free_space(path: Path, min_free_mb: int) -> None:
@@ -193,14 +291,17 @@ def deploy_web_stage(
     caddyfile: Path,
     caddy_url: str,
     public_safe: bool,
+    *, snapshot_prepared: bool = False,
 ) -> dict[str, object]:
     if not site_host:
         raise RuntimeError('DEPLOY_SITE_HOST is required when deploying web assets')
     rollback_parent = app_dir / f'rollback-web-{stamp}'
-    rollback_parent.mkdir(parents=True, exist_ok=True)
+    rollback_parent.mkdir(parents=True, exist_ok=snapshot_prepared)
     os.chmod(rollback_parent, 0o700)
     backup_web = rollback_parent / 'web'
-    if web_dir.is_dir():
+    if snapshot_prepared and not backup_web.is_dir():
+        raise RuntimeError('Missing prepared web rollback point')
+    if web_dir.is_dir() and not snapshot_prepared:
         shutil.copytree(web_dir, backup_web)
 
     stage_dir = web_dir.parent / f'.botagent-web-stage-{stamp}'
@@ -285,10 +386,7 @@ def resolve_plugins_paths(runtime_root: Path) -> tuple[Path, str]:
 
 
 def find_sqlite_db(runtime_root: Path) -> Path | None:
-    candidates: list[Path] = []
-    for name in ('botagent.db', 'qqchat.db'):
-        candidates.append(runtime_root / 'data' / name)
-        candidates.append(runtime_root / name)
+    candidates = (runtime_root / 'data' / 'botagent.db', runtime_root / 'botagent.db')
     for path in candidates:
         if path.is_file() and path.stat().st_size > 0:
             return path
@@ -298,159 +396,53 @@ def find_sqlite_db(runtime_root: Path) -> Path | None:
     return None
 
 
-SQLITE_SIDECARS = ('-wal', '-shm', '-journal')
+def require_transition_for_old_db(database):
+    if database and point.db_state(database)[0] == 19:
+        raise ValueError('Schema 19 cutover requires an explicit complete transition stage')
 
 
-def _copy_sqlite_with_sidecars(db_path: Path, dst_dir: Path) -> Path:
-    dst_db = dst_dir / db_path.name
-    shutil.copyfile(db_path, dst_db)
-    os.chmod(dst_db, 0o600)
-    for suffix in SQLITE_SIDECARS:
-        sidecar = Path(str(db_path) + suffix)
-        if sidecar.is_file():
-            dst_sidecar = dst_dir / (db_path.name + suffix)
-            shutil.copyfile(sidecar, dst_sidecar)
-            os.chmod(dst_sidecar, 0o600)
-    return dst_db
-
-
-def vacuum_sqlite_snapshot(db_path: Path, snapshot_path: Path) -> int:
-    if snapshot_path.exists():
-        snapshot_path.unlink()
-    escaped = str(snapshot_path).replace("'", "''")
-
-    def _vacuum_via_isolated_copy() -> None:
-        if snapshot_path.exists():
-            snapshot_path.unlink()
-        # Recover uncheckpointed WAL/journal inside disk-backed snapshot dir without touching live DB files or /tmp tmpfs.
-        with tempfile.TemporaryDirectory(prefix='botagent-sqlite-snap-', dir=str(snapshot_path.parent)) as tmp_dir:
-            tmp_db = _copy_sqlite_with_sidecars(db_path, Path(tmp_dir))
-            rw = sqlite3.connect(str(tmp_db))
-            try:
-                rw.execute('PRAGMA wal_checkpoint(TRUNCATE)')
-                rw.execute(f"VACUUM INTO '{escaped}'")
-            finally:
-                rw.close()
-
-    has_sidecars = any(Path(str(db_path) + suffix).is_file() for suffix in SQLITE_SIDECARS)
-    if has_sidecars:
-        _vacuum_via_isolated_copy()
-    else:
-        try:
-            src = sqlite3.connect(f'file:{db_path.as_posix()}?mode=ro', uri=True)
-            try:
-                src.execute(f"VACUUM INTO '{escaped}'")
-            finally:
-                src.close()
-        except sqlite3.OperationalError:
-            _vacuum_via_isolated_copy()
-    os.chmod(snapshot_path, 0o600)
-    dst = sqlite3.connect(str(snapshot_path))
-    try:
-        integrity = dst.execute('PRAGMA integrity_check').fetchone()
-        if not integrity or integrity[0] != 'ok':
-            raise RuntimeError(f'SQLite snapshot integrity_check failed: {integrity}')
-        ver = dst.execute('PRAGMA user_version').fetchone()
-        return int(ver[0]) if ver else 0
-    finally:
-        dst.close()
-
-
-def archive_plugins_dir(plugins_dir: Path, tar_path: Path) -> int:
-    count = 0
-    with tarfile.open(tar_path, 'w') as tar:
-        if plugins_dir.is_dir():
-            for path in sorted(plugins_dir.rglob('*')):
-                rel = path.relative_to(plugins_dir).as_posix()
-                tar.add(path, arcname=rel)
-                if path.name in ('manifest.json', 'installed.json'):
-                    count += 1
-    os.chmod(tar_path, 0o600)
-    return count
+def rollback_inputs(target: Topology, rollback_dir: Path, networks: list[str]) -> tuple[str, str, dict]:
+    if not rollback_dir.is_dir():
+        raise RuntimeError('Missing backend rollback directory')
+    prev_tag = f'{target.repository}:prev-release-{rollback_dir.name.removeprefix("rollback-release-")}'
+    check_tag = docker(['image', 'inspect', '--format', '{{.Id}}', prev_tag], timeout=20)
+    if check_tag.returncode != 0 or not check_tag.stdout.strip():
+        raise RuntimeError(f'Missing rollback image tag {prev_tag}; refusing unsafe fallback to :prev')
+    image = check_tag.stdout.strip()
+    record = point.read_record(rollback_dir, target._asdict(), image)
+    networks = record['networks']
+    if not isinstance(networks, list) or not all(isinstance(n, str) and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', n) for n in networks):
+        raise ValueError('Invalid rollback networks')
+    return prev_tag, image, record
 
 
 def restore_backend_from_rollback(
-    rollback_dir: Path,
-    app_dir: Path,
-    data_dir: Path,
-    extra_networks: list[str],
-    health_url: str,
-    timeout_sec: int,
+    rollback_dir: Path, app_dir: Path, data_dir: Path, networks: list[str], health_url: str, timeout_sec: int, target: Topology,
+    web_dir: Path | None = None,
 ) -> dict[str, object]:
-    run_proc([docker_bin(), 'stop', '--time', '30', 'qqchat-bot'], timeout=60)
-
-    runtime_root = resolve_runtime_root(app_dir, data_dir)
-    snap_db = rollback_dir / 'botagent.db'
-    live_db = find_sqlite_db(runtime_root)
-    if snap_db.is_file():
-        default_db = (runtime_root / 'data/botagent.db') if (runtime_root / 'data').is_dir() else (runtime_root / 'botagent.db')
-        target_db = live_db if live_db else default_db
-        target_db.parent.mkdir(parents=True, exist_ok=True)
-        for suffix in SQLITE_SIDECARS:
-            sidecar = Path(str(target_db) + suffix)
-            if sidecar.exists():
-                sidecar.unlink()
-        shutil.copyfile(snap_db, target_db)
-        os.chmod(target_db, 0o600)
-
-    plugins_tar = rollback_dir / 'plugins-before.tar'
-    if plugins_tar.is_file():
-        plugins_dir, _ = resolve_plugins_paths(runtime_root)
-        if plugins_dir.exists():
-            shutil.rmtree(plugins_dir)
-        plugins_dir.mkdir(parents=True, exist_ok=True)
-        with tarfile.open(plugins_tar, 'r') as tar:
-            tar.extractall(plugins_dir, filter='data')
-
-    for name in ('app.tar.gz', 'Dockerfile.app'):
-        saved = rollback_dir / name
-        if saved.is_file():
-            shutil.copyfile(saved, app_dir / name)
-
-    prev_tag = f'qqchat-agent:prev-release-{rollback_dir.name.removeprefix("rollback-release-")}'
-    check_tag = docker(['image', 'inspect', '--format', '{{.Id}}', prev_tag], timeout=20)
-    if check_tag.returncode != 0:
-        raise RuntimeError(f'Missing rollback image tag {prev_tag}; refusing unsafe fallback to :prev')
-    tag_source = prev_tag
-    res = docker(['tag', tag_source, 'qqchat-agent:latest'], timeout=20)
-    if res.returncode != 0:
-        raise RuntimeError(f'Failed to re-tag rollback image {tag_source}')
-
-    compose_base = ['compose', '-p', 'qqchat', '--project-directory', str(app_dir), '-f', str(app_dir / 'docker-compose.yml')]
-    up_res = docker([*compose_base, 'up', '-d', '--no-deps', '--no-build', 'qqchat'], timeout=120)
-    if up_res.returncode != 0:
-        raise RuntimeError(f'Rollback docker compose up failed: {up_res.stderr}')
-
-    current_nets = container_networks('qqchat-bot')
-    for net in extra_networks:
-        if net not in current_nets:
-            docker(['network', 'connect', net, 'qqchat-bot'], timeout=30)
-
-    deadline = time.monotonic() + min(timeout_sec, 90)
-    while time.monotonic() < deadline:
-        try:
-            code, _, _ = http_request(health_url.rstrip('/') + '/healthz', timeout=5)
-        except (urllib.error.URLError, TimeoutError, OSError):
-            code = 0
-        if code == 200:
-            return {'restoredImageTag': tag_source, 'healthz': 200}
-        time.sleep(2)
-    raise RuntimeError('Rollback container failed /healthz check')
-
-
-def count_new_log_errors(log_path: Path, offset: int) -> int:
-    if not log_path.is_file():
-        return 0
-    size = log_path.stat().st_size
-    start = offset if size >= offset else 0
-    count = 0
-    pat = re.compile(r'ERROR|Exception|Unhandled|Traceback')
-    with log_path.open('rb') as stream:
-        stream.seek(start)
-        for line in stream:
-            if pat.search(line.decode('utf-8', errors='replace')):
-                count += 1
-    return count
+    target.check_owner()
+    prev_tag, image_id, record = rollback_inputs(target, rollback_dir, networks)
+    if record['transition'] and (web_dir is None or record['web'] is None):
+        raise ValueError('Cross-version rollback requires the bound web and backend set')
+    before = container_identity(target.napcat)
+    runtime = resolve_runtime_root(app_dir, data_dir)
+    if record['transition'] and (record['protected'] != before or record['runtime'] != str(runtime.resolve())
+                                  or record['webRoot'] != str(web_dir.resolve())):
+        raise ValueError('Transition recovery target drifted')
+    if point.model_digest(target.model(app_dir, rollback_dir, historical=True)) != record['modelSha']:
+        raise ValueError('Saved configuration does not reproduce the old Compose model')
+    docker_checked(['stop', '--time', '30', target.app])
+    point.restore_files(rollback_dir, app_dir, runtime, record, web_dir)
+    docker_checked(['tag', prev_tag, target.repository + ':latest'])
+    try:
+        target.recreate(app_dir, record['networks'])
+        if container_image_id(target.app) != image_id or not set(record['networks']).issubset(container_networks(target.app)):
+            raise RuntimeError('Rollback running identity mismatch')
+        readiness = wait_backend_ready(target, before, health_url, record['oldVersion'], min(timeout_sec, 90), False)
+        return {'restoredImageTag': prev_tag, **readiness}
+    except Exception:
+        docker_checked(['stop', '--time', '30', target.app])
+        raise
 
 
 def prune_old_rollbacks(app_dir: Path, prefix: str, keep: int, protected: set[str]) -> None:
@@ -465,8 +457,8 @@ def prune_old_rollbacks(app_dir: Path, prefix: str, keep: int, protected: set[st
         shutil.rmtree(old, ignore_errors=True)
 
 
-def prune_old_image_tags(app_dir: Path, keep_candidates: int, keep_rollbacks: int, protected_tags: set[str]) -> list[str]:
-    res = docker(['images', 'qqchat-agent', '--format', '{{.Repository}}:{{.Tag}}'], timeout=20)
+def prune_old_image_tags(app_dir: Path, keep_candidates: int, keep_rollbacks: int, protected_tags: set[str], repository: str) -> list[str]:
+    res = docker(['images', repository, '--format', '{{.Repository}}:{{.Tag}}'], timeout=20)
     if res.returncode != 0:
         return []
     prev_tags: set[str] = set()
@@ -475,8 +467,8 @@ def prune_old_image_tags(app_dir: Path, keep_candidates: int, keep_rollbacks: in
         ref = line.split('\t', 1)[0].strip()
         if ':' not in ref:
             continue
-        repo, tag = ref.split(':', 1)
-        if repo != 'qqchat-agent':
+        repo, tag = ref.rsplit(':', 1)
+        if repo != repository:
             continue
         if tag.startswith('prev-release-'):
             prev_tags.add(ref)
@@ -486,7 +478,7 @@ def prune_old_image_tags(app_dir: Path, keep_candidates: int, keep_rollbacks: in
     to_remove: list[str] = []
     if keep_rollbacks > 0:
         surviving_prev = {
-            f'qqchat-agent:prev-release-{p.name.removeprefix("rollback-release-")}'
+            f'{repository}:prev-release-{p.name.removeprefix("rollback-release-")}'
             for p in app_dir.iterdir()
             if p.is_dir() and p.name.startswith('rollback-release-')
         }
@@ -505,6 +497,7 @@ def prune_old_image_tags(app_dir: Path, keep_candidates: int, keep_rollbacks: in
 
 
 def wait_backend_ready(
+    target: Topology,
     napcat_before: str | None,
     health_url: str,
     expected_version: str,
@@ -515,11 +508,11 @@ def wait_backend_ready(
     last_reason = 'starting'
     while time.monotonic() < deadline:
         if napcat_before is not None:
-            napcat_now = container_identity('qqchat-napcat')
+            napcat_now = container_identity(target.napcat)
             if napcat_now != napcat_before:
-                raise RuntimeError('qqchat-napcat container identity changed unexpectedly')
+                raise RuntimeError('Protected container identity changed unexpectedly')
 
-        insp = docker(['inspect', '--format', '{{.State.Status}} {{.State.Health.Status}}', 'qqchat-bot'], timeout=15)
+        insp = docker(['inspect', '--format', '{{.State.Status}} {{.State.Health.Status}}', target.app], timeout=15)
         if insp.returncode != 0:
             last_reason = 'inspect_failed'
             time.sleep(2)
@@ -545,7 +538,11 @@ def wait_backend_ready(
         except json.JSONDecodeError:
             h_json = {}
         actual_ver = str(h_json.get('version', ''))
-        if expected_version and actual_ver and actual_ver != expected_version:
+        if not actual_ver:
+            last_reason = 'business_version_unavailable'
+            time.sleep(2)
+            continue
+        if expected_version and actual_ver != expected_version:
             raise RuntimeError(f'Deployed version mismatch: expected {expected_version}, got {actual_ver}')
 
         if allow_unready:
@@ -572,6 +569,7 @@ def wait_backend_ready(
 
 
 def deploy_backend_stage(
+    target: Topology,
     app_tar: Path,
     dockerfile_src: Path,
     app_dir: Path,
@@ -582,15 +580,15 @@ def deploy_backend_stage(
     expected_version: str,
     timeout_sec: int,
     allow_unready: bool,
-    web_backup_dir: Path | None,
-    web_dir: Path,
+    stage: Path | None = None,
+    web_dir: Path | None = None,
+    adopt_web=None,
 ) -> dict[str, object]:
-    current_image = container_image_id('qqchat-bot')
-    prior_networks = container_networks('qqchat-bot')
-    extra_networks = [n for n in prior_networks if n not in ('qqchat', 'qqchat_default', 'default')]
+    current_image = container_image_id(target.app)
+    prior_networks = container_networks(target.app)
 
     rollback_dir = app_dir / f'rollback-release-{stamp}'
-    rollback_dir.mkdir(parents=True, exist_ok=True)
+    rollback_dir.mkdir(parents=True, exist_ok=False)
     os.chmod(rollback_dir, 0o700)
 
     scratch_ctx = app_dir / f'.deploy-ctx-{stamp}'
@@ -600,7 +598,7 @@ def deploy_backend_stage(
     os.chmod(scratch_ctx, 0o700)
     os.chmod(preflight_dir, 0o700)
 
-    candidate_tag = f'qqchat-agent:candidate-{stamp}'
+    candidate_tag = f'{target.repository}:candidate-{stamp}'
     candidate_container = ''
     stopped = False
     adopted = False
@@ -621,22 +619,97 @@ def deploy_backend_stage(
         cp_res = docker(['cp', f'{candidate_container}:/app/BotAgent.Headless.dll', str(preflight_dir / 'candidate.dll')], timeout=30)
         if cp_res.returncode != 0:
             raise RuntimeError('Failed to extract BotAgent.Headless.dll from candidate image')
-
-        docker(['tag', current_image, 'qqchat-agent:prev'], timeout=20)
-        docker(['tag', current_image, f'qqchat-agent:prev-release-{stamp}'], timeout=20)
+        # Bind only the binary: UID 10001 cannot traverse the host's private 0700 scratch directory.
+        os.chmod(preflight_dir / 'candidate.dll', 0o644)
 
         runtime_root = resolve_runtime_root(app_dir, data_dir)
         plugins_dir, container_plugins_dir = resolve_plugins_paths(runtime_root)
+        live_db = find_sqlite_db(runtime_root)
+        config_before = point.file_set(app_dir)
+        saved_web = app_dir / f'rollback-web-{stamp}' / 'web'
+        saved_web_hash = point.tree_hash(saved_web) if saved_web.is_dir() else None
+        cold_inputs = None
+        old_version = ''
+        if stage:
+            if (not live_db or not saved_web_hash or not web_dir or point.tree_hash(web_dir) != saved_web_hash
+                    or expected_version != '0.1.0' or allow_unready or napcat_before is None or not all(config_before.values())):
+                raise ValueError('Transition requires complete old application, database, web and protected identities')
+            point.plain(stage)
+            target.check_running_environment(app_dir, runtime_root)
+            cold_inputs = point.tree_hash(stage)
+            settings = target.transition(app_dir, stage)
+            staged = point.official_state(stage / 'plugins', expected_version, staged=True)
+            old_plugins = point.official_state(plugins_dir)
+            old_tree = point.tree_hash(plugins_dir)
+            old_db_state = point.db_state(live_db, True)
+            if old_db_state[0] != 19:
+                raise ValueError('Transition source must still be schema 19')
+            old_version = wait_backend_ready(target, napcat_before, health_url, '', timeout_sec, False)['version']
+            if not re.fullmatch(r'2\.\d+\.\d+', old_version):
+                raise ValueError('Transition source host version is not the old generation')
+        else:
+            settings = target.check_target(app_dir)['services'][target.service].get('environment', {})
+            require_transition_for_old_db(live_db)
+        model_sha = point.model_digest(target.model(app_dir, historical=True))
+        if container_image_id(target.app) != current_image or container_identity(target.napcat) != napcat_before:
+            raise RuntimeError('Deployment source identity changed before stop')
+        docker_checked(['tag', current_image, target.repository + ':prev'])
+        docker_checked(['tag', current_image, f'{target.repository}:prev-release-{stamp}'])
 
-        log_path = runtime_root / 'logs/qqchat.log'
-        if not log_path.is_file() and (runtime_root / 'data/logs/qqchat.log').is_file():
-            log_path = runtime_root / 'data/logs/qqchat.log'
-        log_offset = log_path.stat().st_size if log_path.is_file() else 0
+        offsets = log_offsets(runtime_root)
 
+        docker_checked(['stop', '--time', '30', target.app])
         stopped = True
-        stop_res = docker(['stop', '--time', '30', 'qqchat-bot'], timeout=60)
-        if stop_res.returncode != 0:
-            raise RuntimeError('Failed to stop qqchat-bot cleanly')
+
+        if (point.file_set(app_dir) != config_before or container_image_id(target.app) != current_image
+                or container_networks(target.app) != prior_networks or container_identity(target.napcat) != napcat_before
+                or point.model_digest(target.model(app_dir, historical=True)) != model_sha):
+            raise RuntimeError('Source configuration changed before snapshot')
+        if stage and (point.tree_hash(stage) != cold_inputs or point.tree_hash(plugins_dir) != old_tree
+                      or point.official_state(plugins_dir) != old_plugins or point.db_state(live_db, True) != old_db_state
+                      or point.tree_hash(web_dir) != saved_web_hash):
+            raise RuntimeError('Transition input changed before snapshot')
+        db_info = None
+        if live_db:
+            user_version = vacuum_sqlite_snapshot(live_db, rollback_dir / 'botagent.db')
+            state = point.db_state(rollback_dir / 'botagent.db', bool(stage))
+            if stage and state != old_db_state:
+                raise RuntimeError('Cold database did not match the source metadata')
+            db_info = dict(version=user_version, switches=state[1], sha256=sha256_file(rollback_dir / 'botagent.db'),
+                           owner=point.owner(live_db, bool(stage)))
+        plugin_manifests = archive_plugins_dir(plugins_dir, rollback_dir / 'plugins-before.tar')
+        for name, sha in config_before.items():
+            if sha:
+                point.copy_file(app_dir / name, rollback_dir / name)
+        db_dest = live_db or runtime_root / ('data/botagent.db' if (runtime_root / 'data').is_dir() else 'botagent.db')
+        record = dict(format=2, stamp=stamp, transition=bool(stage), oldVersion=old_version, topology=target._asdict(),
+                      networks=prior_networks, image=current_image, files=config_before, database=db_info,
+                      databasePath=db_dest.relative_to(runtime_root).as_posix(), pluginsPath=plugins_dir.relative_to(runtime_root).as_posix(),
+                      pluginsTar=sha256_file(rollback_dir / 'plugins-before.tar'), pluginsExisted=plugins_dir.is_dir(),
+                      pluginsTree=point.tree_hash(plugins_dir) if plugins_dir.is_dir() else None,
+                      pluginOwner=point.owner(plugins_dir, bool(stage)) if plugins_dir.is_dir() else None, web=saved_web_hash,
+                      runtime=str(runtime_root.resolve()), webRoot=str(web_dir.resolve()) if web_dir else None, protected=napcat_before,
+                      modelSha=model_sha)
+        (rollback_dir / 'deployment-target.json').write_text(json.dumps(record), encoding='utf-8')
+        rollback_inputs(target, rollback_dir, prior_networks)
+        if stage:
+            with point.Exchange() as exchange:
+                for name in ('.env', 'docker-compose.yml'):
+                    exchange.prepare(app_dir / name, lambda p, n=name: point.copy_file(stage / n, p))
+                def stage_packages(dest):
+                    shutil.copytree(plugins_dir, dest)
+                    for plugin, (rel, _) in staged.items():
+                        for part in ('installed.json', rel):
+                            shutil.copyfile(stage / 'plugins' / plugin / part, dest / plugin / part)
+                    point.permissions(dest, record['pluginOwner'])
+                    if point.official_state(dest, expected_version) != staged:
+                        raise ValueError('Staged plugin generation drifted')
+                exchange.prepare(plugins_dir, stage_packages)
+                if point.tree_hash(stage) != cold_inputs:
+                    raise ValueError('Candidate stage changed during adoption')
+                adopted = True
+                exchange.install()
+            target.check_target(app_dir)
 
         preflight_res = docker(
             [
@@ -650,9 +723,9 @@ def deploy_backend_stage(
                 '--security-opt',
                 'no-new-privileges',
                 '--volumes-from',
-                'qqchat-bot:ro',
+                target.app + ':ro',
                 '--mount',
-                f'type=bind,src={preflight_dir},dst=/preflight,readonly',
+                f'type=bind,src={preflight_dir / "candidate.dll"},dst=/candidate.dll,readonly',
                 '--entrypoint',
                 'dotnet',
                 current_image,
@@ -660,82 +733,79 @@ def deploy_backend_stage(
                 '--check-plugin-state',
                 container_plugins_dir,
                 '--candidate',
-                '/preflight/candidate.dll',
+                '/candidate.dll',
             ],
             timeout=60,
         )
         if preflight_res.returncode != 0:
-            docker(['start', 'qqchat-bot'], timeout=60)
-            stopped = False
-            if web_backup_dir and web_backup_dir.is_dir():
-                restore_web_backup(web_backup_dir, web_dir)
             raise RuntimeError(f'Offline plugin-state preflight rejected candidate (rc={preflight_res.returncode})')
+        if stage:
+            verify = docker(['run', '--rm', '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt',
+                             'no-new-privileges', '--volumes-from', target.app + ':ro', '--entrypoint', 'dotnet', candidate_image,
+                             '/app/BotAgent.Headless.dll', '--check-plugin-state', container_plugins_dir,
+                             '--candidate', '/app/BotAgent.Headless.dll'], timeout=60)
+            if verify.returncode:
+                raise RuntimeError('Candidate reader rejected staged plugins')
 
-        live_db = find_sqlite_db(runtime_root)
-        user_version = None
-        if live_db is not None:
-            user_version = vacuum_sqlite_snapshot(live_db, rollback_dir / 'botagent.db')
-
-        plugin_manifests = archive_plugins_dir(plugins_dir, rollback_dir / 'plugins-before.tar')
-
-        for item in ('app.tar.gz', 'Dockerfile.app', 'docker-compose.yml', '.env'):
-            src_item = app_dir / item
-            if src_item.is_file():
-                dst_item = rollback_dir / item
-                shutil.copyfile(src_item, dst_item)
-                os.chmod(dst_item, 0o600)
-
+        adopted = True
         shutil.copyfile(app_tar, app_dir / 'app.tar.gz')
         shutil.copyfile(dockerfile_src, app_dir / 'Dockerfile.app')
         os.chmod(app_dir / 'app.tar.gz', 0o644)
         os.chmod(app_dir / 'Dockerfile.app', 0o644)
 
-        docker(['tag', candidate_image, 'qqchat-agent:latest'], timeout=20)
+        target.check_target(app_dir)
+        docker_checked(['tag', candidate_image, target.repository + ':latest'])
         adopted = True
-        compose_base = ['compose', '-p', 'qqchat', '--project-directory', str(app_dir), '-f', str(app_dir / 'docker-compose.yml')]
-        c_up = docker([*compose_base, 'up', '-d', '--no-deps', '--no-build', 'qqchat'], timeout=120)
-        if c_up.returncode != 0:
-            raise RuntimeError('docker compose up qqchat failed')
+        reattached = target.recreate(app_dir, prior_networks)
 
-        now_nets = container_networks('qqchat-bot')
-        for net in extra_networks:
-            if net not in now_nets:
-                net_res = docker(['network', 'connect', net, 'qqchat-bot'], timeout=30)
-                if net_res.returncode != 0:
-                    raise RuntimeError(f'Failed to re-attach network {net}')
-
-        ready_info = wait_backend_ready(napcat_before, health_url, expected_version, timeout_sec, allow_unready)
-        running_image = container_image_id('qqchat-bot')
+        ready_info = wait_backend_ready(target, napcat_before, health_url, expected_version, timeout_sec, allow_unready)
+        running_image = container_image_id(target.app)
         if running_image != candidate_image:
             raise RuntimeError(f'Running image mismatch: expected {candidate_image}, got {running_image}')
-        err_count = count_new_log_errors(log_path, log_offset)
+        if stage and (point.db_state(live_db, True) != (20, db_info['switches']) or point.official_state(plugins_dir, expected_version) != staged):
+            raise RuntimeError('Adopted database, switches or plugin generation mismatch')
+        logs = deployment_log_result(offsets, settings.get('BOTAGENT_LOG_FILE') == '0')
+        if stage and (logs['newErrorLines'] != 0 or not adopt_web):
+            raise RuntimeError('Cross-version deployment requires verified logs and web')
+        if adopt_web:
+            adopt_web()
         return {
             'status': 'ok',
             'rollbackDir': str(rollback_dir),
             'previousImage': current_image,
             'candidateImage': candidate_image,
             'runningImage': running_image,
-            'sqliteUserVersion': user_version,
+            'sqliteUserVersion': db_info['version'] if db_info else None,
             'pluginManifestsBackedUp': plugin_manifests,
-            'extraNetworksReattached': extra_networks,
-            'newErrorLines': err_count,
+            'extraNetworksReattached': reattached,
+            **logs,
             **ready_info,
         }
     except Exception:
-        try:
-            if adopted:
-                restore_backend_from_rollback(rollback_dir, app_dir, data_dir, extra_networks, health_url, timeout_sec)
-            elif stopped:
-                docker(['start', 'qqchat-bot'], timeout=60)
-        finally:
-            if (adopted or stopped) and web_backup_dir and web_backup_dir.is_dir():
-                restore_web_backup(web_backup_dir, web_dir)
+        if adopted:
+            restore_backend_from_rollback(rollback_dir, app_dir, data_dir, prior_networks, health_url, timeout_sec, target, web_dir)
+        elif stopped:
+            docker_checked(['start', target.app])
         raise
     finally:
         if candidate_container:
             docker(['rm', '-f', candidate_container], timeout=20)
         shutil.rmtree(scratch_ctx, ignore_errors=True)
         shutil.rmtree(preflight_dir, ignore_errors=True)
+
+
+def receipt_json(receipt: dict[str, object], public_safe: bool) -> str:
+    if not public_safe:
+        return json.dumps(receipt, indent=2)
+    # Topology overrides can identify a private registry, host directory or network.
+    visible = {k: receipt[k] for k in ('action', 'scope', 'stamp', 'verifiedAssets', 'napcatUntouched') if k in receipt}
+    for section in ('web', 'backend'):
+        result = receipt.get(section)
+        if isinstance(result, dict):
+            keys = ('status', 'entryJs', 'unauthStatus', 'missingStatus', 'indexSha256', 'previousImage', 'candidateImage', 'logStatus',
+                    'runningImage', 'sqliteUserVersion', 'pluginManifestsBackedUp', 'newErrorLines', 'healthz', 'readyz', 'version')
+            visible[section] = {k: result[k] for k in keys if k in result}
+    return json.dumps(visible, indent=2)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -746,12 +816,18 @@ def main(argv: list[str] | None = None) -> int:
         p = sub.add_parser(cmd_name)
         if cmd_name == 'deploy':
             p.add_argument('--bundle-dir', required=True)
+            p.add_argument('--transition-dir', type=Path, help='Separate prepared .env, application Compose and compatible official plugin set')
             p.add_argument('--expected-version', default='')
             p.add_argument('--min-free-mb', type=int, default=1024)
             p.add_argument('--keep-rollbacks', type=int, default=5)
         else:
             p.add_argument('--stamp', required=True)
-        p.add_argument('--app-dir', default='/opt/qqchat')
+        p.add_argument('--app-dir', default='/opt/botagent')
+        p.add_argument('--app-container', default=Topology().app)
+        p.add_argument('--napcat-container', default=Topology().napcat)
+        p.add_argument('--compose-project', default=Topology().project)
+        p.add_argument('--compose-service', default=Topology().service)
+        p.add_argument('--image-repository', default=Topology().repository)
         p.add_argument('--web-dir', default='/var/www/botagent-web')
         p.add_argument('--data-dir', default='')
         p.add_argument('--scope', choices=('all', 'backend', 'web'), default='all')
@@ -771,28 +847,47 @@ def main(argv: list[str] | None = None) -> int:
     site_host = os.environ.get('DEPLOY_SITE_HOST', '').strip()
     public_safe = bool(args.public_log_safe)
 
-    napcat_before = container_identity('qqchat-napcat')
+    target = Topology(args.app_container, args.napcat_container, args.compose_project, args.compose_service, args.image_repository)
+    target.validate()
+    stage = getattr(args, 'transition_dir', None)
+    if stage:
+        stage = stage.resolve(strict=True)
+        if (args.scope != 'all' or args.allow_unready or args.allow_missing_napcat or not args.expected_version
+                or any(stage.is_relative_to(p.resolve()) or p.resolve().is_relative_to(stage) for p in (app_dir, data_dir, web_dir))):
+            raise ValueError('Transition stage must be separate, with all components and safety gates enabled')
+    napcat_before = container_identity(target.napcat)
     if napcat_before is None and not args.allow_missing_napcat:
-        raise RuntimeError('qqchat-napcat container not found; aborting deployment')
+        raise RuntimeError('Protected container not found; aborting deployment')
+    if args.scope in ('all', 'backend'):
+        if stage:
+            target.transition(app_dir, stage)
+        elif args.command == 'rollback':
+            target.check_owner()
+        else:
+            target.check_target(app_dir)
 
     if args.command == 'rollback':
         stamp = args.stamp.strip()
+        if not re.fullmatch(r'[0-9]{8}T[0-9]{6}Z', stamp):
+            raise ValueError('Invalid rollback stamp')
         receipt: dict[str, object] = {'action': 'rollback', 'stamp': stamp, 'scope': args.scope}
-        if args.scope in ('all', 'web'):
+        rollback_dir = app_dir / f'rollback-release-{stamp}'
+        if args.scope == 'web':
+            if rollback_dir.is_dir() and rollback_inputs(target, rollback_dir, [])[2]['transition']:
+                raise ValueError('Cross-version rollback cannot restore only web')
             backup_web = app_dir / f'rollback-web-{stamp}/web'
             restore_web_backup(backup_web, web_dir)
             receipt['web'] = {'status': 'rolled_back', 'from': str(backup_web)}
         if args.scope in ('all', 'backend'):
-            rollback_dir = app_dir / f'rollback-release-{stamp}'
-            if not rollback_dir.is_dir():
-                raise RuntimeError(f'Missing backend rollback directory: {rollback_dir}')
-            prior_nets = container_networks('qqchat-bot')
-            extra_nets = [n for n in prior_nets if n not in ('qqchat', 'qqchat_default', 'default')]
-            receipt['backend'] = restore_backend_from_rollback(rollback_dir, app_dir, data_dir, extra_nets, args.health_url, args.timeout_sec)
-        if napcat_before is not None and container_identity('qqchat-napcat') != napcat_before:
-            raise RuntimeError('qqchat-napcat identity changed during rollback')
+            prior_nets = container_networks(target.app)
+            receipt['backend'] = restore_backend_from_rollback(rollback_dir, app_dir, data_dir, prior_nets, args.health_url, args.timeout_sec, target,
+                                                              web_dir if args.scope == 'all' else None)
+            if args.scope == 'all':
+                receipt['web'] = {'status': 'rolled_back'}
+        if container_identity(target.napcat) != napcat_before:
+            raise RuntimeError('Protected container identity changed during rollback')
         receipt['napcatUntouched'] = napcat_before is not None
-        out_json = json.dumps(receipt, indent=2)
+        out_json = receipt_json(receipt, public_safe)
         if args.receipt_out:
             Path(args.receipt_out).write_text(out_json + '\n', encoding='utf-8')
         log_step(out_json, site_host, public_safe)
@@ -805,6 +900,11 @@ def main(argv: list[str] | None = None) -> int:
         raise RuntimeError('Missing linux-x64 tarball or Dockerfile.app in bundle')
     if args.scope in ('all', 'web') and web_tar is None:
         raise RuntimeError('Missing web tarball in bundle')
+    if any(asset and sha256_file(asset) != verified_sums.get(asset.name) for asset in (app_tar, web_tar, dockerfile_src)):
+        raise ValueError('Selected release asset is not bound to the checksum file')
+
+    if not stage and args.scope in ('all', 'backend'):
+        require_transition_for_old_db(find_sqlite_db(resolve_runtime_root(app_dir, data_dir)))
 
     check_free_space(app_dir, args.min_free_mb)
     stamp = dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
@@ -817,7 +917,8 @@ def main(argv: list[str] | None = None) -> int:
     }
 
     web_backup_dir: Path | None = None
-    if args.scope in ('all', 'web') and web_tar is not None:
+    def publish_web():
+        nonlocal web_backup_dir
         web_result = deploy_web_stage(
             web_tar,
             bundle_dir,
@@ -828,41 +929,47 @@ def main(argv: list[str] | None = None) -> int:
             Path(args.caddyfile),
             args.caddy_url,
             public_safe,
+            snapshot_prepared=bool(stage),
         )
         web_backup_dir = Path(str(web_result['rollbackDir'])) / 'web'
         receipt['web'] = web_result
-        prune_old_rollbacks(app_dir, 'rollback-web-', args.keep_rollbacks, {f'rollback-web-{stamp}'})
+
+    if args.scope in ('all', 'web') and web_tar is not None:
+        if stage:
+            backup = app_dir / f'rollback-web-{stamp}'
+            backup.mkdir(mode=0o700)
+            point.tree_hash(web_dir)
+            shutil.copytree(web_dir, backup / 'web')
+        else:
+            publish_web()
 
     if args.scope in ('all', 'backend') and app_tar is not None and dockerfile_src is not None:
-        backend_result = deploy_backend_stage(
-            app_tar,
-            dockerfile_src,
-            app_dir,
-            data_dir,
-            stamp,
-            napcat_before,
-            args.health_url,
-            args.expected_version.strip(),
-            args.timeout_sec,
-            args.allow_unready,
-            web_backup_dir,
-            web_dir,
-        )
+        try:
+            backend_result = deploy_backend_stage(target, app_tar, dockerfile_src, app_dir, data_dir, stamp,
+                                                  napcat_before, args.health_url, args.expected_version.strip(),
+                                                  args.timeout_sec, args.allow_unready, stage, web_dir if stage else None,
+                                                  publish_web if stage else None)
+        except Exception:
+            if web_backup_dir and web_backup_dir.is_dir():
+                restore_web_backup(web_backup_dir, web_dir)
+            raise
         receipt['backend'] = backend_result
         prune_old_rollbacks(app_dir, 'rollback-release-', args.keep_rollbacks, {f'rollback-release-{stamp}'})
         pruned_tags = prune_old_image_tags(
             app_dir,
             2,
             args.keep_rollbacks,
-            {f'qqchat-agent:candidate-{stamp}', f'qqchat-agent:prev-release-{stamp}'},
+            {f'{target.repository}:candidate-{stamp}', f'{target.repository}:prev-release-{stamp}'}, target.repository,
         )
         if isinstance(backend_result, dict):
             backend_result['prunedImageTags'] = pruned_tags
 
-    if napcat_before is not None and container_identity('qqchat-napcat') != napcat_before:
-        raise RuntimeError('qqchat-napcat identity changed after deployment')
+    if container_identity(target.napcat) != napcat_before:
+        raise RuntimeError('Protected container identity changed after deployment')
+    if web_backup_dir:
+        prune_old_rollbacks(app_dir, 'rollback-web-', args.keep_rollbacks, {f'rollback-web-{stamp}'})
 
-    out_json = json.dumps(receipt, indent=2)
+    out_json = receipt_json(receipt, public_safe)
     if args.receipt_out:
         Path(args.receipt_out).write_text(out_json + '\n', encoding='utf-8')
     log_step(out_json, site_host, public_safe)
@@ -870,4 +977,11 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except Exception as exc:
+        if '--public-log-safe' not in sys.argv:
+            raise
+        # Docker and filesystem exceptions can contain operator-supplied private paths, tags or credentials.
+        print(f'Deployment failed ({type(exc).__name__}); inspect details privately on the target.', file=sys.stderr)
+        raise SystemExit(1) from None

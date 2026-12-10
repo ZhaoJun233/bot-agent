@@ -2,6 +2,7 @@
 """Offline synthetic tests for build/package-release.py and tools/deploy-remote.py."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import http.server
 import importlib.util
@@ -34,20 +35,33 @@ import sys
 state_file = Path(os.environ['FAKE_DOCKER_STATE'])
 state = json.loads(state_file.read_text(encoding='utf-8'))
 args = sys.argv[1:]
+app = state.get('app', 'botagent-bot')
+protected = state.get('protected', 'botagent-napcat')
+project = state.get('project', 'botagent')
+service = state.get('service', 'botagent')
+repository = state.get('repository', 'botagent-agent')
 
 def save():
     state_file.write_text(json.dumps(state), encoding='utf-8')
 
+state.setdefault('calls', []).append(args)
+save()
+if protected in args and args[:2] != ['inspect', '--format']:
+    sys.exit(92)
+
 if args[:2] == ['inspect', '--format']:
     fmt = args[2]
     target = args[3]
-    if target == 'qqchat-napcat':
+    if target == protected:
         if state.get('napcat_missing'):
             sys.exit(1)
-        print(state['napcat_id'])
+        assert all(field in fmt for field in ('.Name', '.Id', '.State.StartedAt', '.RestartCount'))
+        print('/' + protected, state['napcat_id'], int(state.get('drift', False) and state['active_mode'] == 'candidate'))
         sys.exit(0)
-    if target == 'qqchat-bot':
-        if '{{.Image}}' in fmt:
+    if target == app:
+        if 'Config.Labels' in fmt:
+            print('/' + app, project, state.get('owner_service', service))
+        elif '{{.Image}}' in fmt:
             print(state['bot_image'])
         elif 'NetworkSettings.Networks' in fmt:
             print(json.dumps({n: {} for n in state['bot_networks']}))
@@ -91,17 +105,25 @@ if args and args[0] == 'tag':
     sys.exit(0)
 
 if args[:1] == ['stop']:
+    assert args[-1] == app
+    if state.get('fail_stop'): sys.exit(32)
     state['bot_running'] = False
     save()
     sys.exit(0)
 
 if args[:1] == ['start']:
+    assert args[-1] == app
     state['bot_running'] = True
     save()
     sys.exit(0)
 
 if args and args[0] == 'run':
     if '--check-plugin-state' in args:
+        assert args[args.index('--volumes-from') + 1] == app + ':ro'
+        mount = args[args.index('--mount') + 1]
+        assert mount.endswith('candidate.dll,dst=/candidate.dll,readonly') and args[args.index('--candidate') + 1] == '/candidate.dll'
+        host_file = Path(mount.split('src=', 1)[1].split(',dst=', 1)[0])
+        assert host_file.is_file() and (os.name == 'nt' or host_file.stat().st_mode & 0o004)
         state['last_preflight_plugins_arg'] = args[args.index('--check-plugin-state') + 1]
         save()
         sys.exit(int(state.get('preflight_rc', 0)))
@@ -109,13 +131,23 @@ if args and args[0] == 'run':
 
 if args and args[0] == 'compose':
     state.setdefault('compose_calls', []).append(args)
+    assert args[args.index('-p') + 1] == project
+    assert os.environ['BOTAGENT_DEPLOY_APP_CONTAINER'] == app and os.environ['BOTAGENT_DEPLOY_IMAGE_REPOSITORY'] == repository
+    assert os.environ['COMPOSE_REMOVE_ORPHANS'] == '0'
+    if 'config' in args:
+        print(json.dumps({'name': project, 'services': {service: {'container_name': state.get('config_container', app),
+                                                                  'image': repository + ':latest'}}}))
+        sys.exit(0)
     if 'up' in args:
-        state['bot_image'] = state['images'].get('qqchat-agent:latest', state['bot_image'])
+        assert args[-1] == service and '--no-deps' in args and '--no-build' in args and '--pull' in args
+        state['bot_image'] = state['images'][repository + ':latest']
         # Simulate compose dropping external network unless reattached.
-        state['bot_networks'] = ['qqchat']
+        state['bot_networks'] = ['botagent']
         state['bot_running'] = True
         if state['bot_image'].endswith('b' * 16):
             state['active_mode'] = 'candidate'
+            with Path(state['candidate_log']).open('a', encoding='utf-8') as stream:
+                stream.write('ERROR synthetic candidate fault\n')
             if state.get('fail_candidate_health'):
                 state['bot_health'] = 'running unhealthy'
             else:
@@ -127,6 +159,7 @@ if args and args[0] == 'compose':
     sys.exit(0)
 
 if args[:2] == ['network', 'connect']:
+    assert args[-1] == app
     net = args[2]
     if net not in state['bot_networks']:
         state['bot_networks'].append(net)
@@ -137,7 +170,7 @@ if args and args[0] == 'images':
     repo_filter = args[1] if len(args) > 1 and not args[1].startswith('-') else ''
     fmt = args[args.index('--format') + 1] if '--format' in args else ''
     for tag, img_id in sorted(state['images'].items()):
-        repo = tag.split(':', 1)[0] if ':' in tag else ''
+        repo = tag.rsplit(':', 1)[0] if ':' in tag else ''
         if not repo_filter or repo == repo_filter:
             print(f'{tag}\t{img_id}' if '{{.ID}}' in fmt else tag)
     sys.exit(0)
@@ -152,10 +185,10 @@ if args and args[0] == 'rmi':
     save()
     sys.exit(0)
 
-if args and args[0] == 'rm':
+if args == ['rm', '-f', 'fake-container-1']:
     sys.exit(0)
 
-sys.exit(0)
+sys.exit(93)
 '''
 
 
@@ -284,6 +317,9 @@ class CdPipelineTests(unittest.TestCase):
             sha2 = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (out2 / 'assets').iterdir()}
             self.assertEqual(sha1, sha2)
             self.assertEqual(len(sha1), 7)
+            checksums = (out1 / 'assets' / 'SHA256SUMS.txt').read_bytes()
+            self.assertNotIn(b'\r', checksums)
+            self.assertEqual(len(checksums.splitlines()), 6)
             sdk_tar = out1 / 'assets' / 'botagent-v1.5.0-plugin-sdk.tar.gz'
             self.assertTrue(sdk_tar.is_file())
             with tarfile.open(sdk_tar, 'r:gz') as tar:
@@ -383,6 +419,9 @@ class CdPipelineTests(unittest.TestCase):
         server_overrides: dict[str, object] | None = None,
         nested_data_layout: bool = False,
         existing_rollbacks: tuple[str, ...] = (),
+        options: tuple[str, ...] = (),
+        rollback: bool = False,
+        public_safe: bool = True,
     ) -> tuple[subprocess.CompletedProcess[str], Path, Path, Path, dict[str, object]]:
         tmp = Path(tempfile.mkdtemp(prefix='cd-deploy-test-'))
         src, app_dir, web_dir, sdk_dir = _make_synthetic_repo(tmp / 'repo', '1.5.0')
@@ -398,16 +437,17 @@ class CdPipelineTests(unittest.TestCase):
             check=True, capture_output=True,
         )
 
-        app_dir_host = tmp / 'opt_qqchat'
+        app_dir_host = tmp / 'opt_botagent'
         data_dir_host = app_dir_host / 'data'
         inner_data = (data_dir_host / 'data') if nested_data_layout else data_dir_host
         (inner_data / 'plugins' / 'preset.feature.websearch').mkdir(parents=True)
-        (data_dir_host / 'logs').mkdir(parents=True)
-        (data_dir_host / 'logs' / 'qqchat.log').write_text('ERROR line before deploy\n', encoding='utf-8')
+        log_path = inner_data / 'logs' / 'botagent.log'
+        log_path.parent.mkdir(parents=True)
+        log_path.write_text('ERROR line before deploy\n', encoding='utf-8')
         (inner_data / 'plugins' / 'sample.txt').write_text('old-plugin', encoding='utf-8')
         (inner_data / 'plugins' / 'preset.feature.websearch' / 'installed.json').write_text('{}', encoding='utf-8')
         if nested_data_layout:
-            (data_dir_host / 'qqchat.db').write_bytes(b'')
+            (data_dir_host / 'botagent.db').write_bytes(b'')
 
         db_path = inner_data / 'botagent.db'
         conn = sqlite3.connect(str(db_path))
@@ -429,13 +469,14 @@ class CdPipelineTests(unittest.TestCase):
 
         state_file = tmp / 'docker_state.json'
         init_state = {
+            'candidate_log': str(log_path),
             'napcat_id': 'napcat-abc 2026-11-12T04:50:54Z',
             'bot_image': 'sha256:' + ('a' * 64),
-            'bot_networks': ['qqchat', 'qqchat6-net'],
+            'bot_networks': ['botagent', 'fixture-v6'],
             'bot_health': 'running healthy',
             'bot_running': True,
             'active_mode': 'old',
-            'images': {'qqchat-agent:latest': 'sha256:' + ('a' * 64)},
+            'images': {'botagent-agent:latest': 'sha256:' + ('a' * 64)},
         }
         if state_overrides:
             init_state.update(state_overrides)
@@ -492,15 +533,62 @@ class CdPipelineTests(unittest.TestCase):
                 '--expected-version', '1.5.0',
                 '--min-free-mb', '1',
                 '--timeout-sec', '10',
-                '--public-log-safe',
+                *(['--public-log-safe'] if public_safe else []),
                 '--receipt-out', str(receipt_path),
+                *options,
             ],
             env=env, capture_output=True, text=True, encoding='utf-8',
         )
+        if rollback and proc.returncode == 0:
+            stamp = json.loads(receipt_path.read_text(encoding='utf-8'))['stamp']
+            proc = subprocess.run([sys.executable, str(DEPLOY_SCRIPT), 'rollback', '--stamp', stamp, '--scope', 'backend',
+                                   '--app-dir', str(app_dir_host), '--health-url', base_url, *options], env=env,
+                                  capture_output=True, text=True, encoding='utf-8')
         server.shutdown()
         server.server_close()
         final_state = json.loads(state_file.read_text(encoding='utf-8'))
         return proc, tmp, app_dir_host, web_dir_host, final_state
+
+    def test_custom_deploy_and_explicit_rollback_restore_both_networks(self) -> None:
+        proc, tmp, _, _, state = self._run_deploy_scenario(rollback=True,
+            state_overrides={'app': 'fixture-worker', 'protected': 'fixture-protocol', 'project': 'fixture',
+                             'service': 'worker', 'repository': 'registry.example.com:5000/fixture/app',
+                             'bot_networks': ['fixture-v4', 'fixture-v6']},
+            options=('--app-container', 'fixture-worker', '--napcat-container', 'fixture-protocol', '--compose-project',
+                     'fixture', '--compose-service', 'worker', '--image-repository', 'registry.example.com:5000/fixture/app'))
+        try:
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(state['active_mode'], 'rollback')
+            self.assertTrue({'fixture-v4', 'fixture-v6'} <= set(state['bot_networks']))
+            receipt = (tmp / 'receipt.json').read_text(encoding='utf-8')
+            self.assertNotIn('registry.example.com', receipt)
+            self.assertNotIn('fixture-v6', receipt)
+            self.assertNotIn(str(tmp), receipt)
+            self.assertEqual(len([c for c in state['calls'] if 'up' in c]), 2)
+            self.assertTrue(all(c[:2] == ['inspect', '--format'] for c in state['calls'] if 'fixture-protocol' in c))
+        finally:
+            shutil.rmtree(tmp)
+
+    def test_topology_mismatch_and_protected_drift(self) -> None:
+        for case, overrides, options in (
+            ('collision', {}, ('--app-container', 'botagent-napcat')),
+            ('role', {}, ('--compose-service', 'napcat')),
+            ('config', {'config_container': 'botagent-napcat'}, ()),
+            ('labels', {'owner_service': 'wrong'}, ()),
+            ('stop', {'fail_stop': True}, ()),
+            ('restart', {'drift': True}, ()),
+        ):
+            with self.subTest(case=case):
+                proc, tmp, _, web, state = self._run_deploy_scenario(state_overrides=overrides, options=options, public_safe=case != 'restart')
+                try:
+                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertEqual((web / 'index.html').read_text(encoding='utf-8'), 'OLD-WEB')
+                    if case == 'restart': self.assertIn('identity changed', proc.stderr)
+                    elif case == 'stop': self.assertFalse(any(c[0] in ('start', 'run') for c in state['calls']))
+                    else: self.assertTrue(all(c[0] == 'inspect' or 'config' in c for c in state.get('calls', [])))
+                    if case != 'restart': self.assertNotIn('Traceback', proc.stderr)
+                finally:
+                    shutil.rmtree(tmp)
 
     def test_deploy_happy_path_and_public_log_redaction(self) -> None:
         proc, tmp, app_dir, web_dir, final_state = self._run_deploy_scenario()
@@ -511,10 +599,11 @@ class CdPipelineTests(unittest.TestCase):
             self.assertNotIn('secret-panel.example.test', receipt_text)
             receipt_data = json.loads(receipt_text)
             self.assertEqual(receipt_data['backend']['runningImage'], receipt_data['backend']['candidateImage'])
+            self.assertEqual(receipt_data['backend']['newErrorLines'], 1)
             compose_calls = final_state.get('compose_calls', [])
             self.assertFalse(any('build' in c for c in compose_calls), f'unexpected compose build: {compose_calls}')
             self.assertTrue(any('up' in c and '--no-build' in c for c in compose_calls), f'missing --no-build: {compose_calls}')
-            self.assertIn('qqchat6-net', final_state['bot_networks'])
+            self.assertIn('fixture-v6', final_state['bot_networks'])
             self.assertIn('/web/assets/app-1234.js', (web_dir / 'index.html').read_text(encoding='utf-8'))
             rb_dirs = list(app_dir.glob('rollback-release-*'))
             self.assertEqual(len(rb_dirs), 1)
@@ -542,7 +631,7 @@ class CdPipelineTests(unittest.TestCase):
         try:
             self.assertNotEqual(proc.returncode, 0)
             self.assertTrue(final_state['bot_running'])
-            self.assertEqual(final_state['images']['qqchat-agent:latest'], 'sha256:' + ('a' * 64))
+            self.assertEqual(final_state['images']['botagent-agent:latest'], 'sha256:' + ('a' * 64))
             self.assertEqual((web_dir / 'index.html').read_text(encoding='utf-8'), 'OLD-WEB')
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -579,6 +668,7 @@ class CdPipelineTests(unittest.TestCase):
         try:
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertEqual(final_state.get('last_preflight_plugins_arg'), '/data/data/plugins')
+            self.assertEqual(json.loads((tmp / 'receipt.json').read_text(encoding='utf-8'))['backend']['newErrorLines'], 1)
             rb_dirs = list(app_dir.glob('rollback-release-*'))
             self.assertEqual(len(rb_dirs), 1)
             conn = sqlite3.connect(str(rb_dirs[0] / 'botagent.db'))
@@ -604,6 +694,19 @@ class CdPipelineTests(unittest.TestCase):
             self.assertEqual(row[0], 'before-upgrade')
         finally:
             shutil.rmtree(tmp_rb, ignore_errors=True)
+
+    def test_deploy_does_not_snapshot_an_orphan_retired_database(self) -> None:
+        spec = importlib.util.spec_from_file_location('deploy_remote_mod', DEPLOY_SCRIPT)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        with tempfile.TemporaryDirectory(prefix='cd-orphan-') as tmp:
+            root = Path(tmp)
+            (root / 'qqchat.db').write_bytes(b'synthetic retired database')
+            self.assertIsNone(mod.find_sqlite_db(root))
+            canonical = root / 'botagent.db'
+            canonical.touch()
+            self.assertEqual(mod.find_sqlite_db(root), canonical)
 
     def test_vacuum_sqlite_snapshot_wal_fallback_preserves_live_files(self) -> None:
         spec = importlib.util.spec_from_file_location('deploy_remote_mod', DEPLOY_SCRIPT)
@@ -652,23 +755,24 @@ class CdPipelineTests(unittest.TestCase):
 
     def test_deploy_prunes_old_candidate_and_prev_release_tags_only(self) -> None:
         seeded_images = {
-            'qqchat-agent:latest': 'sha256:' + ('a' * 64),
-            'qqchat-agent:prev': 'sha256:' + ('1' * 64),
-            'qqchat-agent:release-20250101T000000Z': 'sha256:' + ('2' * 64),
+            'botagent-agent:latest': 'sha256:' + ('a' * 64),
+            'botagent-agent:prev': 'sha256:' + ('1' * 64),
+            'botagent-agent:release-20250101T000000Z': 'sha256:' + ('2' * 64),
             'mlikiowa/napcat-docker:latest': 'sha256:' + ('3' * 64),
-            'qqchat-agent:prev-release-20250101T000000Z': 'sha256:' + ('4' * 64),
-            'qqchat-agent:prev-release-20250102T000000Z': 'sha256:' + ('5' * 64),
-            'qqchat-agent:prev-release-20250103T000000Z': 'sha256:' + ('6' * 64),
-            'qqchat-agent:prev-release-20250104T000000Z': 'sha256:' + ('7' * 64),
-            'qqchat-agent:candidate-20250101T000000Z': 'sha256:' + ('8' * 64),
-            'qqchat-agent:candidate-20250102T000000Z': 'sha256:' + ('9' * 64),
-            'qqchat-agent:candidate-20250103T000000Z': 'sha256:' + ('c' * 64),
-            'qqchat-agent:candidate-20250104T000000Z': 'sha256:' + ('d' * 64),
+            'botagent-agent:prev-release-20250101T000000Z': 'sha256:' + ('4' * 64),
+            'botagent-agent:prev-release-20250102T000000Z': 'sha256:' + ('5' * 64),
+            'botagent-agent:prev-release-20250103T000000Z': 'sha256:' + ('6' * 64),
+            'botagent-agent:prev-release-20250104T000000Z': 'sha256:' + ('7' * 64),
+            'botagent-agent:candidate-20250101T000000Z': 'sha256:' + ('8' * 64),
+            'botagent-agent:candidate-20250102T000000Z': 'sha256:' + ('9' * 64),
+            'botagent-agent:candidate-20250103T000000Z': 'sha256:' + ('c' * 64),
+            'botagent-agent:candidate-20250104T000000Z': 'sha256:' + ('d' * 64),
         }
         proc, tmp, app_dir, _, final_state = self._run_deploy_scenario(
+            public_safe=False,
             state_overrides={
                 'images': seeded_images,
-                'fail_rmi_tags': ['qqchat-agent:candidate-20250101T000000Z'],
+                'fail_rmi_tags': ['botagent-agent:candidate-20250101T000000Z'],
             },
             existing_rollbacks=(
                 'rollback-release-20250103T000000Z',
@@ -681,25 +785,25 @@ class CdPipelineTests(unittest.TestCase):
             stamp = receipt_data['stamp']
             removed = set(final_state.get('removed_tags', []))
             expected_removed = {
-                'qqchat-agent:prev-release-20250101T000000Z',
-                'qqchat-agent:prev-release-20250102T000000Z',
-                'qqchat-agent:candidate-20250102T000000Z',
-                'qqchat-agent:candidate-20250103T000000Z',
+                'botagent-agent:prev-release-20250101T000000Z',
+                'botagent-agent:prev-release-20250102T000000Z',
+                'botagent-agent:candidate-20250102T000000Z',
+                'botagent-agent:candidate-20250103T000000Z',
             }
             self.assertEqual(removed, expected_removed)
             self.assertEqual(set(receipt_data['backend']['prunedImageTags']), expected_removed)
             remaining = set(final_state['images'].keys())
-            self.assertIn('qqchat-agent:latest', remaining)
-            self.assertIn('qqchat-agent:prev', remaining)
-            self.assertIn('qqchat-agent:release-20250101T000000Z', remaining)
+            self.assertIn('botagent-agent:latest', remaining)
+            self.assertIn('botagent-agent:prev', remaining)
+            self.assertIn('botagent-agent:release-20250101T000000Z', remaining)
             self.assertIn('mlikiowa/napcat-docker:latest', remaining)
-            self.assertIn('qqchat-agent:prev-release-20250103T000000Z', remaining)
-            self.assertIn('qqchat-agent:prev-release-20250104T000000Z', remaining)
-            self.assertIn(f'qqchat-agent:prev-release-{stamp}', remaining)
-            self.assertIn(f'qqchat-agent:candidate-{stamp}', remaining)
-            self.assertIn('qqchat-agent:candidate-20250104T000000Z', remaining)
+            self.assertIn('botagent-agent:prev-release-20250103T000000Z', remaining)
+            self.assertIn('botagent-agent:prev-release-20250104T000000Z', remaining)
+            self.assertIn(f'botagent-agent:prev-release-{stamp}', remaining)
+            self.assertIn(f'botagent-agent:candidate-{stamp}', remaining)
+            self.assertIn('botagent-agent:candidate-20250104T000000Z', remaining)
             # Failed rmi must be tolerated and kept out of prunedImageTags.
-            self.assertIn('qqchat-agent:candidate-20250101T000000Z', remaining)
+            self.assertIn('botagent-agent:candidate-20250101T000000Z', remaining)
             self.assertEqual(len([p for p in app_dir.iterdir() if p.name.startswith('rollback-release-')]), 3)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -720,13 +824,13 @@ class CdPipelineTests(unittest.TestCase):
             (app_dir / 'docker-compose.yml').write_text('services: {}\n', encoding='utf-8')
             state_file = base / 'docker_state.json'
             state_file.write_text(json.dumps({
-                'napcat_id': 'napcat-abc',
+                'napcat_id': 'napcat-abc 2026-01-01T00:00:00Z',
                 'bot_image': 'sha256:' + ('b' * 64),
-                'bot_networks': ['qqchat'],
+                'bot_networks': ['botagent'],
                 'bot_health': 'running healthy',
                 'bot_running': True,
                 'active_mode': 'candidate',
-                'images': {'qqchat-agent:prev': 'sha256:' + ('a' * 64)},
+                'images': {'botagent-agent:prev': 'sha256:' + ('a' * 64)},
             }), encoding='utf-8')
             fake_docker = base / 'fake_docker.py'
             fake_docker.write_text(FAKE_DOCKER_TEMPLATE, encoding='utf-8')
@@ -744,10 +848,38 @@ class CdPipelineTests(unittest.TestCase):
             os.environ['BOTAGENT_DOCKER_BIN'] = str(docker_cmd)
             try:
                 with self.assertRaisesRegex(RuntimeError, 'prev-release-20250101T000000Z'):
-                    mod.restore_backend_from_rollback(rb_dir, app_dir, data_dir, [], 'http://127.0.0.1:9', 5)
+                    mod.restore_backend_from_rollback(rb_dir, app_dir, data_dir, [], 'http://127.0.0.1:9', 5, mod.Topology())
 
                 state = json.loads(state_file.read_text(encoding='utf-8'))
-                state['images']['qqchat-agent:prev-release-20250101T000000Z'] = 'sha256:' + ('a' * 64)
+                self.assertTrue(state['bot_running'])
+                self.assertFalse(any(c[0] == 'stop' for c in state['calls']))
+                state['images']['botagent-agent:prev-release-20250101T000000Z'] = 'sha256:' + ('a' * 64)
+                state['fail_stop'] = True
+                state_file.write_text(json.dumps(state), encoding='utf-8')
+                snapshot = rb_dir / 'botagent.db'
+                with contextlib.closing(sqlite3.connect(snapshot)) as conn:
+                    conn.execute('PRAGMA user_version=15')
+                shutil.copyfile(app_dir / 'docker-compose.yml', rb_dir / 'docker-compose.yml')
+                mod.archive_plugins_dir(data_dir / 'plugins', rb_dir / 'plugins-before.tar')
+                record = dict(format=2, stamp='20250101T000000Z', topology=mod.Topology()._asdict(), networks=['botagent'],
+                              image='sha256:' + 'a' * 64, files=mod.point.file_set(rb_dir), databasePath='botagent.db',
+                              database=dict(sha256=mod.sha256_file(snapshot), version=15, switches=None, owner=mod.point.owner(snapshot)),
+                              pluginsPath='plugins', pluginsTar=mod.sha256_file(rb_dir / 'plugins-before.tar'), pluginsExisted=False,
+                              pluginsTree=None, pluginOwner=None, web=None, transition=False, oldVersion='',
+                              modelSha=mod.point.model_digest(mod.Topology().model(app_dir, historical=True)))
+                marker = rb_dir / 'deployment-target.json'
+                marker.write_text(json.dumps(record), encoding='utf-8')
+                live = data_dir / 'botagent.db'
+                live.write_bytes(b'synthetic-original')
+                with self.assertRaisesRegex(RuntimeError, 'Docker stop failed'):
+                    mod.restore_backend_from_rollback(rb_dir, app_dir, data_dir, [], 'http://127.0.0.1:9', 5, mod.Topology())
+                self.assertEqual(live.read_bytes(), b'synthetic-original')
+                marker.write_text(json.dumps({'topology': {}, 'networks': []}), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'different deployment topology'):
+                    mod.main(['rollback', '--stamp', '20250101T000000Z', '--scope', 'all', '--app-dir', str(app_dir),
+                              '--web-dir', str(base / 'absent-web')])
+                marker.write_text(json.dumps(record), encoding='utf-8')
+                state['fail_stop'] = False
                 state_file.write_text(json.dumps(state), encoding='utf-8')
 
                 attempts = {'n': 0}
@@ -756,12 +888,12 @@ class CdPipelineTests(unittest.TestCase):
                     attempts['n'] += 1
                     if attempts['n'] == 1:
                         raise urllib.error.URLError(ConnectionRefusedError(111, 'refused'))
-                    return 200, {}, '{"status":"ok"}'
+                    return 200, {}, '{"ready":true,"onebot":"connected"}' if url.endswith('/readyz') else '{"status":"ok","version":"1.5.0"}'
 
                 mod.http_request = flaky_http
-                res = mod.restore_backend_from_rollback(rb_dir, app_dir, data_dir, [], 'http://127.0.0.1:9', 10)
-                self.assertEqual(res, {'restoredImageTag': 'qqchat-agent:prev-release-20250101T000000Z', 'healthz': 200})
-                self.assertEqual(attempts['n'], 2)
+                res = mod.restore_backend_from_rollback(rb_dir, app_dir, data_dir, [], 'http://127.0.0.1:9', 10, mod.Topology())
+                self.assertEqual(res, {'restoredImageTag': 'botagent-agent:prev-release-20250101T000000Z', 'healthz': 200, 'readyz': 200, 'version': '1.5.0'})
+                self.assertEqual(attempts['n'], 3)
             finally:
                 mod.http_request = old_http
                 if old_env_state is None:
@@ -791,6 +923,11 @@ class CdPipelineTests(unittest.TestCase):
             cmd = json.loads(cmd_match.group(1))
             self.assertEqual(cmd[:2], ['bash', '-c'])
             self.assertIn(r'GET /healthz HTTP/1.0\r\nHost: 127.0.0.1:%s\r\n\r\n', cmd[2])
+            self.assertIn('for name in BOTAGENT_HEALTH_PORT HEALTH_PORT;', cmd[2])
+            if path.name == 'Dockerfile':
+                # The image fallback must not pre-set the higher-priority operator override.
+                self.assertRegex(text, re.compile(r'^\s+HEALTH_PORT=8080\s', re.MULTILINE))
+                self.assertNotRegex(text, re.compile(r'^\s+BOTAGENT_HEALTH_PORT=', re.MULTILINE))
 
 
 if __name__ == '__main__':

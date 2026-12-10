@@ -58,9 +58,9 @@ internal static class Stage5APlatformTrunkTests
         var transport = new FakeOneBotTransport();
         using var gateway = new OneBotGateway(box, transportFactory: _ => transport);
         var origin = new PlatformContext(PlatformId.QqPrivate, AccountScope.Legacy);
-        using var adapter = new QqChatSourcePlatformAdapter(gateway, origin, PlatformCapabilities.QqOneBot, "QQ私域", "私域");
+        using var adapter = new ChannelSourcePlatformAdapter(gateway, origin, PlatformCapabilities.QqOneBot, "QQ私域", "私域");
 
-        var legacyMessages = new List<QqChatMessage>();
+        var legacyMessages = new List<InboundChatMessage>();
         var platformEvents = new List<PlatformEvent>();
         gateway.MessageReceived += msg => legacyMessages.Add(msg);
         adapter.EventReceived += evt => { lock (platformEvents) platformEvents.Add(evt); };
@@ -120,7 +120,7 @@ internal static class Stage5APlatformTrunkTests
 
         var fileEvents = captured.OfType<FileUploadedNoticeEvent>().ToList();
         check(legacyMessages.Count == 0 && fileEvents.Count == 2,
-            $"OneBot file upload notices emit only typed PlatformEvent without fabricating QqChatMessage (legacy={legacyMessages.Count}, files={fileEvents.Count}, total={captured.Count})");
+            $"OneBot file upload notices emit only typed PlatformEvent without fabricating InboundChatMessage (legacy={legacyMessages.Count}, files={fileEvents.Count}, total={captured.Count})");
         var gEvt = fileEvents.FirstOrDefault(e => e.SuppressAutoReply);
         var pEvt = fileEvents.FirstOrDefault(e => !e.SuppressAutoReply);
         check(gEvt is not null && gEvt.Conversation.Kind == ConversationKind.GroupChat && gEvt.File.FileName == "spec.docx",
@@ -334,9 +334,7 @@ internal static class Stage5APlatformTrunkTests
         ClearInheritedEnvironment();
         var root = Path.Combine(Path.GetTempPath(), "botagent-stage5a-pkg-" + Guid.NewGuid().ToString("N"));
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("BOTAGENT_FILE_LOG", "0");
-        Environment.SetEnvironmentVariable("QQCHAT_FILE_LOG", "0");
+        Environment.SetEnvironmentVariable("BOTAGENT_LOG_FILE", "0");
 
         var passed = 0;
         void Check(bool cond, string label)
@@ -624,12 +622,12 @@ internal static class Stage5APlatformTrunkTests
         public void Emit(PlatformEvent evt) => EventReceived?.Invoke(evt);
     }
 
-    private sealed class SyntheticEventSource : IQqChatSource
+    private sealed class SyntheticEventSource : IChatChannelSource
     {
         public bool IsConnected => true;
-        public event Action<QqChatMessage>? MessageReceived { add { } remove { } }
-        public event Action<QqPokeEvent>? Poked { add { } remove { } }
-        public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+        public event Action<InboundChatMessage>? MessageReceived { add { } remove { } }
+        public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
+        public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
         public event Action<bool>? ConnectionChanged { add { } remove { } }
         public Task<SendResult> SendTextAsync(bool isGroup, long targetId, string text, CancellationToken ct = default,
             long? replyToMessageId = null, bool directAddress = false) => Task.FromResult(new SendResult(true, 1));

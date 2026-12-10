@@ -10,7 +10,7 @@ namespace BotAgent.Adapters.Persistence;
 /// <summary>
 /// 十二要素配置：settings.json 提供默认值，环境变量覆盖。
 /// 支持 <c>XXX_FILE</c> 形式读取 Docker secrets（/run/secrets/*），避免密钥出现在环境变量里。
-/// QQ 官方 Secret 例外：仅使用 BOTAGENT_OFFICIAL_APP_SECRET（兼容 QQCHAT_OFFICIAL_APP_SECRET）的直接环境值，不读取文件或旧仓储。
+/// QQ 官方 Secret 例外：仅使用 BOTAGENT_OFFICIAL_APP_SECRET 的直接环境值，不读取文件或旧仓储。
 ///
 /// 优先级分三类（重要）：
 ///   • 基础设施（协议端地址、Token、QQ 号…）：**环境变量永远优先** —— 它们属于部署环境职责。
@@ -102,7 +102,7 @@ public static class BotConfig
             {
                 next.AgentServerApiKeyOverride = mutation.Kind == SecretEditKind.Replace ? fixedDatabaseSecret(mutation.Slot)?.Trim() : null;
                 next.AgentServerApiKey = next.AgentServerApiKeyOverride
-                    ?? (EnvironmentAliases.Get("BOTAGENT_AGENT_SERVER_KEY", "QQCHAT_AGENT_SERVER_KEY") ?? string.Empty).Trim();
+                    ?? (EnvironmentSelector.FirstNonEmpty("BOTAGENT_AGENT_SERVER_KEY") ?? string.Empty).Trim();
             }
         }
         // Gateway credentials are startup-captured, not magically reconnected by exchanging a settings reference.
@@ -111,7 +111,7 @@ public static class BotConfig
     }
     internal static string? FixedModelEnvironmentKey()
     {
-        foreach (var name in new[] { "BOTAGENT_API_KEY", "QQCHAT_API_KEY", "OPENAI_API_KEY" })
+        foreach (var name in new[] { "BOTAGENT_API_KEY", "OPENAI_API_KEY" })
         {
             var value = Secret(name);
             if (!string.IsNullOrWhiteSpace(value)) return value;
@@ -121,8 +121,8 @@ public static class BotConfig
 
     internal static string? FixedConfigurationEnvironmentSecret(WritableSecretSlot slot) => slot switch
     {
-        WritableSecretSlot.FeishuAppSecret => Secret("BOTAGENT_FEISHU_APP_SECRET", "QQCHAT_FEISHU_APP_SECRET"),
-        WritableSecretSlot.FeishuEncryptKey => Secret("BOTAGENT_FEISHU_ENCRYPT_KEY", "QQCHAT_FEISHU_ENCRYPT_KEY"),
+        WritableSecretSlot.FeishuAppSecret => Secret("BOTAGENT_FEISHU_APP_SECRET"),
+        WritableSecretSlot.FeishuEncryptKey => Secret("BOTAGENT_FEISHU_ENCRYPT_KEY"),
         _ => null,
     };
     internal static void ProjectModelOverrides(AppSettings next, AppSettings user, bool modelChanged, bool urlChanged)
@@ -132,13 +132,13 @@ public static class BotConfig
         {
             next.ModelOverride = user.ModelOverride;
             next.Model = !string.IsNullOrWhiteSpace(user.ModelOverride) ? user.ModelOverride.Trim()
-                : Str("BOTAGENT_MODEL", "QQCHAT_MODEL", "OPENAI_MODEL") ?? defaults.Model;
+                : Str("BOTAGENT_MODEL", "OPENAI_MODEL") ?? defaults.Model;
         }
         if (urlChanged)
         {
             next.ModelBaseUrlOverride = user.ModelBaseUrlOverride;
             next.ModelBaseUrl = !string.IsNullOrWhiteSpace(user.ModelBaseUrlOverride) ? user.ModelBaseUrlOverride.Trim()
-                : Str("BOTAGENT_BASE_URL", "QQCHAT_BASE_URL", "OPENAI_BASE_URL") ?? defaults.ModelBaseUrl;
+                : Str("BOTAGENT_BASE_URL", "OPENAI_BASE_URL") ?? defaults.ModelBaseUrl;
         }
     }
 
@@ -146,25 +146,25 @@ public static class BotConfig
     private static void ApplyInfrastructureEnvironment(AppSettings s)
     {
         s.ApiKey = FixedModelEnvironmentKey() ?? s.ApiKey;
-        s.ModelBaseUrl = Str("BOTAGENT_BASE_URL", "QQCHAT_BASE_URL", "OPENAI_BASE_URL") ?? s.ModelBaseUrl;
-        s.Model = Str("BOTAGENT_MODEL", "QQCHAT_MODEL", "OPENAI_MODEL") ?? s.Model;
+        s.ModelBaseUrl = Str("BOTAGENT_BASE_URL", "OPENAI_BASE_URL") ?? s.ModelBaseUrl;
+        s.Model = Str("BOTAGENT_MODEL", "OPENAI_MODEL") ?? s.Model;
         // 思考档位：快速回复（聊天用轻量模型）。这两个是“可由面板改”的，所以只在面板没改过时才播种 ——
         // 严格说它们属于“运行时可改”那类，放在这里是为了跟模型名挨着（真值以 settings 为准）。
-        s.FastModel = Str("BOTAGENT_FAST_MODEL", "QQCHAT_FAST_MODEL") ?? s.FastModel;
-        s.FastReply = Bool("BOTAGENT_FAST_REPLY", "QQCHAT_FAST_REPLY") ?? s.FastReply;
-        s.OneBotToken = Secret("BOTAGENT_QQ_ONEBOT_TOKEN", "QQCHAT_ONEBOT_TOKEN") ?? s.OneBotToken;
-        s.QuickLoginUin = Str("BOTAGENT_QQ_UIN", "QQCHAT_UIN", "QQCHAT_QUICK_LOGIN_UIN") ?? s.QuickLoginUin;
-        s.OneBotProtocol = Str("BOTAGENT_QQ_ONEBOT_PROTOCOL", "QQCHAT_ONEBOT_PROTOCOL") ?? s.OneBotProtocol;
-        s.OneBotAddress = Str("BOTAGENT_QQ_ONEBOT_URL", "QQCHAT_ONEBOT_URL", "QQCHAT_ONEBOT_ADDRESS") ?? s.OneBotAddress;
-        s.HealthPort = Int("BOTAGENT_HEALTH_PORT") ?? Int("QQCHAT_HEALTH_PORT") ?? Int("HEALTH_PORT") ?? s.HealthPort;
-        s.PanelToken = Str("BOTAGENT_PANEL_TOKEN", "QQCHAT_PANEL_TOKEN") ?? s.PanelToken;
-        s.AgentToken = Secret("BOTAGENT_AGENT_TOKEN", "QQCHAT_AGENT_TOKEN") ?? s.AgentToken;
-        s.NapCatWebUiUrl = Str("BOTAGENT_NAPCAT_WEBUI_URL", "QQCHAT_NAPCAT_WEBUI_URL") ?? s.NapCatWebUiUrl;
-        s.NapCatWebUiToken = Secret("BOTAGENT_NAPCAT_WEBUI_TOKEN", "QQCHAT_NAPCAT_WEBUI_TOKEN") ?? s.NapCatWebUiToken;
-        s.FeishuAppSecret = Secret("BOTAGENT_FEISHU_APP_SECRET", "QQCHAT_FEISHU_APP_SECRET") ?? s.FeishuAppSecret;
-        s.OfficialAppSecret = Str("BOTAGENT_OFFICIAL_APP_SECRET", "QQCHAT_OFFICIAL_APP_SECRET") ?? string.Empty;
-        s.FeishuEncryptKey = Secret("BOTAGENT_FEISHU_ENCRYPT_KEY", "QQCHAT_FEISHU_ENCRYPT_KEY") ?? s.FeishuEncryptKey;
-        s.VerboseLog = Bool("BOTAGENT_VERBOSE", "QQCHAT_VERBOSE") ?? s.VerboseLog;
+        s.FastModel = Str("BOTAGENT_FAST_MODEL") ?? s.FastModel;
+        s.FastReply = Bool("BOTAGENT_FAST_REPLY") ?? s.FastReply;
+        s.OneBotToken = Secret("BOTAGENT_QQ_ONEBOT_TOKEN") ?? s.OneBotToken;
+        s.QuickLoginUin = Str("BOTAGENT_QQ_UIN") ?? s.QuickLoginUin;
+        s.OneBotProtocol = Str("BOTAGENT_QQ_ONEBOT_PROTOCOL") ?? s.OneBotProtocol;
+        s.OneBotAddress = Str("BOTAGENT_QQ_ONEBOT_URL") ?? s.OneBotAddress;
+        s.HealthPort = Int("BOTAGENT_HEALTH_PORT", "HEALTH_PORT") ?? s.HealthPort;
+        s.PanelToken = Str("BOTAGENT_PANEL_TOKEN") ?? s.PanelToken;
+        s.AgentToken = Secret("BOTAGENT_AGENT_TOKEN") ?? s.AgentToken;
+        s.NapCatWebUiUrl = Str("BOTAGENT_NAPCAT_WEBUI_URL") ?? s.NapCatWebUiUrl;
+        s.NapCatWebUiToken = Secret("BOTAGENT_NAPCAT_WEBUI_TOKEN") ?? s.NapCatWebUiToken;
+        s.FeishuAppSecret = Secret("BOTAGENT_FEISHU_APP_SECRET") ?? s.FeishuAppSecret;
+        s.OfficialAppSecret = Str("BOTAGENT_OFFICIAL_APP_SECRET") ?? string.Empty;
+        s.FeishuEncryptKey = Secret("BOTAGENT_FEISHU_ENCRYPT_KEY") ?? s.FeishuEncryptKey;
+        s.VerboseLog = Bool("BOTAGENT_VERBOSE") ?? s.VerboseLog;
     }
 
     /// <summary>
@@ -202,121 +202,122 @@ public static class BotConfig
     {
         return new Dictionary<string, string[]>
         {
-            [nameof(AppSettings.BotPersona)] = new[] { "QQCHAT_PERSONA" },
-            [nameof(AppSettings.MessageWhitelist)] = new[] { "QQCHAT_WHITELIST" },
-    [nameof(AppSettings.WhitelistGroups)] = new[] { "QQCHAT_WHITELIST_GROUPS" },
-    [nameof(AppSettings.WhitelistPrivates)] = new[] { "QQCHAT_WHITELIST_PRIVATES" },
-            [nameof(AppSettings.GroupInterjectionProbability)] = new[] { "QQCHAT_GROUP_INTERJECTION_PROBABILITY" },
-            [nameof(AppSettings.GroupInterjectionCooldownSeconds)] = new[] { "QQCHAT_GROUP_INTERJECTION_COOLDOWN" },
-            [nameof(AppSettings.GroupContinuationWaitSeconds)] = new[] { "QQCHAT_GROUP_CONTINUATION_WAIT" },
-            [nameof(AppSettings.PrivateContinuationWaitSeconds)] = new[] { "QQCHAT_PRIVATE_CONTINUATION_WAIT" },
-            [nameof(AppSettings.SuitabilityThreshold)] = new[] { "QQCHAT_SUITABILITY_THRESHOLD" },
-            [nameof(AppSettings.AdaptiveSamplingEnabled)] = new[] { "QQCHAT_ADAPTIVE_SAMPLING" },
-            [nameof(AppSettings.RationalTemperature)] = new[] { "QQCHAT_RATIONAL_TEMP" },
-            [nameof(AppSettings.RationalTopP)] = new[] { "QQCHAT_RATIONAL_TOP_P" },
-            [nameof(AppSettings.EmotionalTemperature)] = new[] { "QQCHAT_EMOTIONAL_TEMP" },
-            [nameof(AppSettings.EmotionalTopP)] = new[] { "QQCHAT_EMOTIONAL_TOP_P" },
-            [nameof(AppSettings.DefaultTemperature)] = new[] { "QQCHAT_DEFAULT_TEMP" },
-            [nameof(AppSettings.DefaultTopP)] = new[] { "QQCHAT_DEFAULT_TOP_P" },
-            [nameof(AppSettings.AiModeEnabled)] = new[] { "QQCHAT_AI_MODE" },
-            [nameof(AppSettings.MaxTokens)] = new[] { "QQCHAT_MAX_TOKENS" },
-    // 提问能力仍需显式启用。
-    [nameof(AppSettings.EnableQuestions)] = new[] { "QQCHAT_QUESTIONS" },
-            [nameof(AppSettings.SplitReplies)] = new[] { "QQCHAT_SPLIT_REPLIES" },
-      [nameof(AppSettings.EnableProactive)] = new[] { "QQCHAT_PROACTIVE" },
-      [nameof(AppSettings.ProactiveQuietSeconds)] = new[] { "QQCHAT_PROACTIVE_QUIET" },
-      [nameof(AppSettings.IgnoreBracketMessages)] = new[] { "QQCHAT_IGNORE_BRACKETS" },
-      [nameof(AppSettings.FilterActionNarration)] = new[] { "QQCHAT_FILTER_ACTION_NARRATION" },
-            [nameof(AppSettings.SegmentDelayMs)] = new[] { "QQCHAT_SEGMENT_DELAY_MS" },
-            [nameof(AppSettings.MaxContextMessages)] = new[] { "QQCHAT_MAX_CONTEXT" },
-            [nameof(AppSettings.ProfileLookupCount)] = new[] { "QQCHAT_PROFILE_LOOKUP" },
-            [nameof(AppSettings.ProfileSummaryLines)] = new[] { "QQCHAT_PROFILE_LINES" },
-            [nameof(AppSettings.MaxProfileChars)] = new[] { "QQCHAT_PROFILE_CHARS" },
-            [nameof(AppSettings.EnableProfileSummary)] = new[] { "QQCHAT_PROFILE_SUMMARY" },
-            [nameof(AppSettings.ProfileSummaryThreshold)] = new[] { "QQCHAT_PROFILE_SUMMARY_THRESHOLD" },
-            [nameof(AppSettings.ProfileSummaryMaxChars)] = new[] { "QQCHAT_PROFILE_SUMMARY_CHARS" },
-            [nameof(AppSettings.ProfileSummaryIntervalSeconds)] = new[] { "QQCHAT_PROFILE_SUMMARY_INTERVAL" },
-            [nameof(AppSettings.MaxMessagesPerConversation)] = new[] { "QQCHAT_MAX_MESSAGES" },
-            [nameof(AppSettings.MaxConcurrentReplies)] = new[] { "QQCHAT_CONCURRENCY" },
-            [nameof(AppSettings.EnableStickers)] = new[] { "QQCHAT_STICKERS" },
-            [nameof(AppSettings.StickerLibraryMax)] = new[] { "QQCHAT_STICKER_MAX" },
-            [nameof(AppSettings.StickerCandidates)] = new[] { "QQCHAT_STICKER_CANDIDATES" },
-            [nameof(AppSettings.StickerCurateIntervalSeconds)] = new[] { "QQCHAT_STICKER_CURATE_INTERVAL" },
-            [nameof(AppSettings.StickerCooldownSeconds)] = new[] { "QQCHAT_STICKER_COOLDOWN" },
-    [nameof(AppSettings.EnablePoke)] = new[] { "QQCHAT_ENABLE_POKE" },
-    [nameof(AppSettings.PokeCooldownSeconds)] = new[] { "QQCHAT_POKE_COOLDOWN" },
-    [nameof(AppSettings.MoodTtlSeconds)] = new[] { "QQCHAT_MOOD_TTL" },
-    [nameof(AppSettings.EnableMusic)] = new[] { "QQCHAT_ENABLE_MUSIC" },
-    [nameof(AppSettings.MusicListenCooldownSeconds)] = new[] { "QQCHAT_MUSIC_LISTEN_COOLDOWN" },
-    [nameof(AppSettings.MusicUnderstandModel)] = new[] { "QQCHAT_MUSIC_MODEL" },
-    [nameof(AppSettings.MusicSendAudioToModel)] = new[] { "QQCHAT_MUSIC_SEND_AUDIO" },
-    [nameof(AppSettings.MusicAudioToModelMaxKb)] = new[] { "QQCHAT_MUSIC_AUDIO_MAX_KB" },
-    [nameof(AppSettings.MusicSources)] = new[] { "QQCHAT_MUSIC_SOURCES" },
-    [nameof(AppSettings.NeteaseBaseUrl)] = new[] { "QQCHAT_NETEASE_BASE_URL" },
-    [nameof(AppSettings.EnableLinkPreview)] = ResearchSettings.EnvironmentAliases[nameof(AppSettings.EnableLinkPreview)].ToArray(),
-    [nameof(AppSettings.EnableWebSearch)] = ResearchSettings.EnvironmentAliases[nameof(AppSettings.EnableWebSearch)].ToArray(),
-    [nameof(AppSettings.WebSearchUseModelSearch)] = ResearchSettings.EnvironmentAliases[nameof(AppSettings.WebSearchUseModelSearch)].ToArray(),
-    [nameof(AppSettings.WebSearchSources)] = ResearchSettings.EnvironmentAliases[nameof(AppSettings.WebSearchSources)].ToArray(),
-    [nameof(AppSettings.WebSearchMaxResults)] = ResearchSettings.EnvironmentAliases[nameof(AppSettings.WebSearchMaxResults)].ToArray(),
-    [nameof(AppSettings.WebSearchCooldownSeconds)] = ResearchSettings.EnvironmentAliases[nameof(AppSettings.WebSearchCooldownSeconds)].ToArray(),
-    [nameof(AppSettings.WebSearchTimeoutSeconds)] = ResearchSettings.EnvironmentAliases[nameof(AppSettings.WebSearchTimeoutSeconds)].ToArray(),
-    [nameof(AppSettings.WebSearchReadMaxChars)] = ResearchSettings.EnvironmentAliases[nameof(AppSettings.WebSearchReadMaxChars)].ToArray(),
-    [nameof(AppSettings.EnableVoice)] = new[] { "QQCHAT_ENABLE_VOICE" },    [nameof(AppSettings.VoiceName)] = new[] { "QQCHAT_VOICE" },
-    [nameof(AppSettings.VoiceSpeed)] = new[] { "QQCHAT_VOICE_SPEED" },
-        [nameof(AppSettings.VoicePitch)] = new[] { "QQCHAT_VOICE_PITCH" },
-        [nameof(AppSettings.VoiceVol)] = new[] { "QQCHAT_VOICE_VOL" },
-        [nameof(AppSettings.VoiceEmotion)] = new[] { "BOTAGENT_VOICE_EMOTION", "QQCHAT_VOICE_EMOTION" },
-    [nameof(AppSettings.VoiceMaxChars)] = new[] { "QQCHAT_VOICE_MAX_CHARS" },
-    [nameof(AppSettings.TtsServiceUrl)] = new[] { "QQCHAT_TTS_URL" },
-    [nameof(AppSettings.OfficialEnabled)] = new[] { "BOTAGENT_OFFICIAL", "QQCHAT_OFFICIAL" },
-    [nameof(AppSettings.OfficialAppId)] = new[] { "QQCHAT_OFFICIAL_APP_ID" },
-    [nameof(AppSettings.OfficialSandbox)] = new[] { "QQCHAT_OFFICIAL_SANDBOX" },
-    [nameof(AppSettings.OfficialWhitelistGroups)] = new[] { "QQCHAT_OFFICIAL_WHITELIST_GROUPS" },
-    [nameof(AppSettings.OfficialWhitelistPrivates)] = new[] { "QQCHAT_OFFICIAL_WHITELIST_PRIVATES" },
-    [nameof(AppSettings.OfficialApiBase)] = new[] { "QQCHAT_OFFICIAL_API_BASE" },
-    [nameof(AppSettings.OfficialTokenUrl)] = new[] { "QQCHAT_OFFICIAL_TOKEN_URL" },
-    [nameof(AppSettings.FeishuEnabled)] = new[] { "BOTAGENT_FEISHU", "QQCHAT_FEISHU" },
-    [nameof(AppSettings.FeishuAppId)] = new[] { "BOTAGENT_FEISHU_APP_ID", "QQCHAT_FEISHU_APP_ID" },
-    [nameof(AppSettings.FeishuVerificationToken)] = new[] { "BOTAGENT_FEISHU_VERIFICATION_TOKEN", "QQCHAT_FEISHU_VERIFICATION_TOKEN" },
-    [nameof(AppSettings.FeishuWhitelist)] = new[] { "BOTAGENT_FEISHU_WHITELIST", "QQCHAT_FEISHU_WHITELIST" },
-    [nameof(AppSettings.FeishuWhitelistPrivates)] = new[] { "QQCHAT_FEISHU_WHITELIST_PRIVATES" },
-    [nameof(AppSettings.FeishuApiBase)] = new[] { "BOTAGENT_FEISHU_API_BASE", "QQCHAT_FEISHU_API_BASE" },
-    [nameof(AppSettings.LinkPreviewTimeoutSeconds)] = ResearchSettings.EnvironmentAliases[nameof(AppSettings.LinkPreviewTimeoutSeconds)].ToArray(),
-    [nameof(AppSettings.LinkPreviewMax)] = ResearchSettings.EnvironmentAliases[nameof(AppSettings.LinkPreviewMax)].ToArray(),
-    [nameof(AppSettings.MusicBitrate)] = new[] { "QQCHAT_MUSIC_BITRATE" },
-    [nameof(AppSettings.MusicMaxDownloadMb)] = new[] { "QQCHAT_MUSIC_MAX_MB" },
-    [nameof(AppSettings.MusicMaxAnalysisSeconds)] = new[] { "QQCHAT_MUSIC_ANALYSIS_SECONDS" },
-    [nameof(AppSettings.MusicLibraryMax)] = new[] { "QQCHAT_MUSIC_LIBRARY_MAX" },
-    [nameof(AppSettings.MusicNoteTtlDays)] = new[] { "QQCHAT_MUSIC_NOTE_TTL_DAYS" },
-    [nameof(AppSettings.MusicKeepAudio)] = new[] { "QQCHAT_MUSIC_KEEP_AUDIO" },
-    [nameof(AppSettings.EnableAgentBridge)] = new[] { "QQCHAT_AGENT" },
-    [nameof(AppSettings.AgentPrefix)] = new[] { "QQCHAT_AGENT_PREFIX" },
-    [nameof(AppSettings.AgentAllowedUsers)] = new[] { "QQCHAT_AGENT_USERS" },
-    [nameof(AppSettings.AgentReplyMaxChars)] = new[] { "QQCHAT_AGENT_REPLY_CHARS" },
-    [nameof(AppSettings.AgentProgressSeconds)] = new[] { "QQCHAT_AGENT_PROGRESS" },
-    [nameof(AppSettings.EnableServerAgent)] = new[] { "QQCHAT_AGENT_SERVER" },
-    [nameof(AppSettings.AgentServerTools)] = new[] { "QQCHAT_AGENT_SERVER_TOOLS" },
-    [nameof(AppSettings.AgentServerQqActions)] = new[] { "QQCHAT_AGENT_SERVER_QQ_ACTIONS" },
-    [nameof(AppSettings.AgentServerModel)] = new[] { "QQCHAT_AGENT_SERVER_MODEL" },
-    [nameof(AppSettings.AgentServerBaseUrl)] = new[] { "QQCHAT_AGENT_SERVER_URL" },
-    [nameof(AppSettings.AgentMaskSensitive)] = new[] { "QQCHAT_AGENT_MASK" },
-    [nameof(AppSettings.AgentPrompt)] = new[] { "QQCHAT_AGENT_PROMPT" },
-    [nameof(AppSettings.AgentServerWorkDir)] = new[] { "QQCHAT_AGENT_SERVER_WORKDIR" },
-    [nameof(AppSettings.AgentServerKeepContext)] = new[] { "QQCHAT_AGENT_SERVER_CONTEXT" },
-    [nameof(AppSettings.EnableNaturalAgent)] = new[] { "QQCHAT_NATURAL_AGENT" },
-    [nameof(AppSettings.AgentServerDocker)] = new[] { "QQCHAT_AGENT_SERVER_DOCKER" },
-    [nameof(AppSettings.PanelDeployEnabled)] = new[] { "QQCHAT_PANEL_DEPLOY" },
-    [nameof(AppSettings.PanelDeployUrl)] = new[] { "QQCHAT_PANEL_DEPLOY_URL" },
-    [nameof(AppSettings.AgentServerMaxSteps)] = new[] { "QQCHAT_AGENT_SERVER_STEPS" },
-    [nameof(AppSettings.MaxAgentSteps)] = new[] { "QQCHAT_MAX_AGENT_STEPS" },
-    [nameof(AppSettings.LocalChannelIds)] = new[] { "QQCHAT_LOCAL_CHANNEL_IDS" },
-    [nameof(AppSettings.AgentServerUseGate)] = new[] { "QQCHAT_AGENT_SERVER_GATE" },
-    [nameof(AppSettings.AgentServerCommandTimeoutSeconds)] = new[] { "QQCHAT_AGENT_SERVER_CMD_TIMEOUT" },
+            [nameof(AppSettings.BotPersona)] = new[] { "BOTAGENT_PERSONA" },
+            [nameof(AppSettings.MessageWhitelist)] = new[] { "BOTAGENT_WHITELIST" },
+            [nameof(AppSettings.WhitelistGroups)] = new[] { "BOTAGENT_WHITELIST_GROUPS" },
+            [nameof(AppSettings.WhitelistPrivates)] = new[] { "BOTAGENT_WHITELIST_PRIVATES" },
+            [nameof(AppSettings.GroupInterjectionProbability)] = new[] { "BOTAGENT_GROUP_INTERJECTION_PROBABILITY" },
+            [nameof(AppSettings.GroupInterjectionCooldownSeconds)] = new[] { "BOTAGENT_GROUP_INTERJECTION_COOLDOWN" },
+            [nameof(AppSettings.GroupContinuationWaitSeconds)] = new[] { "BOTAGENT_GROUP_CONTINUATION_WAIT" },
+            [nameof(AppSettings.PrivateContinuationWaitSeconds)] = new[] { "BOTAGENT_PRIVATE_CONTINUATION_WAIT" },
+            [nameof(AppSettings.SuitabilityThreshold)] = new[] { "BOTAGENT_SUITABILITY_THRESHOLD" },
+            [nameof(AppSettings.AdaptiveSamplingEnabled)] = new[] { "BOTAGENT_ADAPTIVE_SAMPLING" },
+            [nameof(AppSettings.RationalTemperature)] = new[] { "BOTAGENT_RATIONAL_TEMP" },
+            [nameof(AppSettings.RationalTopP)] = new[] { "BOTAGENT_RATIONAL_TOP_P" },
+            [nameof(AppSettings.EmotionalTemperature)] = new[] { "BOTAGENT_EMOTIONAL_TEMP" },
+            [nameof(AppSettings.EmotionalTopP)] = new[] { "BOTAGENT_EMOTIONAL_TOP_P" },
+            [nameof(AppSettings.DefaultTemperature)] = new[] { "BOTAGENT_DEFAULT_TEMP" },
+            [nameof(AppSettings.DefaultTopP)] = new[] { "BOTAGENT_DEFAULT_TOP_P" },
+            [nameof(AppSettings.AiModeEnabled)] = new[] { "BOTAGENT_AI_MODE" },
+            [nameof(AppSettings.MaxTokens)] = new[] { "BOTAGENT_MAX_TOKENS" },
+            // 提问能力仍需显式启用。
+            [nameof(AppSettings.EnableQuestions)] = new[] { "BOTAGENT_QUESTIONS" },
+            [nameof(AppSettings.SplitReplies)] = new[] { "BOTAGENT_SPLIT_REPLIES" },
+            [nameof(AppSettings.EnableProactive)] = new[] { "BOTAGENT_PROACTIVE" },
+            [nameof(AppSettings.ProactiveQuietSeconds)] = new[] { "BOTAGENT_PROACTIVE_QUIET" },
+            [nameof(AppSettings.IgnoreBracketMessages)] = new[] { "BOTAGENT_IGNORE_BRACKETS" },
+            [nameof(AppSettings.FilterActionNarration)] = new[] { "BOTAGENT_FILTER_ACTION_NARRATION" },
+            [nameof(AppSettings.SegmentDelayMs)] = new[] { "BOTAGENT_SEGMENT_DELAY_MS" },
+            [nameof(AppSettings.MaxContextMessages)] = new[] { "BOTAGENT_MAX_CONTEXT" },
+            [nameof(AppSettings.ProfileLookupCount)] = new[] { "BOTAGENT_PROFILE_LOOKUP" },
+            [nameof(AppSettings.ProfileSummaryLines)] = new[] { "BOTAGENT_PROFILE_LINES" },
+            [nameof(AppSettings.MaxProfileChars)] = new[] { "BOTAGENT_PROFILE_CHARS" },
+            [nameof(AppSettings.EnableProfileSummary)] = new[] { "BOTAGENT_PROFILE_SUMMARY" },
+            [nameof(AppSettings.ProfileSummaryThreshold)] = new[] { "BOTAGENT_PROFILE_SUMMARY_THRESHOLD" },
+            [nameof(AppSettings.ProfileSummaryMaxChars)] = new[] { "BOTAGENT_PROFILE_SUMMARY_CHARS" },
+            [nameof(AppSettings.ProfileSummaryIntervalSeconds)] = new[] { "BOTAGENT_PROFILE_SUMMARY_INTERVAL" },
+            [nameof(AppSettings.MaxMessagesPerConversation)] = new[] { "BOTAGENT_MAX_MESSAGES" },
+            [nameof(AppSettings.MaxConcurrentReplies)] = new[] { "BOTAGENT_CONCURRENCY" },
+            [nameof(AppSettings.EnableStickers)] = new[] { "BOTAGENT_STICKERS" },
+            [nameof(AppSettings.StickerLibraryMax)] = new[] { "BOTAGENT_STICKER_MAX" },
+            [nameof(AppSettings.StickerCandidates)] = new[] { "BOTAGENT_STICKER_CANDIDATES" },
+            [nameof(AppSettings.StickerCurateIntervalSeconds)] = new[] { "BOTAGENT_STICKER_CURATE_INTERVAL" },
+            [nameof(AppSettings.StickerCooldownSeconds)] = new[] { "BOTAGENT_STICKER_COOLDOWN" },
+            [nameof(AppSettings.EnablePoke)] = new[] { "BOTAGENT_ENABLE_POKE" },
+            [nameof(AppSettings.PokeCooldownSeconds)] = new[] { "BOTAGENT_POKE_COOLDOWN" },
+            [nameof(AppSettings.MoodTtlSeconds)] = new[] { "BOTAGENT_MOOD_TTL" },
+            [nameof(AppSettings.EnableMusic)] = new[] { "BOTAGENT_ENABLE_MUSIC" },
+            [nameof(AppSettings.MusicListenCooldownSeconds)] = new[] { "BOTAGENT_MUSIC_LISTEN_COOLDOWN" },
+            [nameof(AppSettings.MusicUnderstandModel)] = new[] { "BOTAGENT_MUSIC_MODEL" },
+            [nameof(AppSettings.MusicSendAudioToModel)] = new[] { "BOTAGENT_MUSIC_SEND_AUDIO" },
+            [nameof(AppSettings.MusicAudioToModelMaxKb)] = new[] { "BOTAGENT_MUSIC_AUDIO_MAX_KB" },
+            [nameof(AppSettings.MusicSources)] = new[] { "BOTAGENT_MUSIC_SOURCES" },
+            [nameof(AppSettings.NeteaseBaseUrl)] = new[] { "BOTAGENT_NETEASE_BASE_URL" },
+            [nameof(AppSettings.EnableLinkPreview)] = ResearchSettings.EnvironmentAliases[nameof(AppSettings.EnableLinkPreview)].ToArray(),
+            [nameof(AppSettings.EnableWebSearch)] = ResearchSettings.EnvironmentAliases[nameof(AppSettings.EnableWebSearch)].ToArray(),
+            [nameof(AppSettings.WebSearchUseModelSearch)] = ResearchSettings.EnvironmentAliases[nameof(AppSettings.WebSearchUseModelSearch)].ToArray(),
+            [nameof(AppSettings.WebSearchSources)] = ResearchSettings.EnvironmentAliases[nameof(AppSettings.WebSearchSources)].ToArray(),
+            [nameof(AppSettings.WebSearchMaxResults)] = ResearchSettings.EnvironmentAliases[nameof(AppSettings.WebSearchMaxResults)].ToArray(),
+            [nameof(AppSettings.WebSearchCooldownSeconds)] = ResearchSettings.EnvironmentAliases[nameof(AppSettings.WebSearchCooldownSeconds)].ToArray(),
+            [nameof(AppSettings.WebSearchTimeoutSeconds)] = ResearchSettings.EnvironmentAliases[nameof(AppSettings.WebSearchTimeoutSeconds)].ToArray(),
+            [nameof(AppSettings.WebSearchReadMaxChars)] = ResearchSettings.EnvironmentAliases[nameof(AppSettings.WebSearchReadMaxChars)].ToArray(),
+            [nameof(AppSettings.EnableVoice)] = new[] { "BOTAGENT_ENABLE_VOICE" },
+            [nameof(AppSettings.VoiceName)] = new[] { "BOTAGENT_VOICE" },
+            [nameof(AppSettings.VoiceSpeed)] = new[] { "BOTAGENT_VOICE_SPEED" },
+            [nameof(AppSettings.VoicePitch)] = new[] { "BOTAGENT_VOICE_PITCH" },
+            [nameof(AppSettings.VoiceVol)] = new[] { "BOTAGENT_VOICE_VOL" },
+            [nameof(AppSettings.VoiceEmotion)] = new[] { "BOTAGENT_VOICE_EMOTION" },
+            [nameof(AppSettings.VoiceMaxChars)] = new[] { "BOTAGENT_VOICE_MAX_CHARS" },
+            [nameof(AppSettings.TtsServiceUrl)] = new[] { "BOTAGENT_TTS_URL" },
+            [nameof(AppSettings.OfficialEnabled)] = new[] { "BOTAGENT_OFFICIAL" },
+            [nameof(AppSettings.OfficialAppId)] = new[] { "BOTAGENT_OFFICIAL_APP_ID" },
+            [nameof(AppSettings.OfficialSandbox)] = new[] { "BOTAGENT_OFFICIAL_SANDBOX" },
+            [nameof(AppSettings.OfficialWhitelistGroups)] = new[] { "BOTAGENT_OFFICIAL_WHITELIST_GROUPS" },
+            [nameof(AppSettings.OfficialWhitelistPrivates)] = new[] { "BOTAGENT_OFFICIAL_WHITELIST_PRIVATES" },
+            [nameof(AppSettings.OfficialApiBase)] = new[] { "BOTAGENT_OFFICIAL_API_BASE" },
+            [nameof(AppSettings.OfficialTokenUrl)] = new[] { "BOTAGENT_OFFICIAL_TOKEN_URL" },
+            [nameof(AppSettings.FeishuEnabled)] = new[] { "BOTAGENT_FEISHU" },
+            [nameof(AppSettings.FeishuAppId)] = new[] { "BOTAGENT_FEISHU_APP_ID" },
+            [nameof(AppSettings.FeishuVerificationToken)] = new[] { "BOTAGENT_FEISHU_VERIFICATION_TOKEN" },
+            [nameof(AppSettings.FeishuWhitelist)] = new[] { "BOTAGENT_FEISHU_WHITELIST" },
+            [nameof(AppSettings.FeishuWhitelistPrivates)] = new[] { "BOTAGENT_FEISHU_WHITELIST_PRIVATES" },
+            [nameof(AppSettings.FeishuApiBase)] = new[] { "BOTAGENT_FEISHU_API_BASE" },
+            [nameof(AppSettings.LinkPreviewTimeoutSeconds)] = ResearchSettings.EnvironmentAliases[nameof(AppSettings.LinkPreviewTimeoutSeconds)].ToArray(),
+            [nameof(AppSettings.LinkPreviewMax)] = ResearchSettings.EnvironmentAliases[nameof(AppSettings.LinkPreviewMax)].ToArray(),
+            [nameof(AppSettings.MusicBitrate)] = new[] { "BOTAGENT_MUSIC_BITRATE" },
+            [nameof(AppSettings.MusicMaxDownloadMb)] = new[] { "BOTAGENT_MUSIC_MAX_MB" },
+            [nameof(AppSettings.MusicMaxAnalysisSeconds)] = new[] { "BOTAGENT_MUSIC_ANALYSIS_SECONDS" },
+            [nameof(AppSettings.MusicLibraryMax)] = new[] { "BOTAGENT_MUSIC_LIBRARY_MAX" },
+            [nameof(AppSettings.MusicNoteTtlDays)] = new[] { "BOTAGENT_MUSIC_NOTE_TTL_DAYS" },
+            [nameof(AppSettings.MusicKeepAudio)] = new[] { "BOTAGENT_MUSIC_KEEP_AUDIO" },
+            [nameof(AppSettings.EnableAgentBridge)] = new[] { "BOTAGENT_AGENT" },
+            [nameof(AppSettings.AgentPrefix)] = new[] { "BOTAGENT_AGENT_PREFIX" },
+            [nameof(AppSettings.AgentAllowedUsers)] = new[] { "BOTAGENT_AGENT_USERS" },
+            [nameof(AppSettings.AgentReplyMaxChars)] = new[] { "BOTAGENT_AGENT_REPLY_CHARS" },
+            [nameof(AppSettings.AgentProgressSeconds)] = new[] { "BOTAGENT_AGENT_PROGRESS" },
+            [nameof(AppSettings.EnableServerAgent)] = new[] { "BOTAGENT_AGENT_SERVER" },
+            [nameof(AppSettings.AgentServerTools)] = new[] { "BOTAGENT_AGENT_SERVER_TOOLS" },
+            [nameof(AppSettings.AgentServerQqActions)] = new[] { "BOTAGENT_AGENT_SERVER_QQ_ACTIONS" },
+            [nameof(AppSettings.AgentServerModel)] = new[] { "BOTAGENT_AGENT_SERVER_MODEL" },
+            [nameof(AppSettings.AgentServerBaseUrl)] = new[] { "BOTAGENT_AGENT_SERVER_URL" },
+            [nameof(AppSettings.AgentMaskSensitive)] = new[] { "BOTAGENT_AGENT_MASK" },
+            [nameof(AppSettings.AgentPrompt)] = new[] { "BOTAGENT_AGENT_PROMPT" },
+            [nameof(AppSettings.AgentServerWorkDir)] = new[] { "BOTAGENT_AGENT_SERVER_WORKDIR" },
+            [nameof(AppSettings.AgentServerKeepContext)] = new[] { "BOTAGENT_AGENT_SERVER_CONTEXT" },
+            [nameof(AppSettings.EnableNaturalAgent)] = new[] { "BOTAGENT_NATURAL_AGENT" },
+            [nameof(AppSettings.AgentServerDocker)] = new[] { "BOTAGENT_AGENT_SERVER_DOCKER" },
+            [nameof(AppSettings.PanelDeployEnabled)] = new[] { "BOTAGENT_PANEL_DEPLOY" },
+            [nameof(AppSettings.PanelDeployUrl)] = new[] { "BOTAGENT_PANEL_DEPLOY_URL" },
+            [nameof(AppSettings.AgentServerMaxSteps)] = new[] { "BOTAGENT_AGENT_SERVER_STEPS" },
+            [nameof(AppSettings.MaxAgentSteps)] = new[] { "BOTAGENT_MAX_AGENT_STEPS" },
+            [nameof(AppSettings.LocalChannelIds)] = new[] { "BOTAGENT_LOCAL_CHANNEL_IDS" },
+            [nameof(AppSettings.AgentServerUseGate)] = new[] { "BOTAGENT_AGENT_SERVER_GATE" },
+            [nameof(AppSettings.AgentServerCommandTimeoutSeconds)] = new[] { "BOTAGENT_AGENT_SERVER_CMD_TIMEOUT" },
 
-    // ---- 服务器健康日报（定时私聊推送）----
-    [nameof(AppSettings.HealthReportEnabled)] = new[] { "QQCHAT_HEALTH_REPORT" },
-    [nameof(AppSettings.HealthReportTime)] = new[] { "QQCHAT_HEALTH_REPORT_TIME" },
-    [nameof(AppSettings.HealthReportTargets)] = new[] { "QQCHAT_HEALTH_REPORT_TO" }
+            // ---- 服务器健康日报（定时私聊推送）----
+            [nameof(AppSettings.HealthReportEnabled)] = new[] { "BOTAGENT_HEALTH_REPORT" },
+            [nameof(AppSettings.HealthReportTime)] = new[] { "BOTAGENT_HEALTH_REPORT_TIME" },
+            [nameof(AppSettings.HealthReportTargets)] = new[] { "BOTAGENT_HEALTH_REPORT_TO" }
         };
     }
 
@@ -354,122 +355,122 @@ public static class BotConfig
     /// </summary>
     private static void SeedBehaviorFromEnvironment(AppSettings s)
     {
-        s.BotPersona = Secret("QQCHAT_PERSONA") ?? s.BotPersona;
-        s.MessageWhitelist = Str("QQCHAT_WHITELIST") ?? s.MessageWhitelist;
-        // 旧共用名单只在首次部署播种；显式空环境变量也表示全收，不再运行时回落。
-        s.WhitelistGroups = Environment.GetEnvironmentVariable("QQCHAT_WHITELIST_GROUPS") ?? s.MessageWhitelist;
-        s.WhitelistPrivates = Environment.GetEnvironmentVariable("QQCHAT_WHITELIST_PRIVATES") ?? s.MessageWhitelist;
-        s.GroupInterjectionProbability = (int)(PacingNumber("QQCHAT_GROUP_INTERJECTION_PROBABILITY", 100, integer: true) ?? s.GroupInterjectionProbability);
-        s.GroupInterjectionCooldownSeconds = (int)(PacingNumber("QQCHAT_GROUP_INTERJECTION_COOLDOWN", 3600, integer: true) ?? s.GroupInterjectionCooldownSeconds);
-        s.GroupContinuationWaitSeconds = (int)(PacingNumber("QQCHAT_GROUP_CONTINUATION_WAIT", 30, integer: true) ?? s.GroupContinuationWaitSeconds);
-        s.PrivateContinuationWaitSeconds = PacingNumber("QQCHAT_PRIVATE_CONTINUATION_WAIT", 30, integer: false) ?? s.PrivateContinuationWaitSeconds;
-        s.SuitabilityThreshold = Int("QQCHAT_SUITABILITY_THRESHOLD") ?? s.SuitabilityThreshold;
-        s.AdaptiveSamplingEnabled = Bool("QQCHAT_ADAPTIVE_SAMPLING") ?? s.AdaptiveSamplingEnabled;
-        s.RationalTemperature = Dbl("QQCHAT_RATIONAL_TEMP") ?? s.RationalTemperature;
-        s.RationalTopP = Dbl("QQCHAT_RATIONAL_TOP_P") ?? s.RationalTopP;
-        s.EmotionalTemperature = Dbl("QQCHAT_EMOTIONAL_TEMP") ?? s.EmotionalTemperature;
-        s.EmotionalTopP = Dbl("QQCHAT_EMOTIONAL_TOP_P") ?? s.EmotionalTopP;
-        s.DefaultTemperature = Dbl("QQCHAT_DEFAULT_TEMP") ?? s.DefaultTemperature;
-        s.DefaultTopP = Dbl("QQCHAT_DEFAULT_TOP_P") ?? s.DefaultTopP;
-        s.AiModeEnabled = Bool("QQCHAT_AI_MODE") ?? s.AiModeEnabled;
-        s.MaxTokens = Int("QQCHAT_MAX_TOKENS") ?? s.MaxTokens;
-    s.EnableQuestions = Bool("QQCHAT_QUESTIONS") ?? s.EnableQuestions;
-        s.SplitReplies = Bool("QQCHAT_SPLIT_REPLIES") ?? s.SplitReplies;
-        s.EnableProactive = Bool("QQCHAT_PROACTIVE") ?? s.EnableProactive;
-        s.ProactiveQuietSeconds = Int("QQCHAT_PROACTIVE_QUIET") ?? s.ProactiveQuietSeconds;
-        s.IgnoreBracketMessages = Bool("QQCHAT_IGNORE_BRACKETS") ?? s.IgnoreBracketMessages;
-        s.FilterActionNarration = Bool("QQCHAT_FILTER_ACTION_NARRATION") ?? s.FilterActionNarration;
-        s.SegmentDelayMs = Int("QQCHAT_SEGMENT_DELAY_MS") ?? s.SegmentDelayMs;
-        s.MaxContextMessages = Int("QQCHAT_MAX_CONTEXT") ?? s.MaxContextMessages;
-        s.ProfileLookupCount = Int("QQCHAT_PROFILE_LOOKUP") ?? s.ProfileLookupCount;
-        s.ProfileSummaryLines = Int("QQCHAT_PROFILE_LINES") ?? s.ProfileSummaryLines;
-        s.MaxProfileChars = Int("QQCHAT_PROFILE_CHARS") ?? s.MaxProfileChars;
-        s.EnableProfileSummary = Bool("QQCHAT_PROFILE_SUMMARY") ?? s.EnableProfileSummary;
-        s.ProfileSummaryThreshold = Int("QQCHAT_PROFILE_SUMMARY_THRESHOLD") ?? s.ProfileSummaryThreshold;
-        s.ProfileSummaryMaxChars = Int("QQCHAT_PROFILE_SUMMARY_CHARS") ?? s.ProfileSummaryMaxChars;
-        s.ProfileSummaryIntervalSeconds = Int("QQCHAT_PROFILE_SUMMARY_INTERVAL") ?? s.ProfileSummaryIntervalSeconds;
-        s.MaxMessagesPerConversation = Int("QQCHAT_MAX_MESSAGES") ?? s.MaxMessagesPerConversation;
-        s.MaxConcurrentReplies = Int("QQCHAT_CONCURRENCY") ?? s.MaxConcurrentReplies;
-        s.EnableStickers = Bool("QQCHAT_STICKERS") ?? s.EnableStickers;
-        s.StickerLibraryMax = Int("QQCHAT_STICKER_MAX") ?? s.StickerLibraryMax;
-        s.StickerCandidates = Int("QQCHAT_STICKER_CANDIDATES") ?? s.StickerCandidates;
-        s.StickerCurateIntervalSeconds = Int("QQCHAT_STICKER_CURATE_INTERVAL") ?? s.StickerCurateIntervalSeconds;
-        s.StickerCooldownSeconds = Int("QQCHAT_STICKER_COOLDOWN") ?? s.StickerCooldownSeconds;
-        s.EnablePoke = Bool("QQCHAT_ENABLE_POKE") ?? s.EnablePoke;
-        s.PokeCooldownSeconds = Int("QQCHAT_POKE_COOLDOWN") ?? s.PokeCooldownSeconds;
-        s.MoodTtlSeconds = Int("QQCHAT_MOOD_TTL") ?? s.MoodTtlSeconds;
-        s.EnableMusic = Bool("QQCHAT_ENABLE_MUSIC") ?? s.EnableMusic;
-        s.MusicListenCooldownSeconds = Int("QQCHAT_MUSIC_LISTEN_COOLDOWN") ?? s.MusicListenCooldownSeconds;
-        s.MusicUnderstandModel = Str("QQCHAT_MUSIC_MODEL") ?? s.MusicUnderstandModel;
-        s.MusicSendAudioToModel = Bool("QQCHAT_MUSIC_SEND_AUDIO") ?? s.MusicSendAudioToModel;
-        s.MusicAudioToModelMaxKb = Int("QQCHAT_MUSIC_AUDIO_MAX_KB") ?? s.MusicAudioToModelMaxKb;
-        s.MusicSources = Str("QQCHAT_MUSIC_SOURCES") ?? s.MusicSources;
-        s.NeteaseBaseUrl = Str("QQCHAT_NETEASE_BASE_URL") ?? s.NeteaseBaseUrl;
+        s.BotPersona = Secret("BOTAGENT_PERSONA") ?? s.BotPersona;
+        s.MessageWhitelist = Str("BOTAGENT_WHITELIST") ?? s.MessageWhitelist;
+        // 显式空环境变量也表示全收，不再运行时回落。
+        s.WhitelistGroups = Environment.GetEnvironmentVariable("BOTAGENT_WHITELIST_GROUPS") ?? s.MessageWhitelist;
+        s.WhitelistPrivates = Environment.GetEnvironmentVariable("BOTAGENT_WHITELIST_PRIVATES") ?? s.MessageWhitelist;
+        s.GroupInterjectionProbability = (int)(PacingNumber(100, integer: true, "BOTAGENT_GROUP_INTERJECTION_PROBABILITY") ?? s.GroupInterjectionProbability);
+        s.GroupInterjectionCooldownSeconds = (int)(PacingNumber(3600, integer: true, "BOTAGENT_GROUP_INTERJECTION_COOLDOWN") ?? s.GroupInterjectionCooldownSeconds);
+        s.GroupContinuationWaitSeconds = (int)(PacingNumber(30, integer: true, "BOTAGENT_GROUP_CONTINUATION_WAIT") ?? s.GroupContinuationWaitSeconds);
+        s.PrivateContinuationWaitSeconds = PacingNumber(30, integer: false, "BOTAGENT_PRIVATE_CONTINUATION_WAIT") ?? s.PrivateContinuationWaitSeconds;
+        s.SuitabilityThreshold = Int("BOTAGENT_SUITABILITY_THRESHOLD") ?? s.SuitabilityThreshold;
+        s.AdaptiveSamplingEnabled = Bool("BOTAGENT_ADAPTIVE_SAMPLING") ?? s.AdaptiveSamplingEnabled;
+        s.RationalTemperature = Dbl("BOTAGENT_RATIONAL_TEMP") ?? s.RationalTemperature;
+        s.RationalTopP = Dbl("BOTAGENT_RATIONAL_TOP_P") ?? s.RationalTopP;
+        s.EmotionalTemperature = Dbl("BOTAGENT_EMOTIONAL_TEMP") ?? s.EmotionalTemperature;
+        s.EmotionalTopP = Dbl("BOTAGENT_EMOTIONAL_TOP_P") ?? s.EmotionalTopP;
+        s.DefaultTemperature = Dbl("BOTAGENT_DEFAULT_TEMP") ?? s.DefaultTemperature;
+        s.DefaultTopP = Dbl("BOTAGENT_DEFAULT_TOP_P") ?? s.DefaultTopP;
+        s.AiModeEnabled = Bool("BOTAGENT_AI_MODE") ?? s.AiModeEnabled;
+        s.MaxTokens = Int("BOTAGENT_MAX_TOKENS") ?? s.MaxTokens;
+        s.EnableQuestions = Bool("BOTAGENT_QUESTIONS") ?? s.EnableQuestions;
+        s.SplitReplies = Bool("BOTAGENT_SPLIT_REPLIES") ?? s.SplitReplies;
+        s.EnableProactive = Bool("BOTAGENT_PROACTIVE") ?? s.EnableProactive;
+        s.ProactiveQuietSeconds = Int("BOTAGENT_PROACTIVE_QUIET") ?? s.ProactiveQuietSeconds;
+        s.IgnoreBracketMessages = Bool("BOTAGENT_IGNORE_BRACKETS") ?? s.IgnoreBracketMessages;
+        s.FilterActionNarration = Bool("BOTAGENT_FILTER_ACTION_NARRATION") ?? s.FilterActionNarration;
+        s.SegmentDelayMs = Int("BOTAGENT_SEGMENT_DELAY_MS") ?? s.SegmentDelayMs;
+        s.MaxContextMessages = Int("BOTAGENT_MAX_CONTEXT") ?? s.MaxContextMessages;
+        s.ProfileLookupCount = Int("BOTAGENT_PROFILE_LOOKUP") ?? s.ProfileLookupCount;
+        s.ProfileSummaryLines = Int("BOTAGENT_PROFILE_LINES") ?? s.ProfileSummaryLines;
+        s.MaxProfileChars = Int("BOTAGENT_PROFILE_CHARS") ?? s.MaxProfileChars;
+        s.EnableProfileSummary = Bool("BOTAGENT_PROFILE_SUMMARY") ?? s.EnableProfileSummary;
+        s.ProfileSummaryThreshold = Int("BOTAGENT_PROFILE_SUMMARY_THRESHOLD") ?? s.ProfileSummaryThreshold;
+        s.ProfileSummaryMaxChars = Int("BOTAGENT_PROFILE_SUMMARY_CHARS") ?? s.ProfileSummaryMaxChars;
+        s.ProfileSummaryIntervalSeconds = Int("BOTAGENT_PROFILE_SUMMARY_INTERVAL") ?? s.ProfileSummaryIntervalSeconds;
+        s.MaxMessagesPerConversation = Int("BOTAGENT_MAX_MESSAGES") ?? s.MaxMessagesPerConversation;
+        s.MaxConcurrentReplies = Int("BOTAGENT_CONCURRENCY") ?? s.MaxConcurrentReplies;
+        s.EnableStickers = Bool("BOTAGENT_STICKERS") ?? s.EnableStickers;
+        s.StickerLibraryMax = Int("BOTAGENT_STICKER_MAX") ?? s.StickerLibraryMax;
+        s.StickerCandidates = Int("BOTAGENT_STICKER_CANDIDATES") ?? s.StickerCandidates;
+        s.StickerCurateIntervalSeconds = Int("BOTAGENT_STICKER_CURATE_INTERVAL") ?? s.StickerCurateIntervalSeconds;
+        s.StickerCooldownSeconds = Int("BOTAGENT_STICKER_COOLDOWN") ?? s.StickerCooldownSeconds;
+        s.EnablePoke = Bool("BOTAGENT_ENABLE_POKE") ?? s.EnablePoke;
+        s.PokeCooldownSeconds = Int("BOTAGENT_POKE_COOLDOWN") ?? s.PokeCooldownSeconds;
+        s.MoodTtlSeconds = Int("BOTAGENT_MOOD_TTL") ?? s.MoodTtlSeconds;
+        s.EnableMusic = Bool("BOTAGENT_ENABLE_MUSIC") ?? s.EnableMusic;
+        s.MusicListenCooldownSeconds = Int("BOTAGENT_MUSIC_LISTEN_COOLDOWN") ?? s.MusicListenCooldownSeconds;
+        s.MusicUnderstandModel = Str("BOTAGENT_MUSIC_MODEL") ?? s.MusicUnderstandModel;
+        s.MusicSendAudioToModel = Bool("BOTAGENT_MUSIC_SEND_AUDIO") ?? s.MusicSendAudioToModel;
+        s.MusicAudioToModelMaxKb = Int("BOTAGENT_MUSIC_AUDIO_MAX_KB") ?? s.MusicAudioToModelMaxKb;
+        s.MusicSources = Str("BOTAGENT_MUSIC_SOURCES") ?? s.MusicSources;
+        s.NeteaseBaseUrl = Str("BOTAGENT_NETEASE_BASE_URL") ?? s.NeteaseBaseUrl;
         HostResearchOptions.SeedEnvironment(s);
-        s.EnableAgentBridge = Bool("QQCHAT_AGENT") ?? s.EnableAgentBridge;
-        s.AgentPrefix = Str("QQCHAT_AGENT_PREFIX") ?? s.AgentPrefix;
-        s.AgentAllowedUsers = Str("QQCHAT_AGENT_USERS") ?? s.AgentAllowedUsers;
-        s.AgentReplyMaxChars = Int("QQCHAT_AGENT_REPLY_CHARS") ?? s.AgentReplyMaxChars;
-        s.AgentProgressSeconds = Int("QQCHAT_AGENT_PROGRESS") ?? s.AgentProgressSeconds;
-        s.EnableServerAgent = Bool("QQCHAT_AGENT_SERVER") ?? s.EnableServerAgent;
-        s.AgentServerTools = Str("QQCHAT_AGENT_SERVER_TOOLS") ?? s.AgentServerTools;
-        s.AgentServerQqActions = Str("QQCHAT_AGENT_SERVER_QQ_ACTIONS") ?? s.AgentServerQqActions;
-        s.AgentServerModel = Str("QQCHAT_AGENT_SERVER_MODEL") ?? s.AgentServerModel;
-        s.AgentServerBaseUrl = Str("QQCHAT_AGENT_SERVER_URL") ?? s.AgentServerBaseUrl;
-        s.AgentServerApiKey = Secret("BOTAGENT_AGENT_SERVER_KEY", "QQCHAT_AGENT_SERVER_KEY") ?? s.AgentServerApiKey;
-        s.AgentMaskSensitive = Bool("QQCHAT_AGENT_MASK") ?? s.AgentMaskSensitive;
+        s.EnableAgentBridge = Bool("BOTAGENT_AGENT") ?? s.EnableAgentBridge;
+        s.AgentPrefix = Str("BOTAGENT_AGENT_PREFIX") ?? s.AgentPrefix;
+        s.AgentAllowedUsers = Str("BOTAGENT_AGENT_USERS") ?? s.AgentAllowedUsers;
+        s.AgentReplyMaxChars = Int("BOTAGENT_AGENT_REPLY_CHARS") ?? s.AgentReplyMaxChars;
+        s.AgentProgressSeconds = Int("BOTAGENT_AGENT_PROGRESS") ?? s.AgentProgressSeconds;
+        s.EnableServerAgent = Bool("BOTAGENT_AGENT_SERVER") ?? s.EnableServerAgent;
+        s.AgentServerTools = Str("BOTAGENT_AGENT_SERVER_TOOLS") ?? s.AgentServerTools;
+        s.AgentServerQqActions = Str("BOTAGENT_AGENT_SERVER_QQ_ACTIONS") ?? s.AgentServerQqActions;
+        s.AgentServerModel = Str("BOTAGENT_AGENT_SERVER_MODEL") ?? s.AgentServerModel;
+        s.AgentServerBaseUrl = Str("BOTAGENT_AGENT_SERVER_URL") ?? s.AgentServerBaseUrl;
+        s.AgentServerApiKey = Secret("BOTAGENT_AGENT_SERVER_KEY") ?? s.AgentServerApiKey;
+        s.AgentMaskSensitive = Bool("BOTAGENT_AGENT_MASK") ?? s.AgentMaskSensitive;
         // 附加提示词：环境变量只当种子（空字符串也算“明确不带”吗？不算 —— 空 = 保持默认，
         // 要去掉就在面板里清空后保存，否则每次重启都被环境变量重新种回来）
-        if (Str("QQCHAT_AGENT_PROMPT") is { Length: > 0 } agentPrompt)
+        if (Str("BOTAGENT_AGENT_PROMPT") is { Length: > 0 } agentPrompt)
         {
             s.AgentPrompt = agentPrompt;
         }
-        s.AgentServerWorkDir = Str("QQCHAT_AGENT_SERVER_WORKDIR") ?? s.AgentServerWorkDir;
-        s.AgentServerKeepContext = Bool("QQCHAT_AGENT_SERVER_CONTEXT") ?? s.AgentServerKeepContext;
-        s.EnableNaturalAgent = Bool("QQCHAT_NATURAL_AGENT") ?? s.EnableNaturalAgent;
-        s.AgentServerDocker = Bool("QQCHAT_AGENT_SERVER_DOCKER") ?? s.AgentServerDocker;
-        s.PanelDeployEnabled = Bool("QQCHAT_PANEL_DEPLOY") ?? s.PanelDeployEnabled;
-        s.PanelDeployUrl = Str("QQCHAT_PANEL_DEPLOY_URL") ?? s.PanelDeployUrl;
-        s.AgentServerMaxSteps = Int("QQCHAT_AGENT_SERVER_STEPS") ?? s.AgentServerMaxSteps;
-        s.MaxAgentSteps = Int("QQCHAT_MAX_AGENT_STEPS") ?? s.MaxAgentSteps;
-        s.LocalChannelIds = Str("QQCHAT_LOCAL_CHANNEL_IDS") ?? s.LocalChannelIds;
-        s.AgentServerUseGate = Bool("QQCHAT_AGENT_SERVER_GATE") ?? s.AgentServerUseGate;
-        s.AgentServerCommandTimeoutSeconds = Int("QQCHAT_AGENT_SERVER_CMD_TIMEOUT") ?? s.AgentServerCommandTimeoutSeconds;
-        s.HealthReportEnabled = Bool("QQCHAT_HEALTH_REPORT") ?? s.HealthReportEnabled;
-        s.HealthReportTime = Str("QQCHAT_HEALTH_REPORT_TIME") ?? s.HealthReportTime;
-        s.HealthReportTargets = Str("QQCHAT_HEALTH_REPORT_TO") ?? s.HealthReportTargets;
-        s.EnableVoice = Bool("QQCHAT_ENABLE_VOICE") ?? s.EnableVoice;
-        s.VoiceName = Str("QQCHAT_VOICE") ?? s.VoiceName;
-        s.VoiceSpeed = Int("QQCHAT_VOICE_SPEED") ?? s.VoiceSpeed;
-            s.VoicePitch = Int("QQCHAT_VOICE_PITCH") ?? s.VoicePitch;
-            s.VoiceVol = Int("QQCHAT_VOICE_VOL") ?? s.VoiceVol;
-            var voiceEmotionEnv = EnvironmentAliases.Get("BOTAGENT_VOICE_EMOTION", "QQCHAT_VOICE_EMOTION");
-            if (!string.IsNullOrWhiteSpace(voiceEmotionEnv))
-            {
-                s.VoiceEmotion = voiceEmotionEnv.Trim();
-            }
-        s.VoiceMaxChars = Int("QQCHAT_VOICE_MAX_CHARS") ?? s.VoiceMaxChars;
-        s.TtsServiceUrl = Str("QQCHAT_TTS_URL") ?? s.TtsServiceUrl;
-    s.OfficialEnabled = Bool("QQCHAT_OFFICIAL") ?? s.OfficialEnabled;
-    s.OfficialAppId = Str("QQCHAT_OFFICIAL_APP_ID") ?? s.OfficialAppId;
-    s.OfficialSandbox = Bool("QQCHAT_OFFICIAL_SANDBOX") ?? s.OfficialSandbox;
-    s.OfficialWhitelistGroups = Str("QQCHAT_OFFICIAL_WHITELIST_GROUPS") ?? s.OfficialWhitelistGroups;
-    s.OfficialWhitelistPrivates = Str("QQCHAT_OFFICIAL_WHITELIST_PRIVATES") ?? s.OfficialWhitelistPrivates;
-    s.OfficialApiBase = Str("QQCHAT_OFFICIAL_API_BASE") ?? s.OfficialApiBase;
-    s.OfficialTokenUrl = Str("QQCHAT_OFFICIAL_TOKEN_URL") ?? s.OfficialTokenUrl;
-    s.FeishuEnabled = Bool("BOTAGENT_FEISHU") ?? Bool("QQCHAT_FEISHU") ?? s.FeishuEnabled;
-    s.FeishuAppId = Str("BOTAGENT_FEISHU_APP_ID", "QQCHAT_FEISHU_APP_ID") ?? s.FeishuAppId;
-    s.FeishuVerificationToken = Str("BOTAGENT_FEISHU_VERIFICATION_TOKEN", "QQCHAT_FEISHU_VERIFICATION_TOKEN") ?? s.FeishuVerificationToken;
-    s.FeishuWhitelist = Str("BOTAGENT_FEISHU_WHITELIST", "QQCHAT_FEISHU_WHITELIST") ?? s.FeishuWhitelist;
-    s.FeishuWhitelistPrivates = Str("QQCHAT_FEISHU_WHITELIST_PRIVATES") ?? s.FeishuWhitelistPrivates;
-    s.FeishuApiBase = Str("BOTAGENT_FEISHU_API_BASE", "QQCHAT_FEISHU_API_BASE") ?? s.FeishuApiBase;
-        s.MusicBitrate = Int("QQCHAT_MUSIC_BITRATE") ?? s.MusicBitrate;
-        s.MusicMaxDownloadMb = Int("QQCHAT_MUSIC_MAX_MB") ?? s.MusicMaxDownloadMb;
-        s.MusicMaxAnalysisSeconds = Int("QQCHAT_MUSIC_ANALYSIS_SECONDS") ?? s.MusicMaxAnalysisSeconds;
-        s.MusicLibraryMax = Int("QQCHAT_MUSIC_LIBRARY_MAX") ?? s.MusicLibraryMax;
-        s.MusicNoteTtlDays = Int("QQCHAT_MUSIC_NOTE_TTL_DAYS") ?? s.MusicNoteTtlDays;
-        s.MusicKeepAudio = Bool("QQCHAT_MUSIC_KEEP_AUDIO") ?? s.MusicKeepAudio;
-        s.NeteaseCookie = Str("QQCHAT_NETEASE_COOKIE") ?? s.NeteaseCookie;
+        s.AgentServerWorkDir = Str("BOTAGENT_AGENT_SERVER_WORKDIR") ?? s.AgentServerWorkDir;
+        s.AgentServerKeepContext = Bool("BOTAGENT_AGENT_SERVER_CONTEXT") ?? s.AgentServerKeepContext;
+        s.EnableNaturalAgent = Bool("BOTAGENT_NATURAL_AGENT") ?? s.EnableNaturalAgent;
+        s.AgentServerDocker = Bool("BOTAGENT_AGENT_SERVER_DOCKER") ?? s.AgentServerDocker;
+        s.PanelDeployEnabled = Bool("BOTAGENT_PANEL_DEPLOY") ?? s.PanelDeployEnabled;
+        s.PanelDeployUrl = Str("BOTAGENT_PANEL_DEPLOY_URL") ?? s.PanelDeployUrl;
+        s.AgentServerMaxSteps = Int("BOTAGENT_AGENT_SERVER_STEPS") ?? s.AgentServerMaxSteps;
+        s.MaxAgentSteps = Int("BOTAGENT_MAX_AGENT_STEPS") ?? s.MaxAgentSteps;
+        s.LocalChannelIds = Str("BOTAGENT_LOCAL_CHANNEL_IDS") ?? s.LocalChannelIds;
+        s.AgentServerUseGate = Bool("BOTAGENT_AGENT_SERVER_GATE") ?? s.AgentServerUseGate;
+        s.AgentServerCommandTimeoutSeconds = Int("BOTAGENT_AGENT_SERVER_CMD_TIMEOUT") ?? s.AgentServerCommandTimeoutSeconds;
+        s.HealthReportEnabled = Bool("BOTAGENT_HEALTH_REPORT") ?? s.HealthReportEnabled;
+        s.HealthReportTime = Str("BOTAGENT_HEALTH_REPORT_TIME") ?? s.HealthReportTime;
+        s.HealthReportTargets = Str("BOTAGENT_HEALTH_REPORT_TO") ?? s.HealthReportTargets;
+        s.EnableVoice = Bool("BOTAGENT_ENABLE_VOICE") ?? s.EnableVoice;
+        s.VoiceName = Str("BOTAGENT_VOICE") ?? s.VoiceName;
+        s.VoiceSpeed = Int("BOTAGENT_VOICE_SPEED") ?? s.VoiceSpeed;
+        s.VoicePitch = Int("BOTAGENT_VOICE_PITCH") ?? s.VoicePitch;
+        s.VoiceVol = Int("BOTAGENT_VOICE_VOL") ?? s.VoiceVol;
+        var voiceEmotionEnv = EnvironmentSelector.FirstNonEmpty("BOTAGENT_VOICE_EMOTION");
+        if (!string.IsNullOrWhiteSpace(voiceEmotionEnv))
+        {
+            s.VoiceEmotion = voiceEmotionEnv.Trim();
+        }
+        s.VoiceMaxChars = Int("BOTAGENT_VOICE_MAX_CHARS") ?? s.VoiceMaxChars;
+        s.TtsServiceUrl = Str("BOTAGENT_TTS_URL") ?? s.TtsServiceUrl;
+        s.OfficialEnabled = Bool("BOTAGENT_OFFICIAL") ?? s.OfficialEnabled;
+        s.OfficialAppId = Str("BOTAGENT_OFFICIAL_APP_ID") ?? s.OfficialAppId;
+        s.OfficialSandbox = Bool("BOTAGENT_OFFICIAL_SANDBOX") ?? s.OfficialSandbox;
+        s.OfficialWhitelistGroups = Str("BOTAGENT_OFFICIAL_WHITELIST_GROUPS") ?? s.OfficialWhitelistGroups;
+        s.OfficialWhitelistPrivates = Str("BOTAGENT_OFFICIAL_WHITELIST_PRIVATES") ?? s.OfficialWhitelistPrivates;
+        s.OfficialApiBase = Str("BOTAGENT_OFFICIAL_API_BASE") ?? s.OfficialApiBase;
+        s.OfficialTokenUrl = Str("BOTAGENT_OFFICIAL_TOKEN_URL") ?? s.OfficialTokenUrl;
+        s.FeishuEnabled = Bool("BOTAGENT_FEISHU") ?? s.FeishuEnabled;
+        s.FeishuAppId = Str("BOTAGENT_FEISHU_APP_ID") ?? s.FeishuAppId;
+        s.FeishuVerificationToken = Str("BOTAGENT_FEISHU_VERIFICATION_TOKEN") ?? s.FeishuVerificationToken;
+        s.FeishuWhitelist = Str("BOTAGENT_FEISHU_WHITELIST") ?? s.FeishuWhitelist;
+        s.FeishuWhitelistPrivates = Str("BOTAGENT_FEISHU_WHITELIST_PRIVATES") ?? s.FeishuWhitelistPrivates;
+        s.FeishuApiBase = Str("BOTAGENT_FEISHU_API_BASE") ?? s.FeishuApiBase;
+        s.MusicBitrate = Int("BOTAGENT_MUSIC_BITRATE") ?? s.MusicBitrate;
+        s.MusicMaxDownloadMb = Int("BOTAGENT_MUSIC_MAX_MB") ?? s.MusicMaxDownloadMb;
+        s.MusicMaxAnalysisSeconds = Int("BOTAGENT_MUSIC_ANALYSIS_SECONDS") ?? s.MusicMaxAnalysisSeconds;
+        s.MusicLibraryMax = Int("BOTAGENT_MUSIC_LIBRARY_MAX") ?? s.MusicLibraryMax;
+        s.MusicNoteTtlDays = Int("BOTAGENT_MUSIC_NOTE_TTL_DAYS") ?? s.MusicNoteTtlDays;
+        s.MusicKeepAudio = Bool("BOTAGENT_MUSIC_KEEP_AUDIO") ?? s.MusicKeepAudio;
+        s.NeteaseCookie = Str("BOTAGENT_NETEASE_COOKIE") ?? s.NeteaseCookie;
     }
 
 
@@ -500,17 +501,17 @@ public static class BotConfig
         if (new SecretsStore().LoadNeteaseCookie() is { Length: > 0 } storedCookie)
         {
             s.NeteaseCookie = storedCookie;
-            if (!string.IsNullOrWhiteSpace(Str("QQCHAT_NETEASE_COOKIE")))
+            if (!string.IsNullOrWhiteSpace(Str("BOTAGENT_NETEASE_COOKIE")))
             {
-                PanelOverriddenEnvVars.Add("QQCHAT_NETEASE_COOKIE → 面板里扫码保存的登录态");
+                PanelOverriddenEnvVars.Add("BOTAGENT_NETEASE_COOKIE → 面板里扫码保存的登录态");
             }
         }
 
         if (!string.IsNullOrWhiteSpace(s.ModelBaseUrlOverride))
         {
-            if (!string.IsNullOrWhiteSpace(Str("QQCHAT_BASE_URL", "OPENAI_BASE_URL")))
+            if (!string.IsNullOrWhiteSpace(Str("BOTAGENT_BASE_URL", "OPENAI_BASE_URL")))
             {
-                PanelOverriddenEnvVars.Add("QQCHAT_BASE_URL → 面板里的 Base URL");
+                PanelOverriddenEnvVars.Add("BOTAGENT_BASE_URL → 面板里的 Base URL");
             }
 
             s.ModelBaseUrl = s.ModelBaseUrlOverride!.Trim();
@@ -518,9 +519,9 @@ public static class BotConfig
 
         if (!string.IsNullOrWhiteSpace(s.ModelOverride))
         {
-            if (!string.IsNullOrWhiteSpace(Str("QQCHAT_MODEL", "OPENAI_MODEL")))
+            if (!string.IsNullOrWhiteSpace(Str("BOTAGENT_MODEL", "OPENAI_MODEL")))
             {
-                PanelOverriddenEnvVars.Add("QQCHAT_MODEL → 面板里的模型名");
+                PanelOverriddenEnvVars.Add("BOTAGENT_MODEL → 面板里的模型名");
             }
 
             s.Model = s.ModelOverride!.Trim();
@@ -528,9 +529,9 @@ public static class BotConfig
 
         if (!string.IsNullOrWhiteSpace(s.ApiKeyOverride))
         {
-            if (!string.IsNullOrWhiteSpace(Secret("QQCHAT_API_KEY", "OPENAI_API_KEY")))
+            if (!string.IsNullOrWhiteSpace(Secret("BOTAGENT_API_KEY", "OPENAI_API_KEY")))
             {
-                PanelOverriddenEnvVars.Add("QQCHAT_API_KEY → 面板里填的密钥");
+                PanelOverriddenEnvVars.Add("BOTAGENT_API_KEY → 面板里填的密钥");
             }
 
             s.ApiKey = s.ApiKeyOverride!.Trim();
@@ -539,9 +540,9 @@ public static class BotConfig
         // 服务器 agent 的密钥同理：面板填过就以面板为准（以前只能改 .env 重启，2026-09-18 补上面板入口）
         if (!string.IsNullOrWhiteSpace(s.AgentServerApiKeyOverride))
         {
-            if (!string.IsNullOrWhiteSpace(Secret("BOTAGENT_AGENT_SERVER_KEY", "QQCHAT_AGENT_SERVER_KEY")))
+            if (!string.IsNullOrWhiteSpace(Secret("BOTAGENT_AGENT_SERVER_KEY")))
             {
-                PanelOverriddenEnvVars.Add("BOTAGENT_AGENT_SERVER_KEY / QQCHAT_AGENT_SERVER_KEY → 面板里填的密钥");
+                PanelOverriddenEnvVars.Add("BOTAGENT_AGENT_SERVER_KEY → 面板里填的密钥");
             }
 
             s.AgentServerApiKey = s.AgentServerApiKeyOverride!.Trim();
@@ -613,12 +614,12 @@ public static class BotConfig
 
         if (string.IsNullOrWhiteSpace(s.ApiKey))
         {
-            errors.Add("未配置 API Key（设 QQCHAT_API_KEY 或在 settings.json 里填 ApiKey）");
+            errors.Add("未配置 API Key（设 BOTAGENT_API_KEY 或在 settings.json 里填 ApiKey）");
         }
 
         if (string.IsNullOrWhiteSpace(s.Model))
         {
-            errors.Add("未配置模型名（QQCHAT_MODEL）");
+            errors.Add("未配置模型名（BOTAGENT_MODEL）");
         }
 
         if (!Uri.TryCreate(s.ModelBaseUrl, UriKind.Absolute, out var modelUri) ||
@@ -724,31 +725,41 @@ public static class BotConfig
         return Str(names);
     }
 
-    private static double? PacingNumber(string name, double max, bool integer)
+    private static double? PacingNumber(double max, bool integer, params string[] names)
     {
-        var raw = Environment.GetEnvironmentVariable(name);
-        if (string.IsNullOrWhiteSpace(raw)) return null;
-        if (double.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
-            && double.IsFinite(value) && value >= 0 && value <= max
-            && (!integer || value == Math.Truncate(value))) return value;
-        Console.Error.WriteLine($"[Config] {name} 超出有效范围或数值格式无效，已忽略");
-        return null;
-    }
-
-    private static int? Int(string name)
-    {
-        var raw = Environment.GetEnvironmentVariable(name);
-        if (string.IsNullOrWhiteSpace(raw))
+        foreach (var name in names)
         {
+            var raw = Environment.GetEnvironmentVariable(name);
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            if (double.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+                && double.IsFinite(value) && value >= 0 && value <= max
+                && (!integer || value == Math.Truncate(value))) return value;
+            Console.Error.WriteLine($"[Config] {name} 超出有效范围或数值格式无效，已忽略");
             return null;
         }
 
-        if (int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
+        return null;
+    }
+
+    private static int? Int(params string[] names)
+    {
+        foreach (var name in names)
         {
-            return value;
+            var raw = Environment.GetEnvironmentVariable(name);
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                continue;
+            }
+
+            if (int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
+            {
+                return value;
+            }
+
+            Console.Error.WriteLine($"[Config] {name}='{raw}' 不是整数，已忽略");
+            return null;
         }
 
-        Console.Error.WriteLine($"[Config] {name}='{raw}' 不是整数，已忽略");
         return null;
     }
 
@@ -779,20 +790,25 @@ public static class BotConfig
         }
     }
 
-    private static double? Dbl(string name)
+    private static double? Dbl(params string[] names)
     {
-        var raw = Environment.GetEnvironmentVariable(name);
-        if (string.IsNullOrWhiteSpace(raw))
+        foreach (var name in names)
         {
+            var raw = Environment.GetEnvironmentVariable(name);
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                continue;
+            }
+
+            if (double.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+            {
+                return value;
+            }
+
+            Console.Error.WriteLine($"[Config] {name}='{raw}' 不是浮点数，已忽略");
             return null;
         }
 
-        if (double.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
-        {
-            return value;
-        }
-
-        Console.Error.WriteLine($"[Config] {name}='{raw}' 不是浮点数，已忽略");
         return null;
     }
 }

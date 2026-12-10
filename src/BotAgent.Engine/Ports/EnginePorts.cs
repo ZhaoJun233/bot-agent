@@ -28,7 +28,7 @@ namespace BotAgent.Services.Agent
     public interface IAgentCommandService
     {
         bool TryParseCommand(string rawText, out string payload);
-        Task RunCommandSafeAsync(BotConversation conversation, QqChatMessage message, string payload);
+        Task RunCommandSafeAsync(BotConversation conversation, InboundChatMessage message, string payload);
 
         /// <summary>
         /// 自然对话驱动 agent：这个人在这个会话里能不能“说句话就让 agent 干活”

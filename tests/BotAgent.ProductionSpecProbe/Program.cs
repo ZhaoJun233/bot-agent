@@ -29,7 +29,7 @@ public static class Program
         if (TokenUsagePersistenceChecks.TryRunChild(args) is int childResult) return childResult;
         ClockBindings.InitializePlatforms();
         var root = Path.Combine(Path.GetTempPath(), "botagent-production-spec-" + Guid.NewGuid().ToString("N"));
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
 
         try
         {
@@ -132,7 +132,7 @@ public static class Program
     }
     private static void OfficialSecretReloadTests()
     {
-        const string variable = "QQCHAT_OFFICIAL_APP_SECRET";
+        const string variable = "BOTAGENT_OFFICIAL_APP_SECRET";
         var previous = Environment.GetEnvironmentVariable(variable);
         var store = new SettingsStore();
         var saved = store.Load();
@@ -359,6 +359,10 @@ public static class Program
     private static void OnlineBackupTests(string root)
     {
         var backupDir = Path.Combine(root, "backups");
+        Directory.CreateDirectory(backupDir);
+        var legacyBackup = Path.Combine(backupDir, "qqchat_daily_20200101_000000_000_legacy.db");
+        File.WriteAllText(legacyBackup, "legacy");
+        File.SetCreationTimeUtc(legacyBackup, BotAgent.Adapters.Time.Clock.UtcNow.UtcDateTime.AddDays(-30));
         var b1 = AppDatabase.VacuumIntoBackup(backupDir, maxRetained: 3);
         Check(File.Exists(b1), "初次热备生成物理文件");
 
@@ -367,8 +371,8 @@ public static class Program
         var b4 = AppDatabase.VacuumIntoBackup(backupDir, maxRetained: 3);
 
         var dir = new DirectoryInfo(backupDir);
-        var backups = dir.GetFiles("qqchat_daily_*.db");
-        Check(backups.Length == 3, "自动保留最近 3 份热备，超出自动清理");
+        var backups = dir.GetFiles("botagent_daily_*.db");
+        Check(backups.Length == 3 && !File.Exists(legacyBackup), "自动保留最近 3 份热备，超出自动清理（含遗留 qqchat_daily_*）");
 
         // 验证备份出的 SQLite 文件能够正常打开与查询
         var testConnString = $"Data Source={b4};Mode=ReadOnly;";
@@ -491,16 +495,25 @@ public static class Program
         Check(second is not null && !string.Equals(second, archived, StringComparison.Ordinal) && File.Exists(archived!),
             "同一天第二次滚动不覆盖上一份");
 
-        var expired = Path.Combine(logs, "qqchat-2000-01-01.log.gz");
+        Check(LogRotation.ActiveFileName == "botagent.log" && LogRotation.ArchiveName(today).StartsWith("botagent-", StringComparison.Ordinal),
+            "活跃日志与归档命名切换为 botagent.*");
+
+        var expired = Path.Combine(logs, "botagent-2000-01-01.log.gz");
         File.WriteAllText(expired, "expired");
         File.SetLastWriteTimeUtc(expired, Clock.UtcNow.UtcDateTime.AddDays(-8));
-        var fresh = Path.Combine(logs, "qqchat-2000-01-02.log.gz");
+        var expiredLegacy = Path.Combine(logs, "qqchat-2000-01-01.log.gz");
+        File.WriteAllText(expiredLegacy, "expired-legacy");
+        File.SetLastWriteTimeUtc(expiredLegacy, Clock.UtcNow.UtcDateTime.AddDays(-8));
+        var fresh = Path.Combine(logs, "botagent-2000-01-02.log.gz");
         File.WriteAllText(fresh, "fresh");
         File.SetLastWriteTimeUtc(fresh, Clock.UtcNow.UtcDateTime.AddDays(-3));
+        var freshLegacy = Path.Combine(logs, "qqchat-2000-01-02.log.gz");
+        File.WriteAllText(freshLegacy, "fresh-legacy");
+        File.SetLastWriteTimeUtc(freshLegacy, Clock.UtcNow.UtcDateTime.AddDays(-3));
         File.WriteAllText(active, "2026-11-01 00:00:02.000 [Probe] 活着" + Environment.NewLine);
         var removed = LogRotation.Sweep(logs, Clock.UtcNow, LogRotation.DefaultRetentionDays);
-        Check(removed >= 1 && !File.Exists(expired), "超过 7 天的旧档被删（日志含群聊正文，保留期是硬约束）");
-        Check(File.Exists(fresh), "7 天内的旧档保留");
+        Check(removed >= 2 && !File.Exists(expired) && !File.Exists(expiredLegacy), "超过 7 天的旧档被删（含历史 qqchat-*.log*，保留期是硬约束）");
+        Check(File.Exists(fresh) && File.Exists(freshLegacy), "7 天内的旧档保留");
         Check(File.Exists(active), "清理不会误删活跃日志");
     }
 
@@ -1017,7 +1030,7 @@ public static class Program
     /// </summary>
     private static void AgentTaskLedgerTests()
     {
-        Check(AppDatabase.Scalar<long>("PRAGMA user_version") == 19, "库版本应为 v19（受控 Wake 端点）");
+        Check(AppDatabase.Scalar<long>("PRAGMA user_version") == 20, "库版本应为 v20（规范化凭据引用）");
         Check(AppDatabase.Scalar<long>(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='agent_tasks'") == 1,
             "v12 必须建出 agent_tasks 表");

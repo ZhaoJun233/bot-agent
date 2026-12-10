@@ -98,9 +98,7 @@ internal static class OfficialPluginTestSeeder
         if (!seededAny) return;
 
         // Seed default enabled state for the 13 official features if not already persisted.
-        var canonicalDb = Path.Combine(dataSub, "botagent.db");
-        var legacyDb = Path.Combine(dataSub, "qqchat.db");
-        var dbPath = !File.Exists(canonicalDb) && File.Exists(legacyDb) ? legacyDb : canonicalDb;
+        var dbPath = DbProbe.DbPath(runtimeRoot);
 
         var statesJson = JsonSerializer.Serialize(FeatureIds.ToDictionary(id => id, _ => true, StringComparer.Ordinal));
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
@@ -121,6 +119,8 @@ internal static class OfficialPluginTestSeeder
 
     private static string ResolveReleasesRoot()
     {
+        var fixtureRoot = Environment.GetEnvironmentVariable("BOTAGENT_OFFICIAL_RELEASES_ROOT");
+        if (!string.IsNullOrWhiteSpace(fixtureRoot)) return Path.GetFullPath(fixtureRoot);
         var configured = Environment.GetEnvironmentVariable("BOTAGENT_OFFICIAL_PLUGINS_DIR")?.Trim();
         string marketplaceRoot;
         if (!string.IsNullOrEmpty(configured))

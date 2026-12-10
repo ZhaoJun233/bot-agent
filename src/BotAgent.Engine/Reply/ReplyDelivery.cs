@@ -66,8 +66,8 @@ internal sealed partial class ReplyDelivery(
     ReplyHooks hooks,
     ConversationRegistry registry,
     IPanelNotifier ui,
-    IQqMessageSender plain,
-    IQqChatSource source,
+    IChatMessageSender plain,
+    IChatChannelSource source,
     StickerService stickers,
     IVoiceUseCase voice,
     PokeUseCase poke,
@@ -84,8 +84,8 @@ internal sealed partial class ReplyDelivery(
     private readonly ReplyHooks _hooks = hooks;
     private readonly ConversationRegistry _registry = registry;
     private readonly IPanelNotifier _ui = ui;
-    private readonly IQqMessageSender _plain = plain;
-    private readonly IQqChatSource _source = source;
+    private readonly IChatMessageSender _plain = plain;
+    private readonly IChatChannelSource _source = source;
     private readonly StickerService _stickers = stickers;
     private readonly IVoiceUseCase _voice = voice;
     private readonly PokeUseCase _poke = poke;

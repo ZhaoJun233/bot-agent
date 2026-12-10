@@ -14,9 +14,7 @@ using BotAgent.Services.Net;
 var root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "botagent-plugin-market-" + Guid.NewGuid().ToString("N")));
 Directory.CreateDirectory(root);
 Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
-Environment.SetEnvironmentVariable("BOTAGENT_FILE_LOG", "0");
-Environment.SetEnvironmentVariable("QQCHAT_FILE_LOG", "0");
+Environment.SetEnvironmentVariable("BOTAGENT_LOG_FILE", "0");
 Environment.SetEnvironmentVariable("BOTAGENT_PLUGIN_CATALOG_URL", "https://raw.githubusercontent.com/example/market/main/index.json");
 
 var checks = 0;
@@ -48,7 +46,7 @@ PluginPackageManifest Manifest(byte[] package, string id = "probe.market", strin
     IReadOnlyList<PluginSettingDefinition>? settings = null) => new(id, version, "probe.dll", "SyntheticMarketPlugin",
     Convert.ToHexString(SHA256.HashData(package)),
     "https://github.com/example-org/example-plugins/releases/download/" + id + "-" + version + "/" + id + "-" + version + ".zip",
-    1, "net10.0", "1.0.0", Array.Empty<string>(), Array.Empty<PluginPackageDependency>(),
+    1, "net10.0", "0.1.0", Array.Empty<string>(), Array.Empty<PluginPackageDependency>(),
     settings ?? Array.Empty<PluginSettingDefinition>());
 
 string Index(params PluginPackageManifest[] manifests)

@@ -50,7 +50,7 @@ public interface IHttpFetcher : BotAgent.Platforms.Net.IPlatformHttpFetcher, Bot
 /// 全仓的 <c>new HttpClient</c> 只允许出现在这里（探针硬规则；面板/部署/协议端那几处是具名例外）。
 ///
 /// 超时口径**沿用原来的数字**（语音 30s / 音乐与链接 45s / 搜索 60s / 官方 30s / 登录二维码 8s /
-/// 图片下载 8s / 辅助模型调用 60s / 聊天模型 = <c>QQCHAT_MODEL_TIMEOUT_SECONDS</c>）；
+/// 图片下载 8s / 辅助模型调用 60s / 聊天模型 = <c>BOTAGENT_MODEL_TIMEOUT_SECONDS</c>）；
 /// 这里只是把"谁来 new"从各个服务里搬到装配点，数字一个没改。
 /// </summary>
 public sealed class HttpFetcher : IHttpFetcher, IDisposable

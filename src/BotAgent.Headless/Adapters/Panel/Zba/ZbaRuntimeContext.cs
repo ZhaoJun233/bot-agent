@@ -24,9 +24,9 @@ internal sealed record ZbaRuntimeContext(
 
     private static ZbaOptions FromEnvironment()
     {
-        var admin = Clean(EnvironmentAliases.Get("BOTAGENT_ZBA_TOKEN", "QQCHAT_ZBA_TOKEN"));
-        var read = Clean(EnvironmentAliases.Get("BOTAGENT_ZBA_READ_TOKEN", "QQCHAT_ZBA_READ_TOKEN"));
-        var allowLoopback = EnvironmentAliases.Get("BOTAGENT_ZBA_ALLOW_LOOPBACK", "QQCHAT_ZBA_ALLOW_LOOPBACK")
+        var admin = Clean(EnvironmentSelector.FirstNonEmpty("BOTAGENT_ZBA_TOKEN"));
+        var read = Clean(EnvironmentSelector.FirstNonEmpty("BOTAGENT_ZBA_READ_TOKEN"));
+        var allowLoopback = EnvironmentSelector.FirstNonEmpty("BOTAGENT_ZBA_ALLOW_LOOPBACK")
             ?.Trim() is "1" or "true" or "TRUE" or "True";
         FileLog.Write("Zba", admin is null && read is null && !allowLoopback
             ? "[Zba] 未配置 bearer；管理端点 fail-closed（503），仅 /zba/v1/health 可读"

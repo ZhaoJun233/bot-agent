@@ -67,7 +67,7 @@ public static partial class Program
             new BotAgent.Services.Local.LocalChannelSource(),
             _ => true,
             _ => { });
-        var unknownChannelMsg = new BotAgent.Services.OneBot.QqChatMessage(
+        var unknownChannelMsg = new BotAgent.Services.OneBot.InboundChatMessage(
             0, true, 20002, 10001,
             "synthetic", "hello", DateTimeOffset.UtcNow, false,
             Channel: "unknown.platform");

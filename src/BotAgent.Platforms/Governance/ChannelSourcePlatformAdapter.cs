@@ -10,19 +10,19 @@ using BotAgent.Services.Platforms;
 namespace BotAgent.Adapters.Platforms;
 
 /// <summary>
-/// 将既有 <see cref="IQqChatSource"/> 包装为平台中立的 <see cref="IPlatformAdapter"/> 与 <see cref="IPlatformMessenger"/>。
+/// 将既有 <see cref="IChatChannelSource"/> 包装为平台中立的 <see cref="IPlatformAdapter"/> 与 <see cref="IPlatformMessenger"/>。
 /// </summary>
-public sealed class QqChatSourcePlatformAdapter : IPlatformAdapter, IPlatformMessenger, IPlatformInboundChatSource, IPlatformSourceBinding, IDisposable
+public sealed class ChannelSourcePlatformAdapter : IPlatformAdapter, IPlatformMessenger, IPlatformInboundChatSource, IPlatformSourceBinding, IDisposable
 {
-    private readonly IQqChatSource _source;
+    private readonly IChatChannelSource _source;
     private int _disposed;
     private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
     private readonly PlatformOperationLifetime _operations = new();
     private readonly object _subscriptions = new();
     private bool _attached = true;
 
-    public QqChatSourcePlatformAdapter(
-        IQqChatSource source,
+    public ChannelSourcePlatformAdapter(
+        IChatChannelSource source,
         PlatformContext context,
         PlatformCapabilities capabilities,
         string displayName,
@@ -46,7 +46,7 @@ public sealed class QqChatSourcePlatformAdapter : IPlatformAdapter, IPlatformMes
     }
 
     public PlatformContext Context { get; }
-    public IQqChatSource Source => _source;
+    public IChatChannelSource Source => _source;
 
     public string DisplayName { get; }
 
@@ -60,7 +60,7 @@ public sealed class QqChatSourcePlatformAdapter : IPlatformAdapter, IPlatformMes
     public string? LastErrorCode => _source.LastErrorCode ?? _lastErrorCode;
 
     public event Action<InboundMessage>? InboundReceived;
-    public event Action<QqChatMessage, InboundMessage>? RichInboundReceived;
+    public event Action<InboundChatMessage, InboundMessage>? RichInboundReceived;
 
     public event Action<bool>? ConnectionChanged;
 
@@ -219,7 +219,7 @@ public sealed class QqChatSourcePlatformAdapter : IPlatformAdapter, IPlatformMes
         return (text, senderId > 0 ? senderId.ToString() : null);
     }
 
-    private void OnMessageReceived(QqChatMessage msg)
+    private void OnMessageReceived(InboundChatMessage msg)
     {
         using var operation = _operations.TryEnter(CancellationToken.None);
         if (IsDisposed || operation is null || msg.MessageId <= 0 || msg.UserId <= 0 || (msg.IsGroup && msg.GroupId <= 0)) return;
@@ -263,7 +263,7 @@ public sealed class QqChatSourcePlatformAdapter : IPlatformAdapter, IPlatformMes
         });
     }
 
-    private void OnPoked(QqPokeEvent poke)
+    private void OnPoked(ChannelPokeEvent poke)
     {
         using var lease = _operations.TryEnter(CancellationToken.None);
         if (IsDisposed || lease is null) return;
@@ -282,7 +282,7 @@ public sealed class QqChatSourcePlatformAdapter : IPlatformAdapter, IPlatformMes
         });
     }
 
-    private void OnMessageRecalled(QqRecallEvent recall)
+    private void OnMessageRecalled(ChannelRecallEvent recall)
     {
         using var lease = _operations.TryEnter(CancellationToken.None);
         if (IsDisposed || lease is null || recall.MessageId <= 0) return;

@@ -96,7 +96,7 @@ public interface IPlatformDriverBinding : IPlatformDriverHandle
 
     IPlatformMessenger Messenger { get; }
 
-    IQqChatSource? LegacySource { get; }
+    IChatChannelSource? LegacySource { get; }
 
     IPlatformSelfIdentityProvider? SelfIdentity { get; }
 

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # 集成测试容器：在容器网络里扮演「假 NapCat + 假大模型」，验证真正跑在容器里的机器人。
-#   docker build -f tests/BotAgent.IntegrationHarness/Dockerfile -t qqchat-harness .
+#   docker build -f tests/BotAgent.IntegrationHarness/Dockerfile -t botagent-harness .
 FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:de4fe90a98845d75910b9769662465c84de1a934665c431279d1382b2bddc02b AS build
 WORKDIR /src
 COPY tests/BotAgent.IntegrationHarness/BotAgent.IntegrationHarness.csproj tests/BotAgent.IntegrationHarness/

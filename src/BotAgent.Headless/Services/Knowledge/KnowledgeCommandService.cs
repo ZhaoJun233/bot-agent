@@ -30,7 +30,7 @@ public sealed class KnowledgeCommandService
         - //kb forget <docId>：立即从当前会话知识库删除并移出索引
         """;
 
-    private readonly IQqChatSource _source;
+    private readonly IChatChannelSource _source;
     private readonly SettingsBox _box;
     private readonly IPlatformPolicyResolver _platformPolicies;
     private readonly PluginManager _plugins;
@@ -40,7 +40,7 @@ public sealed class KnowledgeCommandService
     private readonly IAccessRoleResolver? _roles;
 
     public KnowledgeCommandService(
-        IQqChatSource source,
+        IChatChannelSource source,
         SettingsBox box,
         IPlatformPolicyResolver platformPolicies,
         PluginManager plugins,
@@ -70,14 +70,14 @@ public sealed class KnowledgeCommandService
             || trimmed.StartsWith("//kb\t", StringComparison.OrdinalIgnoreCase);
     }
 
-    public bool TryHandle(QqChatMessage msg)
+    public bool TryHandle(InboundChatMessage msg)
     {
         if (!msg.AllowsCommands || !IsCommand(msg.Text)) return false;
         _ = HandleAsync(msg);
         return true;
     }
 
-    public async Task<bool> HandleAsync(QqChatMessage msg)
+    public async Task<bool> HandleAsync(InboundChatMessage msg)
     {
         if (!msg.AllowsCommands || !IsCommand(msg.Text)) return false;
         var lease = PlatformSourceExecution.Current;
@@ -92,7 +92,7 @@ public sealed class KnowledgeCommandService
         return true;
     }
 
-    private async Task<string> ExecuteCommandAsync(QqChatMessage msg, string sourceKey, PlatformSourceLease? lease)
+    private async Task<string> ExecuteCommandAsync(InboundChatMessage msg, string sourceKey, PlatformSourceLease? lease)
     {
         var settings = _box.Current;
         if (!settings.AiModeEnabled)
@@ -147,7 +147,7 @@ public sealed class KnowledgeCommandService
         };
     }
 
-    private bool IsAuthorizedGroupKnowledgeOperator(QqChatMessage msg, string sourceKey, PlatformContext context, string? approversRaw)
+    private bool IsAuthorizedGroupKnowledgeOperator(InboundChatMessage msg, string sourceKey, PlatformContext context, string? approversRaw)
     {
         var explicitDemoted = false;
         if (_roles is not null)
@@ -287,7 +287,7 @@ public sealed class KnowledgeCommandService
             : $"当前会话未找到知识条目：{docId}";
     }
 
-    private async Task SendReplyAsync(QqChatMessage msg, PlatformSourceLease? lease, string reply)
+    private async Task SendReplyAsync(InboundChatMessage msg, PlatformSourceLease? lease, string reply)
     {
         try
         {

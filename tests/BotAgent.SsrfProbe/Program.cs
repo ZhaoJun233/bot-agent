@@ -10,8 +10,8 @@ using BotAgent.Services.Net;
 FileLog.WriteToFile = false;
 FileLog.Verbose = false;
 ClockBindings.InitializeModel();
-var originalOverride = Environment.GetEnvironmentVariable("QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS");
-Environment.SetEnvironmentVariable("QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS", null);
+var originalOverride = Environment.GetEnvironmentVariable("BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS");
+Environment.SetEnvironmentVariable("BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS", null);
 var passed = 0;
 var failures = 0;
 void Check(bool condition, string name)
@@ -255,7 +255,7 @@ try
 
     await Test("private override", async () =>
     {
-        Environment.SetEnvironmentVariable("QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS", "1");
+        Environment.SetEnvironmentVariable("BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS", "1");
         var privateHttp = new SyntheticHttp(request => request.RequestUri!.AbsolutePath == "/start"
             ? SyntheticHttp.Redirect("http://localhost/final") : SyntheticHttp.Image());
         Check(await ImageDownloader(privateHttp).DownloadBytesAsync("http://127.0.0.1/start", default) is not null && privateHttp.Urls.Count == 2,
@@ -299,7 +299,7 @@ try
         return Task.CompletedTask;
     });
 }
-finally { Environment.SetEnvironmentVariable("QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS", originalOverride); }
+finally { Environment.SetEnvironmentVariable("BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS", originalOverride); }
 Console.WriteLine($"Passed {passed}; failed {failures}");
 return failures == 0 ? 0 : 1;
 

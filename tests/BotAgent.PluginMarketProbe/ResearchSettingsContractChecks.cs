@@ -42,10 +42,15 @@ internal partial class Program
         Expect<NotSupportedException>(() => ((IList<PluginSettingDefinition>)schema)[0] = schema[0] with { Key = "changed" },
             "a consumer cannot mutate the shared field list");
         var aliases = ResearchSettings.EnvironmentAliases;
+        var expectedNames = new[] { "BOTAGENT_LINK_PREVIEW", "BOTAGENT_LINK_PREVIEW_MAX", "BOTAGENT_LINK_PREVIEW_TIMEOUT",
+            "BOTAGENT_SEARCH_COOLDOWN", "BOTAGENT_SEARCH_MAX_RESULTS", "BOTAGENT_SEARCH_READ_CHARS", "BOTAGENT_SEARCH_SOURCES",
+            "BOTAGENT_SEARCH_TIMEOUT", "BOTAGENT_SEARCH_USE_MODEL", "BOTAGENT_WEB_SEARCH" };
+        Check(aliases.Values.Select(names => names.Single()).Order(StringComparer.Ordinal).SequenceEqual(expectedNames),
+            "all ten canonical research environment bindings are exact");
         Check(aliases.Count == 10 && aliases.Values.SelectMany(values => values).Distinct(StringComparer.Ordinal).Count() == 10,
             "the complete env seed surface is owned once");
-        Check(aliases[nameof(ResearchOptions.WebSearchReadMaxChars)].SequenceEqual(["QQCHAT_SEARCH_READ_CHARS"])
-            && aliases[nameof(ResearchOptions.EnableLinkPreview)].SequenceEqual(["QQCHAT_LINK_PREVIEW"]),
+        Check(aliases[nameof(ResearchOptions.WebSearchReadMaxChars)].SequenceEqual(["BOTAGENT_SEARCH_READ_CHARS"])
+            && aliases[nameof(ResearchOptions.EnableLinkPreview)].SequenceEqual(["BOTAGENT_LINK_PREVIEW"]),
             "existing deployment aliases and the env-only limit retain their names");
         Expect<NotSupportedException>(() => ((IDictionary<string, IReadOnlyList<string>>)aliases).Remove("WebSearchMaxResults"),
             "a consumer cannot remove another caller's env binding");
@@ -60,25 +65,25 @@ internal partial class Program
             && requested.All(name => aliases.Values.Any(values => values.Contains(name, StringComparer.Ordinal))),
             "seeding reads only the ten approved aliases and preserves the supplied current values");
         foreach (var token in new[] { "1", "true", " YES ", "Y", "ON" })
-            Check(ResearchSettings.SeedEnvironment(options, name => name == "QQCHAT_WEB_SEARCH" ? token : null).EnableWebSearch,
+            Check(ResearchSettings.SeedEnvironment(options, name => name == "BOTAGENT_WEB_SEARCH" ? token : null).EnableWebSearch,
                 "existing true env token " + token);
         foreach (var token in new[] { "0", "false", " No ", "n", "off" })
             Check(!ResearchSettings.SeedEnvironment(ResearchSettings.Defaults,
-                name => name == "QQCHAT_WEB_SEARCH" ? token : null).EnableWebSearch, "existing false env token " + token);
+                name => name == "BOTAGENT_WEB_SEARCH" ? token : null).EnableWebSearch, "existing false env token " + token);
         var warnings = new List<string>();
         var invalid = ResearchSettings.SeedEnvironment(options, name => name switch
         {
-            "QQCHAT_WEB_SEARCH" => "invalid",
-            "QQCHAT_SEARCH_MAX_RESULTS" => "2147483648",
+            "BOTAGENT_WEB_SEARCH" => "invalid",
+            "BOTAGENT_SEARCH_MAX_RESULTS" => "2147483648",
             _ => null
         }, warnings.Add);
         Check(invalid == options && warnings.Count == 2 && warnings[0].Contains("不是布尔值", StringComparison.Ordinal)
             && warnings[1].Contains("不是整数", StringComparison.Ordinal), "invalid env values retain current settings and old warning kinds");
         var seeded = ResearchSettings.SeedEnvironment(options, name => name switch
         {
-            "QQCHAT_SEARCH_MAX_RESULTS" => " -1 ",
-            "QQCHAT_SEARCH_READ_CHARS" => " +42 ",
-            "QQCHAT_SEARCH_SOURCES" => "  source|https://example.com/?q={q}  ",
+            "BOTAGENT_SEARCH_MAX_RESULTS" => " -1 ",
+            "BOTAGENT_SEARCH_READ_CHARS" => " +42 ",
+            "BOTAGENT_SEARCH_SOURCES" => "  source|https://example.com/?q={q}  ",
             _ => null
         });
         Check(seeded.WebSearchMaxResults == -1 && seeded.WebSearchReadMaxChars == 42

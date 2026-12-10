@@ -57,13 +57,13 @@ internal static partial class CompositionRoot
     /// </summary>
     private static (OpenAiClient Brain, IAgentModelClient AgentModel, ConversationStore Store, MemberProfileStore Profiles, StickerService Stickers,
         VoiceUseCase Voice, MusicUseCase Music, ResearchPluginServices ResearchServices)
-        BuildModelAndMediaLayer(AppSettings settings, SettingsBox settingsBox, IQqChatSource source, ISecretsRepository secrets, ModelProviderStore providerStore,
+        BuildModelAndMediaLayer(AppSettings settings, SettingsBox settingsBox, IChatChannelSource source, ISecretsRepository secrets, ModelProviderStore providerStore,
             ModelProviderRegistry modelRegistry, ToolCircuitBreaker ttsBreaker, ToolCircuitBreaker sttBreaker, ToolCircuitBreaker searchBreaker,
             PluginManager plugins, Func<IReadOnlyDictionary<string, System.Text.Json.JsonElement>?> readVoiceSettings,
             IReadOnlyList<IPlatformMediaResolver>? mediaResolvers = null, Action<IDisposable>? registerTransport = null)
     {
-        var allowPrivateOutbound = EnvironmentAliases.Get("BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS", "QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS") == "1";
-        // 模型那条路的出网：辅助调用 60 秒、聊天按 QQCHAT_MODEL_TIMEOUT_SECONDS（默认 120）、图片下载 8 秒。
+        var allowPrivateOutbound = EnvironmentSelector.FirstNonEmpty("BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS") == "1";
+        // 模型那条路的出网：辅助调用 60 秒、聊天按 BOTAGENT_MODEL_TIMEOUT_SECONDS（默认 120）、图片下载 8 秒。
         // 客户端只把 300 秒当"天花板"——真正的每次调用预算由传输层按 provider 的 timeoutSeconds
         // 或上面这两个默认值逐次下发（见 ModelTransport/OpenAiClient 的 auxiliaryTimeout），
         // 否则面板里把超时设到 120 秒以上也永远打不到线上。
@@ -373,7 +373,7 @@ internal static partial class CompositionRoot
             var desired = ModelProviderStore.LoadAllInTransaction(connection)
                 .FirstOrDefault(provider => string.Equals(provider.Id, captured.Id, StringComparison.Ordinal));
             // 只把「装配级」差异当硬边界：协议与选项变了确实要重建客户端。
-            // 凭据来源（SecretKeyRef）是请求级材料：面板第一次填 Key 时它从 env:QQCHAT_API_KEY 变成
+            // 凭据来源（SecretKeyRef）是请求级材料：面板第一次填 Key 时它从 env:BOTAGENT_API_KEY 变成
             // secret:apiKey，如果这里也要求相等，整条路由会被拒 → 所有模型调用进入安全静默（#103 R1）。
             // 端点授权在保存时已经校验过（SettingsStore 的 IsAuthorizedModelEndpoint），运行期只需能解析出密钥。
             if (desired is null)
@@ -413,7 +413,7 @@ internal static partial class CompositionRoot
         if (knownRef == ModelProviderStore.PrimaryModelCredentialReference) return current.ApiKey;
         if (ModelProviderStore.TryGetRegisteredCredentialKey(knownRef, out var credentialKey))
             return ModelCredentialStore.LoadInTransaction(connection, credentialKey);
-        return knownRef == "env:QQCHAT_API_KEY" ? ResolveFixedEnvironmentModelKey(current) : null;
+        return knownRef == "env:BOTAGENT_API_KEY" ? ResolveFixedEnvironmentModelKey(current) : null;
     }
 
     private static ModelProviderRoute? BuildProviderRoute(PersistedModelProvider provider, AppSettings settings, string? apiKey)
@@ -496,7 +496,7 @@ internal static partial class CompositionRoot
         if (ModelProviderStore.TryGetRegisteredCredentialKey(secretRef, out var credentialKey))
             return new ModelCredentialStore().Load(credentialKey);
 
-        if (!string.Equals(secretRef, "env:QQCHAT_API_KEY", StringComparison.Ordinal))
+        if (!string.Equals(secretRef, "env:BOTAGENT_API_KEY", StringComparison.Ordinal))
         {
             return null;
         }

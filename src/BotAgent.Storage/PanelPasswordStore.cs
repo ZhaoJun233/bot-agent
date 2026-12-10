@@ -4,7 +4,7 @@ namespace BotAgent.Adapters.Persistence;
 
 public class PanelPasswordStore
 {
-    private const string InitialPasswordEnvironmentVariable = "QQCHAT_PANEL_PASSWORD";
+    private const string InitialPasswordEnvironmentVariable = "BOTAGENT_PANEL_PASSWORD";
     private const int Iterations = 210_000;
     private readonly SecretsStore _secrets = new();
     private readonly object _gate = new();

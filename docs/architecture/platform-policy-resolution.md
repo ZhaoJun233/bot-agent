@@ -90,7 +90,7 @@ QQ 私域的群聊/私聊白名单与官方通道的**标量**留空均是「全
 | 位置 | 群 | 私聊 |
 | --- | --- | --- |
 | 配置字段 | `FeishuWhitelist`（57） | `FeishuWhitelistPrivates`（147） |
-| 环境变量 | `BOTAGENT_FEISHU_WHITELIST` / `QQCHAT_FEISHU_WHITELIST` | `QQCHAT_FEISHU_WHITELIST_PRIVATES` |
+| 环境变量 | `BOTAGENT_FEISHU_WHITELIST` | `BOTAGENT_FEISHU_WHITELIST_PRIVATES` |
 | 旧面板标量 | `feishuWhitelist` | `feishuWhitelistPrivates` |
 | 判定来源 | `ScalarListRules(...).Group` / Baseline `GroupWhitelist` | `ScalarListRules(...).Private` / Baseline `PrivateWhitelist` |
 

@@ -88,7 +88,7 @@ public sealed class LoginQrService : IDisposable
         if (!_configured)
         {
             return new LoginQrSnapshot(false, false, null, 0, null,
-                "未配置 NapCat WebUI 令牌：给容器加上 QQCHAT_NAPCAT_WEBUI_TOKEN（值见 napcat/config/webui.json 的 token 字段）");
+                "未配置 NapCat WebUI 令牌：给容器加上 BOTAGENT_NAPCAT_WEBUI_TOKEN（值见 napcat/config/webui.json 的 token 字段）");
         }
 
         await _gate.WaitAsync(ct).ConfigureAwait(false);

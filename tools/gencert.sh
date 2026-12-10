@@ -8,7 +8,8 @@ if [ -z "$BASH_VERSION" ]; then
         exit 1
     fi
 fi
-set -e
+set -euo pipefail
+umask 077
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CERT_DIR="$DIR/runtime/certs"
@@ -39,17 +40,16 @@ if command -v openssl >/dev/null 2>&1; then
         -out "$CERT_DIR/botagent.pfx" \
         -inkey "$CERT_DIR/botagent.key" \
         -in "$CERT_DIR/botagent.crt" \
-        -passout pass: 2>/dev/null || true
+        -passout pass:
     echo "[+] 自签名证书生成成功:"
     echo "  - 证书公钥: $CERT_DIR/botagent.crt"
     echo "  - 证书私钥: $CERT_DIR/botagent.key"
     echo "  - PKCS#12:  $CERT_DIR/botagent.pfx"
 else
-    echo "未检测到 openssl，Bot Agent 启动时将自动通过 .NET 原生内核生成证书并保存至 $CERT_DIR。"
+    echo "未检测到 openssl，未生成证书。" >&2
+    exit 1
 fi
 
 echo ""
 echo "--- Let's Encrypt 证书使用说明 ---"
-echo "若您已有 Let's Encrypt 证书（由 certbot 或 acme.sh 签发），可在 .env 中添加："
-echo "  QQCHAT_TLS_CERT=/etc/letsencrypt/live/yourdomain/fullchain.pem"
-echo "  QQCHAT_TLS_KEY=/etc/letsencrypt/live/yourdomain/privkey.pem"
+echo "请在反向代理中配置证书与私钥，再将请求转发到宿主的本地 HTTP 端口。"

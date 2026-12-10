@@ -166,11 +166,11 @@ public static partial class Program
         public IReadOnlyList<PlatformStatusSnapshot> GetSnapshots() => [Snapshot];
     }
 
-    private sealed class OfficialActionSource : IQqChatSource, IPlatformSourceOwner
+    private sealed class OfficialActionSource : IChatChannelSource, IPlatformSourceOwner
     {
-        public event Action<QqChatMessage>? MessageReceived { add { } remove { } }
-        public event Action<QqPokeEvent>? Poked { add { } remove { } }
-        public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+        public event Action<InboundChatMessage>? MessageReceived { add { } remove { } }
+        public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
+        public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
         public event Action<bool>? ConnectionChanged { add { } remove { } }
         public string Channel => Channels.Official;
         public bool IsConnected => true;
@@ -182,7 +182,7 @@ public static partial class Program
         public long Target;
         public PlatformSourceLease? Lease;
         public SendResult Result = new(true, 8000000000000003);
-        public string? ConversationKey(QqChatMessage message, Func<string, bool> exists) => null;
+        public string? ConversationKey(InboundChatMessage message, Func<string, bool> exists) => null;
         public Task<SendResult> SendTextAsync(bool isGroup, long targetId, string text, CancellationToken ct = default, long? replyToMessageId = null, bool directAddress = false)
         {
             ct.ThrowIfCancellationRequested();

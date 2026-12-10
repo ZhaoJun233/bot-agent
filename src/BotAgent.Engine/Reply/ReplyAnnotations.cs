@@ -30,7 +30,7 @@ internal static class ReplyAnnotations
 /// 是“对方发了啥”的记录，不是旁白：一律保留（把它们一起标注就等于把群友发表情/图片的记录抹了，踩过）。
 /// 私聊 / 带图 / @ 机器人的消息完全不动（宁可多回也不装死）。
 /// </summary>
-internal static (bool AsideOnly, string Text) AnnotateBracketAsides(QqChatMessage msg)
+internal static (bool AsideOnly, string Text) AnnotateBracketAsides(InboundChatMessage msg)
 {
     var text = msg.Text?.Trim() ?? string.Empty;
     if (!msg.IsGroup || msg.MentionedSelf || msg.ImageUrls is { Count: > 0 } || text.Length == 0)
@@ -72,7 +72,7 @@ internal static (bool AsideOnly, string Text) AnnotateBracketAsides(QqChatMessag
     return (false, leading + rest + string.Concat(trailing));
 }
 
-internal static (bool AsideOnly, string Text, IReadOnlyList<MessageSegment>? Segments) AnnotateBracketAsideSegments(QqChatMessage msg)
+internal static (bool AsideOnly, string Text, IReadOnlyList<MessageSegment>? Segments) AnnotateBracketAsideSegments(InboundChatMessage msg)
 {
     var text = msg.Text?.Trim() ?? string.Empty;
     if (!msg.IsGroup || msg.MentionedSelf || msg.ImageUrls is { Count: > 0 } || text.Length == 0)

@@ -17,7 +17,6 @@ using System.Text.Json;
 
 var root = Path.Combine(Path.GetTempPath(), "bot-settings-scope-probe-" + Guid.NewGuid().ToString("N"));
 Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
 var failures = 0;
 try
 {
@@ -476,11 +475,11 @@ sealed class FakeAuditChain : IAuditChain
     public AuditVerification Verify() => new(true, null, null, Appends);
 }
 
-sealed class SyntheticChatSource : IQqChatSource
+sealed class SyntheticChatSource : IChatChannelSource
 {
-    public event Action<QqChatMessage>? MessageReceived { add { } remove { } }
-    public event Action<QqPokeEvent>? Poked { add { } remove { } }
-    public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+    public event Action<InboundChatMessage>? MessageReceived { add { } remove { } }
+    public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
+    public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
     public event Action<bool>? ConnectionChanged { add { } remove { } }
     public bool IsConnected => true;
     public int Sends { get; private set; }

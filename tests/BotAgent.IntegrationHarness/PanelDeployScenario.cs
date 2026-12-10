@@ -32,15 +32,18 @@ public static partial class Program
 
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_HEALTH_PORT"] = healthPort.ToString(),
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_DEPLOY_APP_CONTAINER"] = "fixture-panel-app",
+            ["BOTAGENT_DEPLOY_NAPCAT_CONTAINER"] = "fixture-panel-protocol",
+            ["BOTAGENT_DEPLOY_IMAGE_REPOSITORY"] = "fixture-panel-image",
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_HEALTH_PORT"] = healthPort.ToString(),
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
@@ -97,7 +100,7 @@ public static partial class Program
         var (rbCode, rbBody) = await ZbaOpsPostAsync(healthPort, "/deploy/rollback");
         var rbNode = JsonNode.Parse(rbBody) as JsonObject;
         var rbMessage = rbNode?["error"]?["message"]?.GetValue<string>() ?? string.Empty;
-        Check("★★ 没有回滚点（qqchat-agent:prev）时明确拒绝",
+        Check("★★ 没有回滚点（botagent-agent:prev）时明确拒绝",
             rbCode == 400
             && rbNode?["error"]?["code"]?.GetValue<string>() == "deploy_no_rollback"
             && rbMessage.Contains("回滚"),

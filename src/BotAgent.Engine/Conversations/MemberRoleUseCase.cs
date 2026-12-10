@@ -20,7 +20,7 @@ namespace BotAgent.Services.Conversations;
 /// </summary>
 public sealed partial class MemberRoleUseCase
 {
-    private readonly IQqChatSource _source;
+    private readonly IChatChannelSource _source;
     private readonly IMemberRoleRepository _store;
     private readonly Action<string> _log;
 
@@ -30,7 +30,7 @@ public sealed partial class MemberRoleUseCase
     /// </summary>
     private readonly ConcurrentDictionary<(long Group, long UserId), Task> _pending = new();
 
-    public MemberRoleUseCase(IQqChatSource source, IMemberRoleRepository store, Action<string> log)
+    public MemberRoleUseCase(IChatChannelSource source, IMemberRoleRepository store, Action<string> log)
     {
         _source = source;
         _store = store;
@@ -41,10 +41,10 @@ public sealed partial class MemberRoleUseCase
     /// 记下一个群成员的身份（消息事件自带 role；自带头衔的协议端就连头衔一起收下），
     /// 需要补头衔时再后台去问协议端。
     /// </summary>
-    public void Remember(QqChatMessage msg)
+    public void Remember(InboundChatMessage msg)
         => Remember(msg, Channels.Key(msg.Channel, msg.IsGroup, msg.IsGroup ? msg.GroupId : msg.UserId));
 
-    public void Remember(QqChatMessage msg, string sourceKey)
+    public void Remember(InboundChatMessage msg, string sourceKey)
     {
         if (Channels.IsOfficial(msg.Channel) || Channels.IsAliasId(msg.UserId))
         {

@@ -404,8 +404,7 @@ internal sealed class SourceIndex
 
     private static string ResolveRepositoryRoot()
     {
-        var fromEnv = Environment.GetEnvironmentVariable("BOTAGENT_SRC_ROOT")
-            ?? Environment.GetEnvironmentVariable("QQCHAT_SRC_ROOT");
+        var fromEnv = Environment.GetEnvironmentVariable("BOTAGENT_SRC_ROOT");
         if (!string.IsNullOrWhiteSpace(fromEnv))
         {
             return Path.GetFullPath(fromEnv.Trim()); // 显式无效根也要失败，不退回另一份 checkout。
@@ -676,20 +675,16 @@ internal static class CsharpText
 
             if (dollars > 0 && text[p] == '{')
             {
-                if (p + 1 < end && text[p + 1] == '{')
-                {
-                StringChar(a, b, '{');
-                StringChar(a, b, '{');
-                p += 2;
-                continue;
-            }
-
-                a.Append('{');
-                b.Append('{');
-                p++;
-                var i = p;
-                Scan(text, ref i, end, a, b, holeDepth: 1);
-                p = i;
+                // In a raw literal the number of dollars sets the delimiter width; smaller brace runs are data.
+                var count = 0;
+                while (p + count < end && text[p + count] == '{') count++;
+                var isHole = count >= dollars;
+                for (var k = 0; k < count - (isHole ? 1 : 0); k++) StringChar(a, b, '{');
+                p += count;
+                if (!isHole) continue;
+                Keep(a, b, '{');
+                Scan(text, ref p, end, a, b, holeDepth: 1);
+                for (var k = 1; k < dollars && p < end && text[p] == '}'; k++, p++) StringChar(a, b, '}');
                 continue;
             }
 

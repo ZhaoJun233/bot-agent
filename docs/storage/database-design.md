@@ -10,7 +10,7 @@ Bot Agent 以嵌入式 **SQLite**（`Microsoft.Data.Sqlite`）为主存储，辅
 
 ### 1.1 库文件路径与单一绑定规则
 
-- **规范路径**：`<RuntimeRoot>/data/botagent.db`（兼容旧部署自动回退读取 `<RuntimeRoot>/data/qqchat.db`）。
+- **唯一活动库**：`<RuntimeRoot>/data/botagent.db`。仅存在旧库时拒绝启动，请先备份并迁移。
 - **单次绑定校验**：宿主启动时通过 `StoragePaths.Initialize(runtimeRoot)` 仅初始化一次运行根；未绑定直接读取会 Fail-Closed 抛出 `storage_paths_not_initialized`，试图二次绑定到不同目录会抛出 `storage_paths_already_initialized`。
 - **文件权限收紧（POSIX `600`）**：`AppDatabase` 在完成迁移与每次 `VACUUM INTO` 在线热备后，在 Linux/macOS 自动将主库与备份文件权限收敛为 `600`（仅所有者可读写）；Windows 上跳过（需由宿主 ACL 控制）。设置失败仅记 WARN 不阻断启动。
 
@@ -48,6 +48,7 @@ Bot Agent 以嵌入式 **SQLite**（`Microsoft.Data.Sqlite`）为主存储，辅
 | v17 | `IExecutionTarget` 环境快照与工具级审批挂起（[迁移脚本](../../src/BotAgent.Storage/Schema/host.agent.16-17.up.sql) / [ADR-0013](../decisions/0013-execution-target-env-snapshot-native-tools-and-tool-approval.md)）：新增 `agent_tool_suspensions`、`agent_env_snapshots` | 绝不落盘 HMAC 密钥/签名票据；启动单事务对账统一将 `waiting` 挂起单收敛为 `lost_on_restart` |
 | v18 | 1 层持久异步子代理（[迁移脚本](../../src/BotAgent.Storage/Schema/host.agent.17-18.up.sql) / [ADR-0014](../decisions/0014-single-layer-subagents-authorized-search-and-workconsole-transcript.md)）：新增 `agent_subagents` 与禁套娃触发器 `trg_agent_subagents_no_nesting` | 禁止子代理继续派生子代理；启动单事务对账将 `waiting_approval -> stopped`、`running -> failed` |
 | v19 | 受控外部 Wake 唤醒端点（[迁移脚本](../../src/BotAgent.Storage/Schema/host.agent.18-19.up.sql) / [ADR-0015](../decisions/0015-scheduler-decoupling-and-controlled-wake-endpoints.md)）：新增 `agent_wake_endpoints`、`agent_wake_batches` 与触发器 `trg_agent_wake_no_subagent` | `agent_wake_endpoints` 仅存 `secret_ref` 与 `secret_sha256`（明文托管于 `secrets`）；禁绑定子代理；默认停用；超 7 天/单端点 500 条终态批次自动裁剪 |
+| v20 | 规范化模型凭据引用（[迁移脚本](../../src/BotAgent.Storage/Schema/host.naming.19-20.up.sql) / [ADR-0017](../decisions/0017-legacy-naming-retirement.md)）：将 `model_providers.secret_key_ref` 中的旧环境引用迁为 `'env:BOTAGENT_API_KEY'` | 幂等 `UPDATE` 原地替换，不触及 `secret:apiKey` 与已登记 `model:<key>` 凭据引用 |
 
 ---
 
@@ -263,15 +264,15 @@ Phase 3–5 新增的高扩展功能在 **不递增 SQLite 物理版本号（维
 │   ├── botagent.db                 # SQLite 主库（WAL 模式，POSIX 600）
 │   ├── botagent.db-wal / -shm      # WAL 日志与共享内存文件
 │   ├── backups/
-│   │   └── qqchat_daily_*.db       # 每日 VACUUM INTO 热备快照（POSIX 600，自动保留最近 3 份）
+│   │   └── botagent_daily_*.db       # 每日 VACUUM INTO 热备快照（POSIX 600，自动保留最近 3 份）
 │   ├── settings.json               # 历史旧版一次性迁移遗留文件（仅由 LegacyJsonImporter 迁入后移至 legacy-json/，运行时不再写入）
 │   ├── feishu-ids-v2.json          # 飞书 v2 原生 ID ↔ 别名映射表（启用飞书时必须随主库备份）
 │   ├── plugins/                    # 扩展包清单、已安装包体与包隔离数据（见 package-data-store.md）
 │   └── zba-event-sequence.boot     # ZBA 事件环高水位与进程代际序号持久化文件
 ├── stickers/                       # 表情包图片实体（由 stickers 表索引，经 StickerSafetyGuard 校验）
 └── logs/
-    ├── qqchat.log                  # 活跃日志（≥10 MiB 或跨天轮转）
-    └── qqchat-YYYY-MM-DD.log.gz    # gzip 归档日志（默认保留 7 天）
+    ├── botagent.log                  # 活跃日志（≥10 MiB 或跨天轮转）
+    └── botagent-YYYY-MM-DD.log.gz    # gzip 归档日志（默认保留 7 天）
 ```
 
 > [!TIP]
@@ -284,5 +285,5 @@ Phase 3–5 新增的高扩展功能在 **不递增 SQLite 物理版本号（维
 1. **审计/轨迹表保留与清理边界**：
    - `trace_archive` 已在每次 `TraceArchiveStore.Append` 写入时执行 **7 天滚动 TTL 自动清理**（每次最多清理 500 条过期行），无需额外外置裁剪任务。
    - `security_audit_log` 为创世锚定的 SHA-256 哈希链（`AuditLogStore.Verify()`），**严格只增不自动原地删行**，避免破坏哈希连续性；长期归档仅允许在维护窗口通过全库离线快照留存。
-2. **异地备份同步与保留期限**：宿主每日产出 `data/backups/qqchat_daily_*.db`（本地保留 3 份、`600` 权限）；生产环境由宿主机外部定时任务（如 `rclone` / `rsync` / 对象存储 CLI）每日加密同步 `data/backups/qqchat_daily_*.db`、`data/feishu-ids-v2.json` 与 `data/plugins/` 至异地备份盘或对象存储，日常备份保留 **30 天**，重大升级前快照至少保留 **14 天**。
+2. **异地备份同步与保留期限**：宿主每日产出 `data/backups/botagent_daily_*.db`（本地保留 3 份、`600` 权限）；生产环境由宿主机外部定时任务（如 `rclone` / `rsync` / 对象存储 CLI）每日加密同步 `data/backups/botagent_daily_*.db`、`data/feishu-ids-v2.json` 与 `data/plugins/` 至异地备份盘或对象存储，日常备份保留 **30 天**，重大升级前快照至少保留 **14 天**。
 3. **`data/settings.json` 退场路线**：SQLite `settings` 表（与 `configuration_*` 事务表）已成为**唯一运行时配置真源**（`SettingsStore.cs`）；`data/settings.json` 正式弃用，仅保留一次性旧部署导入入口（`LegacyJsonImporter` 导入后即归档至 `legacy-json/`），计划在 `v2.0` 正式移除旧 JSON 自动导入通道。

@@ -136,7 +136,7 @@ internal sealed class ControlledModel
     public Task<ModelCall> Next() => _calls.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
 }
 
-internal sealed class SyntheticSource : IQqChatSource, IStagedReplyChatSource
+internal sealed class SyntheticSource : IChatChannelSource, IStagedReplyChatSource
 {
     private readonly Channel<(long Target, string Text)> _sent = Channel.CreateUnbounded<(long, string)>();
     public ConcurrentQueue<(long Target, string Text)> Sends { get; } = new();
@@ -145,9 +145,9 @@ internal sealed class SyntheticSource : IQqChatSource, IStagedReplyChatSource
     public Func<long, CancellationToken, Task<(string? Text, long SenderId)>>? OnMessageInfo { get; set; }
     public int MessageInfoCalls { get; private set; }
     public int Preparations { get; private set; }
-    public event Action<QqChatMessage>? MessageReceived { add { } remove { } }
-    public event Action<QqPokeEvent>? Poked { add { } remove { } }
-    public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+    public event Action<InboundChatMessage>? MessageReceived { add { } remove { } }
+    public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
+    public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
     public event Action<bool>? ConnectionChanged { add { } remove { } }
     public bool IsConnected => true;
     public async Task<SendResult> SendTextAsync(bool isGroup, long targetId, string text, CancellationToken ct = default,

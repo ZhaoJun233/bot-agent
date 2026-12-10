@@ -13,7 +13,7 @@ public sealed class MusicUseCase : IMusicUseCase
     public const string ProviderId = "preset.feature.music";
 
     private readonly MusicService? _music;
-    private readonly IQqChatSource _source;
+    private readonly IChatChannelSource _source;
     private readonly Action<string> _log;
     private readonly PluginManager? _plugins;
     private readonly AsyncLocal<ReceiptCapture?> _receiptCapture = new();
@@ -23,7 +23,7 @@ public sealed class MusicUseCase : IMusicUseCase
 
     public MusicUseCase(
         MusicService? music,
-        IQqChatSource source,
+        IChatChannelSource source,
         Action<string> log,
         PluginManager? plugins = null,
         IMusicRuntimeContribution? direct = null)

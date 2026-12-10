@@ -28,7 +28,7 @@ const ADMIN_TOKEN = 'synthetic-web-admin-token'
 
 const inheritedEnv = Object.fromEntries(
   Object.entries(process.env).filter(([key, value]) =>
-    value !== undefined && !/^(BOTAGENT|QQCHAT|OPENAI|MINIMAX|TTS|HARNESS)_/i.test(key))
+    value !== undefined && key.toUpperCase() !== 'HEALTH_PORT' && !/^(BOTAGENT|QQCHAT|OPENAI|MINIMAX|TTS|HARNESS)_/i.test(key))
 ) as Record<string, string>
 
 let dataDir = ''
@@ -38,26 +38,26 @@ let preview: ChildProcess | undefined
 function hostEnv(): Record<string, string> {
   return {
     ...inheritedEnv,
-    QQCHAT_DATA_DIR: dataDir,
-    QQCHAT_API_KEY: 'sk-mock-restart',
-    QQCHAT_BASE_URL: 'http://127.0.0.1:1/v1',
-    QQCHAT_MODEL: 'mock-model',
-    QQCHAT_ONEBOT_PROTOCOL: 'ReverseWebSocket',
-    QQCHAT_ONEBOT_URL: `http://0.0.0.0:${WS_PORT}`,
-    QQCHAT_UIN: '10001',
-    QQCHAT_WHITELIST: '99999',
-    QQCHAT_GROUP_INTERJECTION_PROBABILITY: '20',
-    QQCHAT_GROUP_INTERJECTION_COOLDOWN: '30',
-    QQCHAT_GROUP_CONTINUATION_WAIT: '3',
-    QQCHAT_PRIVATE_CONTINUATION_WAIT: '1.5',
-    QQCHAT_HEALTH_PORT: String(HOST_PORT),
-    QQCHAT_HEALTH_BIND: '127.0.0.1',
-    QQCHAT_AGENT: '1',
-    QQCHAT_AGENT_SERVER: '1',
-    QQCHAT_AGENT_SERVER_URL: 'http://127.0.0.1:1/v1',
-    QQCHAT_AGENT_SERVER_MODEL: 'mock-model',
-    QQCHAT_AGENT_SERVER_TOOLS: '',
-    QQCHAT_PANEL_TOKEN: 'synthetic-web-panel-token',
+    BOTAGENT_DATA_DIR: dataDir,
+    BOTAGENT_API_KEY: 'sk-mock-restart',
+    BOTAGENT_BASE_URL: 'http://127.0.0.1:1/v1',
+    BOTAGENT_MODEL: 'mock-model',
+    BOTAGENT_QQ_ONEBOT_PROTOCOL: 'ReverseWebSocket',
+    BOTAGENT_QQ_ONEBOT_URL: `http://0.0.0.0:${WS_PORT}`,
+    BOTAGENT_QQ_UIN: '10001',
+    BOTAGENT_WHITELIST: '99999',
+    BOTAGENT_GROUP_INTERJECTION_PROBABILITY: '20',
+    BOTAGENT_GROUP_INTERJECTION_COOLDOWN: '30',
+    BOTAGENT_GROUP_CONTINUATION_WAIT: '3',
+    BOTAGENT_PRIVATE_CONTINUATION_WAIT: '1.5',
+    BOTAGENT_HEALTH_PORT: String(HOST_PORT),
+    BOTAGENT_HEALTH_BIND: '127.0.0.1',
+    BOTAGENT_AGENT: '1',
+    BOTAGENT_AGENT_SERVER: '1',
+    BOTAGENT_AGENT_SERVER_URL: 'http://127.0.0.1:1/v1',
+    BOTAGENT_AGENT_SERVER_MODEL: 'mock-model',
+    BOTAGENT_AGENT_SERVER_TOOLS: '',
+    BOTAGENT_PANEL_TOKEN: 'synthetic-web-panel-token',
     BOTAGENT_ZBA_TOKEN: ADMIN_TOKEN,
     BOTAGENT_ZBA_READ_TOKEN: 'synthetic-web-read-token'
   }

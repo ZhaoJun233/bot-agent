@@ -16,11 +16,8 @@ internal static class ZbaCli
     internal static async Task<int> RunAsync(string[] args, int port, HttpClient http)
     {
         var token = Clean(Environment.GetEnvironmentVariable("BOTAGENT_ZBA_READ_TOKEN"))
-                    ?? Clean(Environment.GetEnvironmentVariable("QQCHAT_ZBA_READ_TOKEN"))
-                    ?? Clean(Environment.GetEnvironmentVariable("BOTAGENT_ZBA_TOKEN"))
-                    ?? Clean(Environment.GetEnvironmentVariable("QQCHAT_ZBA_TOKEN"));
+                    ?? Clean(Environment.GetEnvironmentVariable("BOTAGENT_ZBA_TOKEN"));
         var baseUrl = Clean(Environment.GetEnvironmentVariable("BOTAGENT_ZBA_URL"))
-                      ?? Clean(Environment.GetEnvironmentVariable("QQCHAT_ZBA_URL"))
                       ?? $"http://127.0.0.1:{port}/zba/v1";
 
         var path = args.Contains("--status") ? "status"

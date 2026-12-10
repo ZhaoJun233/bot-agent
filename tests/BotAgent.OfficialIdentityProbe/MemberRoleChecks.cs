@@ -29,7 +29,7 @@ internal static class MemberRoleChecks
         => new() { ["id"] = Guid.NewGuid().ToString("N"), ["group_openid"] = group, ["timestamp"] = clock.Now.ToString("O"),
             ["author"] = new JsonObject { ["member_openid"] = member, ["member_role"] = role, ["username"] = "Synthetic member" },
             ["content"] = "synthetic" };
-    private static OfficialMemberRoleEvidence Evidence(QqChatMessage message)
+    private static OfficialMemberRoleEvidence Evidence(InboundChatMessage message)
         => message.OfficialRole ?? throw new InvalidOperationException("missing role evidence");
 
     public static async Task RunAsync(Func<string, Func<Task>, Task> test, FrozenClock clock)
@@ -44,7 +44,7 @@ internal static class MemberRoleChecks
             Require(evidence.Role == OfficialMemberRole.Admin && message.SenderRole is null, "official role became legacy authority");
             Require(!JsonSerializer.SerializeToNode(message)!.AsObject().ContainsKey("OfficialRole"), "role evidence serialized");
             var wire = JsonSerializer.SerializeToNode(message)!.AsObject(); wire["OfficialRole"] = new JsonObject { ["Role"] = "Owner" };
-            Require(wire.Deserialize<QqChatMessage>()!.OfficialRole is null, "wire body injected evidence");
+            Require(wire.Deserialize<InboundChatMessage>()!.OfficialRole is null, "wire body injected evidence");
             return Task.CompletedTask;
         });
         await test("role: demotion revokes held evidence and old or equal-time elevation cannot restore it", () =>
@@ -236,7 +236,7 @@ internal static class MemberRoleChecks
                 Require(await approvals.OpenApprovalForTool(conversation, ApprovalFlow.FixedToolId, 1, approvals.Capabilities), "request not created");
                 var pending = approvals.PendingApprovals().Single();
                 Require(pending.ApproverRoles is { Count: 0 } && replies.All(text => !text.Contains("群主/管理员")), "request advertised QQ role authority");
-                var message = new QqChatMessage(2, true, 8000000000000002, 8000000000000001, "Synthetic", "同意 " + pending.RequestId,
+                var message = new InboundChatMessage(2, true, 8000000000000002, 8000000000000001, "Synthetic", "同意 " + pending.RequestId,
                     clock.Now, false, SenderRole: "owner", Channel: Channels.Official);
                 Require(approvals.HandleCommand(message), "approval command not handled");
                 Require(configured ? approvals.PendingApprovals().Count == 0 : approvals.PendingApprovals().Count == 1
@@ -248,7 +248,7 @@ internal static class MemberRoleChecks
     private sealed class Box(AppSettings settings) : ISettingsBox { public AppSettings Current => settings; }
     private sealed class Owner : IPlatformSourceOwner
     {
-        public string? ConversationKey(QqChatMessage message, Func<string, bool> exists)
+        public string? ConversationKey(InboundChatMessage message, Func<string, bool> exists)
             => Channels.Key(message.Channel, message.IsGroup, message.IsGroup ? message.GroupId : message.UserId);
     }
     public class RejectCalls : DispatchProxy
@@ -262,7 +262,7 @@ internal static class MemberRoleChecks
         public OfficialIdentityMap Ids { get; }
         public OfficialBotGateway Gateway { get; }
         public PlatformOptions Options { get; }
-        private readonly List<QqChatMessage> _messages = new();
+        private readonly List<InboundChatMessage> _messages = new();
         public Fixture(string app = "app-A")
         {
             Ids = new OfficialIdentityMap(_directory.Map);
@@ -271,7 +271,7 @@ internal static class MemberRoleChecks
                 DispatchProxy.Create<IPlatformHttpFetcher, RejectCalls>(), () => Ids, _ => { }, () => OfficialProbeContext.OpenLedger(_directory.Map, app));
             Gateway.MessageReceived += _messages.Add;
         }
-        public QqChatMessage Receive(JsonObject data)
+        public InboundChatMessage Receive(JsonObject data)
         {
             var count = _messages.Count; Dispatch(Gateway, "GROUP_MESSAGE_CREATE", data);
             Require(_messages.Count == count + 1, "valid message was not delivered"); return _messages[^1];

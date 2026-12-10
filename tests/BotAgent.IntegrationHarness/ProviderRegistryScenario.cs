@@ -39,17 +39,17 @@ public static partial class Program
 
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock-registry",
-            ["QQCHAT_BASE_URL"] = openAiA.BaseUrl,
-            ["QQCHAT_MODEL"] = "model-primary-env",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_PANEL_TOKEN"] = SyntheticPanelToken,
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock-registry",
+            ["BOTAGENT_BASE_URL"] = openAiA.BaseUrl,
+            ["BOTAGENT_MODEL"] = "model-primary-env",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_PANEL_TOKEN"] = SyntheticPanelToken,
             ["BOTAGENT_ZBA_TOKEN"] = adminToken,
             ["BOTAGENT_ZBA_READ_TOKEN"] = readToken
         });

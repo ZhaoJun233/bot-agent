@@ -15,7 +15,7 @@ internal static partial class Scenarios
         var original = conversation.Messages.Last();
         (await f.NextModel()).Reply("synthetic initial answer");
         await f.Source.NextSend(); await f.Idle();
-        var recall = new QqRecallEvent(true, 10001, original.SenderId!.Value,
+        var recall = new ChannelRecallEvent(true, 10001, original.SenderId!.Value,
             0, original.QqMessageId!.Value, f.Clock.Now);
         f.Pipeline.OnMessageRecalled(recall);
         var call = await f.NextModel();
@@ -44,7 +44,7 @@ internal static partial class Scenarios
             (await f.NextModel()).Reply("synthetic explicit answer");
             await f.Source.NextSend(); await f.Idle();
             if (probability == 0) await f.Advance(30000);
-            f.Pipeline.OnMessageRecalled(new QqRecallEvent(true, 10001, original.SenderId!.Value,
+            f.Pipeline.OnMessageRecalled(new ChannelRecallEvent(true, 10001, original.SenderId!.Value,
                 0, original.QqMessageId!.Value, f.Clock.Now));
             await f.Advance(4000); await f.Idle();
             check(f.Model.History.Count == 1 && f.Source.Sends.Count == 1,
@@ -63,7 +63,7 @@ internal static partial class Scenarios
         var original = conversation.Messages.Last();
         (await f.NextModel()).Reply("synthetic private answer");
         await f.Source.NextSend(); await f.Idle();
-        f.Pipeline.OnMessageRecalled(new QqRecallEvent(false, 0, original.SenderId!.Value,
+        f.Pipeline.OnMessageRecalled(new ChannelRecallEvent(false, 0, original.SenderId!.Value,
             0, original.QqMessageId!.Value, f.Clock.Now));
         (await f.NextModel()).Reply("synthetic private recall comment");
         await f.Source.NextSend(); await f.Idle();
@@ -86,7 +86,7 @@ internal static partial class Scenarios
             (await f.NextModel()).Reply("synthetic initial answer");
             await f.Source.NextSend(); await f.Idle();
 
-            f.Pipeline.OnMessageRecalled(new QqRecallEvent(true, 10001, original.SenderId!.Value,
+            f.Pipeline.OnMessageRecalled(new ChannelRecallEvent(true, 10001, original.SenderId!.Value,
                 0, original.QqMessageId!.Value, f.Clock.Now));
             await f.Advance(120_001); await f.Idle();
 
@@ -110,7 +110,7 @@ internal static partial class Scenarios
             (await f.NextModel()).Reply("synthetic initial answer");
             await f.Source.NextSend(); await f.Idle();
 
-            f.Pipeline.OnMessageRecalled(new QqRecallEvent(true, 10001, original.SenderId!.Value,
+            f.Pipeline.OnMessageRecalled(new ChannelRecallEvent(true, 10001, original.SenderId!.Value,
                 0, original.QqMessageId!.Value, f.Clock.Now));
             await f.Advance(119_500); await f.Idle();
 

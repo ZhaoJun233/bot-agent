@@ -193,7 +193,7 @@ internal static partial class RuntimeDeliveryChecks
         {
             using var f = new Fixture(clock); f.Receive("first"); using var execution = PlatformSourceExecution.Enter(f.Lease("first"));
             f.Http.BeforeMessage = _ => throw new HttpRequestException("synthetic-final-message-failure");
-            var result = await ((IQqChatSource)f.Gateway).SendImageWithReceiptAsync(true, f.Alias, [1, 2, 3]);
+            var result = await ((IChatChannelSource)f.Gateway).SendImageWithReceiptAsync(true, f.Alias, [1, 2, 3]);
             Require(result.Delivery?.Status == DeliveryStatus.Unknown && f.Http.Uploads == 1 && f.Http.Messages.Count == 1,
                 "upload success hid unknown final message outcome");
         });
@@ -205,7 +205,7 @@ internal static partial class RuntimeDeliveryChecks
     private static HttpResponseMessage Reply(int status, string body)
         => new((HttpStatusCode)status) { Content = new StringContent(body) };
     private sealed class Owner : IPlatformSourceOwner
-    { public string? ConversationKey(QqChatMessage message, Func<string, bool> exists) => null; }
+    { public string? ConversationKey(InboundChatMessage message, Func<string, bool> exists) => null; }
     private sealed class Fixture : IDisposable
     {
         private readonly SyntheticDirectory _directory = new();
@@ -217,7 +217,7 @@ internal static partial class RuntimeDeliveryChecks
         public RuntimeHttp Http { get; } = new();
         public Action<string>? AfterCommit { get; set; }
         public bool Current { get; set; } = true;
-        public List<QqChatMessage> Inbound { get; } = [];
+        public List<InboundChatMessage> Inbound { get; } = [];
         public List<string> Logs { get; } = [];
         public string LedgerPath => _directory.Map + ".delivery";
         public long Alias { get; }
@@ -253,7 +253,7 @@ internal static partial class RuntimeDeliveryChecks
         public PlatformSourceLease Lease(string id) => new(new Owner(), Gateway,
             new(new(PlatformId.QqOfficial, AccountScope.Legacy, "synthetic-driver"), Ref(id)), CancellationToken.None, () => Current);
         public Task<SendResult> Send() => Gateway.SendTextAsync(_group, Alias, "synthetic-output");
-        public Task<DeliveryResult> Recall(long message) => ((IQqChatSource)Gateway).RecallOwnMessageAsync(_group, Alias, message);
+        public Task<DeliveryResult> Recall(long message) => ((IChatChannelSource)Gateway).RecallOwnMessageAsync(_group, Alias, message);
         public void Receive(string id, DateTimeOffset? at = null) => Dispatch(_group ? "GROUP_AT_MESSAGE_CREATE" : "C2C_MESSAGE_CREATE",
             new() { ["id"] = id, ["group_openid"] = _group ? "group-A" : null,
                 ["author"] = new JsonObject { [_group ? "member_openid" : "user_openid"] = _group ? "member-A" : "user-A" },

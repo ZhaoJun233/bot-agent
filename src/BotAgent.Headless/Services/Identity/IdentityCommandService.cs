@@ -28,14 +28,14 @@ public sealed class IdentityCommandService
         - //identity status：查看当前绑定与共享开关状态
         """;
 
-    private readonly IQqChatSource _source;
+    private readonly IChatChannelSource _source;
     private readonly SettingsBox _box;
     private readonly IIdentityLinkResolver _identityLinks;
     private readonly ConversationRegistry? _registry;
     private readonly IAccessRoleResolver? _roles;
 
     public IdentityCommandService(
-        IQqChatSource source,
+        IChatChannelSource source,
         SettingsBox box,
         IIdentityLinkResolver identityLinks,
         ConversationRegistry? registry = null,
@@ -59,14 +59,14 @@ public sealed class IdentityCommandService
             || trimmed.StartsWith("//identity\t", StringComparison.OrdinalIgnoreCase);
     }
 
-    public bool TryHandle(QqChatMessage msg)
+    public bool TryHandle(InboundChatMessage msg)
     {
         if (!msg.AllowsCommands || !IsCommand(msg.Text)) return false;
         _ = HandleAsync(msg);
         return true;
     }
 
-    public async Task<bool> HandleAsync(QqChatMessage msg)
+    public async Task<bool> HandleAsync(InboundChatMessage msg)
     {
         if (!msg.AllowsCommands || !IsCommand(msg.Text)) return false;
         if (!_box.Current.AiModeEnabled) return true;
@@ -80,7 +80,7 @@ public sealed class IdentityCommandService
         return true;
     }
 
-    private string ExecuteCommand(QqChatMessage msg, string sourceKey, PlatformSourceLease? lease)
+    private string ExecuteCommand(InboundChatMessage msg, string sourceKey, PlatformSourceLease? lease)
     {
         var settings = _box.Current;
         if (!settings.AiModeEnabled)
@@ -165,7 +165,7 @@ public sealed class IdentityCommandService
         return HelpText;
     }
 
-    private bool IsBotOwner(QqChatMessage msg, string sourceKey, PlatformContext context, AppSettings settings)
+    private bool IsBotOwner(InboundChatMessage msg, string sourceKey, PlatformContext context, AppSettings settings)
     {
         if (_roles is not null)
         {
@@ -188,7 +188,7 @@ public sealed class IdentityCommandService
         _ => $"操作失败（{code}）。"
     };
 
-    private static IdentityEndpointKey? BuildEndpointKey(QqChatMessage msg, PlatformSourceLease? lease)
+    private static IdentityEndpointKey? BuildEndpointKey(InboundChatMessage msg, PlatformSourceLease? lease)
     {
         if (msg.Envelope is { IsReliableIdentity: true } env)
         {
@@ -206,7 +206,7 @@ public sealed class IdentityCommandService
         return string.IsNullOrEmpty(uid) ? null : new IdentityEndpointKey(pid, scope, instance, uid);
     }
 
-    private async Task SendReplyAsync(QqChatMessage msg, PlatformSourceLease? lease, string reply)
+    private async Task SendReplyAsync(InboundChatMessage msg, PlatformSourceLease? lease, string reply)
     {
         try
         {

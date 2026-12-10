@@ -14,7 +14,7 @@ internal static class EpochScenarios
     internal static async Task StoppedDeferred()
     {
         await using var f = new Fixture();
-        var incoming = new QqChatMessage(1, true, 10002, 10001, "synthetic", "synthetic deferred request", f.Clock.Now, true);
+        var incoming = new InboundChatMessage(1, true, 10002, 10001, "synthetic", "synthetic deferred request", f.Clock.Now, true);
         var conversation = f.Registry.GetOrCreate(incoming) ?? throw new InvalidOperationException("fixture conversation missing");
         conversation.Append(new ChatMessage { Role = MessageRole.Peer, SenderId = 10002, QqMessageId = 1,
             DirectToBot = true, MentionedBot = true, Text = "synthetic deferred request", Timestamp = f.Clock.Now });

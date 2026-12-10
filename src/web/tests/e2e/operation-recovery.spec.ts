@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { connectToOverview } from './_helpers/navigation'
+import { connectToApp } from './_helpers/navigation'
 
 test.skip(process.env.BOTAGENT_WEB_TEST_RECOVERY !== '1', 'Requires the isolated control-only host fixture')
 
@@ -10,7 +10,9 @@ for (const width of [1280, 375]) {
     expect(health.ready).toBe(false)
     const requests: string[] = []
     page.on('request', request => { if (request.method() !== 'GET') requests.push(new URL(request.url()).pathname) })
-    await connectToOverview(page, 'synthetic-web-admin-token')
+    // Enter recovery directly: the chat workspace can issue its own configuration read while navigating away.
+    await connectToApp(page, 'synthetic-web-admin-token', '/#/settings/overview')
+    await expect(page.getByTestId('overview')).toBeVisible()
     const lookup = page.getByTestId('operation-recovery')
     await lookup.locator('summary').click()
     await expect(lookup.getByLabel('插件 ID')).toBeDisabled()
@@ -32,7 +34,7 @@ for (const width of [1280, 375]) {
     await lookup.getByRole('button', { name: '查询记录' }).click()
     await expect(lookup.getByRole('status')).toContainText('这不能证明操作未执行')
     expect(requests.length).toBeGreaterThanOrEqual(4)
-    expect(requests.every(path => path === '/zba/v1/operations/find')).toBe(true)
+    expect(requests.filter(path => path !== '/zba/v1/operations/find')).toEqual([])
     expect((await (await request.get('/zba/v1/health')).json()).ready).toBe(false)
   })
 }

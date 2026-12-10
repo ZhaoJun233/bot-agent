@@ -30,7 +30,7 @@ namespace BotAgent.Services.Reply;
 internal sealed class ReplyInboundGates
 {
     private readonly ISettingsBox _box;
-    private readonly IQqChatSource _source;
+    private readonly IChatChannelSource _source;
     private readonly IPlatformPolicyResolver _platformPolicies;
     private readonly WhitelistGate _whitelist;
     private readonly ParticipationUseCase _participation;
@@ -41,7 +41,7 @@ internal sealed class ReplyInboundGates
 
     public ReplyInboundGates(
         ISettingsBox box,
-        IQqChatSource source,
+        IChatChannelSource source,
         IPlatformPolicyResolver platformPolicies,
         WhitelistGate whitelist,
         ParticipationUseCase participation,
@@ -61,7 +61,7 @@ internal sealed class ReplyInboundGates
         _logThrottled = logThrottled;
     }
 
-    public InboundHead? Inspect(QqChatMessage msg)
+    public InboundHead? Inspect(InboundChatMessage msg)
     {
         var channel = msg.Channel;
         var source = PlatformSourceExecution.Current;
@@ -218,4 +218,4 @@ internal sealed class ReplyInboundGates
 }
 
 /// <summary>入站最前面那几道闸的产物：标注后的消息 + 是不是纯旁白（null = 这条消息到此为止）。</summary>
-public sealed record InboundHead(bool AsideOnly, QqChatMessage Message);
+public sealed record InboundHead(bool AsideOnly, InboundChatMessage Message);

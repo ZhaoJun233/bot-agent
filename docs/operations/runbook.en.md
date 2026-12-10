@@ -6,9 +6,9 @@ This runbook guides production on-call operations and incident recovery for Bot 
 
 > [!CAUTION]
 > **Privacy & Log Inspection Redline**:
-> Production logs and SQLite databases contain real group chat messages and member identities. **NEVER run raw `tail -n 200 qqchat.log` or unfiltered `docker logs`**. Always filter strictly for error markers and pipe through [`tools/mask-cjk.py`](../../tools/mask-cjk.py) to mask CJK text before inspecting:
+> Production logs and SQLite databases contain real group chat messages and member identities. **NEVER run raw `tail -n 200 botagent.log` or unfiltered `docker logs`**. Always filter strictly for error markers and pipe through [`tools/mask-cjk.py`](../../tools/mask-cjk.py) to mask CJK text before inspecting:
 > ```sh
-> grep -aE 'ERROR|Exception|Unhandled|Traceback' <RuntimeRoot>/logs/qqchat.log | tail -30 | python3 tools/mask-cjk.py
+> grep -aE 'ERROR|Exception|Unhandled|Traceback' <RuntimeRoot>/logs/botagent.log | tail -30 | python3 tools/mask-cjk.py
 > ```
 
 ---
@@ -23,7 +23,7 @@ Bot Agent avoids heavy external monitoring agents and exposes runtime health thr
 | **Protocol Readiness** | `GET /readyz` | `200 OK` | `503` (host alive, OneBot / enabled gateway disconnected) |
 | **Prometheus Metrics** | `GET /metrics` | `200 OK`, process, trace & tri-state prompt cache counters | Scrape failure or anomalous counter jumps |
 | **Component & Governance Summary** | `GET /zba/v1/status` (Read/Admin Bearer) or CLI `--status` | `status: "ready"`; no faulted components | `status: "degraded"`, `backup` `stale`/`faulted`, or `unified-memory` errors |
-| **DB & Log Footprint** | `GET /status` → `ops.database.bytes`, `ops.logs.bytes` | Steady growth; `logs/qqchat.log` rotates at `>= 10 MiB` or daily (7-day gzip retention) | Unrotated log spike filling host disk |
+| **DB & Log Footprint** | `GET /status` → `ops.database.bytes`, `ops.logs.bytes` | Steady growth; `logs/botagent.log` rotates at `>= 10 MiB` or daily (7-day gzip retention) | Unrotated log spike filling host disk |
 | **Daily Hot Backup Health** | `GET /status` → `ops.backups`, `GET /zba/v1/ops/backup`, `meta['backup_last_*']` | Hourly check after 10 min delay; 1 `VACUUM INTO` snapshot/day (retains 3) | `stale: true` (> 2 days since success) or non-empty `backup_last_failure` |
 | **Memory, Swap & Restarts** | `GET /status` → `ops.memory.{rssBytes,usedPercent,swapUsedBytes,swapTotalBytes}` & `ops.process.{uptimeSeconds,startups,restarts}` | Stable `restarts`; RSS within `mem_limit: 768m` | Rapidly rising `restarts` (OOM Killer) or sustained swap saturation |
 | **Event Ring & Runtime Errors** | `GET /zba/v1/events?after=<seq>` or CLI `--events --after 0` | Continuous monotonic cursor advance | `resyncRequired: true` or recurring error events |
@@ -38,7 +38,7 @@ Bot Agent avoids heavy external monitoring agents and exposes runtime health thr
 | # | Symptom | Investigation Steps | Resolution |
 | :-: | :--- | :--- | :--- |
 | 1 | **Exits immediately on start**: `database_schema_newer` or `configuration_schema_newer` | 1. Inspect `PRAGMA user_version;` and `meta['configuration_schema']`;<br/>2. Check whether the binary/image was accidentally downgraded | **Never edit version numbers manually**. Switch back to the newer build or follow the [Rollback Playbook](rollback-playbook.md) after stopping writes to restore a compatible snapshot |
-| 2 | **`/healthz` 200 but `/readyz` 503** (QQ Private silent) | 1. Inspect NapCat container logs & WebUI login state;<br/>2. Compare `BOTAGENT_QQ_ONEBOT_PROTOCOL`, `URL`, and `ONEBOT_TOKEN`;<br/>3. Verify two hosts aren't logging into the same QQ account | Fix WS URL/token and restart host or protocol client; **never run two NapCat instances for the same QQ**—always stop old before starting new |
+| 2 | **`/healthz` 200 but `/readyz` 503** (QQ Private silent) | 1. Inspect NapCat container logs & WebUI login state;<br/>2. Compare `BOTAGENT_QQ_ONEBOT_PROTOCOL`, `BOTAGENT_QQ_ONEBOT_URL`, and `BOTAGENT_QQ_ONEBOT_TOKEN`;<br/>3. Verify two hosts aren't logging into the same QQ account | Fix WS URL/token and restart host or protocol client; **never run two NapCat instances for the same QQ**—always stop old before starting new |
 | 3 | **Feishu drops messages or logs decrypt/replay errors** | 1. Grep masked error logs for WS Ping timeout or crypto errors;<br/>2. Check `BOTAGENT_FEISHU_APP_SECRET`, `BOTAGENT_FEISHU_ENCRYPT_KEY`, and host clock skew;<br/>3. Check permissions on `data/feishu-ids-v2.json` | Fix host env secrets and restart; confirm `feishu_webhook_dedup` handles duplicates; restore `feishu-ids-v2.json` from backup if missing |
 | 4 | **LLM replies fail, timeout, or failover repeatedly** | 1. Query recent `trace_archive` errors and `fallback_hops`;<br/>2. Inspect `model_providers` (`circuit_state`, `consecutive_hard_failures`, `cooldown_until`);<br/>3. Test `BOTAGENT_BASE_URL` connectivity & key with `curl` | Verify model gateway health and credentials; test provider connection in Web Console or adjust priorities / rotate API keys (hot-rebuilds without restart) |
 | 5 | **Web Console loads blank screen** (`Unexpected token '<'`) | 1. Check `Content-Type`, HTTP status, and cache headers on `/web/assets/index-*.js`;<br/>2. Inspect reverse proxy rules (especially Caddy `redir` and unauth fallback) | Missing `/web/assets/*` must return `404` (no SPA fallback to `index.html`); unauth redirects must return `303` + `Cache-Control: no-store`; Caddy must use `redir * / 303`, then purge CDN cache |
@@ -65,7 +65,7 @@ flowchart TD
     D --> E
     E --> F["Step 2 Restore Data BEFORE Code:<br/>Restore data/botagent.db (chmod 600)<br/>Restore feishu-ids-v2.json / data/plugins/ (settings.json only for legacy rollbacks)<br/>Remove stale -wal / -shm files"]
     F --> G["Step 3 Verify Snapshot:<br/>Check PRAGMA integrity_check = ok and user_version"]
-    G --> H["Step 4 Start Previous Image / Binary:<br/>Switch to qqchat-agent:prev or previous artifact dir"]
+    G --> H["Step 4 Start Previous Image / Binary:<br/>Switch to botagent-agent:prev or previous artifact dir"]
     H --> I["Step 5 Smoke Verification:<br/>/healthz 200 -> /readyz 200 -> Web Console login & ZBA mask state OK"]
 ```
 
@@ -82,7 +82,7 @@ flowchart TD
 
 1. **Production RTO / RPO Targets**:
    - **RPO <= 24 hours** under daily `VACUUM INTO` snapshots + off-site sync (**RPO ~= 0** for planned upgrades via mandatory pre-upgrade dual snapshots).
-   - **RTO <= 30 minutes** for container rollback (`qqchat-agent:prev` + local snapshot), and **<= 2 hours** for full host rebuild from off-site backups. Continuous WAL archiving (PITR) remains explicitly out of scope on 1 GB single-node hosts.
+   - **RTO <= 30 minutes** for container rollback (`botagent-agent:prev` + local snapshot), and **<= 2 hours** for full host rebuild from off-site backups. Continuous WAL archiving (PITR) remains explicitly out of scope on 1 GB single-node hosts.
 2. **External Real-Time Alerting Integration**: External pull-based probes (such as Uptime Kuma or external cron checks) poll `/healthz` and `/readyz` every **60s** and `/zba/v1/status` (using `BOTAGENT_ZBA_READ_TOKEN`) every **5 min**, routing Webhook / email / owner DM alerts without embedding heavy agents into the runtime whenever:
    - `/healthz` or `/readyz` fails (non-200) for **>= 2 consecutive checks**;
    - `backup.status` reports `stale` or `faulted`; or

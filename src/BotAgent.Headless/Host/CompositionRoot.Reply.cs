@@ -197,7 +197,7 @@ internal static partial class CompositionRoot
     private static Task SendPluginOutboundReplyAsync(
         IPlatformEventBus eventBus,
         IPlatformPolicyResolver platformPolicies,
-        QqChatMessage msg,
+        InboundChatMessage msg,
         PlatformSourceLease? lease,
         string reply,
         Action<string> log)

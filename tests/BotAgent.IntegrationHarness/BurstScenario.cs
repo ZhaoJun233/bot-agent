@@ -19,21 +19,21 @@ public static partial class Program
         openAi.EnqueueReply("""{"suitability":99,"reply":"Synthetic merged answer"}""");
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = NewDataDir("s32"),
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_GROUP_CONTINUATION_WAIT"] = "1",
-            ["QQCHAT_GROUP_INTERJECTION_COOLDOWN"] = "3",
-            ["QQCHAT_SUITABILITY_THRESHOLD"] = "20",
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_STICKERS"] = "0",
-            ["QQCHAT_PROFILE_SUMMARY"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = "0"
+            ["BOTAGENT_DATA_DIR"] = NewDataDir("s32"),
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_GROUP_CONTINUATION_WAIT"] = "1",
+            ["BOTAGENT_GROUP_INTERJECTION_COOLDOWN"] = "3",
+            ["BOTAGENT_SUITABILITY_THRESHOLD"] = "20",
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_STICKERS"] = "0",
+            ["BOTAGENT_PROFILE_SUMMARY"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = "0"
         });
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         await WaitForPortAsync(botWsPort, cts.Token, bot);

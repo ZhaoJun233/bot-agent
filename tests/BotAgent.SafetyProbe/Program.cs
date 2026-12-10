@@ -263,9 +263,11 @@ public static partial class Program
             ReplyAuditRules.Judge("ghp_abcdef", allowLocalPaths: true) == ReplyAuditVerdict.BlockCredential);
 
         Check("★ 服务器路径 → 聊天那一路不发",
-            ReplyAuditRules.Judge("日志在 /opt/qqchat/data/logs/qqchat.log", false) == ReplyAuditVerdict.BlockLocalPath);
+            ReplyAuditRules.Judge("日志在 /opt/qqchat/data/logs/qqchat.log", false) == ReplyAuditVerdict.BlockLocalPath
+            && ReplyAuditRules.Judge("日志在 /opt/botagent/data/logs/botagent.log", false) == ReplyAuditVerdict.BlockLocalPath
+            && ReplyAuditRules.Judge("挂载 /host/botagent/secrets", false) == ReplyAuditVerdict.BlockLocalPath);
         Check("★ 服务器路径 → `//` 那一路放行（运维结论本来就该带路径）",
-            ReplyAuditRules.Judge("日志在 /data/logs/qqchat.log", true) == ReplyAuditVerdict.Allow);
+            ReplyAuditRules.Judge("日志在 /data/logs/botagent.log", true) == ReplyAuditVerdict.Allow);
         Check("★ Windows 盘符路径 → 不发",
             ReplyAuditRules.Judge(@"看 C:\Users\someone\x.txt", false) == ReplyAuditVerdict.BlockLocalPath);
         Check("通用 Linux 路径不误伤（/etc/nginx/nginx.conf 这类常识回答照发）",
@@ -1718,7 +1720,7 @@ public static partial class Program
             .FirstOrDefault(m => m.Name == "HandleCommand");
         Check("审批用例里有“处理审批命令”的方法（且参数是入站消息）",
             handleMethod is not null
-            && handleMethod.GetParameters().Any(p => p.ParameterType.Name == "QqChatMessage"),
+            && handleMethod.GetParameters().Any(p => p.ParameterType.Name == "InboundChatMessage"),
             handleMethod?.Name ?? "(找不到 HandleCommand)");
 
         // 同理：触发点叫 OpenApprovalForTool（原 TryOpenApprovalForTool），它是**异步**的，
@@ -2318,12 +2320,12 @@ public static partial class Program
         public Task<bool> SetGroupLeaveAsync(long groupId, bool dismiss, CancellationToken ct = default) => Task.FromResult(true);
     }
 
-    private sealed class FakeQqMessageSender : IQqMessageSender
+    private sealed class FakeQqMessageSender : IChatMessageSender
     {
         public Task<CadenceSendReport> SendWithCadenceAsync(bool isGroup, long targetId, string reply, long? replyTo, bool directAddress = false)
             => Task.FromResult(new CadenceSendReport(new[] { reply }));
         public Task SendPlainAsync(BotConversation conversation, string text) => Task.CompletedTask;
-        public Task SendApprovalReplyAsync(QqChatMessage msg, string text) => Task.CompletedTask;
+        public Task SendApprovalReplyAsync(InboundChatMessage msg, string text) => Task.CompletedTask;
     }
 
     /// <summary>假出网：任何请求都直接抛（证明"这一段完全没走网络"）。</summary>
@@ -2374,7 +2376,7 @@ public static partial class Program
         Check("IModelTransport 有内存替身", (object)new FakeModelTransport() is IModelTransport);
         Check("IImageDownloader 有内存替身", (object)new FakeImageDownloader() is IImageDownloader);
         Check("IQqActions 有内存替身", (object)new FakeQqActions() is IQqActions);
-        Check("IQqMessageSender 有内存替身", (object)new FakeQqMessageSender() is IQqMessageSender);
+        Check("IChatMessageSender 有内存替身", (object)new FakeQqMessageSender() is IChatMessageSender);
         Check("IJargonRepository 有内存替身", (object)new FakeJargonRepository() is IJargonRepository);
         Check("IEpisodeRepository 有内存替身", (object)new FakeEpisodeRepository() is IEpisodeRepository);
         Check("IPromptTemplateRepository 有内存替身", (object)new FakePromptTemplateRepository() is IPromptTemplateRepository);

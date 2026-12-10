@@ -11,9 +11,9 @@
 
 | 项 | 值 | 说明 |
 | --- | --- | --- |
-| 活跃文件 | `logs/qqchat.log` | 面板「运行日志」页与 `GET /zba/v1/logs`（及 `/logs/feed`）读取脱敏摘要 |
+| 活跃文件 | `logs/botagent.log` | 面板「运行日志」页与 `GET /zba/v1/logs`（及 `/logs/feed`）读取脱敏摘要 |
 | 滚动触发 | 单文件 ≥ **10 MiB** 或**跨天** | 两个条件谁先到都滚，滚动本身不改写内容 |
-| 归档名 | `qqchat-YYYY-MM-DD.log` → `qqchat-YYYY-MM-DD.log.gz` | 同一天滚多次会加 `-2`/`-3` 后缀，不覆盖 |
+| 归档名 | `botagent-YYYY-MM-DD.log` → `botagent-YYYY-MM-DD.log.gz` | 同一天滚多次会加 `-2`/`-3` 后缀，不覆盖 |
 | 保留期 | **7 天**（按天算，不是按份数） | 每天最多清理一次，删的是「最后写入时间早于 7 天前」的归档 |
 
 为什么是「按天」而不是「保留 N 份」：日志里有群聊正文（见 `AGENTS.md` 第 1 节），
@@ -50,7 +50,7 @@
 | 首次执行 | 启动后 **10 分钟**（避开重启风暴与升级窗口） |
 | 检查频率 | 每小时一次；同一天已成功就不再备 |
 | 备份手段 | `AppDatabase.VacuumIntoBackup`（`VACUUM INTO`，在线、不锁读） |
-| 产物位置 | `data/backups/qqchat_daily_YYYYMMDD_HHmmss_fff_xxxxxx.db` |
+| 产物位置 | `data/backups/botagent_daily_YYYYMMDD_HHmmss_fff_xxxxxx.db` |
 | 保留份数 | **最近 3 份**（按创建时间，超出即删） |
 | 结果记录 | `meta` 表两个键：`backup_last_success_utc_ms`、`backup_last_failure` |
 | 并发保护 | 同一时刻只跑一个（`RunOnce` 在 `_runGate` 锁内 + `IsRunning` 标记），定时器/面板按钮/重启后的新实例同时点火也只备一份 |
@@ -107,12 +107,12 @@ S60 因此对源库用「只读用途但 ReadWrite 打开」的方式查形状�
 线上手工恢复的顺序（与 `docs/operations/rollback-playbook.md` 一致）：
 
 ```sh
-docker compose stop qqchat
+docker compose stop botagent
 cd data
 cp botagent.db botagent.db.before-restore        # 先留档，别直接覆盖
-cp backups/qqchat_daily_<最新>.db botagent.db
+cp backups/botagent_daily_<最新>.db botagent.db
 cd ..
-docker compose start qqchat
+docker compose start botagent
 curl -s http://127.0.0.1:18245/healthz            # 期望 {"status":"ok","version":"x.y.z"}
 ```
 
@@ -122,7 +122,7 @@ curl -s http://127.0.0.1:18245/healthz            # 期望 {"status":"ok","versi
 
 | 服务 | 上限 | 理由 |
 | --- | --- | --- |
-| `qqchat` | `mem_limit: 768m`、`pids_limit: 512` | 机器 1 GB；留 200 MB 给系统与 NapCat，进程数上限防 fork 风暴 |
+| `botagent` | `mem_limit: 768m`、`pids_limit: 512` | 机器 1 GB；留 200 MB 给系统与 NapCat，进程数上限防 fork 风暴 |
 | `napcat` | `mem_limit: 512m` | 协议端偶尔为一张大图把 RSS 顶上去 |
 | `tts` | 不设 | 按需启停，不是常驻 |
 
@@ -134,7 +134,7 @@ curl -s http://127.0.0.1:18245/healthz            # 期望 {"status":"ok","versi
 docker compose config --no-interpolate | grep -E "^\s+(mem_limit|pids_limit)"
 ```
 
-顺带修掉一个一直藏着的坑：`qqchat` 服务块里原本有**两个 `volumes:` 键**（一个挂 docker.sock + /opt/qqchat，
+顺带修掉一个一直藏着的坑：`botagent` 服务块里原本有**两个 `volumes:` 键**（一个挂 docker.sock + /opt/botagent，
 一个挂 `./data:/data`），YAML 后者覆盖前者，于是「透过 docker 操作服务器」那两个挂载从来没生效过，
 而现代 `docker compose` 会把整份文件判成非法（重复键）。#121 把前一个块注释掉，语义与线上实际行为保持一致，
 `docker compose config` 现在 RC=0。要不要把特权挂载恢复、以及怎么划安全边界，留给 issue #131 定。

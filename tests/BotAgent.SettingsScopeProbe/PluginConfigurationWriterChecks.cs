@@ -317,8 +317,8 @@ internal static class PluginConfigurationWriterChecks
 
         internal Fixture(bool activate = true)
         {
-            foreach (var name in new[] { "BOTAGENT_MODEL", "QQCHAT_MODEL", "OPENAI_MODEL",
-                "BOTAGENT_BASE_URL", "QQCHAT_BASE_URL", "OPENAI_BASE_URL" })
+            foreach (var name in new[] { "BOTAGENT_MODEL", "OPENAI_MODEL",
+                "BOTAGENT_BASE_URL", "OPENAI_BASE_URL" })
                 Environment.SetEnvironmentVariable(name, null);
             var initial = new AppSettings { GroupInterjectionProbability = 0, Model = "synthetic-main", ModelBaseUrl = "https://example.com/v1" };
             new SettingsStore().Save(initial);

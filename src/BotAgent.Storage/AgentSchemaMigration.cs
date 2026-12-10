@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 namespace BotAgent.Adapters.Persistence;
 
-/// <summary>Phase A (v16), Phase B (v17), Phase C (v18), and Phase D (v19) forward schema migrations.</summary>
+/// <summary>Phase A (v16), Phase B (v17), Phase C (v18), Phase D (v19), and Naming Retirement (v20) forward schema migrations.</summary>
 internal static class AgentSchemaMigration
 {
     internal static void Apply(SqliteConnection connection)
@@ -16,6 +16,9 @@ internal static class AgentSchemaMigration
 
     internal static void ApplyV19(SqliteConnection connection)
         => ApplyEmbeddedScript(connection, "BotAgent.Schema.host.agent.18-19.up.sql", "agent_schema_v19_resource_missing", 19);
+
+    internal static void ApplyV20(SqliteConnection connection)
+        => ApplyEmbeddedScript(connection, "BotAgent.Schema.host.naming.19-20.up.sql", "naming_schema_v20_resource_missing", 20);
 
     private static void ApplyEmbeddedScript(SqliteConnection connection, string resourceName, string missingError, int version)
     {

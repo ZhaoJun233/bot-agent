@@ -9,7 +9,7 @@
     PI_SERVER_SSH        ssh 目标，如 ec2-user@example.com（或 ~/.ssh/config 里的别名）
     PI_SERVER_KEY        私钥路径（本机上的路径，**不是密钥内容**）
     PI_SERVER_SFTP_PORT  桥转发到服务器 sshd 的本地端口（默认 2222）
-所以 agent 里直接 `python tools/server-files.py ls /opt/qqchat` 就行，不用记参数。
+所以 agent 里直接 `python tools/server-files.py ls /opt/botagent` 就行，不用记参数。
 
 也可以显式传：--ssh / --key / --port（命令行优先于环境变量）。
 

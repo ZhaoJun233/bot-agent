@@ -43,25 +43,25 @@ public static class ResearchSettings
 
     private static readonly Field[] Fields =
     [
-        new(nameof(ResearchOptions.EnableLinkPreview), "链接预览", "boolean", "QQCHAT_LINK_PREVIEW",
+        new(nameof(ResearchOptions.EnableLinkPreview), "链接预览", "boolean", "BOTAGENT_LINK_PREVIEW",
             Defaults.EnableLinkPreview, LegacyIds.EnableLinkPreview),
-        new(nameof(ResearchOptions.EnableWebSearch), "联网搜索", "boolean", "QQCHAT_WEB_SEARCH",
+        new(nameof(ResearchOptions.EnableWebSearch), "联网搜索", "boolean", "BOTAGENT_WEB_SEARCH",
             Defaults.EnableWebSearch, LegacyIds.EnableWebSearch),
-        new(nameof(ResearchOptions.WebSearchUseModelSearch), "优先使用模型搜索", "boolean", "QQCHAT_SEARCH_USE_MODEL",
+        new(nameof(ResearchOptions.WebSearchUseModelSearch), "优先使用模型搜索", "boolean", "BOTAGENT_SEARCH_USE_MODEL",
             Defaults.WebSearchUseModelSearch, LegacyIds.WebSearchUseModelSearch),
-        new(nameof(ResearchOptions.WebSearchSources), "搜索源模板", "string", "QQCHAT_SEARCH_SOURCES",
+        new(nameof(ResearchOptions.WebSearchSources), "搜索源模板", "string", "BOTAGENT_SEARCH_SOURCES",
             Defaults.WebSearchSources, LegacyIds.WebSearchSources),
-        new(nameof(ResearchOptions.WebSearchMaxResults), "搜索结果数量", "number", "QQCHAT_SEARCH_MAX_RESULTS",
+        new(nameof(ResearchOptions.WebSearchMaxResults), "搜索结果数量", "number", "BOTAGENT_SEARCH_MAX_RESULTS",
             Defaults.WebSearchMaxResults, LegacyIds.WebSearchMaxResults, (1, 10)),
-        new(nameof(ResearchOptions.WebSearchCooldownSeconds), "搜索冷却（秒）", "number", "QQCHAT_SEARCH_COOLDOWN",
+        new(nameof(ResearchOptions.WebSearchCooldownSeconds), "搜索冷却（秒）", "number", "BOTAGENT_SEARCH_COOLDOWN",
             Defaults.WebSearchCooldownSeconds, LegacyIds.WebSearchCooldownSeconds, (0, 86400)),
-        new(nameof(ResearchOptions.WebSearchTimeoutSeconds), "搜索超时（秒）", "number", "QQCHAT_SEARCH_TIMEOUT",
+        new(nameof(ResearchOptions.WebSearchTimeoutSeconds), "搜索超时（秒）", "number", "BOTAGENT_SEARCH_TIMEOUT",
             Defaults.WebSearchTimeoutSeconds, LegacyIds.WebSearchTimeoutSeconds, (5, 60)),
-        new(nameof(ResearchOptions.WebSearchReadMaxChars), "读页截断长度", "number", "QQCHAT_SEARCH_READ_CHARS",
+        new(nameof(ResearchOptions.WebSearchReadMaxChars), "读页截断长度", "number", "BOTAGENT_SEARCH_READ_CHARS",
             Defaults.WebSearchReadMaxChars),
-        new(nameof(ResearchOptions.LinkPreviewTimeoutSeconds), "链接预览超时（秒）", "number", "QQCHAT_LINK_PREVIEW_TIMEOUT",
+        new(nameof(ResearchOptions.LinkPreviewTimeoutSeconds), "链接预览超时（秒）", "number", "BOTAGENT_LINK_PREVIEW_TIMEOUT",
             Defaults.LinkPreviewTimeoutSeconds, LegacyIds.LinkPreviewTimeoutSeconds, (2, 30)),
-        new(nameof(ResearchOptions.LinkPreviewMax), "链接预览数量", "number", "QQCHAT_LINK_PREVIEW_MAX",
+        new(nameof(ResearchOptions.LinkPreviewMax), "链接预览数量", "number", "BOTAGENT_LINK_PREVIEW_MAX",
             Defaults.LinkPreviewMax, LegacyIds.LinkPreviewMax, (0, 5))
     ];
 

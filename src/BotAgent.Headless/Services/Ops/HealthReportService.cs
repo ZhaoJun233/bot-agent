@@ -29,7 +29,7 @@ public sealed class HealthReportService : IDisposable
     private readonly BotIdentity _identity;
     private readonly BotScheduler _scheduler;
     private readonly VoiceUseCase _voice;
-    private readonly IQqChatSource _source;
+    private readonly IChatChannelSource _source;
     private readonly IHttpFetcher _http;
     private readonly IHostFacts _host;
     private readonly DatabaseBackupService? _backups;
@@ -44,7 +44,7 @@ public sealed class HealthReportService : IDisposable
         BotIdentity identity,
         BotScheduler scheduler,
         VoiceUseCase voice,
-        IQqChatSource source,
+        IChatChannelSource source,
         IHttpFetcher http,
         IHostFacts host,
         DatabaseBackupService? backups = null,

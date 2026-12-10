@@ -14,7 +14,7 @@ namespace BotAgent.Services.Qq;
 
 /// <summary>
 /// 多通道聚合：把「私域（NapCat）」与「官方（QQ 开放平台）」两个上行合成**一个**
-/// <see cref="IQqChatSource"/> 交给上层，上层照旧只认 (isGroup, targetId)。
+/// <see cref="IChatChannelSource"/> 交给上层，上层照旧只认 (isGroup, targetId)。
 ///
 /// 为什么要这层，而不是让 BotAgentHost 到处判断通道：
 ///   机器人的发送点有十几处（回复、分句、语音、表情包、点歌、戳一戳、面板代发…），
@@ -23,14 +23,14 @@ namespace BotAgent.Services.Qq;
 ///   见官方网关的 OfficialIdMap），与真实 QQ 号天然不重叠 —— 于是“这个号属于哪个通道”
 ///   从一个约定变成可判定的规则，发送点一行都不用改。
 ///
-/// 事件方向则相反：入站消息会在 <see cref="QqChatMessage.Channel"/> 上打标，
+/// 事件方向则相反：入站消息会在 <see cref="InboundChatMessage.Channel"/> 上打标，
 /// 上层用 <see cref="Channels.Key"/> 拼会话 key —— 会话隔离就是这么落地的。
 /// </summary>
-public sealed class ChannelRouter : IQqChatSource, IPlatformHistorySource, IChannelRegistry, IPlatformSourceOwner, IPlatformSourceRouter, IPlatformEventBus, IDisposable
+public sealed class ChannelRouter : IChatChannelSource, IPlatformHistorySource, IChannelRegistry, IPlatformSourceOwner, IPlatformSourceRouter, IPlatformEventBus, IDisposable
 {
-    private readonly List<IQqChatSource> _sources;
+    private readonly List<IChatChannelSource> _sources;
     private readonly Action<string>? _log;
-    private readonly ConcurrentDictionary<string, IQqChatSource> _byChannel = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, IChatChannelSource> _byChannel = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>学到的「目标 → 通道」（入站时记，重启后靠别名区间兜底）。</summary>
     private readonly ConcurrentDictionary<(bool IsGroup, long Id), string> _learned = new();
@@ -46,14 +46,14 @@ public sealed class ChannelRouter : IQqChatSource, IPlatformHistorySource, IChan
     private Func<PlatformContext, bool, long, string, bool>? _outboundAllowed;
     private readonly List<Action> _detachTrusted = new();
 
-    public ChannelRouter(IEnumerable<IQqChatSource> sources, Action<string>? log = null)
+    public ChannelRouter(IEnumerable<IChatChannelSource> sources, Action<string>? log = null)
         : this(sources, log, null, null) { }
 
-    public ChannelRouter(IEnumerable<IQqChatSource> sources, IPlatformRegistry registry,
+    public ChannelRouter(IEnumerable<IChatChannelSource> sources, IPlatformRegistry registry,
         PlatformDriverOperations drivers, Action<string>? log = null, Func<IPlatformAdapter, bool>? identityIsCurrent = null)
         : this(sources, log, registry, drivers, identityIsCurrent) { }
 
-    private ChannelRouter(IEnumerable<IQqChatSource> sources, Action<string>? log,
+    private ChannelRouter(IEnumerable<IChatChannelSource> sources, Action<string>? log,
         IPlatformRegistry? registry, PlatformDriverOperations? drivers, Func<IPlatformAdapter, bool>? identityIsCurrent = null)
     {
         _sources = [.. sources.Where(s => s is not null)];
@@ -86,11 +86,11 @@ public sealed class ChannelRouter : IQqChatSource, IPlatformHistorySource, IChan
     /// <summary>路由器本身不是一个「通道」—— 判渠道请用 <see cref="Channels.ChannelOf(string?)"/> 或消息上的 Channel。</summary>
     public string Channel => Channels.Private;
 
-    public event Action<QqChatMessage>? MessageReceived;
+    public event Action<InboundChatMessage>? MessageReceived;
 
-    public event Action<QqPokeEvent>? Poked;
+    public event Action<ChannelPokeEvent>? Poked;
 
-    public event Action<QqRecallEvent>? MessageRecalled;
+    public event Action<ChannelRecallEvent>? MessageRecalled;
 
     public event Action<bool>? ConnectionChanged;
 
@@ -124,9 +124,9 @@ public sealed class ChannelRouter : IQqChatSource, IPlatformHistorySource, IChan
 
     // ---------- 通道台账（面板分块、命令过滤都靠它）----------
 
-    public IReadOnlyList<IQqChatSource> Sources => _sources;
+    public IReadOnlyList<IChatChannelSource> Sources => _sources;
 
-    public IQqChatSource? Get(string channel)
+    public IChatChannelSource? Get(string channel)
         => _byChannel.TryGetValue(channel, out var src) ? src : null;
 
     public bool IsEnabled(string channel) => _byChannel.ContainsKey(channel);
@@ -152,7 +152,7 @@ public sealed class ChannelRouter : IQqChatSource, IPlatformHistorySource, IChan
 
     // ---------- 入站：打上通道标签再往上走 ----------
 
-    private (IPlatformAdapter Adapter, PlatformDriverRegistration Driver)? Binding(IQqChatSource source)
+    private (IPlatformAdapter Adapter, PlatformDriverRegistration Driver)? Binding(IChatChannelSource source)
     {
         var matches = _platformRegistry!.Adapters.Where(adapter => ReferenceEquals(adapter, source)
             || adapter is IPlatformSourceBinding binding && ReferenceEquals(binding.Source, source)).Take(2).ToArray();
@@ -163,7 +163,7 @@ public sealed class ChannelRouter : IQqChatSource, IPlatformHistorySource, IChan
         return driver is not null && ReferenceEquals(driver.Adapter, adapter) ? (adapter, driver) : null;
     }
 
-    private PlatformSourceLease? Capture(IQqChatSource source, MessageRef? trigger = null)
+    private PlatformSourceLease? Capture(IChatChannelSource source, MessageRef? trigger = null)
     {
         var binding = Binding(source);
         if (binding is not { } bound) return null;
@@ -184,7 +184,7 @@ public sealed class ChannelRouter : IQqChatSource, IPlatformHistorySource, IChan
         return matches.Length == 1 ? Capture(matches[0]) : null;
     }
 
-    private bool MatchesConversation(IQqChatSource source, ConversationId conversation)
+    private bool MatchesConversation(IChatChannelSource source, ConversationId conversation)
     {
         if (Binding(source) is not { } binding) return false;
         var context = binding.Adapter.Context;
@@ -197,10 +197,10 @@ public sealed class ChannelRouter : IQqChatSource, IPlatformHistorySource, IChan
         return string.Equals(context.AccountScope, conversation.AccountScope, StringComparison.Ordinal);
     }
 
-    string? IPlatformSourceOwner.ConversationKey(QqChatMessage message, Func<string, bool> exists)
+    string? IPlatformSourceOwner.ConversationKey(InboundChatMessage message, Func<string, bool> exists)
         => ConversationKey(message, exists);
 
-    public string? ConversationKey(QqChatMessage message, Func<string, bool> exists)
+    public string? ConversationKey(InboundChatMessage message, Func<string, bool> exists)
     {
         var lease = PlatformSourceExecution.Current;
         if (lease is null || !ReferenceEquals(lease.Owner, this) || !lease.IsCurrent) return null;
@@ -240,12 +240,12 @@ public sealed class ChannelRouter : IQqChatSource, IPlatformHistorySource, IChan
         return long.TryParse(conversation.NativeTargetId, out var id) && id > 0 ? (isGroup, id) : (false, 0);
     }
 
-    private void SubscribeTrusted(IQqChatSource source)
+    private void SubscribeTrusted(IChatChannelSource source)
     {
         var bound = Binding(source) ?? throw new ArgumentException("source_adapter_binding_required");
         if (bound.Adapter is not IPlatformInboundChatSource rich)
             throw new ArgumentException("source_rich_binding_required");
-        void Message(QqChatMessage legacy, InboundMessage native)
+        void Message(InboundChatMessage legacy, InboundMessage native)
         {
             PlatformSourceLease? lease;
             PlatformInboundEnvelope envelope;
@@ -263,14 +263,14 @@ public sealed class ChannelRouter : IQqChatSource, IPlatformHistorySource, IChan
             using var scope = PlatformSourceExecution.Enter(lease);
             MessageReceived?.Invoke(legacy with { Channel = channel, Envelope = envelope, SourceLifetime = lease.Lifetime });
         }
-        void Poke(QqPokeEvent value)
+        void Poke(ChannelPokeEvent value)
         {
             var lease = Capture(source);
             if (lease is null) return;
             using var scope = PlatformSourceExecution.Enter(lease);
             Poked?.Invoke(value with { Channel = source.Channel, Origin = lease.Origin, SourceLifetime = lease.Lifetime });
         }
-        void Recall(QqRecallEvent value)
+        void Recall(ChannelRecallEvent value)
         {
             var lease = Capture(source);
             if (lease is null) return;
@@ -328,7 +328,7 @@ public sealed class ChannelRouter : IQqChatSource, IPlatformHistorySource, IChan
             bound.Adapter.EventReceived -= DispatchPlatformEvent; });
     }
 
-    private void OnMessage(QqChatMessage msg)
+    private void OnMessage(InboundChatMessage msg)
     {
         // 归一上行标签；显式未知通道必须在学习路由或转发前拒绝。
         // 空标签仍按旧 OneBot 私域通道处理。
@@ -344,13 +344,13 @@ public sealed class ChannelRouter : IQqChatSource, IPlatformHistorySource, IChan
             : msg with { Channel = channel });
     }
 
-    private void OnPoked(QqPokeEvent evt)
+    private void OnPoked(ChannelPokeEvent evt)
     {
         var channel = ResolveChannel(evt.IsGroup, evt.GroupId);
         Poked?.Invoke(evt with { Channel = channel });
     }
 
-    private void OnRecall(QqRecallEvent evt)
+    private void OnRecall(ChannelRecallEvent evt)
     {
         var channel = ResolveChannel(evt.IsGroup, evt.GroupId);
         MessageRecalled?.Invoke(evt with { Channel = channel });
@@ -409,7 +409,7 @@ public sealed class ChannelRouter : IQqChatSource, IPlatformHistorySource, IChan
         _outboundAllowed = authorize ?? throw new ArgumentNullException(nameof(authorize));
     }
 
-    private IQqChatSource? Resolve(bool isGroup, long id, string feature = "text")
+    private IChatChannelSource? Resolve(bool isGroup, long id, string feature = "text")
     {
         if (_disposed) return null;
         if (PlatformSourceExecution.Current is { } lease)
@@ -468,10 +468,10 @@ public sealed class ChannelRouter : IQqChatSource, IPlatformHistorySource, IChan
         => Resolve(true, groupId)?.GetGroupNameAsync(groupId, ct) ?? Task.FromResult<string?>(null);
 
     /// <summary>群历史补录也按目标号路由；通道不支持该能力时返回空表（上层据此跳过补录）。</summary>
-    public Task<List<QqChatMessage>> GetGroupMsgHistoryAsync(long groupId, int count = 20, CancellationToken ct = default)
+    public Task<List<InboundChatMessage>> GetGroupMsgHistoryAsync(long groupId, int count = 20, CancellationToken ct = default)
         => Resolve(true, groupId) is IPlatformHistorySource source
             ? source.GetGroupMsgHistoryAsync(groupId, count, ct)
-            : Task.FromResult(new List<QqChatMessage>());
+            : Task.FromResult(new List<InboundChatMessage>());
 
     public Task<GroupMemberInfo?> GetGroupMemberInfoAsync(long groupId, long userId, CancellationToken ct = default)
         => Resolve(true, groupId)?.GetGroupMemberInfoAsync(groupId, userId, ct) ?? Task.FromResult<GroupMemberInfo?>(null);
@@ -493,7 +493,7 @@ public sealed class ChannelRouter : IQqChatSource, IPlatformHistorySource, IChan
             ? lease.Source.FetchCustomFacesAsync(count, ct) : Task.FromResult(new List<string>());
     }
 
-    private IQqChatSource? ResolveRead(string feature, long messageId)
+    private IChatChannelSource? ResolveRead(string feature, long messageId)
     {
         if (_platformRegistry is null) return Resolve(false, messageId, feature);
         if (PlatformSourceExecution.Current is not { IsCurrent: true } lease || !ReferenceEquals(lease.Owner, this)
@@ -558,13 +558,13 @@ public sealed class ChannelRouter : IQqChatSource, IPlatformHistorySource, IChan
 
 /// <summary>
 /// 「这台机器人有哪些上行通道」的只读台账：面板分块、状态条、`//status` 都从这里问。
-/// 单通道部署时由网关自己实现（<see cref="IQqChatSource"/> 的默认实现就是“只有我自己”）。
+/// 单通道部署时由网关自己实现（<see cref="IChatChannelSource"/> 的默认实现就是“只有我自己”）。
 /// </summary>
 public interface IChannelRegistry
 {
-    IReadOnlyList<IQqChatSource> Sources { get; }
+    IReadOnlyList<IChatChannelSource> Sources { get; }
 
-    IQqChatSource? Get(string channel);
+    IChatChannelSource? Get(string channel);
 
     bool IsEnabled(string channel);
 }

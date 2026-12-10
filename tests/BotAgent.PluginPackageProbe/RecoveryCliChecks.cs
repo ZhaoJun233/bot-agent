@@ -42,7 +42,6 @@ internal static class RecoveryCliChecks
             foreach (var argument in new[] { current, "--check-plugin-state", packages, "--candidate", candidate })
                 start.ArgumentList.Add(argument);
             start.Environment["BOTAGENT_DATA_DIR"] = forbiddenRuntime;
-            start.Environment["QQCHAT_DATA_DIR"] = forbiddenRuntime;
             using var process = Process.Start(start)!;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             var output = process.StandardOutput.ReadToEndAsync(timeout.Token);

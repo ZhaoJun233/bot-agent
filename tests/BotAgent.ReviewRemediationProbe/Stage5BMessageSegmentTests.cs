@@ -178,7 +178,7 @@ internal static class Stage5BMessageSegmentTests
         var obBox = new SettingsBox(new AppSettings());
         var obTransport = new FakeOneBotTransport();
         using var obGateway = new OneBotGateway(obBox, transportFactory: _ => obTransport) { SelfIdHint = 10001 };
-        using var obAdapter = new QqChatSourcePlatformAdapter(
+        using var obAdapter = new ChannelSourcePlatformAdapter(
             obGateway, new PlatformContext(PlatformId.QqPrivate, AccountScope.Legacy), PlatformCapabilities.QqOneBot, "QQ私域", "私域");
 
         var obInbound = new List<InboundMessage>();
@@ -383,7 +383,7 @@ internal static class Stage5BMessageSegmentTests
 
         var localSource = new LocalChannelSource();
         var localCtx = new PlatformContext(PlatformId.Local, AccountScope.Legacy);
-        using var localAdapter = new QqChatSourcePlatformAdapter(localSource, localCtx, PlatformCapabilities.Local, "本地", "本地");
+        using var localAdapter = new ChannelSourcePlatformAdapter(localSource, localCtx, PlatformCapabilities.Local, "本地", "本地");
         await localSource.StartAsync();
         await localAdapter.StartAsync();
 
@@ -413,7 +413,7 @@ internal static class Stage5BMessageSegmentTests
             && localSource.Outbox.Count == 1
             && localSource.Outbox[0].Text.Contains("日落图", StringComparison.Ordinal)
             && localSource.Outbox[0].Text.Contains("早安", StringComparison.Ordinal),
-            "QqChatSourcePlatformAdapter + MessageSegmentDegrader declaratively degrade unsupported segments to readable text");
+            "ChannelSourcePlatformAdapter + MessageSegmentDegrader declaratively degrade unsupported segments to readable text");
 
         var auditLog = new List<AuditEvent>();
         var audit = new TestAuditChain(auditLog);
@@ -531,7 +531,6 @@ internal static class Stage5BMessageSegmentTests
         var root = Path.Combine(Path.GetTempPath(), "botagent-5b-db-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
         ClockBindings.InitializeStorage();
         ClockBindings.InitializeEngine();
 
@@ -587,8 +586,8 @@ internal static class Stage5BMessageSegmentTests
             StorageDatabase.Initialize(dbPath);
             var userVer = StorageDatabase.Scalar<long>("PRAGMA user_version;");
             var cols = StorageDatabase.Query("PRAGMA table_info(messages);", r => r.GetString(1));
-            Check(userVer == 19 && cols.Contains("segments_json"),
-                "Initialize upgrades legacy v15 messages table idempotently to v19");
+            Check(userVer == 20 && cols.Contains("segments_json"),
+                "Initialize upgrades legacy v15 messages table idempotently to v20");
 
             var store = new StorageConvStore();
             var loaded = store.LoadAsync();

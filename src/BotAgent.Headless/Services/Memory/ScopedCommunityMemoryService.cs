@@ -80,7 +80,7 @@ public sealed class ScopedCommunityMemoryService : ITurnContextContributor, ICon
     public static string BuildCompositeScope(DriverKey driver, string sourceKey)
         => $"{EscapeScopeSegment(driver.PlatformId)}|{EscapeScopeSegment(driver.AccountScope)}|{EscapeScopeSegment(driver.InstanceId)}|{EscapeScopeSegment(sourceKey)}";
 
-    public void ObserveInbound(QqChatMessage msg, string sourceKey)
+    public void ObserveInbound(InboundChatMessage msg, string sourceKey)
     {
         if (string.IsNullOrWhiteSpace(sourceKey) || string.IsNullOrWhiteSpace(msg.Text)) return;
         if (MessageMarkers.IsAside(msg.Text)) return;
@@ -395,7 +395,7 @@ public sealed class ScopedCommunityMemoryService : ITurnContextContributor, ICon
         return new(driver, null, BuildCompositeScope(driver, sourceKey));
     }
 
-    private DriverKey ResolveDriver(QqChatMessage msg, string sourceKey)
+    private DriverKey ResolveDriver(InboundChatMessage msg, string sourceKey)
     {
         if (UnifiedMemoryTurn.AttestedContext(msg.Envelope) is { } attested)
             return attested.Driver;

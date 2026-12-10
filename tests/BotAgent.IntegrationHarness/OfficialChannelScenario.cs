@@ -72,31 +72,31 @@ public static partial class Program
 
         Dictionary<string, string> BotEnv(string dir, string officialWhitelistGroups = "") => new()
         {
-            ["QQCHAT_DATA_DIR"] = dir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = $"{privateGroup},{privateFriend}",
-            ["QQCHAT_STICKERS"] = "0",
-            ["QQCHAT_WEB_SEARCH"] = "0",
-            ["QQCHAT_SPLIT_REPLIES"] = "1",   // 分句：用来验证同一条消息的多次回复 msg_seq 递增
-            ["QQCHAT_SEGMENT_DELAY_MS"] = "100",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_HEALTH_BIND"] = "127.0.0.1",   // 测试不需要 + 通配绑定（Windows 还要 URL ACL）
-            ["QQCHAT_ENABLE_VOICE"] = "1",
-            ["QQCHAT_VOICE"] = "zh_CN-huayan-medium",
-            ["QQCHAT_VOICE_MAX_CHARS"] = "40",
-            ["QQCHAT_TTS_URL"] = tts.BaseUrl,
-            ["QQCHAT_OFFICIAL"] = "1",
-            ["QQCHAT_OFFICIAL_APP_ID"] = "100000001",
-            ["QQCHAT_OFFICIAL_APP_SECRET"] = "test-secret-not-real",
-            ["QQCHAT_OFFICIAL_API_BASE"] = official.HttpBase,
-            ["QQCHAT_OFFICIAL_TOKEN_URL"] = official.TokenUrl,
-            ["QQCHAT_OFFICIAL_SANDBOX"] = "1",
-            ["QQCHAT_OFFICIAL_WHITELIST_GROUPS"] = officialWhitelistGroups,
+            ["BOTAGENT_DATA_DIR"] = dir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = $"{privateGroup},{privateFriend}",
+            ["BOTAGENT_STICKERS"] = "0",
+            ["BOTAGENT_WEB_SEARCH"] = "0",
+            ["BOTAGENT_SPLIT_REPLIES"] = "1",   // 分句：用来验证同一条消息的多次回复 msg_seq 递增
+            ["BOTAGENT_SEGMENT_DELAY_MS"] = "100",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_HEALTH_BIND"] = "127.0.0.1",   // 测试不需要 + 通配绑定（Windows 还要 URL ACL）
+            ["BOTAGENT_ENABLE_VOICE"] = "1",
+            ["BOTAGENT_VOICE"] = "zh_CN-huayan-medium",
+            ["BOTAGENT_VOICE_MAX_CHARS"] = "40",
+            ["BOTAGENT_TTS_URL"] = tts.BaseUrl,
+            ["BOTAGENT_OFFICIAL"] = "1",
+            ["BOTAGENT_OFFICIAL_APP_ID"] = "100000001",
+            ["BOTAGENT_OFFICIAL_APP_SECRET"] = "test-secret-not-real",
+            ["BOTAGENT_OFFICIAL_API_BASE"] = official.HttpBase,
+            ["BOTAGENT_OFFICIAL_TOKEN_URL"] = official.TokenUrl,
+            ["BOTAGENT_OFFICIAL_SANDBOX"] = "1",
+            ["BOTAGENT_OFFICIAL_WHITELIST_GROUPS"] = officialWhitelistGroups,
         };
 
         using var bot = StartBot(BotEnv(dataDir));

@@ -145,7 +145,6 @@ internal static class WhitelistMigrationTests
     private static int RunChild(string root, string phase, bool explicitPrivate)
     {
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
         FileLog.WriteToFile = false;
         FileLog.Verbose = false;
         try

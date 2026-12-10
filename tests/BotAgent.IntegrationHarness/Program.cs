@@ -68,11 +68,11 @@ public static partial class Program
         {
             RunPortSelectionChecks();
             // 可选：只跑指定场景，方便定点迭代。例：
-            //   $env:QQCHAT_IT_ONLY='s16'; dotnet ...\BotAgent.IntegrationHarness.dll
+            //   $env:BOTAGENT_IT_ONLY='s16'; dotnet ...\BotAgent.IntegrationHarness.dll
             // 留空 = 全量。
             // 注意：这里必须传「方法组」而不是调用结果。
             // 写成 `await scenario("s1", RunS1Async())` 会先把所有场景启动起来再挑选要等谁 ——
-            // 结果就是 QQCHAT_IT_ONLY 形同虚设：其余场景在后台并发跑，抢端口、留僵尸进程。
+            // 结果就是 BOTAGENT_IT_ONLY 形同虚设：其余场景在后台并发跑，抢端口、留僵尸进程。
             async Task Scenario(string tag, Func<Task> run)
             {
                 if (ShouldRun(tag))
@@ -225,21 +225,21 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = "99999",
-            ["QQCHAT_PERSONA"] = "你是群里的技术宅「阿宅」，说话简短带点吐槽。",
-            ["QQCHAT_SEGMENT_DELAY_MS"] = "10",
-            ["QQCHAT_HEALTH_PORT"] = "18011",
-            ["QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "1",
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = "99999",
+            ["BOTAGENT_PERSONA"] = "你是群里的技术宅「阿宅」，说话简短带点吐槽。",
+            ["BOTAGENT_SEGMENT_DELAY_MS"] = "10",
+            ["BOTAGENT_HEALTH_PORT"] = "18011",
+            ["BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "1",
             // 管理员 11:32 撞上的那个坑：聊天请求被 60 秒 HttpClient 超时砍掉、整轮丢掉。
             // 这里把超时调成 4 秒（测试不必真等几分钟）：慢上游应该“退让重试一次”而不是直接丢。
-            ["QQCHAT_MODEL_TIMEOUT_SECONDS"] = "4"
+            ["BOTAGENT_MODEL_TIMEOUT_SECONDS"] = "4"
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
@@ -525,15 +525,15 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(40));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = "99999", // 只允许 99999
-            ["QQCHAT_HEALTH_PORT"] = "0"
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = "99999", // 只允许 99999
+            ["BOTAGENT_HEALTH_PORT"] = "0"
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
@@ -572,17 +572,17 @@ public static partial class Program
 
         using var bot2 = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir2,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST_GROUPS"] = groupOnly.ToString(),
-            ["QQCHAT_WHITELIST_PRIVATES"] = friendOnly.ToString(),
+            ["BOTAGENT_DATA_DIR"] = dataDir2,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST_GROUPS"] = groupOnly.ToString(),
+            ["BOTAGENT_WHITELIST_PRIVATES"] = friendOnly.ToString(),
             // 故意不填旧的共用名单：验证新字段自己就够（不再需要回落）
-            ["QQCHAT_HEALTH_PORT"] = "0"
+            ["BOTAGENT_HEALTH_PORT"] = "0"
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot2);
@@ -643,15 +643,15 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(40));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = "99999",
-            ["QQCHAT_HEALTH_PORT"] = "0"
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = "99999",
+            ["BOTAGENT_HEALTH_PORT"] = "0"
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
@@ -686,17 +686,17 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(40));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = "99999",
-            ["QQCHAT_SPLIT_REPLIES"] = "1",
-            ["QQCHAT_SEGMENT_DELAY_MS"] = "10",
-            ["QQCHAT_HEALTH_PORT"] = "0"
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = "99999",
+            ["BOTAGENT_SPLIT_REPLIES"] = "1",
+            ["BOTAGENT_SEGMENT_DELAY_MS"] = "10",
+            ["BOTAGENT_HEALTH_PORT"] = "0"
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
@@ -779,15 +779,15 @@ public static partial class Program
 
         var env = new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ForwardWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"ws://127.0.0.1:{protocolPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = "*", // 通配：接收全部
-            ["QQCHAT_HEALTH_PORT"] = healthPort.ToString(),
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ForwardWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"ws://127.0.0.1:{protocolPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = "*", // 通配：接收全部
+            ["BOTAGENT_HEALTH_PORT"] = healthPort.ToString(),
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         };
 
@@ -884,9 +884,9 @@ public static partial class Program
 
     /// <summary>
     /// 只启动 mock（监听 0.0.0.0），对「外部已在运行的机器人」发消息并断言。
-    /// 用法：先在容器里跑 qqchat，指向 host.docker.internal 上的 mock：
-    ///   QQCHAT_BASE_URL=http://host.docker.internal:17899/v1
-    ///   QQCHAT_ONEBOT_URL=ws://host.docker.internal:13099
+    /// 用法：先在容器里跑 botagent，指向 host.docker.internal 上的 mock：
+    ///   BOTAGENT_BASE_URL=http://host.docker.internal:17899/v1
+    ///   BOTAGENT_QQ_ONEBOT_URL=ws://host.docker.internal:13099
     /// 然后执行：dotnet ... --serve-external
     /// </summary>
     private static async Task<int> RunExternalAsync()
@@ -916,7 +916,7 @@ public static partial class Program
         Check("容器里的机器人已连上协议端", connected);
         if (!connected)
         {
-            Console.WriteLine("  · 提示：确认机器人已启动且 QQCHAT_ONEBOT_URL 指向本 mock");
+            Console.WriteLine("  · 提示：确认机器人已启动且 BOTAGENT_QQ_ONEBOT_URL 指向本 mock");
             return _failed == 0 ? 0 : 1;
         }
 
@@ -955,11 +955,11 @@ public static partial class Program
     {
         Section("S7 发言适合度阈值真正生效（代码侧拦截）");
 
-        const int openAiPort = 17806;
-        const int botWsPort = 13016;
+        var openAiPort = FreePort(17806);
+        var botWsPort = FreePort(13016);
         var dataDir = NewDataDir("s7");
 
-        using var openAi = new MockOpenAi(openAiPort);
+        using var openAi = new MockOpenAi(openAiPort) { ResponseDelayMs = 1500 };
         openAi.Start();
         openAi.EnqueueReply("""{"suitability": 5, "reply": "低分不该发出去"}""");   // 低于阈值 10
         openAi.EnqueueReply("""{"suitability": 90, "reply": "高分应该发出去"}""");  // 高于阈值
@@ -969,16 +969,16 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = "99999",
-            ["QQCHAT_SUITABILITY_THRESHOLD"] = "10",
-            ["QQCHAT_HEALTH_PORT"] = "0"
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = "99999",
+            ["BOTAGENT_SUITABILITY_THRESHOLD"] = "10",
+            ["BOTAGENT_HEALTH_PORT"] = "0"
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
@@ -987,19 +987,22 @@ public static partial class Program
         await protocol.ConnectReverseAsync($"ws://127.0.0.1:{botWsPort}", cts.Token);
         await protocol.WaitForActionAsync("get_login_info", TimeSpan.FromSeconds(10));
 
-        async Task SendAsync(string text, long mid, bool mention = true)
+        async Task SendAsync(string text, long mid, int expectedSends, bool mention = true)
         {
-            await protocol.SendGroupMessageAsync(99999, 20002, "老王", text, mid, mentionBot: mention, ct: cts.Token);
-            await Task.Delay(1200);
+            await protocol.SendGroupMessageAsync(99999, 20002, "群友A", text, mid, mentionBot: mention, ct: cts.Token);
+            // The next input can preempt a turn. Observe this turn's terminal decision before advancing the scripted replies.
+            var completed = expectedSends == 0
+                ? await WaitForLogLineAsync(bot, "适合度不足 → 沉默", TimeSpan.FromSeconds(20)) is not null
+                : await protocol.WaitForActionAsync("send_group_msg", TimeSpan.FromSeconds(20), skip: expectedSends - 1) is not null;
+            Check($"S7 第 {mid - 8000} 轮在下一条输入前完成", completed);
         }
 
         // 低分沉默只适用于“没在跟你说话”的闲聊（群里自说自话）：
         // 被 @ 的时候不能沉默 —— 2026-09-16 管理员反馈“直接跟我说话它也不理”，就是这一条。
-        await SendAsync("第一句", 8001, mention: false);   // 模型自评 5  → 没点名，必须沉默
-        await SendAsync("第二句", 8002);   // 模型自评 90 → 必须发言
-        await SendAsync("第三句", 8003);   // 非 JSON 文本 → 必须发言
-        await SendAsync("第四句", 8004);   // 模型自评 5 但 @ 了机器人 → 必须发言（被点名必答）
-        await Task.Delay(2000);
+        await SendAsync("第一句", 8001, 0, mention: false);   // 模型自评 5  → 没点名，必须沉默
+        await SendAsync("第二句", 8002, 1);   // 模型自评 90 → 必须发言
+        await SendAsync("第三句", 8003, 2);   // 非 JSON 文本 → 必须发言
+        await SendAsync("第四句", 8004, 3);   // 模型自评 5 但 @ 了机器人 → 必须发言（被点名必答）
 
         var sends = protocol.ActionsReceived
             .Where(a => a["action"]?.GetValue<string>() == "send_group_msg")
@@ -1043,18 +1046,18 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = $"{groupA},{groupB}",
-            ["QQCHAT_MAX_CONTEXT"] = "5",          // 上下文只留 5 条 → 更早的才进档案
-            ["QQCHAT_PROFILE_LINES"] = "20",
-            ["QQCHAT_PROFILE_CHARS"] = "100000",
-            ["QQCHAT_HEALTH_PORT"] = "0"
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = $"{groupA},{groupB}",
+            ["BOTAGENT_MAX_CONTEXT"] = "5",          // 上下文只留 5 条 → 更早的才进档案
+            ["BOTAGENT_PROFILE_LINES"] = "20",
+            ["BOTAGENT_PROFILE_CHARS"] = "100000",
+            ["BOTAGENT_HEALTH_PORT"] = "0"
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
@@ -1138,21 +1141,20 @@ public static partial class Program
         var dataDir = NewDataDir("s9");
         var env = new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = $"http://127.0.0.1:{openAiPort}/v1",
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_MAX_CONTEXT"] = "4",
-            ["QQCHAT_MAX_MEMBER_MESSAGES"] = "200",
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = $"http://127.0.0.1:{openAiPort}/v1",
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_MAX_CONTEXT"] = "4",
             // 故意启用旧配置并跨越阈值：ADR-0004 §8.2(8) 禁止未授权自动摘要。
-            ["QQCHAT_PROFILE_SUMMARY"] = "1",
-            ["QQCHAT_PROFILE_SUMMARY_THRESHOLD"] = "5",
-            ["QQCHAT_PROFILE_SUMMARY_INTERVAL"] = "3",
-            ["QQCHAT_HEALTH_PORT"] = "0"
+            ["BOTAGENT_PROFILE_SUMMARY"] = "1",
+            ["BOTAGENT_PROFILE_SUMMARY_THRESHOLD"] = "5",
+            ["BOTAGENT_PROFILE_SUMMARY_INTERVAL"] = "3",
+            ["BOTAGENT_HEALTH_PORT"] = "0"
         };
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
         using var openAi = new MockOpenAi(openAiPort);
@@ -1219,8 +1221,8 @@ public static partial class Program
     {
         Section("S10 模型输出解析（浮点评分 / 残缺 JSON / 带花括号的纯文本）");
 
-        const int openAiPort = 17809;
-        const int botWsPort = 13019;
+        var openAiPort = FreePort(17809);
+        var botWsPort = FreePort(13019);
         const long groupId = 66661;
         var dataDir = NewDataDir("s10");
 
@@ -1260,16 +1262,16 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_SPLIT_REPLIES"] = "0", // 避免分句干扰逐条断言
-            ["QQCHAT_HEALTH_PORT"] = "0"
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_SPLIT_REPLIES"] = "0", // 避免分句干扰逐条断言
+            ["BOTAGENT_HEALTH_PORT"] = "0"
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
@@ -1282,7 +1284,13 @@ public static partial class Program
         {
             // i=4 是“浮点评分 3.5 → 低于阈值该沉默”那条：**不能带 @**，否则按“被点名必答”会被发出去
             await protocol.SendGroupMessageAsync(groupId, 30003, "小明", $"第{i}个测试输入", 9100 + i, mentionBot: i != 4, ct: cts.Token);
-            await Task.Delay(700);
+            if (i == 0)
+            {
+                // The next fixture is deliberately silent; it must not supersede the first turn during cold start.
+                var first = await protocol.WaitForActionAsync("send_group_msg", TimeSpan.FromSeconds(20));
+                Check("首轮独立完成浮点评分回复", first is not null && MessageText(first) == "浮点评分也要正常发出");
+            }
+            else await Task.Delay(700, cts.Token);
         }
 
         await Task.Delay(2500);
@@ -1357,19 +1365,19 @@ public static partial class Program
 
         var env = new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = $"http://127.0.0.1:{openAiPort}/v1",
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_MAX_MESSAGES"] = "20", // 故意很小：让序号超出恢复后的计数
-            ["QQCHAT_PROFILE_SUMMARY"] = "1",
-            ["QQCHAT_PROFILE_SUMMARY_THRESHOLD"] = "5",
-            ["QQCHAT_PROFILE_SUMMARY_INTERVAL"] = "3",
-            ["QQCHAT_HEALTH_PORT"] = "0"
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = $"http://127.0.0.1:{openAiPort}/v1",
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_MAX_MESSAGES"] = "20", // 故意很小：让序号超出恢复后的计数
+            ["BOTAGENT_PROFILE_SUMMARY"] = "1",
+            ["BOTAGENT_PROFILE_SUMMARY_THRESHOLD"] = "5",
+            ["BOTAGENT_PROFILE_SUMMARY_INTERVAL"] = "3",
+            ["BOTAGENT_HEALTH_PORT"] = "0"
         };
 
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(6));
@@ -1518,20 +1526,20 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_MAX_CONTEXT"] = "5",    // 窗口很小 → 补录历史不会出现在上下文里
-            ["QQCHAT_PROFILE_LINES"] = "20",
-            ["QQCHAT_PROFILE_CHARS"] = "100000",
-            ["QQCHAT_PROFILE_SUMMARY"] = "0", // 关掉画像，纯看原文注入
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_PANEL_TOKEN"] = panelToken
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_MAX_CONTEXT"] = "5",    // 窗口很小 → 补录历史不会出现在上下文里
+            ["BOTAGENT_PROFILE_LINES"] = "20",
+            ["BOTAGENT_PROFILE_CHARS"] = "100000",
+            ["BOTAGENT_PROFILE_SUMMARY"] = "0", // 关掉画像，纯看原文注入
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_PANEL_TOKEN"] = panelToken
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
@@ -1662,18 +1670,18 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_PROFILE_LINES"] = "20",
-            ["QQCHAT_PROFILE_CHARS"] = "100000",
-            ["QQCHAT_PROFILE_SUMMARY"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = "0"
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_PROFILE_LINES"] = "20",
+            ["BOTAGENT_PROFILE_CHARS"] = "100000",
+            ["BOTAGENT_PROFILE_SUMMARY"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = "0"
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
@@ -1730,16 +1738,16 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_CONCURRENCY"] = "1",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_CONCURRENCY"] = "1",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
@@ -1809,18 +1817,18 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(4));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_PROFILE_SUMMARY"] = "0",        // 一开始关着
-            ["QQCHAT_PROFILE_SUMMARY_INTERVAL"] = "0",
-            ["QQCHAT_MAX_MESSAGES"] = "200",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_PROFILE_SUMMARY"] = "0",        // 一开始关着
+            ["BOTAGENT_PROFILE_SUMMARY_INTERVAL"] = "0",
+            ["BOTAGENT_MAX_MESSAGES"] = "200",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
@@ -1894,9 +1902,9 @@ public static partial class Program
     {
         Section("S16 协议端连着但账号掉线 → 面板必须说实话");
 
-        const int openAiPort = 17815;
-        const int botWsPort = 13025;
-        const int panelPort = 18088;
+        var openAiPort = FreePort(17815);
+        var botWsPort = FreePort(13025);
+        var panelPort = FreePort(18088);
         const long groupId = 66667;
         var dataDir = NewDataDir("s16");
 
@@ -1912,15 +1920,15 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString()
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString()
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);
@@ -1940,9 +1948,15 @@ public static partial class Program
 
         // 模拟被顶下线：连接一切正常，只是账号离线
         protocol.AccountOnline = false;
-
-        // 等一轮探测（定时器 8 秒首探 / 30 秒周期）
-        await Task.Delay(12000);
+        var beforeProbe = protocol.ActionsReceived.Count(action => action["action"]?.GetValue<string>() == "get_status");
+        // A status change just after the initial poll is invisible until the next 30-second probe.
+        var observed = await protocol.WaitForActionAsync("get_status", TimeSpan.FromSeconds(35), skip: beforeProbe);
+        Check("掉线后协议端确实收到新一轮账号探测", observed is not null);
+        await WaitUntilAsync(async () =>
+        {
+            var (code, body) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/status");
+            return code == 200 && JsonNode.Parse(body)?["account"]?["online"]?.GetValue<bool>() == false;
+        }, TimeSpan.FromSeconds(5));
 
         var (s2, b2) = await PanelGetAsync($"http://127.0.0.1:{panelPort}/status");
         var compacted = b2.Replace(" ", "");
@@ -1994,18 +2008,18 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ForwardWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = "ws://127.0.0.1:13027", // 没人监听：本场景不关心消息通道
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_HEALTH_BIND"] = "127.0.0.1",
-            ["QQCHAT_PANEL_TOKEN"] = panelToken,
-            ["QQCHAT_AGENT_TOKEN"] = "it-bridge-token",
-            ["QQCHAT_NAPCAT_WEBUI_URL"] = napcat.BaseUrl,
-            ["QQCHAT_NAPCAT_WEBUI_TOKEN"] = napcat.WebUiToken,
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ForwardWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = "ws://127.0.0.1:13027", // 没人监听：本场景不关心消息通道
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_HEALTH_BIND"] = "127.0.0.1",
+            ["BOTAGENT_PANEL_TOKEN"] = panelToken,
+            ["BOTAGENT_AGENT_TOKEN"] = "it-bridge-token",
+            ["BOTAGENT_NAPCAT_WEBUI_URL"] = napcat.BaseUrl,
+            ["BOTAGENT_NAPCAT_WEBUI_TOKEN"] = napcat.WebUiToken,
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken,
             ["BOTAGENT_ZBA_READ_TOKEN"] = SyntheticZbaReadToken,
         });
@@ -2089,15 +2103,15 @@ public static partial class Program
         var panelPort2 = FreePort(18092);
         using var bot2 = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = NewDataDir("s17b"),
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_URL"] = "ws://127.0.0.1:13028",
-            ["QQCHAT_HEALTH_PORT"] = panelPort2.ToString(),
-            ["QQCHAT_HEALTH_BIND"] = "127.0.0.1",
-            ["QQCHAT_PANEL_TOKEN"] = panelToken,
-            ["QQCHAT_NAPCAT_WEBUI_TOKEN"] = string.Empty,
+            ["BOTAGENT_DATA_DIR"] = NewDataDir("s17b"),
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = "ws://127.0.0.1:13028",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort2.ToString(),
+            ["BOTAGENT_HEALTH_BIND"] = "127.0.0.1",
+            ["BOTAGENT_PANEL_TOKEN"] = panelToken,
+            ["BOTAGENT_NAPCAT_WEBUI_TOKEN"] = string.Empty,
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken,
         });
 
@@ -2106,7 +2120,7 @@ public static partial class Program
         var (s4, b4) = await ZbaOpsPostAsync(panelPort2, "/qqlogin", """{"refresh":false,"includeSvg":true}""");
         var b4Obj = JsonNode.Parse(b4) as JsonObject;
         Check("未配 NapCat 令牌时告知怎么修（configured=false，无 SVG，不崩溃）",
-            s4 == 200 && b4Obj?["configured"]?.GetValue<bool>() == false && b4.Contains("QQCHAT_NAPCAT_WEBUI_TOKEN")
+            s4 == 200 && b4Obj?["configured"]?.GetValue<bool>() == false && b4.Contains("BOTAGENT_NAPCAT_WEBUI_TOKEN")
             && b4Obj?["svg"] is null,
             Truncate(b4, 300));
 
@@ -2122,11 +2136,10 @@ public static partial class Program
 
     private static string ResolveBotDll()
     {
-        var fromEnv = Environment.GetEnvironmentVariable("QQCHAT_BOT_DLL");
-        if (!string.IsNullOrWhiteSpace(fromEnv) && File.Exists(fromEnv))
-        {
-            return Path.GetFullPath(fromEnv);
-        }
+        var fromEnv = Environment.GetEnvironmentVariable("BOTAGENT_HEADLESS_DLL");
+        if (!string.IsNullOrWhiteSpace(fromEnv))
+            return File.Exists(fromEnv) ? Path.GetFullPath(fromEnv)
+                : throw new FileNotFoundException("BOTAGENT_HEADLESS_DLL does not point to a built host.");
 
         foreach (var config in new[] { "Release", "Debug" })
         {
@@ -2145,7 +2158,7 @@ public static partial class Program
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null)
         {
-            if (Directory.Exists(Path.Combine(dir.FullName, ".git")))
+            if (File.Exists(Path.Combine(dir.FullName, "BotAgent.slnx")))
             {
                 return dir.FullName;
             }
@@ -2153,12 +2166,12 @@ public static partial class Program
             dir = dir.Parent;
         }
 
-        return Directory.GetCurrentDirectory();
+        throw new DirectoryNotFoundException("BotAgent.slnx not found above the harness assembly.");
     }
 
     private static string NewDataDir(string tag)
     {
-        var dir = Path.Combine(Path.GetTempPath(), "qqchat-it", tag + "-" + Guid.NewGuid().ToString("N")[..8]);
+        var dir = Path.Combine(Path.GetTempPath(), "botagent-it", tag + "-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(dir);
         return dir;
     }
@@ -2167,7 +2180,7 @@ public static partial class Program
     {
         if (seedOfficialPlugins)
         {
-            var dataDir = env.GetValueOrDefault("BOTAGENT_DATA_DIR") ?? env.GetValueOrDefault("QQCHAT_DATA_DIR");
+            var dataDir = env.GetValueOrDefault("BOTAGENT_DATA_DIR");
             if (!string.IsNullOrWhiteSpace(dataDir))
                 OfficialPluginTestSeeder.SeedIfNeeded(dataDir);
         }
@@ -2191,21 +2204,23 @@ public static partial class Program
                  key.StartsWith("BOTAGENT_", StringComparison.OrdinalIgnoreCase) ||
                  key.StartsWith("OPENAI_", StringComparison.OrdinalIgnoreCase) ||
                  key.StartsWith("MINIMAX_", StringComparison.OrdinalIgnoreCase) ||
-                 key.StartsWith("TTS_", StringComparison.OrdinalIgnoreCase)))
+                 key.StartsWith("TTS_", StringComparison.OrdinalIgnoreCase) ||
+                 key.StartsWith("HARNESS_", StringComparison.OrdinalIgnoreCase) ||
+                 key.Equals("HEALTH_PORT", StringComparison.OrdinalIgnoreCase)))
             {
                 psi.Environment.Remove(key);
             }
         }
 
         // 被测进程的首次面板初始化必须显式提供口令；测试默认值只用于不关心登录的场景。
-        if (!env.ContainsKey("QQCHAT_PANEL_PASSWORD"))
-            env["QQCHAT_PANEL_PASSWORD"] = SyntheticPanelPassword;
-        if (!env.ContainsKey("QQCHAT_PANEL_TOKEN"))
-            env["QQCHAT_PANEL_TOKEN"] = SyntheticPanelToken;
-        env.TryAdd("QQCHAT_GROUP_INTERJECTION_PROBABILITY", "100");
-        env.TryAdd("QQCHAT_GROUP_INTERJECTION_COOLDOWN", "0");
-        env.TryAdd("QQCHAT_GROUP_CONTINUATION_WAIT", "0");
-        env.TryAdd("QQCHAT_PRIVATE_CONTINUATION_WAIT", "0");
+        if (!env.ContainsKey("BOTAGENT_PANEL_PASSWORD"))
+            env["BOTAGENT_PANEL_PASSWORD"] = SyntheticPanelPassword;
+        if (!env.ContainsKey("BOTAGENT_PANEL_TOKEN"))
+            env["BOTAGENT_PANEL_TOKEN"] = SyntheticPanelToken;
+        env.TryAdd("BOTAGENT_GROUP_INTERJECTION_PROBABILITY", "100");
+        env.TryAdd("BOTAGENT_GROUP_INTERJECTION_COOLDOWN", "0");
+        env.TryAdd("BOTAGENT_GROUP_CONTINUATION_WAIT", "0");
+        env.TryAdd("BOTAGENT_PRIVATE_CONTINUATION_WAIT", "0");
 
         foreach (var (key, value) in env)
         {
@@ -2388,11 +2403,10 @@ public static partial class Program
 
     // ---------- 断言 ----------
 
-    /// <summary>是否应该跑某个场景（BOTAGENT_IT_ONLY=s16，旧名 QQCHAT_IT_ONLY 兼容）。</summary>
+    /// <summary>是否应该跑指定场景（例如 BOTAGENT_IT_ONLY=s16）。</summary>
     private static bool ShouldRun(string tag)
     {
-        var only = Environment.GetEnvironmentVariable("BOTAGENT_IT_ONLY")
-            ?? Environment.GetEnvironmentVariable("QQCHAT_IT_ONLY");
+        var only = Environment.GetEnvironmentVariable("BOTAGENT_IT_ONLY");
         if (string.IsNullOrWhiteSpace(only))
         {
             return true;

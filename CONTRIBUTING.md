@@ -19,6 +19,10 @@
 需要 **.NET 10 SDK**、**Node.js `22.22.2+`（或 `24.15.0+` / `26+`）** 与 **Python 3.12+**。Windows 下建议使用 PowerShell 7（`pwsh`）并在每条原生命令后检查 `$LASTEXITCODE`。运行合成测试前，先在隔离进程清空 `BOTAGENT_*`、`QQCHAT_*`、`OPENAI_*`、`MINIMAX_*`、`TTS_*`、`HARNESS_*`、`HEALTH_PORT`；依赖数据的探针必须使用全新合成临时目录。
 
 ```sh
+# 市场探针、Harness、E2E：用已构建的固定版本插件生成仅限测试的清单，输出须是新的临时目录。
+export BOTAGENT_OFFICIAL_RELEASES_ROOT="$(mktemp -d)/synthetic-releases"
+python tests/fixtures/prepare-official-test-releases.py ../bot-agent-plugins/artifacts/official-releases "$BOTAGENT_OFFICIAL_RELEASES_ROOT"
+
 # 1. 全仓构建（含 ArchitectureProbe、TestKit、9 个系统包与 7 个 SPI 2.0 契约工程）
 dotnet build BotAgent.slnx -c Release
 dotnet build src/BotAgent.Headless/BotAgent.Headless.csproj -c Release -t:Rebuild
@@ -55,7 +59,7 @@ dotnet tests/BotAgent.IntegrationHarness/bin/Release/net10.0/BotAgent.Integratio
 
 ### 验证纪律与覆盖边界
 
-- **重建 Headless 后再跑 Harness**：`BotAgent.IntegrationHarness` 会拉起真实宿主子进程；只编 Harness 不会重编宿主。在 `pwsh` 中可设 `BOTAGENT_IT_ONLY`（兼容 `QQCHAT_IT_ONLY`，如 `s1,s36,s54`）与 `QQCHAT_BOT_DLL`（指向本工作树刚重编的 `BotAgent.Headless.dll`）进行定向回归，且必须核验退出码为 `0` **及**实际执行的断言数大于 `0`。
+- **重建 Headless 后再跑 Harness**：`BotAgent.IntegrationHarness` 会拉起真实宿主子进程；只编 Harness 不会重编宿主。在 `pwsh` 中设 `BOTAGENT_HEADLESS_DLL` 指向本工作树刚重编的 `BotAgent.Headless.dll`。按需设 `BOTAGENT_IT_ONLY`（例如 `s1,s36,s54`）；退出码为 `0` **且**实际执行的断言数大于 `0` 才算通过。
 - **99 个独立集成场景与 CI 矩阵**：合成套件覆盖 `S1–S178` 中的 **99 个独立场景标签（101 项注册）**（含 `S42` 官方通道回环 mock、`S52` 平台策略、`S53` MCP、`S54/S55` ZBA 控制面与事件恢复、`S56–S64` 不变量、`S153–S166` 记忆/SPI 2.0/Kestrel/插件兼容，以及 `S167–S178` Phase A–E Agent 会话内核/工具审批/子代理/Wake/远端执行节点回归）。在 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 中，**`verify`（41 个探针单元：4 个独跑 + 37 个并行）与 `integration`（3 组并行切片：`Core & Chat` / `Media & Tools` / `Governance & Multi-Platform`）并行执行**，全工作流共 **13 个执行 Job**（`cd.yml` `verify-ci-gate` 校验其中 **10 项汇总门禁**）。
 - **本地合成不等于真实环境全绿**：本地定向跑不能代替远程 CI 矩阵；所有集成/探针（包含 `ZbaProbe`、官方通道、`TestKit` 与 Web E2E）均基于合成夹具与本地 mock，不证明真实开放平台凭据、公网 Caddy/Cloudflare 反代或线上机器环境互通。
 - **传递性 NuGet 审计门**：[`Directory.Build.props`](Directory.Build.props) 为全仓开启 `<NuGetAudit>true</NuGetAudit>` / `<NuGetAuditMode>all</NuGetAuditMode>` / `<NuGetAuditLevel>high</NuGetAuditLevel>`，将 `NU1903` / `NU1904` 视作编译错误。

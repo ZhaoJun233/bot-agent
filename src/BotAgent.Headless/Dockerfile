@@ -3,7 +3,7 @@
 # ══════════════════════════════════════════════════════════════
 #  Bot Agent（Headless）—— 多阶段构建（容器里现场编译源码）
 #  构建上下文必须是仓库根目录：
-#     docker build -f src/BotAgent.Headless/Dockerfile -t qqchat-agent .
+#     docker build -f src/BotAgent.Headless/Dockerfile -t botagent-agent .
 #
 #  ⚠ 内存小的机器（比如 1GB 的 VPS）**别用这个**：SDK + Roslyn 编译会把内存挤进 swap
 #    （实测：956MB 的部署机被撑到 swap 97%，而且构建完也不还）。那种机器用仓库根目录的
@@ -102,19 +102,19 @@ ENV DOTNET_RUNNING_IN_CONTAINER=true \
     DOTNET_EnableDiagnostics=0 \
     DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
     TZ=Asia/Shanghai \
-    QQCHAT_DATA_DIR=/data \
-    QQCHAT_HEALTH_PORT=8080 \
-    QQCHAT_HEALTH_BIND=+ \
-    QQCHAT_LOG_FILE=1
+    BOTAGENT_DATA_DIR=/data \
+    HEALTH_PORT=8080 \
+    BOTAGENT_HEALTH_BIND=+ \
+    BOTAGENT_LOG_FILE=1
 
 WORKDIR /app
 COPY --from=build /app/publish/ /app/
 
 # 非 root 运行（uid 固定，便于宿主机挂载目录授权）
-RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin qqchat \
+RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin botagent \
  && mkdir -p /data \
- && chown -R qqchat:qqchat /data /app
-USER qqchat
+ && chown -R botagent:botagent /data /app
+USER botagent
 
 # /data：设置、会话、人物档案、日志
 VOLUME ["/data"]
@@ -126,6 +126,6 @@ EXPOSE 8080 3001
 # 在 1 核小机器上是白白浪费（改用产物式镜像 Dockerfile.app 的部署机尤其明显）。
 # 与 BotConfig 一致：首个 Int32 值优先，越界回退 18245；0 表示禁用。
 HEALTHCHECK --interval=60s --timeout=5s --start-period=15s --retries=3 \
-    CMD ["bash", "-c", "port=18245; for name in BOTAGENT_HEALTH_PORT QQCHAT_HEALTH_PORT HEALTH_PORT; do raw=${!name}; if [[ $raw =~ ^[[:space:]]*([+-]?)([0-9]+)[[:space:]]*$ ]]; then sign=${BASH_REMATCH[1]}; digits=${BASH_REMATCH[2]}; while [[ $digits == 0* && ${#digits} -gt 1 ]]; do digits=${digits#0}; done; if (( ${#digits} > 10 )); then continue; fi; value=$((10#$digits)); if [[ $sign == - ]]; then value=$((-value)); fi; if (( value < -2147483648 || value > 2147483647 )); then continue; fi; if (( value >= 0 && value <= 65535 )); then port=$value; fi; break; fi; done; if (( port == 0 )); then exit 0; fi; exec 3<>/dev/tcp/127.0.0.1/$port && printf 'GET /healthz HTTP/1.0\\r\\nHost: 127.0.0.1:%s\\r\\n\\r\\n' \"$port\" >&3 && head -n 1 <&3 | grep -q '^HTTP/[0-9.]* 200 '"]
+    CMD ["bash", "-c", "port=18245; for name in BOTAGENT_HEALTH_PORT HEALTH_PORT; do raw=${!name}; if [[ $raw =~ ^[[:space:]]*([+-]?)([0-9]+)[[:space:]]*$ ]]; then sign=${BASH_REMATCH[1]}; digits=${BASH_REMATCH[2]}; while [[ $digits == 0* && ${#digits} -gt 1 ]]; do digits=${digits#0}; done; if (( ${#digits} > 10 )); then continue; fi; value=$((10#$digits)); if [[ $sign == - ]]; then value=$((-value)); fi; if (( value < -2147483648 || value > 2147483647 )); then continue; fi; if (( value >= 0 && value <= 65535 )); then port=$value; fi; break; fi; done; if (( port == 0 )); then exit 0; fi; exec 3<>/dev/tcp/127.0.0.1/$port && printf 'GET /healthz HTTP/1.0\\r\\nHost: 127.0.0.1:%s\\r\\n\\r\\n' \"$port\" >&3 && head -n 1 <&3 | grep -q '^HTTP/[0-9.]* 200 '"]
 
 ENTRYPOINT ["dotnet", "/app/BotAgent.Headless.dll"]

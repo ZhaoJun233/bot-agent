@@ -25,7 +25,7 @@ namespace BotAgent.Services.Scheduler;
 public sealed class ScheduledDeliveryAdapter : IScheduledDeliveryPort
 {
     private readonly SettingsBox _box;
-    private readonly IQqChatSource _source;
+    private readonly IChatChannelSource _source;
     private readonly IPlatformPolicyResolver _platformPolicies;
     private readonly WhitelistGate _whitelist;
     private readonly PluginManager _plugins;
@@ -40,7 +40,7 @@ public sealed class ScheduledDeliveryAdapter : IScheduledDeliveryPort
 
     public ScheduledDeliveryAdapter(
         SettingsBox box,
-        IQqChatSource source,
+        IChatChannelSource source,
         IPlatformPolicyResolver platformPolicies,
         WhitelistGate whitelist,
         PluginManager plugins,

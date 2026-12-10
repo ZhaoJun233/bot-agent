@@ -42,7 +42,7 @@ public interface IAccessRoleResolver
 
 public static class InboundSubjectIdentity
 {
-    public static SubjectIdentity Resolve(QqChatMessage msg, PlatformContext? currentContext = null)
+    public static SubjectIdentity Resolve(InboundChatMessage msg, PlatformContext? currentContext = null)
     {
         if (msg.Envelope is { } env)
         {

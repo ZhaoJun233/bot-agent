@@ -30,7 +30,7 @@ public sealed class SchedulerCommandService
         - //remind delete <jobId>：删除提醒
         """;
 
-    private readonly IQqChatSource _source;
+    private readonly IChatChannelSource _source;
     private readonly SettingsBox _box;
     private readonly IPlatformPolicyResolver _platformPolicies;
     private readonly PluginManager _plugins;
@@ -39,7 +39,7 @@ public sealed class SchedulerCommandService
     private readonly IAccessRoleResolver? _roles;
 
     public SchedulerCommandService(
-        IQqChatSource source,
+        IChatChannelSource source,
         SettingsBox box,
         IPlatformPolicyResolver platformPolicies,
         PluginManager plugins,
@@ -67,14 +67,14 @@ public sealed class SchedulerCommandService
             || trimmed.StartsWith("//remind\t", StringComparison.OrdinalIgnoreCase);
     }
 
-    public bool TryHandle(QqChatMessage msg)
+    public bool TryHandle(InboundChatMessage msg)
     {
         if (!msg.AllowsCommands || !IsCommand(msg.Text)) return false;
         _ = HandleAsync(msg);
         return true;
     }
 
-    public async Task<bool> HandleAsync(QqChatMessage msg)
+    public async Task<bool> HandleAsync(InboundChatMessage msg)
     {
         if (!msg.AllowsCommands || !IsCommand(msg.Text)) return false;
         if (!_box.Current.AiModeEnabled) return true;
@@ -89,7 +89,7 @@ public sealed class SchedulerCommandService
         return true;
     }
 
-    private string ExecuteCommand(QqChatMessage msg, string sourceKey, PlatformSourceLease? lease)
+    private string ExecuteCommand(InboundChatMessage msg, string sourceKey, PlatformSourceLease? lease)
     {
         var settings = _box.Current;
         if (!settings.AiModeEnabled)
@@ -144,7 +144,7 @@ public sealed class SchedulerCommandService
         };
     }
 
-    private string HandleAdd(ISchedulerContribution contribution, string sourceKey, string creator, string rest, QqChatMessage msg, PlatformContext context)
+    private string HandleAdd(ISchedulerContribution contribution, string sourceKey, string creator, string rest, InboundChatMessage msg, PlatformContext context)
     {
         var parts = rest.Split('|', StringSplitOptions.TrimEntries);
         if (parts.Length < 2 || string.IsNullOrWhiteSpace(parts[0]) || string.IsNullOrWhiteSpace(parts[1]))
@@ -188,7 +188,7 @@ public sealed class SchedulerCommandService
         return sb.ToString().TrimEnd();
     }
 
-    private string HandleToggle(ISchedulerContribution contribution, string sourceKey, string creator, string rest, bool enabled, QqChatMessage msg, PlatformContext context)
+    private string HandleToggle(ISchedulerContribution contribution, string sourceKey, string creator, string rest, bool enabled, InboundChatMessage msg, PlatformContext context)
     {
         var jobId = rest.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
         if (string.IsNullOrWhiteSpace(jobId))
@@ -206,7 +206,7 @@ public sealed class SchedulerCommandService
             : $"未找到或无法修改提醒任务：{jobId}（{res.ReasonCode}）";
     }
 
-    private string HandleDelete(ISchedulerContribution contribution, string sourceKey, string creator, string rest, QqChatMessage msg, PlatformContext context)
+    private string HandleDelete(ISchedulerContribution contribution, string sourceKey, string creator, string rest, InboundChatMessage msg, PlatformContext context)
     {
         var jobId = rest.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
         if (string.IsNullOrWhiteSpace(jobId))
@@ -224,7 +224,7 @@ public sealed class SchedulerCommandService
             : $"未找到提醒任务：{jobId}（{res.ReasonCode}）";
     }
 
-    private bool CanManageGroupSchedule(QqChatMessage msg, string sourceKey, PlatformContext context)
+    private bool CanManageGroupSchedule(InboundChatMessage msg, string sourceKey, PlatformContext context)
     {
         if (_roles is not null)
         {
@@ -237,7 +237,7 @@ public sealed class SchedulerCommandService
         return msg.SenderRole is "owner" or "admin";
     }
 
-    private async Task SendReplyAsync(QqChatMessage msg, PlatformSourceLease? lease, string reply)
+    private async Task SendReplyAsync(InboundChatMessage msg, PlatformSourceLease? lease, string reply)
     {
         try
         {

@@ -15,15 +15,22 @@ namespace BotAgent.Engine.Agent;
 public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
 {
     public const int HardMaxActiveRuns = 6;
+    public static readonly TimeSpan DefaultSuspendingRunDrainTimeout = TimeSpan.FromSeconds(5);
 
     private sealed class ActiveRunSlot
     {
+        private volatile string _runId;
+
         public ActiveRunSlot(string runId, CancellationTokenSource cts)
         {
-            RunId = runId;
+            _runId = runId;
             Cts = cts;
         }
-        public string RunId { get; set; }
+        public string RunId
+        {
+            get => _runId;
+            set => _runId = value;
+        }
         public CancellationTokenSource Cts { get; }
         public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -33,6 +40,7 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
     private readonly IAgentRunDispatcher? _dispatcher;
     private readonly Action<string>? _log;
     private readonly int _maxActiveRuns;
+    private readonly TimeSpan _suspendingRunDrainTimeout;
     private readonly ToolApprovalCoordinator? _toolApprovals;
     private readonly Func<AgentSessionRecord, string, ToolSuspensionState, ApprovalTicket, CancellationToken, ValueTask<AgentLoopResult>>? _resumeDispatcher;
     private readonly Action<string, string, string?, string?>? _onEvent;
@@ -51,13 +59,18 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
         Func<AgentSessionRecord, string, ToolSuspensionState, ApprovalTicket, CancellationToken, ValueTask<AgentLoopResult>>? resumeDispatcher = null,
         Action<string, string, string?, string?>? onEvent = null,
         Func<string, string, bool, bool, string?, CancellationToken, ValueTask>? onRunCompleted = null,
-        IAgentLiveStreamHub? liveStream = null)
+        IAgentLiveStreamHub? liveStream = null,
+        TimeSpan? suspendingRunDrainTimeout = null)
     {
         _repo = repo ?? throw new ArgumentNullException(nameof(repo));
         _now = now ?? throw new ArgumentNullException(nameof(now));
         _dispatcher = dispatcher;
         _log = log;
         _maxActiveRuns = Math.Clamp(maxActiveRuns, 1, HardMaxActiveRuns);
+        var drainTimeout = suspendingRunDrainTimeout ?? DefaultSuspendingRunDrainTimeout;
+        _suspendingRunDrainTimeout = drainTimeout < TimeSpan.FromMilliseconds(1)
+            ? TimeSpan.FromMilliseconds(1)
+            : (drainTimeout > TimeSpan.FromSeconds(30) ? TimeSpan.FromSeconds(30) : drainTimeout);
         _toolApprovals = toolApprovals;
         _resumeDispatcher = resumeDispatcher;
         _onEvent = onEvent;
@@ -417,10 +430,13 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
             if (preSusp is { State: ToolSuspensionStatus.Waiting })
             {
                 // Reserve concurrency slot before consuming the single-use ticket so capacity rejection preserves the waiting approval.
-                if (!TryReserveRunSlot(preSusp.SessionId, resumeRunId, ct, out reservedSlot, out var slotFail))
+                var (slotReserved, slot, slotFail) = await TryReserveResumeSlotAsync(
+                    preSusp.SessionId, resumeRunId, preSusp.RunId, ct).ConfigureAwait(false);
+                if (!slotReserved)
                 {
                     return new(false, slotFail, preSusp, null);
                 }
+                reservedSlot = slot;
                 reservedSessionId = preSusp.SessionId;
             }
         }
@@ -492,9 +508,15 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
             return decision;
         }
 
-        if (reservedSlot is null && !TryReserveRunSlot(session.SessionId, resumeRunId, ct, out reservedSlot, out var fallbackFail))
+        if (reservedSlot is null)
         {
-            return new(false, fallbackFail, decision.Suspension, null);
+            var (fallbackReserved, fallbackSlot, fallbackFail) = await TryReserveResumeSlotAsync(
+                session.SessionId, resumeRunId, decision.Suspension.RunId, ct).ConfigureAwait(false);
+            if (!fallbackReserved)
+            {
+                return new(false, fallbackFail, decision.Suspension, null);
+            }
+            reservedSlot = fallbackSlot;
         }
 
         if (!_repo.TrySetActiveRun(session.SessionId, expectedRunId: null, nextRunId: resumeRunId, now))
@@ -583,21 +605,70 @@ public sealed class AgentSessionCoordinator : IAgentSessionCoordinator
         _ = ExecuteRunLoopAsync(session, slot, triggerInputId, triggerKind, payloadText);
     }
 
+    private async ValueTask<(bool Reserved, ActiveRunSlot? Slot, string FailReason)> TryReserveResumeSlotAsync(
+        string sessionId,
+        string resumeRunId,
+        string? suspendingRunId,
+        CancellationToken ct)
+    {
+        if (TryReserveRunSlotOrFindDrainTarget(
+            sessionId, resumeRunId, suspendingRunId, ct, out var slot, out var failReason, out var drainTask))
+        {
+            return (true, slot, string.Empty);
+        }
+
+        if (drainTask is null)
+        {
+            return (false, null, failReason);
+        }
+
+        // Suspension becomes observable before ExecuteRunLoopAsync's finally clears active_run_id and releases the slot.
+        // Wait boundedly only for that exact suspending run to unwind, then perform one atomic reservation.
+        try
+        {
+            await drainTask.WaitAsync(_suspendingRunDrainTimeout, ct).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            return (false, null, "session_busy");
+        }
+
+        return TryReserveRunSlot(sessionId, resumeRunId, ct, out slot, out failReason)
+            ? (true, slot, string.Empty)
+            : (false, null, failReason);
+    }
+
     private bool TryReserveRunSlot(
         string sessionId,
         string runId,
         CancellationToken linkedCt,
         out ActiveRunSlot? slot,
         out string failReason)
+        => TryReserveRunSlotOrFindDrainTarget(
+            sessionId, runId, suspendingRunId: null, linkedCt, out slot, out failReason, out _);
+
+    private bool TryReserveRunSlotOrFindDrainTarget(
+        string sessionId,
+        string runId,
+        string? suspendingRunId,
+        CancellationToken linkedCt,
+        out ActiveRunSlot? slot,
+        out string failReason,
+        out Task? drainTask)
     {
         lock (_runSlotGate)
         {
-            if (_activeRuns.ContainsKey(sessionId))
+            if (_activeRuns.TryGetValue(sessionId, out var occupant))
             {
                 slot = null;
                 failReason = "session_busy";
+                drainTask = !string.IsNullOrEmpty(suspendingRunId)
+                    && string.Equals(occupant.RunId, suspendingRunId, StringComparison.Ordinal)
+                    ? occupant.Done.Task
+                    : null;
                 return false;
             }
+            drainTask = null;
             if (_activeRuns.Count >= _maxActiveRuns)
             {
                 slot = null;

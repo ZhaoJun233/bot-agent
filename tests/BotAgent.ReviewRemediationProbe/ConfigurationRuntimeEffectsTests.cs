@@ -40,7 +40,6 @@ internal static class ConfigurationRuntimeEffectsTests
         var root = Path.Combine(Path.GetTempPath(), "botagent-runtime-effects-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
         try
         {
             ClockBindings.InitializePlatforms();

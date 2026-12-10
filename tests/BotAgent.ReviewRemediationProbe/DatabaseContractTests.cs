@@ -7,6 +7,7 @@ using BotAgent.Domain.Ports;
 using Microsoft.Data.Sqlite;
 using HostDatabase = BotAgent.Adapters.Persistence.AppDatabase;
 using StorageDatabase = StorageModule::BotAgent.Adapters.Persistence.AppDatabase;
+using StoragePanelPasswordStore = StorageModule::BotAgent.Adapters.Persistence.PanelPasswordStore;
 
 namespace BotAgent.ReviewRemediationProbe;
 
@@ -17,6 +18,7 @@ internal static class DatabaseContractTests
         if (args.Length == 2 && args[0] == "--database-reopen")
             return Task.FromResult<int?>(ReopenChild(args[1]));
         if (args.Length == 1 && args[0] == "--database-legacy-cache") return Task.FromResult<int?>(LegacyCacheChild());
+        if (args.Length == 1 && args[0] == "--database-naming-v20") return Task.FromResult<int?>(NamingV20Child());
         if (args.Length != 1 || args[0] != "--database-future") return Task.FromResult<int?>(null);
         var root = Path.Combine(Path.GetTempPath(), "botagent-c2-future-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -28,7 +30,7 @@ internal static class DatabaseContractTests
             using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString()))
             {
                 conn.Open();
-                HostDatabase.Exec(conn, "PRAGMA user_version = 20; CREATE TABLE synthetic_marker(id INTEGER PRIMARY KEY);");
+                HostDatabase.Exec(conn, "PRAGMA user_version = 21; CREATE TABLE synthetic_marker(id INTEGER PRIMARY KEY);");
             }
             var hash = SHA256.HashData(File.ReadAllBytes(path));
             ClockBindings.InitializeStorage();
@@ -63,12 +65,11 @@ internal static class DatabaseContractTests
             || !string.Equals(Path.GetDirectoryName(parent), PhysicalFixturePath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
             return 1;
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", full);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", full);
         try
         {
             HostDatabase.Initialize();
             if (!StorageDatabase.IsReady || HostDatabase.GetMeta("synthetic:c2-backup") != "snapshot-value"
-                || StorageDatabase.Scalar<long>("PRAGMA user_version") != 19) return 1;
+                || StorageDatabase.Scalar<long>("PRAGMA user_version") != 20) return 1;
             Console.WriteLine("C2_CHILD restore passed=3 failed=0");
             return 0;
         }
@@ -152,7 +153,7 @@ internal static class DatabaseContractTests
             }
 
             StorageDatabase.Initialize(path);
-            Check(StorageDatabase.Scalar<long>("PRAGMA user_version") == 19, "legacy v12 database upgrades through v13–v18 to v19");
+            Check(StorageDatabase.Scalar<long>("PRAGMA user_version") == 20, "legacy v12 database upgrades through v13–v19 to v20");
 
             var columns = StorageDatabase.Query("PRAGMA table_info(trace_archive);", r => r.GetString(1));
             Check(columns.Contains("cached_prompt_tokens") && columns.Contains("cache_write_tokens")
@@ -182,6 +183,100 @@ internal static class DatabaseContractTests
 
     public static Task FutureSchemaAsync(Action<bool, string> check)
         => RunChildAsync("--database-future", null, "passed=4 failed=0", check, "isolated newer-schema rejection and retry pass");
+
+    public static Task NamingV20UpgradeAsync(Action<bool, string> check)
+        => RunChildAsync("--database-naming-v20", null, "passed=7 failed=0", check,
+            "v19 to v20 migration rewrites env:QQCHAT_API_KEY and retires legacy panel password fallback");
+
+    private static int NamingV20Child()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "botagent-c2-naming-v20-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var passed = 0;
+        void Check(bool ok, string label) { if (!ok) throw new InvalidOperationException(label); passed++; }
+        var oldBotPw = Environment.GetEnvironmentVariable("BOTAGENT_PANEL_PASSWORD");
+        var oldQqPw = Environment.GetEnvironmentVariable("QQCHAT_PANEL_PASSWORD");
+        try
+        {
+            ClockBindings.InitializeStorage();
+            var path = Path.Combine(root, "naming-v20.db");
+            using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString()))
+            {
+                conn.Open();
+                HostDatabase.Exec(conn, """
+                    CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                    CREATE TABLE model_providers(
+                      id TEXT PRIMARY KEY, priority INTEGER NOT NULL, name TEXT NOT NULL,
+                      base_url TEXT NOT NULL, model_name TEXT NOT NULL, secret_key_ref TEXT NOT NULL,
+                      protocol INTEGER NOT NULL DEFAULT 0, options TEXT,
+                      is_enabled INTEGER NOT NULL DEFAULT 1, circuit_state TEXT NOT NULL DEFAULT 'closed',
+                      consecutive_hard_failures INTEGER NOT NULL DEFAULT 0, cooldown_until TEXT,
+                      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                    );
+                    INSERT INTO model_providers (id, priority, name, base_url, model_name, secret_key_ref) VALUES
+                      ('primary', 0, 'Primary', 'https://example.com/v1', 'synthetic-model', 'env:QQCHAT_API_KEY'),
+                      ('secondary-db', 1, 'SecondaryDb', 'https://example.com/v2', 'synthetic-model-2', 'secret:apiKey'),
+                      ('secondary-model', 2, 'SecondaryModel', 'https://example.com/v3', 'synthetic-model-3', 'model:custom-1');
+                    PRAGMA user_version = 19;
+                    """);
+            }
+
+            StorageDatabase.Initialize(path);
+            Check(StorageDatabase.Scalar<long>("PRAGMA user_version") == 20, "v19 upgrades to v20 cleanly");
+            var refs = StorageDatabase.Query(
+                "SELECT id, secret_key_ref FROM model_providers ORDER BY priority;",
+                r => (Id: r.GetString(0), Ref: r.GetString(1)))
+                .ToDictionary(x => x.Id, x => x.Ref, StringComparer.Ordinal);
+            Check(refs["primary"] == "env:BOTAGENT_API_KEY"
+                && refs["secondary-db"] == "secret:apiKey"
+                && refs["secondary-model"] == "model:custom-1",
+                "v20 migrates only env:QQCHAT_API_KEY in model_providers");
+
+            var classify = typeof(BotAgent.Adapters.Persistence.ModelProviderStore)
+                .GetMethod("ClassifyCredentialBinding", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+            var botState = classify.Invoke(null, new object[] { "env:BOTAGENT_API_KEY" })?.ToString();
+            var legacyState = classify.Invoke(null, new object[] { "env:QQCHAT_API_KEY" })?.ToString();
+            Check(botState == "PrimaryModel" && legacyState == "Unclassified",
+                "ModelProviderStore accepts env:BOTAGENT_API_KEY and rejects env:QQCHAT_API_KEY");
+
+            Environment.SetEnvironmentVariable("BOTAGENT_PANEL_PASSWORD", "bot-canonical-pw-123");
+            Environment.SetEnvironmentVariable("QQCHAT_PANEL_PASSWORD", "qq-legacy-pw-456");
+            var pwStore = new StoragePanelPasswordStore(Path.Combine(root, "panel-pw-unused"));
+            Check(pwStore.IsConfigured && pwStore.Verify("bot-canonical-pw-123") && !pwStore.Verify("qq-legacy-pw-456"),
+                "PanelPasswordStore prefers BOTAGENT_PANEL_PASSWORD over QQCHAT_PANEL_PASSWORD");
+
+            StorageDatabase.Write(conn => StorageDatabase.Exec(conn, "DELETE FROM secrets WHERE name = 'panelPassword';"));
+            Environment.SetEnvironmentVariable("BOTAGENT_PANEL_PASSWORD", null);
+            Environment.SetEnvironmentVariable("QQCHAT_PANEL_PASSWORD", "qq-legacy-only-pw-789");
+            var pwStoreLegacyOnly = new StoragePanelPasswordStore(Path.Combine(root, "panel-pw-unused"));
+            Check(!pwStoreLegacyOnly.IsConfigured,
+                "PanelPasswordStore ignores legacy QQCHAT_PANEL_PASSWORD when BOTAGENT_PANEL_PASSWORD is unset");
+
+            Environment.SetEnvironmentVariable("BOTAGENT_PANEL_PASSWORD", "short");
+            var rejectedShort = false;
+            try { _ = new StoragePanelPasswordStore(Path.Combine(root, "panel-pw-unused")); }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("BOTAGENT_PANEL_PASSWORD", StringComparison.Ordinal))
+            {
+                rejectedShort = true;
+            }
+            Check(rejectedShort, "PanelPasswordStore invalid length error references BOTAGENT_PANEL_PASSWORD");
+            Check(StorageDatabase.IsReady, "naming v20 child finished cleanly");
+            Console.WriteLine($"C2_CHILD naming-v20 passed={passed} failed=0");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"C2_CHILD naming-v20 passed={passed} failed=1 type={ex.GetType().Name} msg={ex.Message}");
+            return 1;
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("BOTAGENT_PANEL_PASSWORD", oldBotPw);
+            Environment.SetEnvironmentVariable("QQCHAT_PANEL_PASSWORD", oldQqPw);
+            SqliteConnection.ClearAllPools();
+            DeleteOwnedRoot(root, "botagent-c2-naming-v20-");
+        }
+    }
 
     private static async Task RunChildAsync(string mode, string? root, string result, Action<bool, string> check, string label)
     {
@@ -257,7 +352,7 @@ internal static class DatabaseContractTests
         try
         {
             backup = HostDatabase.VacuumIntoBackup();
-            check(Path.GetFileName(backup).StartsWith("qqchat_daily_20350101_000000_000_", StringComparison.Ordinal),
+            check(Path.GetFileName(backup).StartsWith("botagent_daily_20350101_000000_000_", StringComparison.Ordinal),
                 "actual Storage backup uses the stable host fake clock");
         }
         finally { Clock.Use(originalClock); }
@@ -265,7 +360,7 @@ internal static class DatabaseContractTests
         var runtimeRoot = Path.GetDirectoryName(Path.GetDirectoryName(HostDatabase.FilePath))!;
         var restoreRoot = Path.Combine(runtimeRoot, "c2-restore");
         Directory.CreateDirectory(Path.Combine(restoreRoot, "data"));
-        File.Copy(backup, Path.Combine(restoreRoot, "data", "qqchat.db"));
+        File.Copy(backup, Path.Combine(restoreRoot, "data", "botagent.db"));
         await RunChildAsync("--database-reopen", restoreRoot, "passed=3 failed=0", check,
             "fresh process restores the actual backup and committed schema");
         check(HostDatabase.GetMeta("synthetic:c2-backup") == "new-live-value", "backup restore does not replace the live database");
@@ -275,19 +370,16 @@ internal static class DatabaseContractTests
     {
         var expectedDir = Path.Combine(Path.GetDirectoryName(HostDatabase.FilePath)!, "backups");
         var oldBot = Environment.GetEnvironmentVariable("BOTAGENT_DATA_DIR");
-        var oldQq = Environment.GetEnvironmentVariable("QQCHAT_DATA_DIR");
         try
         {
             var alternate = Path.Combine(Path.GetDirectoryName(HostDatabase.FilePath)!, "c2-alternate");
             Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", alternate);
-            Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", alternate);
             var backup = HostDatabase.VacuumIntoBackup();
             check(Path.GetDirectoryName(backup) == expectedDir, "default backup follows the bound database, not changed environment roots");
         }
         finally
         {
             Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", oldBot);
-            Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", oldQq);
         }
         return Task.CompletedTask;
     }

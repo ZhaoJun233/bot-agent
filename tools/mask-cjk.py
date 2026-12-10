@@ -8,7 +8,7 @@ HTTP 状态码 / 异常类型这类**排错真正需要的东西**，而发言�
 
 用法（配合 grep，只挑错误行）：
 
-    grep -aE 'ERROR|Exception|Unhandled|Traceback' /opt/qqchat/data/logs/qqchat.log \
+    grep -aE 'ERROR|Exception|Unhandled|Traceback' /opt/botagent/data/logs/botagent.log \
       | tail -30 | python3 tools/mask-cjk.py
 
     # 只看结构（连 CJK 占位符都省了，只保留长度）

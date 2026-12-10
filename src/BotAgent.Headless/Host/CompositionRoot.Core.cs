@@ -63,7 +63,7 @@ internal static partial class CompositionRoot
                 WritableSecretSlot.ModelApiKey when kind == SecretEditKind.Delete =>
                     BotConfig.FixedModelEnvironmentKey(),
                 WritableSecretSlot.ModelApiKey when kind == SecretEditKind.Keep && string.IsNullOrWhiteSpace(current.ApiKeyOverride) => current.ApiKey,
-                WritableSecretSlot.AgentServerKey when kind == SecretEditKind.Delete => EnvironmentAliases.Get("BOTAGENT_AGENT_SERVER_KEY", "QQCHAT_AGENT_SERVER_KEY")?.Trim(),
+                WritableSecretSlot.AgentServerKey when kind == SecretEditKind.Delete => EnvironmentSelector.FirstNonEmpty("BOTAGENT_AGENT_SERVER_KEY")?.Trim(),
                 WritableSecretSlot.AgentServerKey when kind == SecretEditKind.Keep && string.IsNullOrWhiteSpace(current.AgentServerApiKeyOverride) => current.AgentServerApiKey,
                 _ => null,
             };

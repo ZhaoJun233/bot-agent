@@ -13,9 +13,8 @@ Console.OutputEncoding = System.Text.Encoding.UTF8;
 var root = Path.GetFullPath(Path.Combine(".artifacts", "pacing-config", "synthetic-" + Guid.NewGuid().ToString("N")));
 Directory.CreateDirectory(root);
 Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
-var env = new[] { "QQCHAT_REPLY_PACING", "QQCHAT_GROUP_INTERJECTION_PROBABILITY", "QQCHAT_GROUP_INTERJECTION_COOLDOWN",
-    "QQCHAT_GROUP_CONTINUATION_WAIT", "QQCHAT_PRIVATE_CONTINUATION_WAIT" };
+var env = new[] { "BOTAGENT_REPLY_PACING", "BOTAGENT_GROUP_INTERJECTION_PROBABILITY", "BOTAGENT_GROUP_INTERJECTION_COOLDOWN",
+    "BOTAGENT_GROUP_CONTINUATION_WAIT", "BOTAGENT_PRIVATE_CONTINUATION_WAIT" };
 foreach (var name in env) Environment.SetEnvironmentVariable(name, null);
 var count = 0;
 void Check(bool condition, string label) { if (!condition) throw new Exception(label); count++; }
@@ -88,7 +87,7 @@ try
         command.ExecuteNonQuery();
     }
     AppDatabase.Initialize();
-    Check(AppDatabase.Scalar<long>("PRAGMA user_version") == 19, "fresh and legacy databases retain reply pacing fields in schema v19");
+    Check(AppDatabase.Scalar<long>("PRAGMA user_version") == 20, "fresh and legacy databases retain reply pacing fields in schema v20");
     if (legacySchema)
         Check(AppDatabase.Scalar<long>("SELECT COUNT(*) FROM configuration_field_modes WHERE (field_id=26 AND user_mode=1) OR (field_id=147 AND user_mode=2)") == 2,
             "v13 migration retains existing field provenance");

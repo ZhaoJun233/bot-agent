@@ -156,13 +156,13 @@ internal sealed class RegisteredProviderConfigurationPlanner(
             _ => primary.BaseUrl,
         };
         var secretRef = primary.SecretKeyRef;
-        if (secretRef is "secret:apiKey" or "env:QQCHAT_API_KEY")
+        if (secretRef is "secret:apiKey" or "env:BOTAGENT_API_KEY")
         {
             secretRef = credentialEdit switch
             {
                 SecretEditKind.Replace => "secret:apiKey",
                 SecretEditKind.Delete => credential.Source == CredentialSource.Environment
-                    ? "env:QQCHAT_API_KEY" : "secret:apiKey",
+                    ? "env:BOTAGENT_API_KEY" : "secret:apiKey",
                 _ => secretRef,
             };
         }
@@ -340,7 +340,7 @@ internal sealed class RegisteredProviderConfigurationPlanner(
         => reference switch
         {
             "secret:apiKey" => facts.Database,
-            "env:QQCHAT_API_KEY" => facts.LegacyEnvironment,
+            "env:BOTAGENT_API_KEY" => facts.LegacyEnvironment,
             ModelProviderStore.PrimaryModelCredentialReference => facts.LivePrimary,
             ModelProviderStore.UnconfiguredModelCredentialReference => new(true, false, false, CredentialSource.None),
             _ => default,

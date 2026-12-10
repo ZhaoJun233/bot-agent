@@ -16,7 +16,7 @@ public sealed partial class MemberRoleUseCase
         => member.Evidence.IsFresh(EngineClock.Now) && !member.Lifetime.IsCancellationRequested
             && (member.Source is null || member.Source.IsCurrent);
 
-    private void RememberOfficial(QqChatMessage message, string sourceKey)
+    private void RememberOfficial(InboundChatMessage message, string sourceKey)
     {
         if (!Channels.IsOfficial(message.Channel) || !message.IsGroup || message.IsReliableIdentity != true
             || message.OfficialRole is not { } evidence || !evidence.IsFresh(EngineClock.Now)) return;

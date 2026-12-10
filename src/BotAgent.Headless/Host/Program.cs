@@ -66,6 +66,9 @@ public static class Program
         if (args.Contains("--recover-token-usage"))
             return TokenUsageRecoveryCli.Run(args);
 
+        if (StartupLegacyNamingGuard.CheckAndReport() is var guardExit and not 0)
+            return guardExit;
+
         // ---------- 数据层 + 配置（顺序写在 CompositionRoot 里，只写一处）----------
         var settings = CompositionRoot.BootstrapSettings();
 
@@ -183,8 +186,7 @@ public static class Program
 
     /// <summary>
     /// 健康探测：GET 127.0.0.1:{端口}/healthz。成功 0，失败 1。
-    /// 端口按 BotConfig.ApplyInfrastructureEnvironment 的同一优先级解析（BOTAGENT_HEALTH_PORT →
-    /// QQCHAT_HEALTH_PORT → HEALTH_PORT）；只认一个变量名的话，用别的名字配的端口会探错地方（容器 HEALTHCHECK 误报）。
+    /// 端口按 BotConfig.ApplyInfrastructureEnvironment 的同一优先级解析（BOTAGENT_HEALTH_PORT → HEALTH_PORT）。
     /// </summary>
     private static async Task<int> ProbeHealthAsync()
     {
@@ -211,11 +213,11 @@ public static class Program
     private static HttpClient CreateHttpClient(TimeSpan timeout) => new() { Timeout = timeout };
 
     /// <summary>
-    /// 面板 / 健康检查端口：三个环境变量名都认（与 BotConfig 的优先级一致），都没设才回落到配置默认值。
+    /// 面板 / 健康检查端口：BOTAGENT_HEALTH_PORT 优先，回退通用 HEALTH_PORT，都没设才回落到配置默认值。
     /// </summary>
     private static int ResolveHealthPort()
     {
-        foreach (var name in new[] { "BOTAGENT_HEALTH_PORT", "QQCHAT_HEALTH_PORT", "HEALTH_PORT" })
+        foreach (var name in new[] { "BOTAGENT_HEALTH_PORT", "HEALTH_PORT" })
         {
             if (int.TryParse(Environment.GetEnvironmentVariable(name), out var value) && value is >= 0 and <= 65535)
             {
@@ -258,7 +260,7 @@ public static class Program
         Console.WriteLine($"  Web 面板   {(settings.HealthPort > 0 ? $"http://127.0.0.1:{settings.HealthPort}/" : "关闭")}");
         Console.WriteLine("  扫码登录   " + (loginQrConfigured
             ? $"面板内可用（NapCat WebUI {settings.NapCatWebUiUrl}）"
-            : "未配置（设 QQCHAT_NAPCAT_WEBUI_TOKEN 后可在面板内扫码）"));
+            : "未配置（设 BOTAGENT_NAPCAT_WEBUI_TOKEN 后可在面板内扫码）"));
 
         // 行为类环境变量已被 settings.json 接管时明确告知，避免“改了不生效”的困惑
         if (BotConfig.IgnoredBehaviorEnvVars.Count > 0)
@@ -299,45 +301,45 @@ public static class Program
             用法: BotAgent.Headless [--help] [--version] [只读 CLI 选项]
             离线用量恢复（先停止所有数据库使用进程）: --recover-token-usage <database> --to-schema 14
 
-            配置文件: $BOTAGENT_DATA_DIR/data/settings.json（兼容 $QQCHAT_DATA_DIR；也可挂载旧版 runtime/data/settings.json）
-            环境变量覆盖（优先级高于 settings.json；BOTAGENT_* 优先，QQCHAT_* 兼容旧部署）:
+            配置文件: $BOTAGENT_DATA_DIR/data/settings.json（也可挂载旧版 runtime/data/settings.json）
+            环境变量覆盖（旧版前缀会导致拒启；请先用 tools/migrate-env-to-botagent.py 转换）:
 
-              BOTAGENT_DATA_DIR        运行时数据目录（默认 ./runtime 或 /data；兼容 QQCHAT_DATA_DIR）
-              BOTAGENT_LOG_FILE        =0 则不写日志文件，只输出 stdout（兼容 QQCHAT_LOG_FILE）
-              BOTAGENT_VERBOSE         =0 关闭详细日志（兼容 QQCHAT_VERBOSE）
+              BOTAGENT_DATA_DIR              运行时数据目录（默认 ./runtime 或 /data）
+              BOTAGENT_LOG_FILE              =0 则不写日志文件，只输出 stdout
+              BOTAGENT_VERBOSE               =0 关闭详细日志
 
-              QQCHAT_API_KEY           OpenAI 兼容 API Key（也支持 OPENAI_API_KEY；_FILE 变体读文件）
-              QQCHAT_BASE_URL          接口地址，如 https://api.deepseek.com/v1（或 OPENAI_BASE_URL）
-              QQCHAT_MODEL             模型名，如 deepseek-chat（或 OPENAI_MODEL）
-              QQCHAT_MAX_TOKENS        单次回复上限（默认 2048）
+              BOTAGENT_API_KEY               OpenAI 兼容 API Key（也支持 OPENAI_API_KEY；_FILE 变体读文件）
+              BOTAGENT_BASE_URL              接口地址，如 https://api.deepseek.com/v1（或 OPENAI_BASE_URL）
+              BOTAGENT_MODEL                 模型名，如 deepseek-chat（或 OPENAI_MODEL）
+              BOTAGENT_MAX_TOKENS            单次回复上限（默认 2048）
 
-              QQCHAT_ONEBOT_PROTOCOL   ForwardWebSocket | ReverseWebSocket | Http
-              QQCHAT_ONEBOT_URL        ws://napcat:3001 / http://0.0.0.0:3001 / http://napcat:3000
-              QQCHAT_ONEBOT_TOKEN      协议端 Access Token（_FILE 变体读文件）
-              QQCHAT_UIN               机器人登录 QQ 号
+              BOTAGENT_QQ_ONEBOT_PROTOCOL    ForwardWebSocket | ReverseWebSocket | Http
+              BOTAGENT_QQ_ONEBOT_URL         ws://napcat:3001 / http://0.0.0.0:3001 / http://napcat:3000
+              BOTAGENT_QQ_ONEBOT_TOKEN       协议端 Access Token（_FILE 变体读文件）
+              BOTAGENT_QQ_UIN                机器人登录 QQ 号
 
-              QQCHAT_WHITELIST         白名单：群号/QQ号，逗号或换行分隔；'*' 表示全部接收
-              QQCHAT_PERSONA           机器人人设（_FILE 变体读文件）
-              QQCHAT_AI_MODE           =0 只收消息不自动回复（默认 1）
-              QQCHAT_SUITABILITY_THRESHOLD  发言适合度阈值 0-100（默认 10）
+              BOTAGENT_WHITELIST             白名单：群号/QQ号，逗号或换行分隔；'*' 表示全部接收
+              BOTAGENT_PERSONA               机器人人设（_FILE 变体读文件）
+              BOTAGENT_AI_MODE               =0 只收消息不自动回复（默认 1）
+              BOTAGENT_SUITABILITY_THRESHOLD 发言适合度阈值 0-100（默认 10）
 
-              QQCHAT_GROUP_INTERJECTION_PROBABILITY  普通群聊插话概率 0-100（默认 20）
-              QQCHAT_GROUP_INTERJECTION_COOLDOWN     完整发送后的插话冷却秒数（默认 30）
-              QQCHAT_GROUP_CONTINUATION_WAIT         同一群友续发等待秒数（默认 3）
-              QQCHAT_PRIVATE_CONTINUATION_WAIT       私聊续发等待秒数（默认 1.5）
-              QQCHAT_SPLIT_REPLIES     长回复分句发送（默认 1）
-              QQCHAT_SEGMENT_DELAY_MS  分句之间的间隔毫秒（默认 700）
-              QQCHAT_MAX_CONTEXT       最大上下文条数（默认 200）
-              QQCHAT_PROFILE_LOOKUP    附带人物档案数上限（默认 8）
+              BOTAGENT_GROUP_INTERJECTION_PROBABILITY  普通群聊插话概率 0-100（默认 20）
+              BOTAGENT_GROUP_INTERJECTION_COOLDOWN     完整发送后的插话冷却秒数（默认 30）
+              BOTAGENT_GROUP_CONTINUATION_WAIT         同一群友续发等待秒数（默认 3）
+              BOTAGENT_PRIVATE_CONTINUATION_WAIT       私聊续发等待秒数（默认 1.5）
+              BOTAGENT_SPLIT_REPLIES         长回复分句发送（默认 1）
+              BOTAGENT_SEGMENT_DELAY_MS      分句之间的间隔毫秒（默认 700）
+              BOTAGENT_MAX_CONTEXT           最大上下文条数（默认 200）
+              BOTAGENT_PROFILE_LOOKUP        附带人物档案数上限（默认 8）
 
-              QQCHAT_HEALTH_PORT       面板/健康检查端口，0=关闭（默认 18245；也认 BOTAGENT_HEALTH_PORT / HEALTH_PORT）
-              BOTAGENT_ZBA_TOKEN       ZBA 管理员 Bearer（写路径必需；兼容 QQCHAT_ZBA_TOKEN）
-              BOTAGENT_ZBA_READ_TOKEN  ZBA 只读 Bearer（可选；兼容 QQCHAT_ZBA_READ_TOKEN）
-              BOTAGENT_ZBA_ALLOW_LOOPBACK  =1 时无令牌仅允许回环（仅本机开发；默认关闭）
-              BOTAGENT_ZBA_URL         只读 CLI 的基址（默认 http://127.0.0.1:<健康端口>/zba/v1）
-              QQCHAT_NAPCAT_WEBUI_URL  NapCat WebUI 地址（默认 http://napcat:6099）
-              QQCHAT_NAPCAT_WEBUI_TOKEN  NapCat WebUI 令牌（napcat/config/webui.json 的 token）
-                                       配了它，面板就能直接显示登录二维码（扫码登录）
+              BOTAGENT_HEALTH_PORT           面板/健康检查端口，0=关闭（默认 18245；也认 HEALTH_PORT）
+              BOTAGENT_ZBA_TOKEN             ZBA 管理员 Bearer（写路径必需）
+              BOTAGENT_ZBA_READ_TOKEN        ZBA 只读 Bearer（可选）
+              BOTAGENT_ZBA_ALLOW_LOOPBACK    =1 时无令牌仅允许回环（仅本机开发；默认关闭）
+              BOTAGENT_ZBA_URL               只读 CLI 的基址（默认 http://127.0.0.1:<健康端口>/zba/v1）
+              BOTAGENT_NAPCAT_WEBUI_URL      NapCat WebUI 地址（默认 http://napcat:6099）
+              BOTAGENT_NAPCAT_WEBUI_TOKEN    NapCat WebUI 令牌（napcat/config/webui.json 的 token）
+                                             配了它，面板就能直接显示登录二维码（扫码登录）
 
             Web 面板: 独立静态前端 (/web/) 通过 Bearer API 对接 /zba/v1/*
             端点:     GET /healthz      存活探针（始终 200）

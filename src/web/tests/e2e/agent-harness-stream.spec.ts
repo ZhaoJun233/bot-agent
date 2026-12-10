@@ -34,7 +34,7 @@ test('Phase 4: Bearer-SSE streaming reasoning/tools, afterSeq reconnect converge
   const sessionId = 'e2e-p4-stream-sess'
   const runId = 'e2e-p4-run-1'
   const now = '2026-12-07T12:00:00Z'
-  let sessionCwd = 'E:\\bot'
+  let sessionCwd = 'C:\\work'
   let sessionTargetId = 'local.container'
   let activeRunId: string | null = null
   let persistedDone = false
@@ -131,16 +131,16 @@ test('Phase 4: Bearer-SSE streaming reasoning/tools, afterSeq reconnect converge
           })
           return
         }
-        if (p === 'E:\\bot\\repos') {
+        if (p === 'C:\\work\\repos') {
           await route.fulfill({
             json: {
               ok: true,
               targetId: t,
-              currentPath: 'E:\\bot\\repos',
-              parentPath: 'E:\\bot',
-              suggestedRoots: ['E:\\bot', 'E:\\bot\\repos'],
+              currentPath: 'C:\\work\\repos',
+              parentPath: 'C:\\work',
+              suggestedRoots: ['C:\\work', 'C:\\work\\repos'],
               directories: [
-                { name: 'bot-agent', fullPath: 'E:\\bot\\repos\\bot-agent', hasWorkspaceMarker: true },
+                { name: 'bot-agent', fullPath: 'C:\\work\\repos\\bot-agent', hasWorkspaceMarker: true },
               ],
               errorCode: null,
             },
@@ -151,12 +151,12 @@ test('Phase 4: Bearer-SSE streaming reasoning/tools, afterSeq reconnect converge
           json: {
             ok: true,
             targetId: t,
-            currentPath: 'E:\\bot',
+            currentPath: 'C:\\work',
             parentPath: 'E:\\',
-            suggestedRoots: ['E:\\bot', 'E:\\bot\\repos'],
+            suggestedRoots: ['C:\\work', 'C:\\work\\repos'],
             directories: [
-              { name: 'repos', fullPath: 'E:\\bot\\repos', hasWorkspaceMarker: true },
-              { name: 'agent-docs', fullPath: 'E:\\bot\\agent-docs', hasWorkspaceMarker: false },
+              { name: 'repos', fullPath: 'C:\\work\\repos', hasWorkspaceMarker: true },
+              { name: 'agent-docs', fullPath: 'C:\\work\\agent-docs', hasWorkspaceMarker: false },
             ],
             errorCode: null,
           },
@@ -317,7 +317,7 @@ test('Phase 4: Bearer-SSE streaming reasoning/tools, afterSeq reconnect converge
                 protocolMode: 'native_tools',
                 fallbackReason: '',
                 providerId: 'primary',
-                modelId: 'gpt-5-synthetic',
+                modelId: 'synthetic-model',
                 status: 'succeeded',
                 promptTokens: 4800,
                 completionTokens: 360,
@@ -478,6 +478,7 @@ test('Phase 4: Bearer-SSE streaming reasoning/tools, afterSeq reconnect converge
     // 3. CwdPicker self-detection drill-down + idle session PATCH /target + legacy node fallback
     await page.getByTestId('agent-composer-cwd-trigger').click()
     await expect(page.getByTestId('agent-cwd-picker')).toBeVisible()
+    await expect(page.getByTestId('cwd-picker-input')).toHaveAttribute('placeholder', '例如 /workspace/repo 或 C:\\work')
     await expect(page.getByTestId('cwd-dir-entry-repos')).toBeVisible()
     await page.getByTestId('cwd-dir-entry-repos').locator('.agw-cwd-dir-main').click()
     await expect(page.getByTestId('cwd-dir-entry-bot-agent')).toContainText('工作区')
@@ -486,12 +487,15 @@ test('Phase 4: Bearer-SSE streaming reasoning/tools, afterSeq reconnect converge
     // Select bot-agent workspace directly -> triggers PATCH /target on idle session
     await page.getByTestId('cwd-dir-select-bot-agent').click()
     await expect(page.getByTestId('agent-cwd-picker')).toHaveCount(0)
-    await expect(page.getByTestId('agent-sidebar-cwd-trigger')).toContainText('E:\\bot\\repos\\bot-agent')
+    await expect(page.getByTestId('agent-sidebar-cwd-trigger')).toContainText('C:\\work\\repos\\bot-agent')
 
     // Legacy remote node shows dir_probe_unsupported & allows manual apply
     await page.getByTestId('agent-sidebar-cwd-trigger').click()
     await page.getByTestId('cwd-picker-target').selectOption('node:e2e-legacy')
     await expect(page.getByTestId('cwd-probe-fallback-notice')).toBeVisible()
+    await page.getByTestId('cwd-picker-input').fill('')
+    await expect(page.getByTestId('cwd-picker-input')).toHaveValue('')
+    await maybeShot(page, 'r1-manual-path-placeholder')
     await page.getByTestId('cwd-picker-input').fill('/srv/legacy/custom-app')
     await page.getByTestId('cwd-picker-apply-manual').click()
     await expect(page.getByTestId('agent-sidebar-cwd-trigger')).toContainText('/srv/legacy/custom-app')

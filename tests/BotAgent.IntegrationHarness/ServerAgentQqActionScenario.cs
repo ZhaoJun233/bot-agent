@@ -78,30 +78,29 @@ public static partial class Program
 
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_STICKERS"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = healthPort.ToString(),
-            ["QQCHAT_AGENT"] = "1",
-            ["QQCHAT_AGENT_USERS"] = ownerId.ToString(),
-            ["QQCHAT_AGENT_TOKEN"] = token,
-            ["QQCHAT_AGENT_SERVER"] = "1",
-            ["QQCHAT_AGENT_TARGET"] = "server",
-            ["QQCHAT_AGENT_SERVER_URL"] = agentAi.BaseUrl,
-            ["QQCHAT_AGENT_SERVER_MODEL"] = "custom-agent-model",
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_STICKERS"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = healthPort.ToString(),
+            ["BOTAGENT_AGENT"] = "1",
+            ["BOTAGENT_AGENT_USERS"] = ownerId.ToString(),
+            ["BOTAGENT_AGENT_TOKEN"] = token,
+            ["BOTAGENT_AGENT_SERVER"] = "1",
+            ["BOTAGENT_AGENT_SERVER_URL"] = agentAi.BaseUrl,
+            ["BOTAGENT_AGENT_SERVER_MODEL"] = "custom-agent-model",
             // 管理员开了 qq 工具（不写这个的话默认是 bash/read/write/fetch 全开，qq 也要显式在名单里）
-            ["QQCHAT_AGENT_SERVER_TOOLS"] = "bash,read,qq",
-            ["QQCHAT_AGENT_PROGRESS"] = "0",
-            ["QQCHAT_AGENT_MASK"] = "1",
+            ["BOTAGENT_AGENT_SERVER_TOOLS"] = "bash,read,qq",
+            ["BOTAGENT_AGENT_PROGRESS"] = "0",
+            ["BOTAGENT_AGENT_MASK"] = "1",
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
-            // QQCHAT_AGENT_SERVER_QQ_ACTIONS 故意不设：验证“留空 = 默认安全档”
+            // BOTAGENT_AGENT_SERVER_QQ_ACTIONS 故意不设：验证“留空 = 默认安全档”
         });
 
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
@@ -289,7 +288,7 @@ public static partial class Program
 
         // ServerAgentRunner 的日志只进**文件**（FileLog.Write("ServerAgent", …)），不在 stdout 里 ——
         // 所以这里直接读那次运行的数据目录里的日志（与“被忽略/被拒绝”类断言的读法一致）。
-        var agentLogPath = Path.Combine(dataDir, "logs", "qqchat.log");
+        var agentLogPath = Path.Combine(dataDir, "logs", "botagent.log");
         var agentLog = File.Exists(agentLogPath) ? File.ReadAllText(agentLogPath) : string.Empty;
         var gateDeniedLogged = agentLog.Contains("闸门拒绝", StringComparison.Ordinal);
         Check("★★ 闸门开着、白名单里没有 qq → 那一步**不执行**（闸门是真的在判，不是摆设）",

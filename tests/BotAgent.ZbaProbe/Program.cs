@@ -821,7 +821,7 @@ internal static class Program
            + "\"sha256\":\"" + new string('a', 64) + "\","
            + "\"downloadUrl\":\"https://github.com/example-org/example-plugins/releases/download/"
            + manifestId + "-1.0.0/" + manifestId + "-1.0.0.zip\","
-           + "\"apiVersion\":1,\"targetFramework\":\"net10.0\",\"minimumHostVersion\":\"1.0.0\","
+           + "\"apiVersion\":1,\"targetFramework\":\"net10.0\",\"minimumHostVersion\":\"0.1.0\","
            + "\"permissions\":[],\"dependencies\":[],\"settings\":[]}";
 
     /// <summary>合成安装请求：清单是固定版本 + 全 a 的 SHA-256，绝不指向真实仓库。</summary>
@@ -835,7 +835,7 @@ internal static class Program
            + "\"sha256\":\"" + new string('a', 64) + "\","
            + "\"downloadUrl\":\"https://github.com/example-org/example-plugins/releases/download/"
            + manifestId + "-1.0.0/" + manifestId + "-1.0.0.zip\","
-           + "\"apiVersion\":1,\"targetFramework\":\"net10.0\",\"minimumHostVersion\":\"1.0.0\","
+           + "\"apiVersion\":1,\"targetFramework\":\"net10.0\",\"minimumHostVersion\":\"0.1.0\","
            + "\"permissions\":[],\"dependencies\":[],\"settings\":[]},"
            + "\"expectedRevision\":\"" + expectedRevision + "\","
            + "\"idempotencyKey\":\"" + idempotencyKey + "\","

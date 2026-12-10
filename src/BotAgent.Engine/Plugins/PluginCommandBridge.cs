@@ -14,7 +14,7 @@ namespace BotAgent.Services.Plugins;
 /// </summary>
 public sealed class PluginCommandBridge(
     PluginManager plugins,
-    Action<QqChatMessage, string>? sendReply = null,
+    Action<InboundChatMessage, string>? sendReply = null,
     Action<string>? log = null) : IInboundCommandHandler
 {
     private readonly PluginManager _plugins = plugins ?? throw new ArgumentNullException(nameof(plugins));
@@ -34,7 +34,7 @@ public sealed class PluginCommandBridge(
         return !trimmed.Any(char.IsWhiteSpace);
     }
 
-    public bool IsReserved(QqChatMessage message, string strippedText)
+    public bool IsReserved(InboundChatMessage message, string strippedText)
     {
         if (string.IsNullOrWhiteSpace(strippedText)) return false;
         foreach (var (_, contribution, descriptor) in CollectCommands())

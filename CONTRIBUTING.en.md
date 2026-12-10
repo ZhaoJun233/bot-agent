@@ -19,6 +19,10 @@ This repository is a privacy-filtered public mirror of Bot Agent. **Never** incl
 Requires **.NET 10 SDK**, **Node.js `22.22.2+` (or `24.15.0+` / `26+`)**, and **Python 3.12+**. On Windows, run commands in PowerShell 7 (`pwsh`) and check `$LASTEXITCODE` after each native command. Always clear `BOTAGENT_*`, `QQCHAT_*`, `OPENAI_*`, `MINIMAX_*`, `TTS_*`, `HARNESS_*`, and `HEALTH_PORT` in isolated synthetic test shells, and give data-dependent probes fresh synthetic temporary directories.
 
 ```sh
+# Market probes, Harness and E2E use synthetic manifests derived from pinned builds, never published packages.
+export BOTAGENT_OFFICIAL_RELEASES_ROOT="$(mktemp -d)/synthetic-releases"
+python tests/fixtures/prepare-official-test-releases.py ../bot-agent-plugins/artifacts/official-releases "$BOTAGENT_OFFICIAL_RELEASES_ROOT"
+
 # 1. Build entire solution (Core/Engine/Platforms/Model/Storage/Mcp/Panel/Headless + 7 contracts + 9 system pkgs + TestKit + tests)
 dotnet build BotAgent.slnx -c Release
 dotnet build src/BotAgent.Headless/BotAgent.Headless.csproj -c Release -t:Rebuild
@@ -55,7 +59,7 @@ dotnet tests/BotAgent.IntegrationHarness/bin/Release/net10.0/BotAgent.Integratio
 
 ### Verification Discipline & Scope Boundaries
 
-- **Always Rebuild Headless Before Harness Runs**: `BotAgent.IntegrationHarness` launches `BotAgent.Headless` as a child process; building the harness alone leaves stale host binaries. In `pwsh`, set `BOTAGENT_IT_ONLY` (or legacy `QQCHAT_IT_ONLY`, e.g. `s1,s36,s54`) and `QQCHAT_BOT_DLL` to this checkout's rebuilt Release `BotAgent.Headless.dll`, and verify both exit code `0` and nonzero executed assertions.
+- **Always Rebuild Headless Before Harness Runs**: `BotAgent.IntegrationHarness` launches a real host process. Set `BOTAGENT_HEADLESS_DLL` to this checkout's rebuilt Release `BotAgent.Headless.dll`. To select scenarios, set `BOTAGENT_IT_ONLY` (e.g. `s1,s36,s54`). Verify both exit code `0` and a nonzero assertion count.
 - **99 Unique Scenarios & Parallel CI Matrix**: The integration harness executes **99 unique registered scenario tags (101 registrations)** (`S1–S178`, including `S42` official channel loopback mocks, `S52` platform policies, `S53` MCP allowlist, `S54/S55` ZBA & event resync, `S56–S64` reply invariants, `S153–S166` memory/SPI 2.0/Kestrel/compat regressions, and `S167–S178` Phase A–E Agent kernel/tool-approval/subagent/Wake/execution-node regressions). In [`.github/workflows/ci.yml`](.github/workflows/ci.yml), **`verify` (41 probe units: 4 solo + 37 parallel) and the 3 `integration` matrix slices (`Core & Chat`, `Media & Tools`, `Governance & Multi-Platform`) run in parallel** across **13 execution jobs** (checked against **10 summary gates** by `cd.yml`).
 - **Synthetic Coverage Limits**: Local directed runs do not replace the full GitHub CI matrix, and green synthetic tests (including `ZbaProbe`, fake gateways, `TestKit`, and E2E) do not prove real Open Platform credentials, Caddy/Cloudflare public proxies, or live production interoperability.
 - **Repo-Wide NuGet Audit Gate**: [`Directory.Build.props`](Directory.Build.props) enables `<NuGetAudit>true</NuGetAudit>`, `<NuGetAuditMode>all</NuGetAuditMode>`, and `<NuGetAuditLevel>high</NuGetAuditLevel>`, treating `NU1903`/`NU1904` as build errors across all projects.

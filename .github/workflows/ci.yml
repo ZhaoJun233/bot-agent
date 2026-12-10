@@ -47,6 +47,8 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
+      - name: Install offline Compose preparation parser
+        run: python -m pip install PyYAML==6.0.3
       - name: Cache official marketplace plugins fixture
         id: official-plugins-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -69,6 +71,8 @@ jobs:
           fi
           test -d "$RUNNER_TEMP/bot-agent-plugins/artifacts/official-releases"
           echo "BOTAGENT_OFFICIAL_PLUGINS_DIR=$RUNNER_TEMP/bot-agent-plugins" >> "$GITHUB_ENV"
+          python3 tests/fixtures/prepare-official-test-releases.py "$RUNNER_TEMP/bot-agent-plugins/artifacts/official-releases" "$RUNNER_TEMP/synthetic-release-fixtures"
+          echo "BOTAGENT_OFFICIAL_RELEASES_ROOT=$RUNNER_TEMP/synthetic-release-fixtures" >> "$GITHUB_ENV"
       - name: Restore the whole solution (high/critical NuGet audit gate)
         # 一条 restore 覆盖 BotAgent.slnx 里的全部工程（#123 把 slnx 补到 30+ 个工程）。
         # Core restore audits all dependencies; NU1903/NU1904 are errors, not advisory scanner output.
@@ -179,7 +183,14 @@ jobs:
               ("ServerFilesProbe", [
                   [py, "tests/BotAgent.ServerFilesProbe/test_server_files.py"],
                   [py, "tests/BotAgent.ServerFilesProbe/test_cd_pipeline.py"],
+                  [py, "tests/BotAgent.ServerFilesProbe/test_deployment_transition.py"],
+                  ["sudo", "-n", "env", "-i", "PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/tmp",
+                   "DOCKER_HOST=unix:///tmp/botagent-no-daemon.sock", "PYTHONDONTWRITEBYTECODE=1", py,
+                   "tests/BotAgent.ServerFilesProbe/test_deployment_transition.py", "TransitionTests.test_full_window_and_verified_rollback"],
+                  [py, "tests/BotAgent.ServerFilesProbe/test_compose_topology.py"],
                   [py, "tests/BotAgent.ServerFilesProbe/test_conversation_key_migration.py"],
+                  [py, "tests/BotAgent.ServerFilesProbe/test_migrate_env_to_botagent.py"],
+                  [py, "tests/BotAgent.ServerFilesProbe/test_official_test_fixtures.py"],
               ]),
               ("ProductionSpecProbe", [probe_cmd("tests/BotAgent.ProductionSpecProbe/BotAgent.ProductionSpecProbe.csproj")]),
               ("PluginPackageProbe", [
@@ -401,6 +412,8 @@ jobs:
           fi
           test -d "$RUNNER_TEMP/bot-agent-plugins/artifacts/official-releases"
           echo "BOTAGENT_OFFICIAL_PLUGINS_DIR=$RUNNER_TEMP/bot-agent-plugins" >> "$GITHUB_ENV"
+          python3 tests/fixtures/prepare-official-test-releases.py "$RUNNER_TEMP/bot-agent-plugins/artifacts/official-releases" "$RUNNER_TEMP/synthetic-release-fixtures"
+          echo "BOTAGENT_OFFICIAL_RELEASES_ROOT=$RUNNER_TEMP/synthetic-release-fixtures" >> "$GITHUB_ENV"
       - name: Cache Playwright browser (${{ matrix.engine }})
         id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -468,6 +481,11 @@ jobs:
           if failed:
               sys.exit(1)
           PY
+      - name: Control-only recovery against an isolated host
+        if: matrix.browser != 'chromium-rate-limit'
+        env:
+          BOTAGENT_WEB_TEST_RECOVERY: '1'
+        run: npx playwright test tests/e2e/operation-recovery.spec.ts --project=${{ matrix.browser }} --output=test-results/control-only
       - name: Upload Playwright artifacts on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -539,6 +557,8 @@ jobs:
           fi
           test -d "$RUNNER_TEMP/bot-agent-plugins/artifacts/official-releases"
           echo "BOTAGENT_OFFICIAL_PLUGINS_DIR=$RUNNER_TEMP/bot-agent-plugins" >> "$GITHUB_ENV"
+          python3 tests/fixtures/prepare-official-test-releases.py "$RUNNER_TEMP/bot-agent-plugins/artifacts/official-releases" "$RUNNER_TEMP/synthetic-release-fixtures"
+          echo "BOTAGENT_OFFICIAL_RELEASES_ROOT=$RUNNER_TEMP/synthetic-release-fixtures" >> "$GITHUB_ENV"
       - name: Cache Playwright browser (webkit)
         id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -556,6 +576,11 @@ jobs:
           fi
       - name: Browser end-to-end tests
         run: npx playwright test --project=webkit --shard=${{ matrix.shard }}/3
+      - name: Control-only recovery against an isolated host
+        if: matrix.shard == 1
+        env:
+          BOTAGENT_WEB_TEST_RECOVERY: '1'
+        run: npx playwright test tests/e2e/operation-recovery.spec.ts --project=webkit --output=test-results/control-only
       - name: Upload Playwright artifacts on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -645,8 +670,10 @@ jobs:
           fi
           test -d "$RUNNER_TEMP/bot-agent-plugins/artifacts/official-releases"
           echo "BOTAGENT_OFFICIAL_PLUGINS_DIR=$RUNNER_TEMP/bot-agent-plugins" >> "$GITHUB_ENV"
+          python3 tests/fixtures/prepare-official-test-releases.py "$RUNNER_TEMP/bot-agent-plugins/artifacts/official-releases" "$RUNNER_TEMP/synthetic-release-fixtures"
+          echo "BOTAGENT_OFFICIAL_RELEASES_ROOT=$RUNNER_TEMP/synthetic-release-fixtures" >> "$GITHUB_ENV"
       - name: Run synthetic integration suite
         env:
-          # 规范名优先（N1）：harness 仍兼容旧 QQCHAT_IT_ONLY，但新配置一律写 BOTAGENT_*。
+          BOTAGENT_HEADLESS_DLL: ${{ github.workspace }}/src/BotAgent.Headless/bin/Release/net10.0/BotAgent.Headless.dll
           BOTAGENT_IT_ONLY: ${{ matrix.scenarios }}
         run: dotnet tests/BotAgent.IntegrationHarness/bin/Release/net10.0/BotAgent.IntegrationHarness.dll

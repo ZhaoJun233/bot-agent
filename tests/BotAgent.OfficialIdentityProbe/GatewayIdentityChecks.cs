@@ -34,8 +34,8 @@ internal static class GatewayIdentityChecks
             .Invoke(gateway, ["GROUP_AT_MESSAGE_CREATE", message, null]);
     private static IDisposable Ingress(OfficialBotGateway gateway, IOfficialIdentityMap ids, long target)
     {
-        QqChatMessage? received = null;
-        void Capture(QqChatMessage message) => received = message;
+        InboundChatMessage? received = null;
+        void Capture(InboundChatMessage message) => received = message;
         gateway.MessageReceived += Capture;
         Dispatch(gateway, Message());
         gateway.MessageReceived -= Capture;
@@ -103,7 +103,7 @@ internal static class GatewayIdentityChecks
             using var gateway = new OfficialBotGateway(new PlatformSettingsBox(Options()), http,
                 () => throw new InvalidDataException("synthetic-sensitive-canary"), logs.Add,
                 () => throw new InvalidOperationException("identity_should_fail_first"));
-            using var adapter = new QqChatSourcePlatformAdapter(gateway, new(PlatformId.QqOfficial, AccountScope.Legacy),
+            using var adapter = new ChannelSourcePlatformAdapter(gateway, new(PlatformId.QqOfficial, AccountScope.Legacy),
                 PlatformCapabilities.QqOfficial, "synthetic", "synthetic");
             await gateway.StartAsync();
             Require(!gateway.IsConnected && adapter.LastErrorCode == "identity_store_unavailable");
@@ -132,7 +132,7 @@ internal static class GatewayIdentityChecks
             using var dir = new SyntheticDirectory();
             var ids = new OfficialIdentityMap(dir.Map);
             using var gateway = new OfficialBotGateway(new PlatformSettingsBox(Options()), new IdentityHttp(), () => ids, _ => { }, () => OfficialProbeContext.OpenLedger(dir.Map));
-            QqChatMessage? received = null;
+            InboundChatMessage? received = null;
             gateway.MessageReceived += value => received = value;
             Dispatch(gateway, Message());
             Require(received is { IsReliableIdentity: true } && received.UserId != received.GroupId && ids.Count == 3);
@@ -142,12 +142,12 @@ internal static class GatewayIdentityChecks
         {
             using var dir = new SyntheticDirectory();
             using var gateway = new OfficialBotGateway(new PlatformSettingsBox(Options()), new IdentityHttp(), () => new OfficialIdentityMap(dir.Map), _ => { }, () => OfficialProbeContext.OpenLedger(dir.Map));
-            using var adapter = new QqChatSourcePlatformAdapter(gateway, new(PlatformId.QqOfficial, AccountScope.Legacy),
+            using var adapter = new ChannelSourcePlatformAdapter(gateway, new(PlatformId.QqOfficial, AccountScope.Legacy),
                 PlatformCapabilities.QqOfficial, "synthetic", "synthetic");
             var callbacks = 0;
             adapter.RichInboundReceived += (_, _) => callbacks++;
-            var emit = (Action<QqChatMessage>)typeof(OfficialBotGateway).GetField("MessageReceived", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(gateway)!;
-            var message = new QqChatMessage(10001, true, 10002, 10003, "synthetic", "synthetic", DateTimeOffset.UtcNow, true);
+            var emit = (Action<InboundChatMessage>)typeof(OfficialBotGateway).GetField("MessageReceived", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(gateway)!;
+            var message = new InboundChatMessage(10001, true, 10002, 10003, "synthetic", "synthetic", DateTimeOffset.UtcNow, true);
             emit(message);
             emit(message with { IsReliableIdentity = false });
             Require(callbacks == 0 && adapter.LastErrorCode == "identity_unverified");
@@ -178,7 +178,7 @@ internal static class GatewayIdentityChecks
             ids.ImportVerifiedLegacy(ids.SnapshotSha256!, [new(Target("group"), 8000000000000011, new string('a', 64)),
                 new(Member("group"), 8000000000000012, new string('a', 64))]);
             using var gateway = new OfficialBotGateway(new PlatformSettingsBox(Options()), new IdentityHttp(), () => ids, _ => { }, () => OfficialProbeContext.OpenLedger(dir.Map));
-            QqChatMessage? received = null;
+            InboundChatMessage? received = null;
             gateway.MessageReceived += value => received = value;
             Dispatch(gateway, Message("group"));
             Require(received is { IsReliableIdentity: true, GroupId: 8000000000000011, UserId: 8000000000000012 });

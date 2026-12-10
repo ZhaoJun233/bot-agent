@@ -25,7 +25,7 @@ namespace BotAgent.Services.Agent;
 public sealed class AgentCommandService : IAgentCommandService
 {
     private readonly SettingsBox _box;
-    private readonly IQqChatSource _source;
+    private readonly IChatChannelSource _source;
     private readonly IAgentSessionStore _agentSessions;
     private readonly ServerAgentRunner? _serverAgent;
     private readonly AgentHooks _hooks;
@@ -43,7 +43,7 @@ public sealed class AgentCommandService : IAgentCommandService
 
     public AgentCommandService(
         SettingsBox box,
-        IQqChatSource source,
+        IChatChannelSource source,
         IModelClient brain,
         ConversationRegistry registry,
         PanelNotifier ui,
@@ -111,10 +111,10 @@ public sealed class AgentCommandService : IAgentCommandService
     internal Task<AgentTaskExecution> ExecuteChatTaskAsync(AgentTaskRequest request, CancellationToken ct)
         => _tasks.ExecuteChatTaskAsync(request, ct);
 
-    internal bool HasPendingRuntimeApprovalInConversation(QqChatMessage msg)
+    internal bool HasPendingRuntimeApprovalInConversation(InboundChatMessage msg)
         => _approvals.HasPendingApprovalInConversation(msg);
 
-    internal bool TryHandleRuntimeTaskApproval(QqChatMessage msg, ApprovalCommand cmd)
+    internal bool TryHandleRuntimeTaskApproval(InboundChatMessage msg, ApprovalCommand cmd)
         => _approvals.TryHandleApproval(msg, cmd);
 
     internal IReadOnlyList<string> GetTaskMcpToolNames()
@@ -142,7 +142,7 @@ public sealed class AgentCommandService : IAgentCommandService
             Id = $"p{Clock.Now.ToUnixTimeMilliseconds()}-{Guid.NewGuid().ToString("N")[..6]}",
             SourceKey = effectiveSourceKey,
             Prompt = prompt,
-            Session = string.Equals(effectiveSourceKey, "workspace:owner", StringComparison.Ordinal) ? "workspace-owner" : "qqchat-panel",
+            Session = string.Equals(effectiveSourceKey, "workspace:owner", StringComparison.Ordinal) ? "workspace-owner" : "botagent-panel",
             ToolScope = toolScope,
             PythonToolLeases = Array.AsReadOnly((pythonToolLeases ?? []).ToArray()),
             QqHost = allowDirectQq
@@ -206,7 +206,7 @@ public sealed class AgentCommandService : IAgentCommandService
     public bool TryParseCommand(string rawText, out string payload)
         => _policy.TryParseAgentCommand(rawText, out payload);
 
-    public async Task RunCommandSafeAsync(BotConversation conversation, QqChatMessage msg, string payload)
+    public async Task RunCommandSafeAsync(BotConversation conversation, InboundChatMessage msg, string payload)
     {
         try
         {
@@ -248,7 +248,7 @@ public sealed class AgentCommandService : IAgentCommandService
 
     public static string? NaturalSubCommand(string payload) => AgentCommandAccessPolicy.NaturalSubCommand(payload);
 
-    private async Task HandleAgentCommandAsync(BotConversation conversation, QqChatMessage msg, string payload)
+    private async Task HandleAgentCommandAsync(BotConversation conversation, InboundChatMessage msg, string payload)
     {
         if (_serverAgent is null || !await _policy.AllowAgentCommandAsync(conversation, msg, payload))
         {
@@ -309,7 +309,7 @@ public sealed class AgentCommandService : IAgentCommandService
         }
 
         var (isGroup, targetId) = conversation.Target;
-        var msg = new QqChatMessage(
+        var msg = new InboundChatMessage(
             trigger.QqMessageId ?? 0, isGroup, senderId, isGroup ? targetId : 0,
             trigger.SenderName ?? string.Empty, trigger.Text, trigger.Timestamp, trigger.MentionedBot,
             ImageUrls: trigger.ImageUrls,
@@ -345,12 +345,12 @@ public sealed class AgentCommandService : IAgentCommandService
     }
 
     // 供回归测试直接通过反射验证状态与子命令分支；业务统一由协作类承载。
-    private Task RunOnServerAsync(BotConversation conversation, QqChatMessage msg, string payload,
+    private Task RunOnServerAsync(BotConversation conversation, InboundChatMessage msg, string payload,
         string? ack = null, bool natural = false)
         => _tasks.RunOnServerWithRoleAsync(conversation, msg, payload, ack, natural, isOpsAuthorized: true);
 
     private async Task<bool> TryHandleAgentSubCommandAsync(
-        BotConversation conversation, QqChatMessage msg, string payload, string want, string? named, bool isOpsAuthorized = true)
+        BotConversation conversation, InboundChatMessage msg, string payload, string want, string? named, bool isOpsAuthorized = true)
     {
         _ = msg;
         var head = payload.Split(' ', 2)[0].ToLowerInvariant();

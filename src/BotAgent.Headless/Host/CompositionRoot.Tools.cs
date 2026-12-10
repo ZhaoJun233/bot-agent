@@ -59,7 +59,7 @@ internal static partial class CompositionRoot
         a.Poke.PluginEnabled = () => a.PluginGate.Allows(PluginGate.PokeCapability);
         a.Stickers.PluginEnabled = () => a.PluginGate.Allows(PluginGate.StickersCapability);
 
-        var allowPrivateDocs = EnvironmentAliases.Get("BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS", "QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS") == "1";
+        var allowPrivateDocs = EnvironmentSelector.FirstNonEmpty("BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS") == "1";
         var docHttp = new HttpFetcher(
             TimeSpan.FromSeconds(30),
             msg => FileLog.Write("Net", msg),
@@ -578,12 +578,12 @@ internal static partial class CompositionRoot
         BotAgent.Headless.Adapters.Execution.ExecutionTargetRegistry targetRegistry,
         BotAgent.Engine.Agent.ProcessHandleAffinityMap handleAffinity)
     {
-        var rawEnabled = EnvironmentAliases.Get("BOTAGENT_EXECUTION_NODES_ENABLED", "QQCHAT_EXECUTION_NODES_ENABLED")?.Trim();
+        var rawEnabled = EnvironmentSelector.FirstNonEmpty("BOTAGENT_EXECUTION_NODES_ENABLED")?.Trim();
         var enabled = string.Equals(rawEnabled, "1", StringComparison.Ordinal)
             || string.Equals(rawEnabled, "true", StringComparison.OrdinalIgnoreCase);
         if (!enabled) return null;
 
-        var configuredPin = EnvironmentAliases.Get("BOTAGENT_EXECUTION_NODE_SERVER_PIN", "QQCHAT_EXECUTION_NODE_SERVER_PIN");
+        var configuredPin = EnvironmentSelector.FirstNonEmpty("BOTAGENT_EXECUTION_NODE_SERVER_PIN");
         return new BotAgent.Headless.Adapters.Execution.ExecutionNodeHub(
             targetRegistry,
             handleAffinity,
@@ -598,7 +598,7 @@ internal static partial class CompositionRoot
     {
         if (string.IsNullOrWhiteSpace(candidate)) return false;
         var candBytes = System.Text.Encoding.UTF8.GetBytes(candidate.Trim());
-        var admin = EnvironmentAliases.Get("BOTAGENT_ZBA_TOKEN", "QQCHAT_ZBA_TOKEN")?.Trim();
+        var admin = EnvironmentSelector.FirstNonEmpty("BOTAGENT_ZBA_TOKEN")?.Trim();
         if (!string.IsNullOrEmpty(admin))
         {
             var adminBytes = System.Text.Encoding.UTF8.GetBytes(admin);
@@ -606,7 +606,7 @@ internal static partial class CompositionRoot
                 && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(candBytes, adminBytes))
                 return true;
         }
-        var read = EnvironmentAliases.Get("BOTAGENT_ZBA_READ_TOKEN", "QQCHAT_ZBA_READ_TOKEN")?.Trim();
+        var read = EnvironmentSelector.FirstNonEmpty("BOTAGENT_ZBA_READ_TOKEN")?.Trim();
         if (!string.IsNullOrEmpty(read))
         {
             var readBytes = System.Text.Encoding.UTF8.GetBytes(read);

@@ -50,27 +50,25 @@ public static partial class Program
 
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
             ["BOTAGENT_DATA_DIR"] = dataDir,
-            ["QQCHAT_LOG_FILE"] = "0",
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = $"{groupId},123456789",
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_STICKERS"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_AGENT"] = "1",
-            ["QQCHAT_AGENT_USERS"] = "20002",
-            ["QQCHAT_AGENT_SERVER"] = "1",
-            ["QQCHAT_AGENT_TARGET"] = "server",
-            ["QQCHAT_AGENT_SERVER_WORKDIR"] = "/tmp",
-            ["QQCHAT_AGENT_SERVER_URL"] = agentAi.BaseUrl,
-            ["QQCHAT_AGENT_SERVER_MODEL"] = "custom-agent-model",
-            ["QQCHAT_AGENT_PROGRESS"] = "0",
+            ["BOTAGENT_LOG_FILE"] = "0",
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = $"{groupId},123456789",
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_STICKERS"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_AGENT"] = "1",
+            ["BOTAGENT_AGENT_USERS"] = "20002",
+            ["BOTAGENT_AGENT_SERVER"] = "1",
+            ["BOTAGENT_AGENT_SERVER_WORKDIR"] = "/tmp",
+            ["BOTAGENT_AGENT_SERVER_URL"] = agentAi.BaseUrl,
+            ["BOTAGENT_AGENT_SERVER_MODEL"] = "custom-agent-model",
+            ["BOTAGENT_AGENT_PROGRESS"] = "0",
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
@@ -197,7 +195,7 @@ public static partial class Program
         var dataDir = NewDataDir("s36-official-secret");
         var dataPath = Path.Combine(dataDir, "data");
         Directory.CreateDirectory(dataPath);
-        var databasePath = Path.Combine(dataPath, "qqchat.db");
+        var databasePath = Path.Combine(dataPath, "botagent.db");
         var secretFile = Path.Combine(dataDir, "official-secret-fixture.txt");
         File.WriteAllText(secretFile, fileSecret);
         File.WriteAllText(Path.Combine(dataPath, "settings.json"), """
@@ -272,15 +270,15 @@ public static partial class Program
                 var requestsBefore = official.HttpRequests.Count;
                 using var bot = StartBot(new Dictionary<string, string>
                 {
-                    ["QQCHAT_DATA_DIR"] = dataDir, ["BOTAGENT_DATA_DIR"] = dataDir,
-                    ["QQCHAT_API_KEY"] = "sk-mock", ["QQCHAT_BASE_URL"] = model.BaseUrl, ["QQCHAT_MODEL"] = "mock-model",
-                    ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket", ["QQCHAT_ONEBOT_URL"] = $"http://127.0.0.1:{wsPort}",
-                    ["QQCHAT_UIN"] = "10001", ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(), ["QQCHAT_HEALTH_BIND"] = "127.0.0.1",
-                    ["QQCHAT_PANEL_TOKEN"] = panelToken, ["QQCHAT_LOG_FILE"] = "0",
+                    ["BOTAGENT_DATA_DIR"] = dataDir,
+                    ["BOTAGENT_API_KEY"] = "sk-mock", ["BOTAGENT_BASE_URL"] = model.BaseUrl, ["BOTAGENT_MODEL"] = "mock-model",
+                    ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket", ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://127.0.0.1:{wsPort}",
+                    ["BOTAGENT_QQ_UIN"] = "10001", ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(), ["BOTAGENT_HEALTH_BIND"] = "127.0.0.1",
+                    ["BOTAGENT_PANEL_TOKEN"] = panelToken, ["BOTAGENT_LOG_FILE"] = "0",
                     ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken,
-                    ["QQCHAT_OFFICIAL_APP_SECRET"] = phase.Secret,
-                    ["QQCHAT_OFFICIAL_APP_SECRET_FILE"] = phase.File ? secretFile : "",
-                    ["QQCHAT_OFFICIAL_API_BASE"] = official.HttpBase, ["QQCHAT_OFFICIAL_TOKEN_URL"] = official.TokenUrl
+                    ["BOTAGENT_OFFICIAL_APP_SECRET"] = phase.Secret,
+                    ["BOTAGENT_OFFICIAL_APP_SECRET_FILE"] = phase.File ? secretFile : "",
+                    ["BOTAGENT_OFFICIAL_API_BASE"] = official.HttpBase, ["BOTAGENT_OFFICIAL_TOKEN_URL"] = official.TokenUrl
                 });
                 await WaitForPortAsync(wsPort, cts.Token, bot);
                 await WaitForBusinessReadyAsync(panelPort, cts.Token, bot);

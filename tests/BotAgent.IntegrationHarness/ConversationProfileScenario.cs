@@ -34,29 +34,29 @@ public static partial class Program
 
         Dictionary<string, string> BuildEnv() => new()
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock-s156",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10009",
-            ["QQCHAT_WHITELIST"] = "*",
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock-s156",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10009",
+            ["BOTAGENT_WHITELIST"] = "*",
             // 故意留空全局人设，验证仅配 PersonaAppend 时仍输出 [机器人人设档案]
-            ["QQCHAT_PERSONA"] = "",
-            ["QQCHAT_GROUP_INTERJECTION_PROBABILITY"] = "100",
-            ["QQCHAT_GROUP_INTERJECTION_COOLDOWN_SECONDS"] = "0",
-            ["QQCHAT_GROUP_CONTINUATION_WAIT_SECONDS"] = "0",
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_SEGMENT_DELAY_MS"] = "10",
-            ["QQCHAT_LINKS"] = "1",
-            ["QQCHAT_LINK_PREVIEW_TIMEOUT"] = "5",
+            ["BOTAGENT_PERSONA"] = "",
+            ["BOTAGENT_GROUP_INTERJECTION_PROBABILITY"] = "100",
+            ["BOTAGENT_GROUP_INTERJECTION_COOLDOWN"] = "0",
+            ["BOTAGENT_GROUP_CONTINUATION_WAIT"] = "0",
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_SEGMENT_DELAY_MS"] = "10",
+            ["BOTAGENT_LINK_PREVIEW"] = "1",
+            ["BOTAGENT_LINK_PREVIEW_TIMEOUT"] = "5",
             // 故意关闭全局联网搜索，验证群 B 档案局部 WebSearch=true 能穿透 ApprovalUseCase.CapabilitiesFor 暴露 web.search
-            ["QQCHAT_SEARCH"] = "0",
-            ["QQCHAT_FILTER_ACTION_NARRATION"] = "0",
-            ["QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "1",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_PANEL_TOKEN"] = SyntheticPanelToken,
+            ["BOTAGENT_WEB_SEARCH"] = "0",
+            ["BOTAGENT_FILTER_ACTION_NARRATION"] = "0",
+            ["BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "1",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_PANEL_TOKEN"] = SyntheticPanelToken,
             ["BOTAGENT_ZBA_TOKEN"] = adminToken,
             ["BOTAGENT_ZBA_READ_TOKEN"] = readToken,
         };
@@ -162,9 +162,9 @@ public static partial class Program
                 $"hits {hitsBeforeCeiling}->{pages.Hits}");
         }
 
-        // 6) 验证 SQLite Schema v19（user_version=19，configuration_field_modes 无 153 行，meta 有档案）
-        Check("★ SQLite PRAGMA user_version 为 19",
-            DbProbe.Count(dataDir, "PRAGMA user_version;") == 19);
+        // 6) 验证 SQLite Schema v20（user_version=20，configuration_field_modes 无 153 行，meta 有档案）
+        Check("★ SQLite PRAGMA user_version 为 20",
+            DbProbe.Count(dataDir, "PRAGMA user_version;") == 20);
         Check("★ configuration_field_modes 不含字段 153（纯 registered 集合）",
             DbProbe.Count(dataDir, "SELECT COUNT(*) FROM configuration_field_modes WHERE field_id = 153;") == 0);
         var metaPayload = DbProbe.Text(dataDir, "SELECT value FROM meta WHERE key = 'configuration_conversation_profiles';");

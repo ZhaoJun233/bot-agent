@@ -36,7 +36,7 @@ internal sealed class ReplyInboundMedia
     private readonly Func<string, string, Func<CancellationToken, Task>, bool> _queueBackground;
     private readonly Func<BotConversation, ChatMessage, Action> _captureReply;
     private readonly Action<BotConversation, long> _ensureGroupContext;
-    private readonly IQqChatSource? _source;
+    private readonly IChatChannelSource? _source;
     private readonly IVoiceUseCase? _voice;
     private readonly IInboundDocumentProcessor? _documents;
     private readonly Action<string, ChatMessage>? _notifyMessageUpdated;
@@ -59,7 +59,7 @@ internal sealed class ReplyInboundMedia
         Func<string, string, Func<CancellationToken, Task>, bool> queueBackground,
         Func<BotConversation, ChatMessage, Action> captureReply,
         Action<BotConversation, long> ensureGroupContext,
-        IQqChatSource? source = null,
+        IChatChannelSource? source = null,
         IVoiceUseCase? voice = null,
         IInboundDocumentProcessor? documents = null,
         Action<string, ChatMessage>? notifyMessageUpdated = null,
@@ -96,12 +96,12 @@ internal sealed class ReplyInboundMedia
         _linkNotes.TryRemove(sourceKey, out _);
     }
 
-    public IReadOnlyList<MusicShare>? Register(BotConversation conversation, QqChatMessage msg, ChatMessage appended)
+    public IReadOnlyList<MusicShare>? Register(BotConversation conversation, InboundChatMessage msg, ChatMessage appended)
         => RegisterWithHold(conversation, msg, appended, out _);
 
     public IReadOnlyList<MusicShare>? RegisterWithHold(
         BotConversation conversation,
-        QqChatMessage msg,
+        InboundChatMessage msg,
         ChatMessage appended,
         out bool holdImmediateReply)
     {
@@ -213,7 +213,7 @@ internal sealed class ReplyInboundMedia
 
     private bool TryQueueVoiceStt(
         BotConversation conversation,
-        QqChatMessage msg,
+        InboundChatMessage msg,
         ChatMessage appended,
         EffectivePlatformPolicy policy)
     {
@@ -327,7 +327,7 @@ internal sealed class ReplyInboundMedia
 
     private bool TryQueueDocumentInbound(
         BotConversation conversation,
-        QqChatMessage msg,
+        InboundChatMessage msg,
         ChatMessage appended,
         EffectivePlatformPolicy policy)
     {

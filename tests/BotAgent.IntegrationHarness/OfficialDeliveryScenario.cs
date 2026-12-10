@@ -21,17 +21,24 @@ public static partial class Program
         model.Start();
         using var official = new MockOfficialGateway(FreePort(18172), FreePort(13072)); official.Start();
         var directory = NewDataDir("s69-delivery"); var panelPort = FreePort(18173); var botPort = FreePort(13073);
+        // Importing historical settings suppresses first-install behavior seeding; keep endpoints local in that snapshot.
+        var legacySettings = new JsonObject
+        {
+            ["ReplyPacingEnabled"] = formerMode, ["OfficialEnabled"] = true, ["OfficialSandbox"] = true,
+            ["OfficialAppId"] = "100000004", ["OfficialApiBase"] = official.HttpBase, ["OfficialTokenUrl"] = official.TokenUrl,
+            ["MessageWhitelist"] = "66694", ["SplitReplies"] = true, ["SegmentDelayMs"] = 0,
+            ["GroupContinuationWaitSeconds"] = 0, ["PrivateContinuationWaitSeconds"] = 0,
+            ["EnableStickers"] = false, ["EnableVoice"] = false
+        };
+        Directory.CreateDirectory(Path.Combine(directory, "data"));
+        await File.WriteAllTextAsync(Path.Combine(directory, "data", "settings.json"), legacySettings.ToJsonString(), cts.Token);
         var environment = new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = directory, ["QQCHAT_API_KEY"] = "sk-mock", ["QQCHAT_BASE_URL"] = model.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model", ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://127.0.0.1:{botPort}", ["QQCHAT_UIN"] = "10001", ["QQCHAT_WHITELIST"] = "66694",
-            ["QQCHAT_STICKERS"] = "0", ["QQCHAT_WEB_SEARCH"] = "0", ["QQCHAT_ENABLE_VOICE"] = "0",
-            // Either historical flag must leave the single scheduling policy in force.
-            ["QQCHAT_SPLIT_REPLIES"] = "1", ["QQCHAT_SEGMENT_DELAY_MS"] = "0", ["QQCHAT_REPLY_PACING"] = formerMode ? "1" : "0",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(), ["QQCHAT_HEALTH_BIND"] = "127.0.0.1", ["QQCHAT_OFFICIAL"] = "1",
-            ["QQCHAT_OFFICIAL_APP_ID"] = "100000004", ["QQCHAT_OFFICIAL_APP_SECRET"] = "test-secret-not-real",
-            ["QQCHAT_OFFICIAL_API_BASE"] = official.HttpBase, ["QQCHAT_OFFICIAL_TOKEN_URL"] = official.TokenUrl, ["QQCHAT_OFFICIAL_SANDBOX"] = "1",
+            ["BOTAGENT_DATA_DIR"] = directory, ["BOTAGENT_API_KEY"] = "sk-mock", ["BOTAGENT_BASE_URL"] = model.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model", ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://127.0.0.1:{botPort}", ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(), ["BOTAGENT_HEALTH_BIND"] = "127.0.0.1",
+            ["BOTAGENT_WEB_SEARCH"] = "0", ["BOTAGENT_OFFICIAL_APP_SECRET"] = "test-secret-not-real",
         };
         using var bot = StartBot(environment);
         await WaitForPortAsync(panelPort, cts.Token, bot);

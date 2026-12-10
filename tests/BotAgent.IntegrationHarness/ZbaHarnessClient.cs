@@ -196,12 +196,7 @@ public static partial class Program
 
     private static JsonArray ReadSyntheticAgentSessions(string dataDir, string sourceKey)
     {
-        var dbPath = Path.Combine(dataDir, "data", "botagent.db");
-        if (!File.Exists(dbPath))
-        {
-            var legacyDb = Path.Combine(dataDir, "data", "qqchat.db");
-            if (File.Exists(legacyDb)) dbPath = legacyDb;
-        }
+        var dbPath = DbProbe.DbPath(dataDir);
         if (!File.Exists(dbPath)) return new JsonArray();
         try
         {

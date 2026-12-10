@@ -13,7 +13,7 @@
    - `dotnet run --project tests/BotAgent.ArchitectureProbe/BotAgent.ArchitectureProbe.csproj -c Release`
    - `python tests/BotAgent.ServerFilesProbe/test_server_files.py` 与 `python tests/BotAgent.ServerFilesProbe/test_cd_pipeline.py`
    - `src/web` 下执行 `npm run typecheck`、`npm run test:unit`、`npm run build`
-4. **本地提交并脱敏推送至公开 `dev`**：在工作区运行 `publish-botagent.py` 干跑 0 命中后，经 `push-desensitized.py --branch dev` 推送并等待公开 `CI`（13 个执行 Job / 10 项必需汇总门禁）全绿。
+4. **本地提交并脱敏推送至公开 `dev`**：在工作区验证两套脱敏审计的候选清单、摘要与读取数一致，再经 `push-desensitized.py --branch dev` 推送。同一提交和分支的 CI run/attempt 必须实际成功完成 13 个作业（含三个 WebKit 分片及汇总）；缺失、跳过、旧 attempt 或仅检查汇总均不能用于发布。
 
 ---
 
@@ -59,5 +59,10 @@
 | `DEPLOY_SSH_KNOWN_HOSTS` | 否 | 目标主机公钥指纹行（配置后启用严格主机指纹校验） |
 | `DEPLOY_SSH_PROXY_JUMP` | 否 | 可选 SSH 跳板机（`user@bastion.example.com`） |
 | `DEPLOY_SSH_PROXY_KEY` | 否 | 可选跳板机专用私钥（缺省复用 `DEPLOY_SSH_KEY`） |
-| `DEPLOY_APP_DIR` | 否 | 后端部署根目录，缺省 `/opt/qqchat` |
+| `DEPLOY_APP_DIR` | 否 | 后端部署根目录，缺省 `/opt/botagent` |
 | `DEPLOY_WEB_DIR` | 否 | 前端静态目录，缺省 `/var/www/botagent-web` |
+| `DEPLOY_APP_CONTAINER` / `DEPLOY_NAPCAT_CONTAINER` | 否 | 应用与只读核验的协议端，默认 `botagent-bot` / `botagent-napcat`，两者必须不同 |
+| `DEPLOY_COMPOSE_PROJECT` / `DEPLOY_COMPOSE_SERVICE` | 否 | 现有项目名与应用服务键，默认均为 `botagent` |
+| `DEPLOY_IMAGE_REPOSITORY` | 否 | 本地应用镜像仓库，不含标签，默认 `botagent-agent` |
+
+部署和回滚共用这些参数。已有部署保留自己的 Compose 文件、服务键与网络；显式参数、渲染后的容器名与镜像、已运行应用的 Compose 标签必须相符。只重建应用服务，不拉取镜像、不启动依赖；协议端仅核验名称、ID、启动时间和重启计数。面板内的对应变量与宿主机、容器内挂载路径见 [.env.example](../../.env.example)。

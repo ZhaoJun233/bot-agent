@@ -24,7 +24,7 @@ public sealed class ConversationRegistry
 {
     private readonly IConversationRepository _store;
     private readonly ISettingsBox _box;
-    private readonly IQqChatSource _source;
+    private readonly IChatChannelSource _source;
     private readonly Func<string, bool> _isWhitelistedKey;
     private readonly Action<string> _log;
 
@@ -40,7 +40,7 @@ public sealed class ConversationRegistry
     public ConversationRegistry(
         IConversationRepository store,
         ISettingsBox box,
-        IQqChatSource source,
+        IChatChannelSource source,
         Func<string, bool> isWhitelistedKey,
         Action<string> log)
     {
@@ -87,7 +87,7 @@ public sealed class ConversationRegistry
     /// 通道前缀在 <see cref="Channels.Key" /> 里加（官方 = <c>official:group:123</c>；私域保持老格式
     /// <c>group:123</c>）—— 前缀就是隔离：官方那边的 openid 与私域的真实 QQ 号哪怕数字碰上，也是两个会话。
     /// </summary>
-    public BotConversation? GetOrCreate(QqChatMessage msg)
+    public BotConversation? GetOrCreate(InboundChatMessage msg)
     {
         var channel = Channels.Declared(msg.Channel);
         if (string.IsNullOrEmpty(channel))

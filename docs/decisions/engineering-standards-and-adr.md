@@ -13,7 +13,7 @@
 ├── BotAgent.slnx                   # .NET 10 解决方案（Core/Engine/Platforms/Model/Storage/Mcp/Panel/Headless + 7 契约 + 9 系统包 + TestKit + 测试工程）
 ├── Directory.Build.props           # 全仓唯一构建基线与宿主版本真源（Nullable/LangVersion/NuGetAudit/Version）
 ├── Dockerfile.app                  # 面向 1 GB 低内存主机的纯产物运行时镜像（解压 app.tar.gz）
-├── docker-compose.yml              # 全容器编排模板（qqchat + napcat）
+├── docker-compose.yml              # 全容器编排模板（botagent + napcat）
 ├── start.sh / stop.sh / status.sh  # Linux 原生运维控制脚本
 ├── contracts/                      # 7 个 SPI 2.0 契约工程（纯 DTO/接口）+ 共享前端呈现/配额声明
 ├── packages/                       # 9 个宿主内置系统/平台驱动包（C# 后端 + distribution.json 模板；13 个功能插件已迁至官方市场）
@@ -44,7 +44,7 @@
     ├── domain/                     # 核心业务规则与领域说明（含 .en.md 镜像）
     ├── storage/                    # 数据库表结构与持久化设计（含 .en.md 镜像）
     ├── architecture/               # 模块边界、平台解析、前端设计系统与插件契约文档
-    ├── decisions/                  # ADR 0001–0016 与本文档（含 .en.md 镜像）
+    ├── decisions/                  # ADR 0001–0017 与本文档（含 .en.md 镜像）
     └── operations/                 # 部署、CI 门禁、迁移、恢复演练、回滚与运维手册（含 .en.md 镜像）
 ```
 
@@ -132,6 +132,7 @@ flowchart LR
 | **ADR-0014** | 1 层持久异步子代理、受权历史检索与 WorkConsole 统一会话（v18） | 新增 `agent_subagents` 与禁套娃触发器 `trg_agent_subagents_no_nesting`，锁定 Q7 仅限根 Owner 派生、只读默认+禁 IM `send_message`、允许模型白名单校验与终态幂等唤醒；开放仅限 `workspace:owner` 的 `/zba/v1/agent/sessions*` 19 条控制面路由，并统一 `WorkspaceService` 历史 | [0014-single-layer-subagents-authorized-search-and-workconsole-transcript.md](0014-single-layer-subagents-authorized-search-and-workconsole-transcript.md) |
 | **ADR-0015** | 定时任务来源/执行/投递解耦与受控 Wake 端点（v19） | 扩展 `ScheduledJobRecord` 来源/执行/投递三元解耦与 QQ 官方投递边界守卫；新增 `agent_wake_endpoints`/`agent_wake_batches`、`trg_agent_wake_no_subagent`、默认关闭与独立高熵 Secret 鉴权（严禁混用 ZBA 令牌）、防洪限流、跨重启幂等与归档级联停用 | [0015-scheduler-decoupling-and-controlled-wake-endpoints.md](0015-scheduler-decoupling-and-controlled-wake-endpoints.md) |
 | **ADR-0016** | POC 门控的远端 `.NET 10 NativeAOT` Execution Node（v2.4） | 默认关闭 `BOTAGENT_EXECUTION_NODES_ENABLED`，新增零反射单文件 NativeAOT Worker（出站 WS + Server Pin + 一次性配对口令 + WorkRoot containment）、32 字节命令级内存 Bearer Token（完成/断连/关停/kill 即时作废）、`switch_target` 句柄亲和及 POC 内存门禁（禁用 `<= 5 MiB`、在线 `<= 15 MiB`） | [0016-remote-nativeaot-execution-node.md](0016-remote-nativeaot-execution-node.md) |
+| **ADR-0017** | 彻底清理兼容旧名、启动期 Fail-Closed 守卫与归零重发 `v0.1.0` | 补齐 108 项 `BOTAGENT_*`、切除 149 项旧前缀变量 与 4 项死变量并设启动 Fail-Closed 拒启；Schema `v19 → v20` 将旧凭据引用迁为 `env:BOTAGENT_API_KEY`；日志/热备切 `botagent.*`；双仓删旧 Release/Tag/GHCR 并重发 `v0.1.0`（SPI `2.0.0` / Tier B 兼容层与 既有协议端容器 不动） | [0017-legacy-naming-retirement.md](0017-legacy-naming-retirement.md) |
 
 ### 新增 ADR 约定
 

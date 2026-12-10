@@ -33,7 +33,7 @@ internal static partial class CompositionRoot
     ];
 
     private static (ConversationRegistry Registry, OwnMessageLedger OwnLedger, MoodStore Mood, ThrottledLog Throttled)
-        BuildConversationState(ConversationStore store, SettingsBox settingsBox, IQqChatSource source,
+        BuildConversationState(ConversationStore store, SettingsBox settingsBox, IChatChannelSource source,
             WhitelistGate whitelist, PanelNotifier ui)
     {
         var registry = new ConversationRegistry(store, settingsBox, source, whitelist.AllowsKey, ui.EmitLog);

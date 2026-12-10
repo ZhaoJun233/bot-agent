@@ -16,6 +16,7 @@ internal static class ReviewPanelRegression
     internal static async Task RunAsync(Action<bool, string> check)
     {
         DeploymentPlan(check);
+        TtsDirectories(check);
         ModelEnvironment(check);
         MaskedConversation(check);
         await RevokedStreamAsync(check);
@@ -29,15 +30,40 @@ internal static class ReviewPanelRegression
         object Invoke(string name, params object[] args) => plan.GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, args)!;
         var previous = "sha256:" + new string('a', 64);
         var current = "sha256:" + new string('b', 64);
-        var script = (string)Invoke("HelperScript", false, previous, current, "/data/data/plugins");
-        check((string)Invoke("BackupArguments", false, current) == "tag " + current + " qqchat-agent:rollback-current",
+        var target = DeploymentTopology.Read(_ => null);
+        var script = (string)Invoke("HelperScript", target, false, previous, current, "/data/data/plugins", new string('a', 64));
+        check((string)Invoke("BackupArguments", target, false, current) == "tag " + current + " botagent-agent:rollback-current",
             "rollback captures current separately without overwriting prev");
         check(script.Contains("candidate_image=" + previous, StringComparison.Ordinal)
-            && !script.Contains("docker tag qqchat-agent:prev", StringComparison.Ordinal), "rollback uses captured immutable selected image");
-        check(script.Contains("up -d --no-deps qqchat", StringComparison.Ordinal) && script.Contains("exit $result", StringComparison.Ordinal),
+            && !script.Contains("docker tag botagent-agent:prev", StringComparison.Ordinal), "rollback uses captured immutable selected image");
+        check(script.Contains("up -d --no-deps --no-build --pull never 'botagent'", StringComparison.Ordinal) && script.Contains("exit $result", StringComparison.Ordinal),
             "helper affects bot only and preserves failing exit status");
-        check((string)Invoke("BackupArguments", true, current) == "tag " + current + " qqchat-agent:prev", "ordinary deploy still keeps prev");
+        check((string)Invoke("BackupArguments", target, true, current) == "tag " + current + " botagent-agent:prev", "ordinary deploy still keeps prev");
+        foreach (var (key, value) in new[] { ("APP_CONTAINER", "botagent-napcat"), ("COMPOSE_SERVICE", "napcat"),
+            ("APP_DIR", "/srv/../etc"), ("MOUNT_DIR", "relative"), ("COMPOSE_PROJECT", "--other"), ("IMAGE_REPOSITORY", "bad;tag") })
+        {
+            try { DeploymentTopology.Read(k => k == "BOTAGENT_DEPLOY_" + key ? value : null); check(false, key + " accepted invalid target"); }
+            catch (ArgumentException) { check(true, key + " rejects ambiguous or invalid deployment target"); }
+        }
         check(!(bool)Invoke("IsImageId", "sha256:abc; injected"), "rollback image id rejects shell input");
+    }
+
+    private static void TtsDirectories(Action<bool, string> check)
+    {
+        var method = typeof(StorageModule::BotAgent.Adapters.Persistence.TtsConfFile).GetMethod("TryWrite", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var root = Directory.CreateTempSubdirectory("tts-deploy-");
+        try
+        {
+            var runtime = root.CreateSubdirectory("runtime").FullName;
+            var mount = root.CreateSubdirectory("mount").FullName;
+            bool Write(string path) => (bool)method.Invoke(null, ["synthetic", path, runtime])!;
+            check(Write(mount) && File.Exists(Path.Combine(mount, "tts-conf", "tts.env"))
+                && !Directory.Exists(Path.Combine(runtime, "tts-conf")), "TTS uses the configured mount first");
+            var missing = Path.Combine(root.FullName, "not-mounted");
+            check(Write(missing) && File.Exists(Path.Combine(runtime, "tts-conf", "tts.env"))
+                && !Directory.Exists(missing), "TTS falls back without creating a phantom host mount");
+        }
+        finally { root.Delete(true); }
     }
 
     private static void ModelEnvironment(Action<bool, string> check)
@@ -61,14 +87,15 @@ internal static class ReviewPanelRegression
             foreach (var name in names) Environment.SetEnvironmentVariable(name, null);
             Environment.SetEnvironmentVariable("BOTAGENT_API_KEY", " synthetic-canonical-key ");
             Environment.SetEnvironmentVariable("QQCHAT_API_KEY", "synthetic-legacy-key");
-            check(Delete().ApiKey == "synthetic-canonical-key" && Resolve() == "synthetic-canonical-key", "hot delete uses canonical before legacy");
+            check(Delete().ApiKey == "synthetic-canonical-key" && Resolve() == "synthetic-canonical-key", "hot delete uses canonical BOTAGENT_API_KEY");
             Environment.SetEnvironmentVariable("QQCHAT_API_KEY", null);
             check(Delete().ApiKey == "synthetic-canonical-key", "canonical-only hot delete remains configured");
             Environment.SetEnvironmentVariable("BOTAGENT_API_KEY", null);
+            Environment.SetEnvironmentVariable("QQCHAT_API_KEY", "synthetic-legacy-key");
+            check(Delete().ApiKey == "" && Resolve() is null, "legacy QQCHAT_API_KEY alone is ignored");
             File.WriteAllText(file, " synthetic-file-key ");
             Environment.SetEnvironmentVariable("BOTAGENT_API_KEY_FILE", file);
-            Environment.SetEnvironmentVariable("QQCHAT_API_KEY", "synthetic-legacy-key");
-            check(Delete().ApiKey == "synthetic-file-key" && Resolve() == "synthetic-file-key", "canonical FILE before obsolete legacy direct value");
+            check(Delete().ApiKey == "synthetic-file-key" && Resolve() == "synthetic-file-key", "canonical FILE resolves even if legacy env exists");
             var metadata = typeof(BotConfig).Assembly.GetType("BotAgent.Host.CompositionRoot")!.GetMethod("ConfigurationSecretMetadata", BindingFlags.NonPublic | BindingFlags.Static);
             if (metadata is not null)
             {

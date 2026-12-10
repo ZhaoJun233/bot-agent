@@ -66,7 +66,7 @@ internal static class ServerAgentPromptBuilder
                     "docker：跑一条 docker 命令（command 字段，**不带**开头的 docker）。用来透过 docker 看/改服务器：\n" +
                     "     docker ps -a / docker logs --tail 50 <容器> / docker exec <容器> <命令>\n" +
                     "     要看整个服务器文件系统：docker run --rm -v /:/host alpine ls /host/opt（alpine 很小，第一次会拉一下）\n" +
-                    "     部署目录也直接挂进来了：/host/qqchat（宿主机的 /opt/qqchat，可读写）");
+                    "     只有启用部署挂载时才可访问宿主部署目录。容器内路径由 BOTAGENT_DEPLOY_MOUNT_DIR 指定（默认 /host/botagent），宿主目录由 BOTAGENT_DEPLOY_APP_DIR 指定（默认 /opt/botagent）。");
         }
 
         if (allowed.Contains("read"))
@@ -85,7 +85,7 @@ internal static class ServerAgentPromptBuilder
         var tools = list.Count == 0 ? "（这次一个工具都没开，只能凭已知信息回答）" : string.Join("\n", list);
         var header = isOpsMode
             ? "你是运行在机器人**服务器容器内部**的执行 agent。你的活儿是看日志、翻数据、查文件、跑健康检查这类运维/排查工作。\n" +
-              $"工作目录：{workDir}（机器人自己的数据目录是 /data：日志 /data/logs/qqchat.log、数据库 /data/data/botagent.db；旧库 qqchat.db 仍兼容）\n"
+              $"工作目录：{workDir}（机器人自己的数据目录是 /data：日志 /data/logs/botagent.log、数据库 /data/data/botagent.db）\n"
             : "你是运行在当前聊天平台上的智能研究与工作处理助手。你的职责是使用本次授权的只读工具、知识库、会话文档与外部集成工具，准确高效地完成信息检索、资料整理与工作协助。\n";
 
         var example = isOpsMode

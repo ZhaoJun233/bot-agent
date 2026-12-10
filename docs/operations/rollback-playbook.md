@@ -11,13 +11,13 @@
 
 | # | 对象 | 位置 | 方式 | 校验 |
 | --- | --- | --- | --- | --- |
-| 1 | SQLite 主库 | `<RuntimeRoot>/data/botagent.db`（旧库 `qqchat.db` 自动回退） | `VACUUM INTO` 在线快照，**不要**直接 `cp` 正在写的库 | 快照文件能被 `sqlite3` 打开并读到 `PRAGMA user_version` |
+| 1 | SQLite 主库 | `<RuntimeRoot>/data/botagent.db`（唯一活动库） | `VACUUM INTO` 在线快照，**不要**直接 `cp` 正在写的库 | 快照文件能被 `sqlite3` 打开并读到 `PRAGMA user_version` |
 | 2 | 运行时配置 | `<RuntimeRoot>/data/settings.json` | 复制 | 文件可被 JSON 解析 |
 | 3 | 飞书身份映射（启用飞书时） | `<RuntimeRoot>/data/feishu-ids-v2.json` | 复制 | 文件存在即可 |
 | 4 | 插件目录 | `<RuntimeRoot>/data/plugins/` | 整目录打包 | 包内 `manifest.json` 数量与线上一致 |
 | 5 | 构建产物 | 旧版本 `bin/Release/<tfm>/` 全目录，或旧镜像 tag | 保留不删 | `BotAgent.Headless.dll` 可执行 |
 | 6 | 代码锚点 | 升级前的提交 SHA | 记录到发布记录 | `git cat-file -t <sha>` 返回 commit |
-| 7 | 容器镜像（若走容器） | `qqchat-agent:prev` 之类的本地 tag | `docker tag` 保留上一版 | `docker image inspect` 可读 |
+| 7 | 容器镜像（若走容器） | `botagent-agent:prev` 之类的本地 tag | `docker tag` 保留上一版 | `docker image inspect` 可读 |
 
 **权限要求**：备份文件与目录必须收紧到仅所有者可读写（POSIX `600` / 目录 `700`）。
 自 #121 起宿主启动时会把库文件、以及每次热备的产物都设成 `600`（Windows 跳过，失败只 WARN）；
@@ -58,8 +58,9 @@
 - **二进制回滚不等于 schema 回滚**。普通启动只做前向迁移；schema 15 → 14 有单独的离线逆迁移命令。其他版本不能由此推断可逆；缺少已验证逆迁移时，需要组合维护窗口及共同恢复点，不能静默丢失增量。
 - **容器路线**：先核对 `prev` 镜像 ID，恢复配套的数据、配置及插件后，才创建并启动挂载该恢复根的旧容器；不要让旧镜像先连接新版本数据。保留原数据根，新根不混入原库的 WAL / SHM。
 - 当前候选 schema 为 15，下面的 10 / 11 / 12 是历史演练记录。按目标候选的版本闸与数据语义判断兼容性，不手改 `user_version` 降级，也不只凭版本号相同宣称兼容。
-- **在 `v1.4.0` 与解耦架构（9 内置 `system.*` + 13 市场 `preset.feature.*` / Phase 1–5）间回退的硬规则**：虽然 SQLite `user_version` 同为 15，但升级前**必须同时备份 `data/botagent.db` 与 `data/plugins/`**；若需回滚到 `qqchat-agent:prev`（`v1.4.0`），**必须同时恢复两份升级前快照**，绝不能只回退镜像而继续挂载已写入新清单结构或 Phase 3 记忆类别（`UnifiedMemoryFactCategory` 3..5）的新数据目录，否则旧版本会触发 `plugin_metadata_unreadable` 与记忆状态异常（`_faulted`）。
+- **在 `v1.4.0` 与解耦架构（9 内置 `system.*` + 13 市场 `preset.feature.*` / Phase 1–5）间回退的硬规则**：虽然 SQLite `user_version` 同为 15，但升级前**必须同时备份 `data/botagent.db` 与 `data/plugins/`**；若需回滚到 `botagent-agent:prev`（`v1.4.0`），**必须同时恢复两份升级前快照**，绝不能只回退镜像而继续挂载已写入新清单结构或 Phase 3 记忆类别（`UnifiedMemoryFactCategory` 3..5）的新数据目录，否则旧版本会触发 `plugin_metadata_unreadable` 与记忆状态异常（`_faulted`）。
 - 回滚后**不要**立刻删备份：确认稳定运行至少一个完整的观察窗口再清理。
+- 对 schema 19 → 20 的整套切换，使用 `deploy-remote.py rollback --scope all --stamp <UTC>` 并指定与部署相同的路径和拓扑。只有带绑定清单的同窗快照可自动恢复；旧版无清单或摘要不符的快照必须人工核实，禁止借用另一时间戳。恢复旧 `.env`、Compose、库、插件（含原开关）及 Web 后才启动旧镜像；`/healthz` 与 `/readyz`、旧版本、网络须同时符合。就绪失败保留恢复点、停止应用，不让部分恢复状态继续服务。
 
 ---
 

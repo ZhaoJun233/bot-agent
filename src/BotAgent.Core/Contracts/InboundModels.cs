@@ -29,7 +29,7 @@ public sealed class GroupInfo
 /// <param name="ReplyToMessageId">这条消息是**引用回复**时，被引用那条的消息 id（QQ 的“回复”功能）。
 /// 以前 reply 段被直接丢掉，模型只看到一句“我也是”，不知道在回什么 —— 见 handoff-4 §27。</param>
 /// <param name="ReplyToPreviewText">有的协议端会在 reply 段里直接带上被引用消息的摘要文本（有就用，省一次查）。</param>
-public sealed record QqChatMessage(
+public sealed record InboundChatMessage(
     long MessageId,
     bool IsGroup,
     long UserId,
@@ -72,7 +72,7 @@ public sealed record QqChatMessage(
 /// </summary>
 /// <param name="UserId">发起戳的人。</param>
 /// <param name="TargetId">被戳的人；<paramref name="IsSelfPoked"/> 为 true 时就是机器人自己。</param>
-public sealed record QqPokeEvent(
+public sealed record ChannelPokeEvent(
     bool IsGroup,
     long GroupId,
     long UserId,
@@ -93,7 +93,7 @@ public sealed record QqPokeEvent(
 /// <param name="UserId">原消息的发送者。</param>
 /// <param name="OperatorId">动手撤回的人（群管理可以撤回别人的消息）；0 = 未知或本人撤的。</param>
 /// <param name="MessageId">被撤回的那条消息 id —— 用它去会话里把那条标成已撤回。</param>
-public sealed record QqRecallEvent(
+public sealed record ChannelRecallEvent(
     bool IsGroup,
     long GroupId,
     long UserId,

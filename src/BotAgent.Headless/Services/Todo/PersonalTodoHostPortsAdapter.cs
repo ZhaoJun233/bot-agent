@@ -58,7 +58,7 @@ public sealed class PersonalTodoHostPortsAdapter : IPersonalTodoHostPorts, IConv
         _saveItemWithLimit = saveItemWithLimit;
     }
 
-    public void ObserveSourceContext(QqChatMessage msg, string sourceKey)
+    public void ObserveSourceContext(InboundChatMessage msg, string sourceKey)
     {
         if (string.IsNullOrWhiteSpace(sourceKey)) return;
         IdentityEndpointKey? endpoint = null;

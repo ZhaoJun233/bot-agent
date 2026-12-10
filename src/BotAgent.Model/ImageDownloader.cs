@@ -60,13 +60,13 @@ public class ImageDownloader : IImageDownloader
     public int RefreshedCount { get; private set; }
 
     /// <summary>
-    /// 是否允许从内网/回环地址下载（BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS=1，旧名 QQCHAT_* 兼容）。
+    /// 是否允许从内网/回环地址下载（BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS=1）。
     /// 默认关闭：图片 URL 来自 QQ 事件，属不可信输入，SSRF 防护必须默认生效。
     /// 只在“自建 NapCat 用内网地址、或集成测试用本地图片服务器”时手动打开，
     /// 官方镜像与远程部署都不应该打开它。
     /// </summary>
     public bool AllowPrivateHosts { get; init; } =
-        EnvironmentAliases.Get("BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS", "QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS") == "1";
+        EnvironmentSelector.FirstNonEmpty("BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS") == "1";
 
     /// <summary>
     /// 下载图片字节（失败返回 null）。供多模态识图与表情包库共用。

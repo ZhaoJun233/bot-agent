@@ -24,9 +24,9 @@ public static partial class Program
     {
         Section("S30 情绪陪伴：读气氛决定沉默/发言 + 主动开口");
 
-        const int openAiPort = 17837;
-        const int botWsPort = 13046;
-        const int panelPort = 18111;
+        var openAiPort = FreePort(17837);
+        var botWsPort = FreePort(13046);
+        var panelPort = FreePort(18111);
         const long groupId = 66721;
 
         var dataDir = NewDataDir("s30");
@@ -36,20 +36,20 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(6));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_PROACTIVE"] = "0",
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_PROACTIVE"] = "0",
             // 背景模型调用（画像总结 / 表情包巡检）也会去抢 mock 的脚本文案（FIFO），本场景不需要它们
-            ["QQCHAT_PROFILE_SUMMARY"] = "0",
-            ["QQCHAT_STICKERS"] = "0",
+            ["BOTAGENT_PROFILE_SUMMARY"] = "0",
+            ["BOTAGENT_STICKERS"] = "0",
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken,
         });
 
@@ -70,11 +70,14 @@ public static partial class Program
 
         // ---- 1) 有人在倾诉：自评只有 5（低于阈值 10），情绪政策应让它开口 ----
         openAi.ClearRequests();
+        openAi.ResponseDelayMs = 3600;
         openAi.EnqueueReply("""{"suitability": 5, "vibe": "低落", "vibeNote": "在说今天被领导骂了，情绪很低", "reply": "咋了，谁惹你了？"}""");
         var mark1 = protocol.ActionsReceived.Count;
         await protocol.SendGroupMessageAsync(groupId, 30031, "小美", "@10001 今天好烦啊", 9931, mentionBot: true, ct: cts.Token);
         await WaitUntilAsync(() => openAi.Requests.Count > 0, TimeSpan.FromSeconds(30));
-        await Task.Delay(2500);
+        openAi.ResponseDelayMs = 0;
+        await WaitUntilAsync(() => protocol.ActionsReceived.Skip(mark1).Any(a =>
+            a["action"]?.GetValue<string>() == "send_group_msg" && MessageText(a).Contains("谁惹你了")), TimeSpan.FromSeconds(30));
 
         var caringSends = protocol.ActionsReceived.Skip(mark1)
             .Where(a => a["action"]?.GetValue<string>() == "send_group_msg")
@@ -89,6 +92,7 @@ public static partial class Program
         // ---- 2) 读到的气氛进下一轮提示词（且低落时不给表情包候选）----
         openAi.ClearRequests();
         openAi.EnqueueReply("""{"suitability": 80, "vibe": "低落", "vibeNote": "还是有点丧", "reply": "想吃点啥不？我请。"}""");
+        var mark2 = protocol.ActionsReceived.Count;
         await protocol.SendGroupMessageAsync(groupId, 30031, "小美", "@10001 算了，没事", 9932, mentionBot: true, ct: cts.Token);
         var withHint = await WaitForRequestAsync(openAi, r => r.Contains("你上一条消息时的感觉"), TimeSpan.FromSeconds(30));
         Check("★ 气氛作为“底色”带进下一轮（像人一样记得刚才什么心情）",
@@ -97,13 +101,15 @@ public static partial class Program
         Check("★ 低落时不再给表情包候选（不给它发表情包的机会）",
             withHint is not null && !withHint.Contains("表情包候选"),
             withHint is null ? "(无)" : "已抑制");
+        Check("第二轮发送完成后才推进到沉默场景", await WaitUntilAsync(() => protocol.ActionsReceived.Skip(mark2).Any(a =>
+            a["action"]?.GetValue<string>() == "send_group_msg" && MessageText(a).Contains("想吃点啥")), TimeSpan.FromSeconds(30)));
 
         // ---- 3) 群里在对线：自评 30（高于基线 10）也该闭嘴 ----
         openAi.ClearRequests();
         openAi.EnqueueReply("""{"suitability": 30, "vibe": "吵架", "vibeNote": "两个人在对喷，气氛紧张", "reply": "大家都消消气？"}""");
         var mark3 = protocol.ActionsReceived.Count;
         await protocol.SendGroupMessageAsync(groupId, 30032, "老王", "@10001 你说说谁有道理", 9933, mentionBot: true, ct: cts.Token);
-        await Task.Delay(3500);
+        await WaitUntilAsync(() => bot.OutputLines.Any(l => l.Contains("适合度不足") && l.Contains("气氛 吵架")), TimeSpan.FromSeconds(30));
         var conflictSends = protocol.ActionsReceived.Skip(mark3)
             .Where(a => a["action"]?.GetValue<string>() == "send_group_msg")
             .Select(MessageText).ToList();
@@ -120,7 +126,7 @@ public static partial class Program
         openAi.ClearRequests();
         openAi.EnqueueReply("""{"suitability": 5, "vibe": "低落", "vibeNote": "还有点难受", "reply": ""}""");
         await protocol.SendGroupMessageAsync(groupId, 30033, "小美", "还是有点难受", 9934, ct: cts.Token);
-        await Task.Delay(1200);
+        await WaitUntilAsync(() => openAi.Requests.Count > 0, TimeSpan.FromSeconds(20));
 
         var requestsAfterSilent = openAi.Requests.Count;
         Check("新普通消息完成一次评估", requestsAfterSilent == 1, $"requests={requestsAfterSilent}");

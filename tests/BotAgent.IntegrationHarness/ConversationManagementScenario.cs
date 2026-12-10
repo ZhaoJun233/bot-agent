@@ -31,17 +31,17 @@ public static partial class Program
 
         var env = new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ForwardWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"ws://127.0.0.1:{protocolPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = "*",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_HEALTH_BIND"] = "127.0.0.1",
-            ["QQCHAT_PANEL_TOKEN"] = panelToken,
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ForwardWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"ws://127.0.0.1:{protocolPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = "*",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_HEALTH_BIND"] = "127.0.0.1",
+            ["BOTAGENT_PANEL_TOKEN"] = panelToken,
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         };
 
@@ -102,7 +102,7 @@ public static partial class Program
             await bot.StopAsync();
         }
 
-        // 配置在首轮已落盘（QQCHAT_* 只是首次部署的种子），重启时改环境变量不会生效；
+        // 行为配置在首轮已落盘，重启时改环境种子不会生效；
         // 这里经面板真保存一次，再验发送闸门。
         var bot2 = StartBot(env);
         try

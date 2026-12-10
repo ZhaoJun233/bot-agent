@@ -49,7 +49,6 @@ internal static class Program
             ClockBindings.InitializeStorage();
             var phase3Root = Path.Combine(Path.GetTempPath(), "botagent-p3-probe-" + Guid.NewGuid().ToString("N"));
             Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", phase3Root);
-            Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", phase3Root);
             try
             {
                 AppDatabase.Initialize();
@@ -67,7 +66,6 @@ internal static class Program
         {
             var phase4Root = Path.Combine(Path.GetTempPath(), "botagent-p4-probe-" + Guid.NewGuid().ToString("N"));
             Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", phase4Root);
-            Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", phase4Root);
             ClockBindings.InitializePlatforms();
             ClockBindings.InitializeEngine();
             ClockBindings.InitializeModel();
@@ -129,7 +127,6 @@ internal static class Program
         ClockBindings.InitializePlatforms();
         var root = Path.Combine(Path.GetTempPath(), "botagent-review-remediation-" + Guid.NewGuid().ToString("N"));
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
         try
         {
             AppDatabase.Initialize();
@@ -153,7 +150,7 @@ internal static class Program
             await RunAsync("model provider routing boundary", () => ProviderRoutingBoundaryTests.RunAsync(Check));
             await RunAsync("model hot apply failure receipt", () => ModelHotApplyFailureTests.RunAsync(Check));
             await RunAsync("backend review panel, rollback and secret regression", () => ReviewPanelRegression.RunAsync(Check));
-            await RunAsync("naming compatibility", () => { NamingCompatibilityTests.RunAsync(Check); return Task.CompletedTask; });
+            await RunAsync("naming compatibility", () => NamingCompatibilityTests.RunAsync(Check));
             await RunAsync("engine wiring", () => EngineWiringTests.RunAsync(Check));
             await RunAsync("runtime log privacy projection", () => { RuntimeLogProjectionTests.Run(Check); RuntimeLogProjectionTests.RunFileLogPipeline(Check, root); return Task.CompletedTask; });
             await RunAsync("runtime log ordered safe feed", () => { RuntimeLogFeedTests.Run(Check); return Task.CompletedTask; });
@@ -170,6 +167,7 @@ internal static class Program
             await RunAsync("nested database write", () => DatabaseContractTests.NestedWriteAsync(Check));
             await RunAsync("future database schema", () => DatabaseContractTests.FutureSchemaAsync(Check));
             await RunAsync("legacy cache columns upgrade", () => DatabaseContractTests.LegacyCacheUpgradeAsync(Check));
+            await RunAsync("naming v19 to v20 migration", () => DatabaseContractTests.NamingV20UpgradeAsync(Check));
             await RunAsync("database backup path", () => DatabaseContractTests.BackupPathAsync(Check));
             await RunAsync("database atomicity", () => DatabaseContractTests.AtomicityAsync(Check));
             await RunAsync("database restore", () => DatabaseContractTests.RestoreAsync(Check));
@@ -472,14 +470,14 @@ internal static class Program
         public Task DeleteAsync(long id) => Task.CompletedTask;
     }
 
-    private sealed class FakeSource : IQqChatSource
+    private sealed class FakeSource : IChatChannelSource
     {
         public int Calls { get; private set; }
         public bool Success { get; set; } = true;
         public bool IsConnected => true;
-        public event Action<QqChatMessage>? MessageReceived { add { } remove { } }
-        public event Action<QqPokeEvent>? Poked { add { } remove { } }
-        public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+        public event Action<InboundChatMessage>? MessageReceived { add { } remove { } }
+        public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
+        public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
         public event Action<bool>? ConnectionChanged { add { } remove { } }
         public Task<SendResult> SendTextAsync(bool isGroup, long targetId, string text, CancellationToken ct = default,
             long? replyToMessageId = null, bool directAddress = false)

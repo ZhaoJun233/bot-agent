@@ -48,7 +48,7 @@ public sealed class ModelProviderStore
         // 注册表记录主模型配置；快速回复档只是请求级选择，不应改写 primary 元数据。
         var model = settings.Model;
         var secretRef = string.IsNullOrWhiteSpace(settings.ApiKeyOverride)
-            ? "env:QQCHAT_API_KEY"
+            ? "env:BOTAGENT_API_KEY"
             : "secret:apiKey";
 
         var definition = new ModelProviderDefinition(
@@ -97,7 +97,7 @@ public sealed class ModelProviderStore
     internal static CredentialBindingState ClassifyCredentialBinding(string reference)
         => reference switch
         {
-            "secret:apiKey" or "env:QQCHAT_API_KEY" or PrimaryModelCredentialReference => CredentialBindingState.PrimaryModel,
+            "secret:apiKey" or "env:BOTAGENT_API_KEY" or PrimaryModelCredentialReference => CredentialBindingState.PrimaryModel,
             UnconfiguredModelCredentialReference => CredentialBindingState.Unconfigured,
             _ when TryGetRegisteredCredentialKey(reference, out _) => CredentialBindingState.RegisteredModel,
             _ => CredentialBindingState.Unclassified,

@@ -4,8 +4,8 @@ using System.Text;
 namespace BotAgent.Services;
 
 /// <summary>
-/// 应用日志（headless）：同时写 stdout（容器友好，docker logs 可读）与 logs/qqchat.log。
-/// 设 QQCHAT_LOG_FILE=0 可只输出到 stdout。
+/// 应用日志（headless）：同时写 stdout（容器友好，docker logs 可读）与 logs/botagent.log。
+/// 设 BOTAGENT_LOG_FILE=0 可只输出到 stdout。
 ///
 /// 除了“写出去”，这里还是**面板日志页唯一的数据源**：
 ///   • 每行都进一个内存环形缓冲（<see cref="RecentCapacity" /> 行），面板首屏用 /api/logs 拉它；
@@ -42,10 +42,10 @@ public static class FileLog
     /// <summary>归档保留天数。按天不按份数：日志里有群聊正文（AGENTS.md 第 1 节），保留期是隐私约束。</summary>
     private const int RetentionDays = LogRotation.DefaultRetentionDays;
 
-    /// <summary>当前 qqchat.log 已写字节（-1 = 还没探过）。</summary>
+    /// <summary>当前 botagent.log 已写字节（-1 = 还没探过）。</summary>
     private static long _activeBytes = -1;
 
-    /// <summary>当前 qqchat.log 归属的本地日期（滚动按天）。</summary>
+    /// <summary>当前 botagent.log 归属的本地日期（滚动按天）。</summary>
     private static DateOnly _activeDay;
 
     /// <summary>上次清理归档的日期（一天只扫一次目录）。</summary>

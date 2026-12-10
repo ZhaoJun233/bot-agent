@@ -67,7 +67,7 @@ internal static partial class Program
 
         var manifestV1 = new PluginPackageManifest("community.d2.ui", "1.0.0", "probe.dll", "D2UiPluginV1",
             Sha(zipV1), "https://github.com/example-org/example-plugins/releases/download/d2-1.0.0/d2-1.0.0.zip",
-            1, "net10.0", "1.0.0", [], [], []) { Ui = uiV1, Adoption = PluginAdoptionMode.Cold };
+            1, "net10.0", "0.1.0", [], [], []) { Ui = uiV1, Adoption = PluginAdoptionMode.Cold };
         var manifestV2 = manifestV1 with
         {
             Version = "1.0.1",
@@ -239,10 +239,10 @@ internal static partial class Program
         var zipC2 = BuildZip(("c.dll", dllBytes.Concat(new byte[] { 2 }).ToArray()));
 
         var p1 = new PluginPackageManifest("community.d2.provider", "1.0.0", "p.dll", "SyntheticMarketPlugin",
-            Sha(zipP1), "https://github.com/example-org/example-plugins/releases/download/p-1.0.0/p-1.0.0.zip", 1, "net10.0", "1.0.0", [], [], []);
+            Sha(zipP1), "https://github.com/example-org/example-plugins/releases/download/p-1.0.0/p-1.0.0.zip", 1, "net10.0", "0.1.0", [], [], []);
         var p2 = p1 with { Version = "2.0.0", Sha256 = Sha(zipP2), DownloadUrl = "https://github.com/example-org/example-plugins/releases/download/p-2.0.0/p-2.0.0.zip" };
         var c1 = new PluginPackageManifest("community.d2.consumer", "1.0.0", "c.dll", "SyntheticMarketPlugin",
-            Sha(zipC1), "https://github.com/example-org/example-plugins/releases/download/c-1.0.0/c-1.0.0.zip", 1, "net10.0", "1.0.0", [],
+            Sha(zipC1), "https://github.com/example-org/example-plugins/releases/download/c-1.0.0/c-1.0.0.zip", 1, "net10.0", "0.1.0", [],
             [new PluginPackageDependency("community.d2.provider", "1.0.0")], []);
         var c2 = c1 with { Version = "2.0.0", Sha256 = Sha(zipC2), DownloadUrl = "https://github.com/example-org/example-plugins/releases/download/c-2.0.0/c-2.0.0.zip",
             Dependencies = [new PluginPackageDependency("community.d2.provider", "2.0.0")] };

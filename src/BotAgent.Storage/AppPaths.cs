@@ -4,7 +4,6 @@ namespace BotAgent.Storage;
 public static class StoragePaths
 {
     public const string CanonicalDatabaseFileName = "botagent.db";
-    public const string LegacyDatabaseFileName = "qqchat.db";
 
     private static string? _runtimeRoot;
 
@@ -13,7 +12,7 @@ public static class StoragePaths
     public static string DataDir => Path.Combine(RuntimeRoot, "data");
     public static string SettingsFile => Path.Combine(DataDir, "settings.json");
 
-    /// <summary>Canonical path only; the database adapter resolves an existing legacy file.</summary>
+    /// <summary>Canonical database file path under the runtime data directory.</summary>
     public static string DatabasePath => Path.Combine(DataDir, CanonicalDatabaseFileName);
 
     public static void Initialize(string runtimeRoot)

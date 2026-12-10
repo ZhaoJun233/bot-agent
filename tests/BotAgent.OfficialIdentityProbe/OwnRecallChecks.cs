@@ -62,7 +62,7 @@ internal static partial class RuntimeDeliveryChecks
             foreach (var message in new[] { long.Parse(f.Ref("first").NativeMessageId), foreign, 10001L })
                 Require((await f.Recall(message)).ReasonCode == "recall_message_scope_mismatch", "invalid message identity accepted");
             Require((await f.Recall(unproven)).ReasonCode == "own_message_unverified", "alias alone became ownership proof");
-            var crossTarget = await ((IQqChatSource)f.Gateway).RecallOwnMessageAsync(false, f.Alias, own);
+            var crossTarget = await ((IChatChannelSource)f.Gateway).RecallOwnMessageAsync(false, f.Alias, own);
             Require(crossTarget.ReasonCode == "recall_source_invalid" && f.Http.Recalls.Count == 0, "foreign conversation reached DELETE");
         });
         await test("own recall rejects legacy receipt without attempt-time proof", async () =>

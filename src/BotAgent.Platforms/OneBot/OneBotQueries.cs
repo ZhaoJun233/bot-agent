@@ -180,9 +180,9 @@ internal sealed class OneBotQueries
     }
 
     /// <summary>拉取群历史消息（NapCat 扩展动作 get_group_msg_history，返回最新在前的列表）。</summary>
-    public async Task<List<QqChatMessage>> GetGroupMsgHistoryAsync(long groupId, int count = 20, CancellationToken ct = default)
+    public async Task<List<InboundChatMessage>> GetGroupMsgHistoryAsync(long groupId, int count = 20, CancellationToken ct = default)
     {
-        var list = new List<QqChatMessage>();
+        var list = new List<InboundChatMessage>();
         var result = await _client.SendAsync("get_group_msg_history", $"{{\"group_id\":{groupId},\"count\":{count},\"message_seq\":0}}", ct);
         var messages = result?["data"]?["messages"] as JsonArray;
         if (messages is null)
@@ -214,7 +214,7 @@ internal sealed class OneBotQueries
                 continue;
             }
 
-            list.Add(new QqChatMessage(
+            list.Add(new InboundChatMessage(
                 messageId,
                 true,
                 userId,

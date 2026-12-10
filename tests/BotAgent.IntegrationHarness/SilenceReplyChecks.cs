@@ -14,14 +14,14 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(70));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = NewDataDir("s4-silence-notices"),
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = model.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://127.0.0.1:{protocolPort}",
-            ["QQCHAT_UIN"] = "10001", ["QQCHAT_WHITELIST"] = "99999",
-            ["QQCHAT_FILTER_ACTION_NARRATION"] = "1", ["QQCHAT_HEALTH_PORT"] = "0"
+            ["BOTAGENT_DATA_DIR"] = NewDataDir("s4-silence-notices"),
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = model.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://127.0.0.1:{protocolPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001", ["BOTAGENT_WHITELIST"] = "99999",
+            ["BOTAGENT_FILTER_ACTION_NARRATION"] = "1", ["BOTAGENT_HEALTH_PORT"] = "0"
         });
         await WaitForPortAsync(protocolPort, cts.Token, bot);
         using var protocol = new MockProtocol { SelfId = 10001 };

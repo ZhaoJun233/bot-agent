@@ -14,5 +14,5 @@ public sealed record MessageReceivedEvent(
 
     /// <summary>Stage 5A compatibility projection carrying pre-allocated legacy numeric aliases (e.g., Feishu OpenID mappings).</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public QqChatMessage? CompatibilityMessage { get; init; }
+    public InboundChatMessage? CompatibilityMessage { get; init; }
 }

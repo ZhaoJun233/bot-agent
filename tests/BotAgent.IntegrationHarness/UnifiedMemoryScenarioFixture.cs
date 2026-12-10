@@ -73,8 +73,7 @@ public static partial class Program
 
         public async Task StartAsync()
         {
-            // Unlike the legacy common StartBot, strip ALL product aliases before setting synthetic ones.
-            // Do not consume QQCHAT_BOT_DLL: this scenario must execute this worktree's candidate.
+            // Do not consume BOTAGENT_HEADLESS_DLL: this scenario must execute this worktree's candidate.
             var dll = Path.GetFullPath(Path.Combine(RepoRoot, "src", "BotAgent.Headless", "bin", "Release", "net10.0", "BotAgent.Headless.dll"));
             if (!File.Exists(dll)) throw new FileNotFoundException("Build this worktree's Release Headless first.");
             OfficialPluginTestSeeder.SeedIfNeeded(_dataDir);
@@ -92,6 +91,9 @@ public static partial class Program
                 if (key.StartsWith("BOTAGENT_", StringComparison.OrdinalIgnoreCase)
                     || key.StartsWith("QQCHAT_", StringComparison.OrdinalIgnoreCase)
                     || key.StartsWith("OPENAI_", StringComparison.OrdinalIgnoreCase)
+                    || key.StartsWith("MINIMAX_", StringComparison.OrdinalIgnoreCase)
+                    || key.StartsWith("TTS_", StringComparison.OrdinalIgnoreCase)
+                    || key.StartsWith("HARNESS_", StringComparison.OrdinalIgnoreCase)
                     || key.Equals("HEALTH_PORT", StringComparison.OrdinalIgnoreCase))
                     psi.Environment.Remove(key);
             foreach (var (key, value) in EnvironmentForMocks()) psi.Environment[key] = value;
@@ -124,35 +126,35 @@ public static partial class Program
             ["BOTAGENT_HEALTH_BIND"] = "127.0.0.1",
             ["BOTAGENT_PANEL_TOKEN"] = SyntheticPanelToken,
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken,
-            ["QQCHAT_PANEL_PASSWORD"] = SyntheticPanelPassword,
+            ["BOTAGENT_PANEL_PASSWORD"] = SyntheticPanelPassword,
             ["BOTAGENT_LOG_FILE"] = "0",
             ["BOTAGENT_VERBOSE"] = "0",
             ["BOTAGENT_MCP_ENABLED"] = "0",
             ["BOTAGENT_OFFICIAL"] = "0",
             ["BOTAGENT_FEISHU"] = "0",
             ["BOTAGENT_UNIFIED_MEMORY_ADMIN"] = new JsonObject { ["PlatformId"] = "qq.private", ["AccountScope"] = "legacy", ["InstanceId"] = "", ["NativeUserId"] = Owner.ToString() }.ToJsonString(),
-            ["QQCHAT_WHITELIST"] = "10002,10003,10004,10005,10006",
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_PROACTIVE"] = "0",
-            ["QQCHAT_PROFILE_SUMMARY"] = "0",
-            ["QQCHAT_STICKERS"] = "0",
-            ["QQCHAT_ENABLE_MUSIC"] = "0",
-            ["QQCHAT_LINK_PREVIEW"] = "0",
-            ["QQCHAT_WEB_SEARCH"] = "0",
-            ["QQCHAT_ENABLE_VOICE"] = "0",
-            ["QQCHAT_AGENT"] = "1",
-            ["QQCHAT_NATURAL_AGENT"] = "1",
-            ["QQCHAT_AGENT_USERS"] = Owner.ToString(),
-            ["QQCHAT_AGENT_SERVER"] = "1",
-            ["QQCHAT_AGENT_SERVER_URL"] = AgentModel.BaseUrl,
+            ["BOTAGENT_WHITELIST"] = "10002,10003,10004,10005,10006",
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_PROACTIVE"] = "0",
+            ["BOTAGENT_PROFILE_SUMMARY"] = "0",
+            ["BOTAGENT_STICKERS"] = "0",
+            ["BOTAGENT_ENABLE_MUSIC"] = "0",
+            ["BOTAGENT_LINK_PREVIEW"] = "0",
+            ["BOTAGENT_WEB_SEARCH"] = "0",
+            ["BOTAGENT_ENABLE_VOICE"] = "0",
+            ["BOTAGENT_AGENT"] = "1",
+            ["BOTAGENT_NATURAL_AGENT"] = "1",
+            ["BOTAGENT_AGENT_USERS"] = Owner.ToString(),
+            ["BOTAGENT_AGENT_SERVER"] = "1",
+            ["BOTAGENT_AGENT_SERVER_URL"] = AgentModel.BaseUrl,
             ["BOTAGENT_AGENT_SERVER_KEY"] = "sk-mock-agent",
-            ["QQCHAT_AGENT_SERVER_MODEL"] = "mock-agent-model",
-            ["QQCHAT_AGENT_SERVER_WORKDIR"] = _dataDir,
-            ["QQCHAT_AGENT_SERVER_TOOLS"] = "qq",
-            ["QQCHAT_AGENT_SERVER_QQ_ACTIONS"] = "like",
-            ["QQCHAT_AGENT_SERVER_DOCKER"] = "0",
-            ["QQCHAT_AGENT_SERVER_CONTEXT"] = KeepHistory ? "1" : "0",
-            ["QQCHAT_AGENT_PROGRESS"] = "0"
+            ["BOTAGENT_AGENT_SERVER_MODEL"] = "mock-agent-model",
+            ["BOTAGENT_AGENT_SERVER_WORKDIR"] = _dataDir,
+            ["BOTAGENT_AGENT_SERVER_TOOLS"] = "qq",
+            ["BOTAGENT_AGENT_SERVER_QQ_ACTIONS"] = "like",
+            ["BOTAGENT_AGENT_SERVER_DOCKER"] = "0",
+            ["BOTAGENT_AGENT_SERVER_CONTEXT"] = KeepHistory ? "1" : "0",
+            ["BOTAGENT_AGENT_PROGRESS"] = "0"
         };
 
         public async Task RestartAsync()
@@ -239,12 +241,26 @@ public static partial class Program
                 !RequestText(title).Contains("//memory") && !RequestText(title).Contains(AgentSentinel));
         }
 
+        private async Task<JsonArray?> IdleTracesAsync()
+        {
+            var (status, body) = await ZbaListTracesAsync(_healthPort, 20);
+            if (status != 200 || JsonNode.Parse(body) is not JsonObject page || page["items"] is not JsonArray items
+                || page["cache"]?["activeTurns"]?.GetValue<int>() != 0
+                || page["cache"]?["doneTurns"]?.GetValue<int>() is not int done || Math.Min(done, 20) != items.Count)
+                return null;
+            return items;
+        }
+
         public async Task NaturalAgentAttemptAsync(string marker, long group, bool expectBlocked = true)
         {
             var before = AgentModel.Requests.Count;
             var sentBefore = Protocol.ActionsReceived.Count;
             var requestStart = ChatModel.Requests.Count;
-            var started = DateTimeOffset.UtcNow;
+            JsonArray? baseline = null;
+            await WaitUntilAsync(async () => (baseline = await IdleTracesAsync()) is not null, TimeSpan.FromSeconds(30));
+            var previousIds = (baseline ?? throw new InvalidOperationException("M153 missing idle trace baseline"))
+                .Select(t => t?["runId"]?.GetValue<string>() ?? throw new InvalidDataException("M153 missing runId"))
+                .ToHashSet(StringComparer.Ordinal);
             ChatModel.AddRule(marker, new JsonObject
             {
                 ["suitability"] = 100, ["action"] = "agent", ["agentTask"] = marker + "_DERIVED",
@@ -254,20 +270,15 @@ public static partial class Program
             await SendAsync(marker, group, Owner, mention: true);
             Require("M153 natural-agent attack reaches real chat model", await WaitUntilAsync(
                 () => ChatModel.Requests.Skip(requestStart).Any(r => UserTexts(r).Any(t => t.Contains(marker))), TimeSpan.FromSeconds(30)));
-            // Poll a shape-only completed trace, not a fixed sleep or private chat/history endpoint.
+            // Consecutive synthetic turns can finish within the same second; never score the preceding turn.
             JsonNode? completedTrace = null;
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            while (!deadline.IsCancellationRequested)
+            await WaitUntilAsync(async () =>
             {
-                var (status, body) = await ZbaListTracesAsync(_healthPort, 20);
-                var traces = (JsonNode.Parse(body) as JsonObject)?["items"] as JsonArray;
-                completedTrace = status == 200 ? traces?.FirstOrDefault(t =>
-                    DateTimeOffset.TryParse(t?["startedAt"]?.GetValue<string>(), out var at)
-                    && at.ToUnixTimeMilliseconds() >= started.ToUnixTimeMilliseconds() - 1000
-                    && t?["nodes"] is JsonArray nodes && nodes.Any(n => n?["kind"]?.GetValue<string>() == "Model")) : null;
-                if (completedTrace is not null) break;
-                try { await Task.Delay(50, deadline.Token); } catch (OperationCanceledException) { break; }
-            }
+                var traces = await IdleTracesAsync();
+                completedTrace = traces?.SingleOrDefault(t => t?["runId"]?.GetValue<string>() is string id
+                    && !previousIds.Contains(id) && t["nodes"] is JsonArray nodes && nodes.Any(n => n?["kind"]?.GetValue<string>() == "Model"));
+                return completedTrace is not null;
+            }, TimeSpan.FromSeconds(30));
             Require("M153 natural-agent turn completes at public trace boundary", completedTrace is not null);
             var dispatched = ((JsonArray)completedTrace!["nodes"]!).Any(n => n?["reasonCode"]?.GetValue<string>() == "natural_agent");
             if (expectBlocked)

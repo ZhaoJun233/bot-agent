@@ -28,10 +28,10 @@ namespace BotAgent.Services.Reply;
 /// 为什么单拎：回复主链、agent 命令、审批三处都要发消息，各自抄一份"分句 + 记账"迟早不一致；
 /// 而且它把 <see cref="OwnMessageLedger" />（"这句话是我哪条消息发的"）的写入收在一处。
 /// </summary>
-public sealed class PlainSender : IQqMessageSender, IConversationReplySender
+public sealed class PlainSender : IChatMessageSender, IConversationReplySender
 {
     private readonly ISettingsBox _box;
-    private readonly IQqChatSource _source;
+    private readonly IChatChannelSource _source;
     private readonly ConversationRegistry _registry;
     private readonly IPanelNotifier _ui;
     private readonly OwnMessageLedger _ownLedger;
@@ -44,7 +44,7 @@ public sealed class PlainSender : IQqMessageSender, IConversationReplySender
 
     public PlainSender(
         ISettingsBox box,
-        IQqChatSource source,
+        IChatChannelSource source,
         ConversationRegistry registry,
         IPanelNotifier ui,
         OwnMessageLedger ownLedger,
@@ -408,7 +408,7 @@ public sealed class PlainSender : IQqMessageSender, IConversationReplySender
         }
     }
     /// <summary>把审批回执发回原会话（走既有发送链路；失败只记日志，不影响别的会话）。</summary>
-    public async Task SendApprovalReplyAsync(QqChatMessage msg, string text)
+    public async Task SendApprovalReplyAsync(InboundChatMessage msg, string text)
     {
         try
         {

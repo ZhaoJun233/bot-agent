@@ -82,8 +82,9 @@ internal partial class Program
                 catch (InvalidDataException) { checks++; }
             }
         }
-        var dotnet = baselines["dotnet"]!.Deserialize<PluginPackageManifest>(options)!;
-        var python = baselines["python"]!.Deserialize<PluginPackageManifest>(options)!;
+        // Historical receipt hashes still bind the original minimum, independently of today's installable fixtures.
+        var dotnet = baselines["dotnet"]!.Deserialize<PluginPackageManifest>(options)! with { MinimumHostVersion = "1.0.0" };
+        var python = baselines["python"]!.Deserialize<PluginPackageManifest>(options)! with { MinimumHostVersion = "1.0.0" };
         Check(Intent(dotnet) == "E6D6FC28B095C6E68736028D7D89B4C8A0D062A68930559A6EB221A4330F2875"
             && Lifecycle(dotnet) == "4E8D0E57A16B2F608CFB7C39DF579B3618C30553FCD7CCB541FF84FE11270EBF", "legacy_dotnet_receipt_fingerprint");
         Check(Intent(python) == "19BF770C3492D34EA9E9CFE378A30B24D8C872BCA36959CF853ADFBF569A70FE"

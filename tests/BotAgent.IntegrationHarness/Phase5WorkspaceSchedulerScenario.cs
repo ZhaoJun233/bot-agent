@@ -32,26 +32,26 @@ public static partial class Program
 
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_WHITELIST_PRIVATES"] = $"{userId},{otherUserId}",
-            ["QQCHAT_AGENT_USERS"] = userId.ToString(),
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_STICKERS"] = "0",
-            ["QQCHAT_ENABLE_POKE"] = "0",
-            ["QQCHAT_ENABLE_VOICE"] = "0",
-            ["QQCHAT_ENABLE_MUSIC"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_PANEL_TOKEN"] = SyntheticPanelToken,
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_WHITELIST_PRIVATES"] = $"{userId},{otherUserId}",
+            ["BOTAGENT_AGENT_USERS"] = userId.ToString(),
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_STICKERS"] = "0",
+            ["BOTAGENT_ENABLE_POKE"] = "0",
+            ["BOTAGENT_ENABLE_VOICE"] = "0",
+            ["BOTAGENT_ENABLE_MUSIC"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_PANEL_TOKEN"] = SyntheticPanelToken,
             ["BOTAGENT_ZBA_TOKEN"] = adminToken,
             ["BOTAGENT_ZBA_READ_TOKEN"] = readToken,
-            ["QQCHAT_AGENT"] = "0",
+            ["BOTAGENT_AGENT"] = "0",
         });
 
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
@@ -212,24 +212,24 @@ public static partial class Program
 
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_STICKERS"] = "0",
-            ["QQCHAT_ENABLE_POKE"] = "0",
-            ["QQCHAT_ENABLE_VOICE"] = "0",
-            ["QQCHAT_ENABLE_MUSIC"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_PANEL_TOKEN"] = SyntheticPanelToken,
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_STICKERS"] = "0",
+            ["BOTAGENT_ENABLE_POKE"] = "0",
+            ["BOTAGENT_ENABLE_VOICE"] = "0",
+            ["BOTAGENT_ENABLE_MUSIC"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_PANEL_TOKEN"] = SyntheticPanelToken,
             ["BOTAGENT_ZBA_TOKEN"] = adminToken,
             ["BOTAGENT_ZBA_READ_TOKEN"] = readToken,
-            ["QQCHAT_AGENT"] = "0",
+            ["BOTAGENT_AGENT"] = "0",
         });
 
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
@@ -300,14 +300,14 @@ public static partial class Program
             && !eventsAfter.Body.Contains("S165_WORKSPACE_ATTACHMENT_TOKEN", StringComparison.Ordinal),
             $"events={eventsAfter.Body}");
 
-        // 4. Schema v19 invariant
+        // 4. Schema v20 invariant
         var dbPath = Path.Combine(dataDir, "data", "botagent.db");
         using var conn = new SqliteConnection($"Data Source={dbPath};Mode=ReadOnly");
         await conn.OpenAsync(cts.Token);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = "PRAGMA user_version;";
         var userVer = Convert.ToInt64(await cmd.ExecuteScalarAsync(cts.Token));
-        Check("s165 持久化数据库 PRAGMA user_version 为 19",
-            userVer == 19, $"user_version={userVer}");
+        Check("s165 持久化数据库 PRAGMA user_version 为 20",
+            userVer == 20, $"user_version={userVer}");
     }
 }

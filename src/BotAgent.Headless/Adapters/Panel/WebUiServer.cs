@@ -40,7 +40,7 @@ public sealed partial class WebUiServer : IDisposable
 
     private readonly SettingsBox _box;
     private readonly PanelPasswordStore _panelPassword;
-    private readonly IQqChatSource _source;
+    private readonly IChatChannelSource _source;
     private readonly LoginQrService _loginQr;
     private readonly SettingsHotReload _settingsHotReload;
     private readonly IHttpFetcher _neteaseHttp;
@@ -88,7 +88,7 @@ public sealed partial class WebUiServer : IDisposable
     public WebUiServer(
         int port,
         SettingsBox box,
-        IQqChatSource source,
+        IChatChannelSource source,
         LoginQrService loginQr,
         IHttpFetcher neteaseHttp,
         SettingsHotReload settingsHotReload,
@@ -127,7 +127,7 @@ public sealed partial class WebUiServer : IDisposable
         WriteTtsConfToHost();
         _bind = !_panelPassword.IsConfigured
             ? "127.0.0.1"
-            : EnvironmentAliases.Get("BOTAGENT_HEALTH_BIND", "QQCHAT_HEALTH_BIND")?.Trim() is { Length: > 0 } custom
+            : EnvironmentSelector.FirstNonEmpty("BOTAGENT_HEALTH_BIND")?.Trim() is { Length: > 0 } custom
                 ? custom
                 : "+";
     }

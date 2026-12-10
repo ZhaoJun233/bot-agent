@@ -203,7 +203,7 @@ internal static class ApiResultChecks
     {
         private readonly SyntheticDirectory _directory = new();
         private readonly OfficialBotGateway _gateway;
-        private readonly QqChatSourcePlatformAdapter _adapter;
+        private readonly ChannelSourcePlatformAdapter _adapter;
         private readonly ConversationId _target;
         private readonly BotAgent.Services.Qq.PlatformSourceLease _source;
         public ApiHttp Http { get; } = new();
