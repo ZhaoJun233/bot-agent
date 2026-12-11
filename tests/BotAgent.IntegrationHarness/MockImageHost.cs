@@ -7,7 +7,7 @@ namespace BotAgent.IntegrationHarness;
 /// 假的图片服务器：给“表情包自动收集”场景提供一个可下载的图片源。
 ///
 /// 为什么需要它：机器人只接受 http(s) 图片地址（SSRF 防护默认拦回环/内网），
-/// 所以测试要开 <c>QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS=1</c> 才能从 127.0.0.1 下载 ——
+/// 所以测试要开 <c>BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS=1</c> 才能从 127.0.0.1 下载 ——
 /// 这个开关是给“自建/测试”用的，生产部署不该打开。
 ///
 /// 每张图的字节都不同（用 n 参数区分），这样表情包库才会按内容哈希存成不同条目。

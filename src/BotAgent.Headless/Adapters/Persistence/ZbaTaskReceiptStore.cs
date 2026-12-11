@@ -1,9 +1,13 @@
+extern alias StorageModule;
+
+using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BotAgent.Panel;
+using TextSnapshotFile = StorageModule::BotAgent.Adapters.Persistence.TextSnapshotFile;
 
 namespace BotAgent.Adapters.Persistence;
 
@@ -11,7 +15,7 @@ namespace BotAgent.Adapters.Persistence;
 /// 提交回执：只保存幂等键哈希、任务 id、受理实例与时间，用于“POST 响应丢失 / 重启后”
 /// 证明提交曾被受理。有界（512 条 / 7 天）、原子替换；不保存 prompt、结果或任何正文。
 /// 历史回执不可读或无效时，查询保持 unknown，禁止新受理覆盖未知历史；修复后重启再验证。
-/// 文件读写复用 <see cref="ZbaEventSequenceStore"/> 的持久化原语，不在这里直接碰文件系统。
+/// 回执使用同目录原子快照；历史读取与初始化标记复用事件序号存储的失败语义。
 /// </summary>
 internal sealed class ZbaTaskReceiptStore
 {
@@ -225,8 +229,29 @@ internal sealed class ZbaTaskReceiptStore
         }
 
         var root = new JsonObject { ["version"] = 1, ["receipts"] = array };
-        return ZbaEventSequenceStore.TryWriteTextAtomic(_path, root.ToJsonString(), _log,
-            exception => $"[Zba] 任务回执写入失败（{exception.GetType().Name}）：本次提交不受理");
+        var body = root.ToJsonString();
+        var elapsed = Stopwatch.StartNew();
+        var reported = false;
+        while (true)
+        {
+            try
+            {
+                // No task has started. Only retry a pre-publication sharing conflict, using a private temporary file.
+                TextSnapshotFile.Write(_path, body, temporaryPath: null);
+                return true;
+            }
+            catch (IOException error) when (OperatingSystem.IsWindows() && (error.HResult & 0xffff) == 32 && elapsed.ElapsedMilliseconds < 250)
+            {
+                if (!reported) _log?.Invoke("[Zba] receipt_write_sharing_violation");
+                reported = true;
+                Thread.Sleep(10);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                _log?.Invoke($"[Zba] 任务回执写入失败（{error.GetType().Name}, hresult={error.HResult}）：本次提交不受理");
+                return false;
+            }
+        }
     }
 }
 

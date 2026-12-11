@@ -49,8 +49,8 @@ public sealed class ApprovalUseCase
     private readonly PendingToolInvocationStore _pendingTools = new();
     private readonly ConcurrentDictionary<string, PlatformSourceLease> _sources = new(StringComparer.Ordinal);
     private readonly ToolCallBudget _toolBudget = new();
-    private Func<QqChatMessage, bool>? _hasPendingRuntimeTaskApproval;
-    private Func<QqChatMessage, ApprovalCommand, bool>? _handleRuntimeTaskApproval;
+    private Func<InboundChatMessage, bool>? _hasPendingRuntimeTaskApproval;
+    private Func<InboundChatMessage, ApprovalCommand, bool>? _handleRuntimeTaskApproval;
     private Action<DateTimeOffset>? _onPeriodicSweep;
 
     private ChatCapabilitySet? _capabilities;
@@ -78,8 +78,8 @@ public sealed class ApprovalUseCase
     }
 
     public void BindRuntimeTaskApprovals(
-        Func<QqChatMessage, bool> hasPending,
-        Func<QqChatMessage, ApprovalCommand, bool> handle)
+        Func<InboundChatMessage, bool> hasPending,
+        Func<InboundChatMessage, ApprovalCommand, bool> handle)
     {
         _hasPendingRuntimeTaskApproval = hasPending ?? throw new ArgumentNullException(nameof(hasPending));
         _handleRuntimeTaskApproval = handle ?? throw new ArgumentNullException(nameof(handle));
@@ -88,7 +88,7 @@ public sealed class ApprovalUseCase
     public void BindPeriodicSweep(Action<DateTimeOffset> sweep)
         => _onPeriodicSweep = sweep ?? throw new ArgumentNullException(nameof(sweep));
 
-    public bool HasPendingRuntimeTaskApproval(QqChatMessage msg)
+    public bool HasPendingRuntimeTaskApproval(InboundChatMessage msg)
         => _hasPendingRuntimeTaskApproval?.Invoke(msg) == true;
 
     private AppSettings _settings => _box.Current;
@@ -291,7 +291,7 @@ public sealed class ApprovalUseCase
     /// 已经决定过 → 不动作；批准后**一次性消费**票据，重复消费拿不到票据。
     /// 这里只负责：把审批者身份（id + 消息事件里的角色）交给它、必要时过一次闸门、然后把回执发出去。
     /// </summary>
-    public bool HandleCommand(QqChatMessage msg)
+    public bool HandleCommand(InboundChatMessage msg)
     {
         if (!msg.AllowsCommands) return false;
         var command = ApprovalFlow.TryParseCommand(msg.Text);
@@ -596,7 +596,7 @@ public sealed class ApprovalUseCase
     /// **它真的什么都不做**：只记一行日志 + 回一句说明 —— 审批这条链路**没有**接文件 / shell /
     /// 进程 / 远程桥能力（V3 §9.4 明文禁止拿它宣称真实系统具备这些能力）。
     /// </summary>
-    private void RunFixedDemoTool(QqChatMessage msg, string conversationKey, string requestId, string? reply)
+    private void RunFixedDemoTool(InboundChatMessage msg, string conversationKey, string requestId, string? reply)
     {
         _hooks.Log($"[审批] 执行固定假工具 {ApprovalFlow.FixedToolId}"
                    + $"（编号 {requestId}，**无真实副作用**）：{Channels.Describe(conversationKey)}");
@@ -663,7 +663,7 @@ public sealed class ApprovalUseCase
     /// 有人应了一声就把这条待答问题标记为「已答」（一次性；跨会话/过期/已答都不认）。
     /// 只在 <c>EnableQuestions</c> 打开时才跑，且**失败不做任何动作**。
     /// </summary>
-    public void MarkQuestionAnswered(BotConversation conversation, QqChatMessage msg)
+    public void MarkQuestionAnswered(BotConversation conversation, InboundChatMessage msg)
     {
         var pending = _approvals.FindPending(
             conversation.SourceKey, ApprovalFlow.QuestionToolId, EngineClock.Now);
@@ -905,7 +905,7 @@ public sealed class ApprovalUseCase
         PlatformSourceLease? executingSource,
         string? approvalReceipt,
         bool sendViaKey,
-        QqChatMessage? msg)
+        InboundChatMessage? msg)
     {
         try
         {
@@ -1021,5 +1021,5 @@ public readonly record struct ApprovalHooks(
     Action<string> Log,
     Func<string, string?, string> Mask,
     Func<BotConversation, string, Task> SendPlainAsync,
-    Func<QqChatMessage, string, Task> SendApprovalReplyAsync,
+    Func<InboundChatMessage, string, Task> SendApprovalReplyAsync,
     Func<string, string, Task>? SendToKeyAsync = null);

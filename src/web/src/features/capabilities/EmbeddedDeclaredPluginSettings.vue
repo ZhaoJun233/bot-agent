@@ -384,18 +384,26 @@ defineExpose({
 .embedded-notice {
   margin: 0;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: 0;
   font-size: 0.8125rem;
-  background: var(--surface-alt, var(--surface));
+  background: var(--surface);
+  color: var(--text);
   border: 1px solid var(--border);
 }
+.embedded-notice[data-tone='ok'] {
+  background: var(--ok-bg);
+  border-color: var(--ok-text);
+  color: var(--ok-text);
+}
 .embedded-notice[data-tone='bad'] {
-  border-color: var(--bad, #dc2626);
-  color: var(--bad, #dc2626);
+  background: var(--bad-bg);
+  border-color: var(--danger);
+  color: var(--bad-text);
 }
 .embedded-notice[data-tone='warn'] {
-  border-color: var(--warn, #d97706);
-  color: var(--text);
+  background: var(--warn-bg);
+  border-color: var(--warn-line);
+  color: var(--warn-text);
 }
 .reconcile-box {
   display: flex;

@@ -1,5 +1,22 @@
 export type ZbaAgentInputKind = 'prompt' | 'steer' | 'followup'
 export type ZbaSubagentAction = 'send' | 'followup' | 'steer' | 'stop' | 'archive'
+export type ZbaAgentApprovalMode = 'tool_level' | 'task_pre_gate' | 'full_access'
+export type ZbaWorkspaceApprovalMode = 'tool_level' | 'full_access'
+export type ZbaAgentStreamEventKind =
+  | 'run_started'
+  | 'step_started'
+  | 'reasoning_delta'
+  | 'reasoning_done'
+  | 'assistant_delta'
+  | 'assistant_done'
+  | 'tool_call_delta'
+  | 'tool_call_started'
+  | 'tool_call_output_delta'
+  | 'tool_call_completed'
+  | 'approval_waiting'
+  | 'run_completed'
+  | 'run_failed'
+  | 'run_cancelled'
 
 export interface ZbaAgentSessionSummary {
   sessionId: string
@@ -15,12 +32,15 @@ export interface ZbaAgentSessionSummary {
   softLimitWarning: boolean
   targetId: string
   updatedAt: string
+  approvalMode?: ZbaAgentApprovalMode | string
+  cwd?: string | null
 }
 
 export interface ZbaAgentSessionPage {
   items: ZbaAgentSessionSummary[]
   workspaceTotalBytes: number
   softLimitWarning: boolean
+  defaultApprovalMode?: ZbaWorkspaceApprovalMode | string
 }
 
 export interface ZbaAgentSessionCreateRequest {
@@ -28,6 +48,15 @@ export interface ZbaAgentSessionCreateRequest {
   modelProfileId?: string | null
   targetId?: string | null
   cwd?: string | null
+  approvalMode?: ZbaWorkspaceApprovalMode | null
+}
+
+export interface ZbaAgentApprovalModeRequest {
+  approvalMode: ZbaWorkspaceApprovalMode | string
+}
+
+export interface ZbaWorkspaceApprovalDefaultResponse {
+  defaultApprovalMode: ZbaWorkspaceApprovalMode | string
 }
 
 export interface ZbaAgentPromptRequest {
@@ -168,6 +197,7 @@ export interface ZbaSubagentSummary {
   lastReportSeq: number
   createdAt: string
   updatedAt: string
+  approvalMode?: ZbaWorkspaceApprovalMode | string
 }
 
 export interface ZbaSubagentListResponse {
@@ -186,6 +216,45 @@ export interface ZbaSubagentControlResult {
   action: string
   state: string
   reasonCode: string
+}
+
+export interface ZbaAgentDirectoryEntry {
+  name: string
+  fullPath: string
+  hasWorkspaceMarker: boolean
+}
+
+export interface ZbaAgentDirectoryListResponse {
+  ok: boolean
+  targetId: string
+  currentPath: string
+  parentPath?: string | null
+  suggestedRoots: string[]
+  directories: ZbaAgentDirectoryEntry[]
+  errorCode?: string | null
+}
+
+export interface ZbaAgentSessionTargetRequest {
+  targetId: string
+  cwd?: string | null
+  idempotencyKey?: string | null
+}
+
+export interface ZbaAgentStreamFrame {
+  seq: number
+  sessionId: string
+  runId: string
+  stepIndex: number
+  kind: ZbaAgentStreamEventKind
+  timestamp: string
+  text?: string | null
+  toolCallId?: string | null
+  toolName?: string | null
+  argumentsJson?: string | null
+  ok?: boolean | null
+  durationMs?: number | null
+  autoApproved?: boolean | null
+  reasonCode?: string | null
 }
 
 function isObj(value: unknown): value is Record<string, unknown> {
@@ -223,6 +292,8 @@ export function isAgentSessionSummary(value: unknown): value is ZbaAgentSessionS
     && typeof value.softLimitWarning === 'boolean'
     && typeof value.targetId === 'string'
     && typeof value.updatedAt === 'string'
+    && isOptNullStr(value.approvalMode)
+    && isOptNullStr(value.cwd)
 }
 
 export function isAgentSessionPage(value: unknown): value is ZbaAgentSessionPage {
@@ -230,6 +301,12 @@ export function isAgentSessionPage(value: unknown): value is ZbaAgentSessionPage
     && Array.isArray(value.items) && value.items.every(isAgentSessionSummary)
     && isInt(value.workspaceTotalBytes) && value.workspaceTotalBytes >= 0
     && typeof value.softLimitWarning === 'boolean'
+    && isOptNullStr(value.defaultApprovalMode)
+}
+
+export function isWorkspaceApprovalDefaultResponse(value: unknown): value is ZbaWorkspaceApprovalDefaultResponse {
+  return isObj(value)
+    && (value.defaultApprovalMode === 'tool_level' || value.defaultApprovalMode === 'full_access')
 }
 
 export function isAgentInputView(value: unknown): value is ZbaAgentInputView {
@@ -346,12 +423,34 @@ export function isSubagentSummary(value: unknown): value is ZbaSubagentSummary {
     && isInt(value.lastReportSeq) && value.lastReportSeq >= 0
     && typeof value.createdAt === 'string'
     && typeof value.updatedAt === 'string'
+    && (value.approvalMode === undefined || typeof value.approvalMode === 'string')
 }
 
 export function isSubagentListResponse(value: unknown): value is ZbaSubagentListResponse {
   return isObj(value)
     && typeof value.parentSessionId === 'string'
     && Array.isArray(value.items) && value.items.every(isSubagentSummary)
+}
+
+const AGENT_STREAM_KINDS = new Set<string>([
+  'run_started',
+  'step_started',
+  'reasoning_delta',
+  'reasoning_done',
+  'assistant_delta',
+  'assistant_done',
+  'tool_call_delta',
+  'tool_call_started',
+  'tool_call_output_delta',
+  'tool_call_completed',
+  'approval_waiting',
+  'run_completed',
+  'run_failed',
+  'run_cancelled',
+])
+
+function isOptNullBool(value: unknown): value is boolean | null | undefined {
+  return value === undefined || value === null || typeof value === 'boolean'
 }
 
 export function isSubagentControlResult(value: unknown): value is ZbaSubagentControlResult {
@@ -361,4 +460,40 @@ export function isSubagentControlResult(value: unknown): value is ZbaSubagentCon
     && typeof value.action === 'string'
     && typeof value.state === 'string'
     && typeof value.reasonCode === 'string'
+}
+
+export function isAgentDirectoryEntry(value: unknown): value is ZbaAgentDirectoryEntry {
+  return isObj(value)
+    && typeof value.name === 'string'
+    && typeof value.fullPath === 'string'
+    && typeof value.hasWorkspaceMarker === 'boolean'
+}
+
+export function isAgentDirectoryListResponse(value: unknown): value is ZbaAgentDirectoryListResponse {
+  return isObj(value)
+    && typeof value.ok === 'boolean'
+    && typeof value.targetId === 'string'
+    && typeof value.currentPath === 'string'
+    && isOptNullStr(value.parentPath)
+    && isStrArray(value.suggestedRoots)
+    && Array.isArray(value.directories) && value.directories.every(isAgentDirectoryEntry)
+    && isOptNullStr(value.errorCode)
+}
+
+export function isAgentStreamFrame(value: unknown): value is ZbaAgentStreamFrame {
+  return isObj(value)
+    && isInt(value.seq) && value.seq >= 0
+    && typeof value.sessionId === 'string' && value.sessionId.length > 0
+    && typeof value.runId === 'string'
+    && isInt(value.stepIndex) && value.stepIndex >= 0
+    && typeof value.kind === 'string' && AGENT_STREAM_KINDS.has(value.kind)
+    && typeof value.timestamp === 'string'
+    && isOptNullStr(value.text)
+    && isOptNullStr(value.toolCallId)
+    && isOptNullStr(value.toolName)
+    && isOptNullStr(value.argumentsJson)
+    && isOptNullBool(value.ok)
+    && isOptNullInt(value.durationMs)
+    && isOptNullBool(value.autoApproved)
+    && isOptNullStr(value.reasonCode)
 }

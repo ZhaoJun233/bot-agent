@@ -1,7 +1,7 @@
 # 云端 TTS 旁路服务的镜像定义（约 60MB，常驻内存 ~20MB —— 因为**不装任何模型**）
 #
 # 构建（在仓库根目录）：
-#     docker build -t qqchat-tts:latest -f tools/tts-cloud.Dockerfile tools/
+#     docker build -t botagent-tts:latest -f tools/tts-cloud.Dockerfile tools/
 #
 # 跑起来：docker-compose.yml 里的 tts 服务就是它（改那里的 TTS_PROVIDER / KEY 即可）
 #
@@ -18,7 +18,7 @@ FROM python:3.11-alpine@sha256:09d17d5e4c16d0a7a1eea690bcb7c6ab8616b211f8421e429
 
 # 可选：官方通道发语音要**腾讯 SILK v3**，而 NapCat（私域）那边自己会转，不需要。
 # 需要时用构建参数把 silk_v3_encoder 塞进来（例如 kn007/silk-v3-decoder 的静态产物）：
-#     docker build --build-arg SILK_ENCODER_URL=<直链> -t qqchat-tts:latest -f tools/tts-cloud.Dockerfile tools/
+#     docker build --build-arg SILK_ENCODER_URL=<直链> -t botagent-tts:latest -f tools/tts-cloud.Dockerfile tools/
 # 不塞也能跑：/speak?...&format=silk 会明确回 501 并说明原因（不会静默发坏音频）。
 ARG SILK_ENCODER_URL=""
 # silk 编码器：官方通道发语音要腾讯 SILK v3。

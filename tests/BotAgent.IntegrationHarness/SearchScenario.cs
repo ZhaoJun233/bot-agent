@@ -35,22 +35,22 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = $"{groupId},{friendId}",
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_WEB_SEARCH"] = "1",
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = $"{groupId},{friendId}",
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_WEB_SEARCH"] = "1",
             // 假搜索后端与假网页都在 127.0.0.1 上：默认的 SSRF 防护会拦（生产行为不变）。
             // SSRF 闸门本身另开一个 allowPrivate=0 的进程验证（见本场景末尾）。
-            ["QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "1",
+            ["BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "1",
             // 兜底源：SearxNG 形状（模型搜索不可用时才走它）
-            ["QQCHAT_SEARCH_SOURCES"] = search.SearxSource,
+            ["BOTAGENT_SEARCH_SOURCES"] = search.SearxSource,
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken,
             ["BOTAGENT_ZBA_READ_TOKEN"] = SyntheticZbaReadToken
         });
@@ -346,18 +346,18 @@ public static partial class Program
         var ssrfDir = NewDataDir("s26-ssrf");
         using var ssrfBot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = ssrfDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = "http://0.0.0.0:13041",
-            ["QQCHAT_UIN"] = "10002",
-            ["QQCHAT_WHITELIST"] = "*",
-            ["QQCHAT_HEALTH_PORT"] = ssrfPort.ToString(),
-            ["QQCHAT_WEB_SEARCH"] = "1",
-            ["QQCHAT_SEARCH_SOURCES"] = search.SearxSource,
-            ["QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "0",
+            ["BOTAGENT_DATA_DIR"] = ssrfDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = "http://0.0.0.0:13041",
+            ["BOTAGENT_QQ_UIN"] = "10002",
+            ["BOTAGENT_WHITELIST"] = "*",
+            ["BOTAGENT_HEALTH_PORT"] = ssrfPort.ToString(),
+            ["BOTAGENT_WEB_SEARCH"] = "1",
+            ["BOTAGENT_SEARCH_SOURCES"] = search.SearxSource,
+            ["BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "0",
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 

@@ -34,22 +34,59 @@ public sealed class AgentModelClient : IAgentModelClient
         _timeout = timeout ?? TimeSpan.FromSeconds(Math.Clamp((int)_http.Timeout.TotalSeconds, 5, 300));
     }
 
-    public async Task<AgentModelResponse> CompleteAgentTurnAsync(AgentModelRequest request, CancellationToken ct = default)
+    public Task<AgentModelResponse> CompleteAgentTurnAsync(AgentModelRequest request, CancellationToken ct = default)
+        => CompleteAgentTurnInternalAsync(request, fallbackReasonPrefix: string.Empty, ct);
+
+    public async Task<AgentModelResponse> StreamAgentTurnAsync(
+        AgentModelRequest request,
+        Func<AgentModelStreamChunk, ValueTask> onChunk,
+        CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var route = (!string.IsNullOrWhiteSpace(request.ModelProfileId)
-                        ? _profileRoute?.Invoke(request.ModelProfileId)
-                        : null)
-                    ?? _defaultRoute();
-        if (route is null)
+        ArgumentNullException.ThrowIfNull(onChunk);
+
+        var (route, earlyError) = ResolveValidatedRoute(request);
+        if (earlyError is not null || route is null) return earlyError!;
+
+        var useNative = request.PreferredProtocol == ToolProtocolMode.NativeTools && request.Tools.Count > 0;
+        var mode = useNative ? ToolProtocolMode.NativeTools : ToolProtocolMode.JsonFallback;
+        var reason = string.Empty;
+
+        var attempt = await TryStreamOnceAsync(route, request, useNative, mode, reason, onChunk, ct).ConfigureAwait(false);
+        if (attempt.Completed is not null) return attempt.Completed;
+
+        if (useNative && ShouldFallbackToJson(attempt.StatusCode, attempt.FaultCode))
         {
-            return Failure(request.PreferredProtocol, "", "provider_route_unavailable", "provider_route_unavailable");
+            reason = attempt.StatusCode is int code
+                ? $"upstream_tools_unsupported_http_{code}"
+                : $"upstream_tools_unsupported_{attempt.FaultCode}";
+            var fbAttempt = await TryStreamOnceAsync(route, request, nativeTools: false, ToolProtocolMode.JsonFallback, reason, onChunk, ct).ConfigureAwait(false);
+            if (fbAttempt.Completed is not null) return fbAttempt.Completed;
+            attempt = fbAttempt;
+            mode = ToolProtocolMode.JsonFallback;
         }
 
-        if (route.Protocol != ModelProtocol.Ollama && string.IsNullOrWhiteSpace(route.ApiKey))
+        if (!attempt.EmittedChunk && ShouldFallbackToBuffered(attempt.StatusCode, attempt.FaultCode))
         {
-            return Failure(request.PreferredProtocol, "", "model_credential_missing", "model_credential_missing");
+            var streamReason = attempt.StatusCode is int st
+                ? $"upstream_stream_unsupported_http_{st}"
+                : $"upstream_stream_fallback_{attempt.FaultCode}";
+            var combinedReason = string.IsNullOrEmpty(reason) ? streamReason : $"{reason};{streamReason}";
+            var buffered = await CompleteAgentTurnInternalAsync(request, combinedReason, ct).ConfigureAwait(false);
+            if (buffered.Ok) await EmitBufferedChunksAsync(buffered, onChunk).ConfigureAwait(false);
+            return buffered;
         }
+
+        var err = attempt.FaultCode ?? (attempt.StatusCode is int s ? ModelFault.StatusError((HttpStatusCode)s) : "model_http_error");
+        return Failure(mode, reason, err, err);
+    }
+
+    private async Task<AgentModelResponse> CompleteAgentTurnInternalAsync(
+        AgentModelRequest request, string fallbackReasonPrefix, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var (route, earlyError) = ResolveValidatedRoute(request);
+        if (earlyError is not null || route is null) return earlyError!;
 
         var useNative = request.PreferredProtocol == ToolProtocolMode.NativeTools && request.Tools.Count > 0;
         if (useNative)
@@ -58,14 +95,15 @@ public sealed class AgentModelClient : IAgentModelClient
             var (status, body, faultCode) = await SendOnceAsync(route, nativePayload, ct).ConfigureAwait(false);
             if (body is not null)
             {
-                return ParseNormalizedEnvelope(route.Protocol, body, ToolProtocolMode.NativeTools, "");
+                return ParseNormalizedEnvelope(route.Protocol, body, ToolProtocolMode.NativeTools, fallbackReasonPrefix);
             }
 
             if (ShouldFallbackToJson(status, faultCode))
             {
-                var reason = status is int code
+                var toolReason = status is int code
                     ? $"upstream_tools_unsupported_http_{code}"
                     : $"upstream_tools_unsupported_{faultCode}";
+                var reason = string.IsNullOrEmpty(fallbackReasonPrefix) ? toolReason : $"{fallbackReasonPrefix};{toolReason}";
                 var fallbackPayload = BuildPayload(route, request, nativeTools: false);
                 var (fbStatus, fbBody, fbFault) = await SendOnceAsync(route, fallbackPayload, ct).ConfigureAwait(false);
                 if (fbBody is null)
@@ -77,7 +115,7 @@ public sealed class AgentModelClient : IAgentModelClient
             }
 
             var err = faultCode ?? (status is int st ? ModelFault.StatusError((HttpStatusCode)st) : "model_http_error");
-            return Failure(ToolProtocolMode.NativeTools, "", err, err);
+            return Failure(ToolProtocolMode.NativeTools, fallbackReasonPrefix, err, err);
         }
 
         var jsonPayload = BuildPayload(route, request, nativeTools: false);
@@ -85,10 +123,101 @@ public sealed class AgentModelClient : IAgentModelClient
         if (jBody is null)
         {
             var err = jFault ?? (jStatus is int st ? ModelFault.StatusError((HttpStatusCode)st) : "model_http_error");
-            return Failure(ToolProtocolMode.JsonFallback, "", err, err);
+            return Failure(ToolProtocolMode.JsonFallback, fallbackReasonPrefix, err, err);
         }
 
-        return ParseNormalizedEnvelope(route.Protocol, jBody, ToolProtocolMode.JsonFallback, "");
+        return ParseNormalizedEnvelope(route.Protocol, jBody, ToolProtocolMode.JsonFallback, fallbackReasonPrefix);
+    }
+
+    private (ModelProviderRoute? Route, AgentModelResponse? Error) ResolveValidatedRoute(AgentModelRequest request)
+    {
+        var route = (!string.IsNullOrWhiteSpace(request.ModelProfileId)
+                        ? _profileRoute?.Invoke(request.ModelProfileId)
+                        : null)
+                    ?? _defaultRoute();
+        if (route is null)
+            return (null, Failure(request.PreferredProtocol, "", "provider_route_unavailable", "provider_route_unavailable"));
+
+        if (route.Protocol != ModelProtocol.Ollama && string.IsNullOrWhiteSpace(route.ApiKey))
+            return (null, Failure(request.PreferredProtocol, "", "model_credential_missing", "model_credential_missing"));
+
+        return (route, null);
+    }
+
+    private sealed record StreamAttemptResult(AgentModelResponse? Completed, int? StatusCode, string? FaultCode, bool EmittedChunk);
+
+    private async Task<StreamAttemptResult> TryStreamOnceAsync(
+        ModelProviderRoute route,
+        AgentModelRequest request,
+        bool nativeTools,
+        ToolProtocolMode effectiveProtocol,
+        string fallbackReason,
+        Func<AgentModelStreamChunk, ValueTask> onChunk,
+        CancellationToken ct)
+    {
+        var acc = new AgentStreamTurnAccumulator(bufferVisibleContent: !nativeTools);
+        try
+        {
+            var payload = BuildPayload(route, request, nativeTools);
+            using var budget = ProviderRequestBudget.Create(route, _timeout, ct);
+            using var httpReq = ModelProtocolAdapter.CreateRequest(route, payload, stream: true);
+            using var response = await _http.SendAsync(httpReq, HttpCompletionOption.ResponseHeadersRead, budget.Token).ConfigureAwait(false);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var errBody = await HttpContentBounds.ReadBoundedStringAsync(
+                    response.Content, HttpContentBounds.DefaultModelTextLimitBytes, budget.Token).ConfigureAwait(false);
+                var fault = DetectUnsupportedToolsError(errBody) ?? DetectUnsupportedStreamingError(errBody);
+                return new StreamAttemptResult(null, (int)response.StatusCode, fault, EmittedChunk: false);
+            }
+
+            var mediaType = response.Content.Headers.ContentType?.MediaType;
+            if (route.Protocol != ModelProtocol.Ollama
+                && string.Equals(mediaType, "application/json", StringComparison.OrdinalIgnoreCase))
+            {
+                var jsonBody = await HttpContentBounds.ReadBoundedStringAsync(
+                    response.Content, HttpContentBounds.DefaultModelTextLimitBytes, budget.Token).ConfigureAwait(false);
+                var jsonReason = string.IsNullOrEmpty(fallbackReason) ? "upstream_non_streaming_json" : $"{fallbackReason};upstream_non_streaming_json";
+                var parsed = ParseNormalizedEnvelope(route.Protocol, jsonBody, effectiveProtocol, jsonReason);
+                if (parsed.Ok) await EmitBufferedChunksAsync(parsed, onChunk).ConfigureAwait(false);
+                return new StreamAttemptResult(parsed, (int)response.StatusCode, parsed.ErrorCode, EmittedChunk: parsed.Ok);
+            }
+
+            await using var stream = await response.Content.ReadAsStreamAsync(budget.Token).ConfigureAwait(false);
+            await foreach (var chunk in ModelProtocolStreaming.ReadAsync(stream, route.Protocol, budget.Token).ConfigureAwait(false))
+            {
+                await acc.ApplyChunkAsync(chunk, onChunk, budget.Token).ConfigureAwait(false);
+            }
+
+            var completed = await acc.CompleteAsync(effectiveProtocol, fallbackReason, onChunk).ConfigureAwait(false);
+            return new StreamAttemptResult(completed, (int)response.StatusCode, null, acc.EmittedExternalChunk);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new StreamAttemptResult(null, null, ModelFault.SafeCode(ex), acc.EmittedExternalChunk);
+        }
+    }
+
+    private static async Task EmitBufferedChunksAsync(AgentModelResponse response, Func<AgentModelStreamChunk, ValueTask> onChunk)
+    {
+        if (!string.IsNullOrEmpty(response.ReasoningText))
+            await onChunk(new AgentModelStreamChunk(AgentModelStreamChunkKind.ReasoningDelta, Text: response.ReasoningText)).ConfigureAwait(false);
+        if (!string.IsNullOrEmpty(response.AssistantText))
+            await onChunk(new AgentModelStreamChunk(AgentModelStreamChunkKind.AssistantDelta, Text: response.AssistantText)).ConfigureAwait(false);
+        for (var i = 0; i < response.ToolCalls.Count; i++)
+        {
+            var call = response.ToolCalls[i];
+            await onChunk(new AgentModelStreamChunk(
+                AgentModelStreamChunkKind.ToolCallDelta,
+                ToolIndex: i,
+                ToolCallId: call.CallId,
+                ToolName: call.ToolName,
+                ArgumentsDelta: call.ArgumentsJson)).ConfigureAwait(false);
+        }
     }
 
     private async Task<(int? StatusCode, string? Body, string? FaultCode)> SendOnceAsync(
@@ -219,7 +348,7 @@ public sealed class AgentModelClient : IAgentModelClient
                 continue;
             }
 
-            if (entry.Kind == AgentRolloutKind.EnvSnapshot)
+            if (entry.Kind is AgentRolloutKind.EnvSnapshot or AgentRolloutKind.Reasoning)
             {
                 i++;
                 continue;
@@ -273,6 +402,8 @@ public sealed class AgentModelClient : IAgentModelClient
         var contentText = message.TryGetProperty("content", out var contentEl)
             ? ModelChoiceContentExtractor.ExtractContentElement(contentEl)
             : null;
+        var reasoningText = ModelChoiceContentExtractor.ExtractReasoningElement(message);
+        (reasoningText, contentText) = ThinkTagStreamSplitter.SplitComplete(contentText, reasoningText);
         var toolCalls = new List<AgentToolCall>();
 
         if (message.TryGetProperty("tool_calls", out var callsEl) && callsEl.ValueKind == JsonValueKind.Array)
@@ -326,7 +457,8 @@ public sealed class AgentModelClient : IAgentModelClient
             CachedPromptTokens: cachedTokens,
             CacheWriteTokens: cacheWriteTokens,
             ErrorCode: null,
-            SafeErrorSummary: null);
+            SafeErrorSummary: null,
+            ReasoningText: string.IsNullOrEmpty(reasoningText) ? null : reasoningText);
     }
 
     internal static bool TryParseJsonFallbackStep(string raw, out AgentToolCall? toolCall, out string? finalText)
@@ -377,13 +509,24 @@ public sealed class AgentModelClient : IAgentModelClient
     }
 
     private static bool ShouldFallbackToJson(int? status, string? faultCode)
+        => string.Equals(faultCode, "upstream_tools_unsupported", StringComparison.Ordinal)
+           || (!string.Equals(faultCode, "upstream_stream_unsupported", StringComparison.Ordinal) && status is 400 or 404 or 422 or 501);
+
+    private static bool ShouldFallbackToBuffered(int? status, string? faultCode)
         => status is 400 or 404 or 422 or 501
-           || string.Equals(faultCode, "upstream_tools_unsupported", StringComparison.Ordinal);
+           || string.Equals(faultCode, "upstream_stream_unsupported", StringComparison.Ordinal)
+           || string.Equals(faultCode, "model_malformed_response", StringComparison.Ordinal);
 
     private static string? DetectUnsupportedToolsError(string body)
-        => body.Contains("tool", StringComparison.OrdinalIgnoreCase)
-           || body.Contains("function", StringComparison.OrdinalIgnoreCase)
+        => (body.Contains("tool", StringComparison.OrdinalIgnoreCase)
+            || body.Contains("function", StringComparison.OrdinalIgnoreCase))
+           && !body.Contains("stream", StringComparison.OrdinalIgnoreCase)
             ? "upstream_tools_unsupported"
+            : null;
+
+    private static string? DetectUnsupportedStreamingError(string body)
+        => body.Contains("stream", StringComparison.OrdinalIgnoreCase)
+            ? "upstream_stream_unsupported"
             : null;
 
     private static JsonNode ParseObjectOrDefault(string schemaJson)

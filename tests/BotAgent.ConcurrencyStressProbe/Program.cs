@@ -17,7 +17,7 @@ public static class Program
     public static async Task<int> Main()
     {
         var dataRoot = Path.Combine(Path.GetTempPath(), "botagent-concurrency-stress-" + Guid.NewGuid().ToString("N"));
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", dataRoot);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", dataRoot);
         var checks = 0;
         var failures = 0;
         var errors = new ConcurrentQueue<string>();

@@ -32,9 +32,7 @@ using KnowledgeStore = StorageModule::BotAgent.Storage.KnowledgeStore;
 var root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "botagent-sched-probe-" + Guid.NewGuid().ToString("N")));
 Directory.CreateDirectory(root);
 Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
-Environment.SetEnvironmentVariable("BOTAGENT_FILE_LOG", "0");
-Environment.SetEnvironmentVariable("QQCHAT_FILE_LOG", "0");
+Environment.SetEnvironmentVariable("BOTAGENT_LOG_FILE", "0");
 
 var passed = 0;
 void Check(bool ok, string label)
@@ -51,7 +49,7 @@ try
     using (var cmd = conn.CreateCommand())
     {
         cmd.CommandText = "PRAGMA user_version;";
-        Check(Convert.ToInt64(cmd.ExecuteScalar()) == 19, "SQLite user_version upgrades to 19");
+        Check(Convert.ToInt64(cmd.ExecuteScalar()) == 20, "SQLite user_version upgrades to 20");
     }
 
     var tz = CronSchedule.TryResolveTimeZone("Asia/Shanghai", out var shanghaiTz)
@@ -500,12 +498,12 @@ file sealed class SyntheticQuotaLedger(bool energySaving) : ITenantQuotaLedger
     public void RecordUsage(string tenantId, int promptTokens, int completionTokens) { }
 }
 
-file sealed class SyntheticQqSource : IQqChatSource
+file sealed class SyntheticQqSource : IChatChannelSource
 {
     public int SendCalls { get; private set; }
-    public event Action<QqChatMessage>? MessageReceived { add { } remove { } }
-    public event Action<QqPokeEvent>? Poked { add { } remove { } }
-    public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+    public event Action<InboundChatMessage>? MessageReceived { add { } remove { } }
+    public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
+    public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
     public event Action<bool>? ConnectionChanged { add { } remove { } }
     public bool IsConnected => true;
     public Task<SendResult> SendTextAsync(bool isGroup, long targetId, string text, CancellationToken ct = default, long? replyToMessageId = null, bool directAddress = false)

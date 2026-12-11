@@ -209,20 +209,21 @@ internal static class Baseline
     /// 与 AgentSubagentStore=8，全 src 实测 SQL 字面量合计 198。
     /// Phase D / ADR-0015（v19）：agent_wake_endpoints / agent_wake_batches 增量表迁移（host.agent.18-19.up.sql = 1）
     /// 与 AgentWakeStore=13，全 src 实测 SQL 字面量合计 212。
+    /// ADR-0017 Phase 1（v20）：凭据引用原地迁为 env:BOTAGENT_API_KEY（host.naming.19-20.up.sql = 1），
+    /// 全 src 实测 SQL 字面量合计 213。
     /// </summary>
-    public const int SqlLiteralTotal = 212;
+    public const int SqlLiteralTotal = 213;
 
     // ── R3：直接文件 IO 只允许出现在 Adapters/** 与下列具名例外 ──
     public const string FileIoAllowedPrefix = "src/BotAgent.Headless/Adapters/";
 
     /// <summary>
-    /// 三个具名例外 + 一条明说的白名单。每一条都有理由，新增条目请先想清楚"它为什么不是 IO 实现细节"。
+    /// 具名例外必须说明为什么该职责直接持有文件 IO。
     /// </summary>
     public static readonly IReadOnlyDictionary<string, string> FileIoAllowedFiles = new Dictionary<string, string>
     {
         ["tools/BotAgent.PluginBundle/Program.cs"] = "发行打包工具：只读取明确的构建输入并写出 ZIP/索引，不进入宿主运行时依赖",
         ["src/BotAgent.Headless/Services/FileLog.cs"] = "日志本体：它就是「写文件」这件事，没有别的持有者",
-        ["src/BotAgent.Headless/Services/AppPaths.cs"] = "发现运行根目录（要试着写一下才知道有没有权限）",
         ["src/BotAgent.Headless/Adapters/Panel/PanelDeploy.cs"] = "部署产物的状态文件（部署自己的事，见 §3.4 R3）",
     };
 
@@ -235,8 +236,10 @@ internal static class Baseline
     /// HEAD 的 62 是未含 Wave1–4 迁移的基线，不能与工作树 61 当成同一 diff。
     /// S6：删除旧面板静态资源（wwwroot + PanelAssets 的 File.ReadAllBytes）→ 61 降为 60。
     /// Phase B / ADR-0013：ServerAgentRunner 文件 IO 迁入 LocalContainerExecutionTarget 后移除例外并收紧至 55。
+    /// ADR-0017 Phase 2：AppDatabase.ResolveDatabasePath 移除旧库回退及其两处 File.Exists 后收紧至 53。
+    /// ADR-0017 复审：运行目录在拒启守卫之后才创建，移除写入/删除探测，收紧至 51。
     /// </summary>
-    public const int FileIoTotal = 55;
+    public const int FileIoTotal = 51;
 
     // 逐文件迁移角色映射，不是新工程目录白名单。旧副本仍扫描、仍计入全局总数。
     // 持久层项原位于 Headless/Adapters/Persistence；已退役配额实现不再占用迁移例外。
@@ -303,6 +306,7 @@ internal static class Baseline
         ["src/BotAgent.Storage/Schema/host.agent.16-17.up.sql"] = "src/BotAgent.Storage/BotAgent.Storage.csproj",
         ["src/BotAgent.Storage/Schema/host.agent.17-18.up.sql"] = "src/BotAgent.Storage/BotAgent.Storage.csproj",
         ["src/BotAgent.Storage/Schema/host.agent.18-19.up.sql"] = "src/BotAgent.Storage/BotAgent.Storage.csproj",
+        ["src/BotAgent.Storage/Schema/host.naming.19-20.up.sql"] = "src/BotAgent.Storage/BotAgent.Storage.csproj",
     };
 
     public const string AgentProject = "packages/agent/backend/BotAgent.Package.Agent.csproj";

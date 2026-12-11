@@ -80,7 +80,7 @@ internal static class TokenUsageRecoveryChecks
                         == "DATABASE_OWNED", "actual initialized process holds shared database ownership");
                     var refused = Recover(path);
                     check(refused.Exit == 3 && refused.Error.Trim() == "database_in_use", "offline recovery refuses a live database user before mutation");
-                    check(Scalar(path, "PRAGMA user_version") == 19, "live-process refusal preserves schema");
+                    check(Scalar(path, "PRAGMA user_version") == 20, "live-process refusal preserves schema");
                     var alias = Path.Combine(root, "directory-alias");
                     CreateDirectoryAlias(alias, root);
                     try
@@ -102,9 +102,9 @@ internal static class TokenUsageRecoveryChecks
             using (TextSnapshotFile.AcquireExclusiveWriter(path))
                 check(Child("--usage-recovery-hold", path).Exit == 3, "maintenance ownership prevents a new host initialization");
 
-            check(Recover(path).Exit == 4 && Scalar(path, "PRAGMA user_version") == 19, "schema 19 is refused by 15->14 token-usage inverse");
-            Exec(path, "PRAGMA user_version=20");
-            check(Recover(path).Exit == 4 && Scalar(path, "PRAGMA user_version") == 20, "unknown schema is never downgraded");
+            check(Recover(path).Exit == 4 && Scalar(path, "PRAGMA user_version") == 20, "schema 20 is refused by 15->14 token-usage inverse");
+            Exec(path, "PRAGMA user_version=21");
+            check(Recover(path).Exit == 4 && Scalar(path, "PRAGMA user_version") == 21, "unknown schema is never downgraded");
             Exec(path, """
                 DROP TABLE IF EXISTS agent_wake_batches;
                 DROP TABLE IF EXISTS agent_wake_endpoints;
@@ -147,7 +147,7 @@ internal static class TokenUsageRecoveryChecks
                 check(Capture(legacyReader, path).Exit == 0, "original schema-14 storage reads, replays and increments recovered data");
             else
                 Exec(path, "UPDATE tenant_quotas SET used_prompt_tokens=used_prompt_tokens+1,used_completion_tokens=used_completion_tokens+2 WHERE tenant_id='synthetic:usage'");
-            check(Child("--usage-recovery-reopen", path).Exit == 0 && Scalar(path, "PRAGMA user_version") == 19,
+            check(Child("--usage-recovery-reopen", path).Exit == 0 && Scalar(path, "PRAGMA user_version") == 20,
                 "re-upgrade retains legacy increments and original quota receipts");
             Exec(path, """
                 DROP TABLE IF EXISTS agent_wake_batches;
@@ -239,7 +239,7 @@ internal static class TokenUsageRecoveryChecks
         foreach (var argument in args) start.ArgumentList.Add(argument);
         var runtimeLeaf = args.Contains("--recover-token-usage") ? "must-not-bootstrap" : "initialized-test-runtime";
         var forbidden = Path.Combine(Path.GetDirectoryName(args.Last(arg => arg.EndsWith(".db", StringComparison.Ordinal)))!, runtimeLeaf);
-        start.Environment["BOTAGENT_DATA_DIR"] = forbidden; start.Environment["QQCHAT_DATA_DIR"] = forbidden;
+        start.Environment["BOTAGENT_DATA_DIR"] = forbidden;
         return Process.Start(start)!;
     }
     private static (int Exit, string Output, string Error) Capture(params string[] args)

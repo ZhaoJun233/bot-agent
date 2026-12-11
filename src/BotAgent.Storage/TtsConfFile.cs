@@ -1,4 +1,5 @@
 using System.IO;
+using BotAgent.Domain.Configuration;
 using BotAgent.Services;
 
 namespace BotAgent.Adapters.Persistence;
@@ -10,12 +11,19 @@ namespace BotAgent.Adapters.Persistence;
 /// </summary>
 public static class TtsConfFile
 {
-    public static bool TryWrite(string body)
+    public static bool TryWrite(string body) => TryWrite(body,
+        DeploymentTopology.MountedDirectory(Environment.GetEnvironmentVariable), AppPaths.RuntimeRoot);
+
+    internal static bool TryWrite(string body, string mount, string runtime)
     {
-        foreach (var dir in new[] { "/host/qqchat/tts-conf", Path.Combine(AppPaths.RuntimeRoot, "tts-conf") })
+        foreach (var root in new[] { mount, runtime })
         {
+            if (!Path.IsPathFullyQualified(root)) continue;
+            var dir = Path.Combine(root, "tts-conf");
             try
             {
+                // Do not create a phantom host mount in the application's writable layer.
+                if (root != runtime && !Directory.Exists(root)) continue;
                 Directory.CreateDirectory(dir);
                 var path = Path.Combine(dir, "tts.env");
                 File.WriteAllText(path, body);

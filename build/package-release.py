@@ -372,7 +372,7 @@ def main(argv: list[str] | None = None) -> int:
         for path in sorted(assets.iterdir(), key=lambda p: p.name)
         if path.is_file() and path.name != 'SHA256SUMS.txt'
     ]
-    (assets / 'SHA256SUMS.txt').write_text(''.join(checksum_lines), encoding='utf-8')
+    (assets / 'SHA256SUMS.txt').write_text(''.join(checksum_lines), encoding='utf-8', newline='\n')
 
     receipt = {
         'label': label,

@@ -37,23 +37,23 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(4));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_NETEASE_BASE_URL"] = music.BaseUrl,
-            ["QQCHAT_MUSIC_SOURCES"] = music.SourceTemplate(songWithAudio),
-            ["QQCHAT_MUSIC_MAX_MB"] = "8",
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_NETEASE_BASE_URL"] = music.BaseUrl,
+            ["BOTAGENT_MUSIC_SOURCES"] = music.SourceTemplate(songWithAudio),
+            ["BOTAGENT_MUSIC_MAX_MB"] = "8",
             // 音频识别模型：**测试里必须显式给**。生产默认是空的（“留空 = 不听”，
             // 具体填哪个型号取决于各自网关），这里放一个假模型名，验证“音频真的交给它听了”。
-            ["QQCHAT_MUSIC_MODEL"] = "mock-audio-model",
-            ["QQCHAT_MUSIC_ANALYSIS_SECONDS"] = "60",
+            ["BOTAGENT_MUSIC_MODEL"] = "mock-audio-model",
+            ["BOTAGENT_MUSIC_ANALYSIS_SECONDS"] = "60",
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
@@ -242,18 +242,18 @@ public static partial class Program
         await Task.Delay(500);
         using var bot2 = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_NETEASE_BASE_URL"] = music.BaseUrl,
-            ["QQCHAT_MUSIC_SOURCES"] = music.SourceTemplate(songWithAudio),
-            ["QQCHAT_MUSIC_MODEL"] = "mock-audio-model",
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_NETEASE_BASE_URL"] = music.BaseUrl,
+            ["BOTAGENT_MUSIC_SOURCES"] = music.SourceTemplate(songWithAudio),
+            ["BOTAGENT_MUSIC_MODEL"] = "mock-audio-model",
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
@@ -272,24 +272,24 @@ public static partial class Program
             music.LastCookie.Length > 0 ? music.LastCookie : "(自建接口没收到任何 Cookie)");
         bot2.Dispose();
 
-        // ---- 7) 没扫码（库里没登录态）时仍然认环境变量 QQCHAT_NETEASE_COOKIE ----
+        // ---- 7) 没扫码（库里没登录态）时仍然认环境变量 BOTAGENT_NETEASE_COOKIE ----
         var envDir = NewDataDir("s22-env");
         using var bot3 = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = envDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_DATA_DIR"] = envDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
             // 端口要跟其它场景错开：13035/18099 是 S23（LinksScenario）的，抄了它们会把 S23 撞死（踩过）
-            ["QQCHAT_ONEBOT_URL"] = "http://0.0.0.0:13140",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_HEALTH_PORT"] = "18140",
-            ["QQCHAT_NETEASE_BASE_URL"] = music.BaseUrl,
-            ["QQCHAT_MUSIC_SOURCES"] = music.SourceTemplate(songWithAudio),
-            ["QQCHAT_MUSIC_MODEL"] = "mock-audio-model",
-            ["QQCHAT_NETEASE_COOKIE"] = "MUSIC_U=from-env-cookie; __csrf=envcsrf",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = "http://0.0.0.0:13140",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_HEALTH_PORT"] = "18140",
+            ["BOTAGENT_NETEASE_BASE_URL"] = music.BaseUrl,
+            ["BOTAGENT_MUSIC_SOURCES"] = music.SourceTemplate(songWithAudio),
+            ["BOTAGENT_MUSIC_MODEL"] = "mock-audio-model",
+            ["BOTAGENT_NETEASE_COOKIE"] = "MUSIC_U=from-env-cookie; __csrf=envcsrf",
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 

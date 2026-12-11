@@ -66,7 +66,7 @@ internal static class Phase3MemoryKnowledgeTests
     private static async Task RunKnowledgeStoreAndPackageTestsAsync(Action<bool, string> check)
     {
         var userVersion = AppDatabase.Scalar<int>("PRAGMA user_version");
-        check(userVersion == 19, $"P3 knowledge store keeps SQLite PRAGMA user_version == 19 (actual={userVersion})");
+        check(userVersion == 20, $"P3 knowledge store keeps SQLite PRAGMA user_version == 20 (actual={userVersion})");
 
         var store = new KnowledgeStorageImpl();
         var options = new KnowledgeOptions(MaxDocsPerScope: 4, MaxChunksPerScope: 64, MaxChunkChars: 180, DefaultTopK: 4);
@@ -249,7 +249,7 @@ internal static class Phase3MemoryKnowledgeTests
         var msgRef = new MessageRef(fixture.GroupCtx.Conversation, "m-comm-1");
         var env = new PlatformInboundEnvelope(new(fixture.GroupCtx.Driver, msgRef),
             new(msgRef, fixture.GroupCtx.Actor!, "群友A", "hello", DateTimeOffset.UtcNow));
-        var msg = new BotAgent.Services.OneBot.QqChatMessage(
+        var msg = new BotAgent.Services.OneBot.InboundChatMessage(
             1, true, 10001, 66021, "群友A", "今天讨论部署流程", Clock.Now, false, Channel: Channels.Private)
         { Envelope = env };
 
@@ -485,14 +485,14 @@ internal static class Phase3MemoryKnowledgeTests
 
             const long kbGroup = 66098;
             var tableCmd = "//kb save 巡检表\n| 列1 | 列2 |\n| a | b |";
-            var memberMsg = new BotAgent.Services.OneBot.QqChatMessage(
+            var memberMsg = new BotAgent.Services.OneBot.InboundChatMessage(
                 901, true, 30001, kbGroup, "群员M", tableCmd, Clock.Now, false, Channel: Channels.Private, SenderRole: "member")
             { AllowsCommands = true };
             await cmdSvc.HandleAsync(memberMsg);
             check(chatSource.SentTexts.Count == 1 && chatSource.SentTexts[^1].Contains("仅限群主、群管理员或已配置审批人"),
                 $"P3 remediation: group member //kb save denied (reply={chatSource.SentTexts.LastOrDefault()})");
 
-            var ownerMsg = new BotAgent.Services.OneBot.QqChatMessage(
+            var ownerMsg = new BotAgent.Services.OneBot.InboundChatMessage(
                 902, true, 30002, kbGroup, "群主O", tableCmd, Clock.Now, false, Channel: Channels.Private, SenderRole: "owner")
             { AllowsCommands = true };
             await cmdSvc.HandleAsync(ownerMsg);
@@ -503,7 +503,7 @@ internal static class Phase3MemoryKnowledgeTests
             check(docsInGroup.Length == 1 && docsInGroup[0].Title == "巡检表",
                 "P3 remediation: multiline markdown table saved under title '巡检表'");
 
-            var approverForget = new BotAgent.Services.OneBot.QqChatMessage(
+            var approverForget = new BotAgent.Services.OneBot.InboundChatMessage(
                 903, true, 30003, kbGroup, "审批人A", $"//kb forget {docsInGroup[0].DocId}", Clock.Now, false, Channel: Channels.Private, SenderRole: "member")
             { AllowsCommands = true };
             await cmdSvc.HandleAsync(approverForget);
@@ -613,13 +613,13 @@ internal static class Phase3MemoryKnowledgeTests
             $"P3 remediation: Feishu non-string memory_cmd returns safe 400 without exception (status={badTypeRes.StatusCode})");
     }
 
-    private sealed class CapturingChatSource : IQqChatSource
+    private sealed class CapturingChatSource : IChatChannelSource
     {
         public List<string> SentTexts { get; } = [];
         public bool IsConnected => true;
-        public event Action<BotAgent.Services.OneBot.QqChatMessage>? MessageReceived { add { } remove { } }
-        public event Action<QqPokeEvent>? Poked { add { } remove { } }
-        public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+        public event Action<BotAgent.Services.OneBot.InboundChatMessage>? MessageReceived { add { } remove { } }
+        public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
+        public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
         public event Action<bool>? ConnectionChanged { add { } remove { } }
         public Task<SendResult> SendTextAsync(bool isGroup, long targetId, string text, CancellationToken ct = default, long? replyToMessageId = null, bool directAddress = false)
         {
@@ -917,15 +917,15 @@ internal static class Phase3MemoryKnowledgeTests
 
     private sealed class DummySourceOwner : IPlatformSourceOwner
     {
-        public string? ConversationKey(BotAgent.Services.OneBot.QqChatMessage message, Func<string, bool> exists) => null;
+        public string? ConversationKey(BotAgent.Services.OneBot.InboundChatMessage message, Func<string, bool> exists) => null;
     }
 
-    private sealed class DummyChatSource : IQqChatSource
+    private sealed class DummyChatSource : IChatChannelSource
     {
         public bool IsConnected => true;
-        public event Action<BotAgent.Services.OneBot.QqChatMessage>? MessageReceived { add { } remove { } }
-        public event Action<QqPokeEvent>? Poked { add { } remove { } }
-        public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+        public event Action<BotAgent.Services.OneBot.InboundChatMessage>? MessageReceived { add { } remove { } }
+        public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
+        public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
         public event Action<bool>? ConnectionChanged { add { } remove { } }
         public Task<SendResult> SendTextAsync(bool isGroup, long targetId, string text, CancellationToken ct = default, long? replyToMessageId = null, bool directAddress = false) => Task.FromResult(new SendResult(true));
         public Task<(string? Text, long SenderId)> GetMessageInfoAsync(long messageId, CancellationToken ct = default) => Task.FromResult<(string?, long)>((null, 0));

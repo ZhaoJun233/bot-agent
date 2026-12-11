@@ -42,7 +42,7 @@ namespace BotAgent.Services.Official;
 /// 约定：这个类**只管收发**。白名单、限流、上下文、人设全在 BotAgentHost（与私域共用同一套逻辑），
 /// 这样两条通道的行为才一致。
 /// </summary>
-public sealed partial class OfficialBotGateway : IQqChatSource, IStagedReplyChatSource,
+public sealed partial class OfficialBotGateway : IChatChannelSource, IStagedReplyChatSource,
     IPlatformDriverConfigurationState, IPlatformProfileSubjectResolver, IPlatformSettingsSync,
     BotAgent.Platforms.IOfficialTargetMap, IDisposable
 {
@@ -93,12 +93,12 @@ public sealed partial class OfficialBotGateway : IQqChatSource, IStagedReplyChat
 
     public bool SupportsStructuredMarkdown(string channel) => EnableInteractiveMarkdown && !_markdownPermissionDenied;
 
-    public event Action<QqChatMessage>? MessageReceived;
+    public event Action<InboundChatMessage>? MessageReceived;
 
 #pragma warning disable CS0067
-    public event Action<QqPokeEvent>? Poked;
+    public event Action<ChannelPokeEvent>? Poked;
 
-    public event Action<QqRecallEvent>? MessageRecalled;
+    public event Action<ChannelRecallEvent>? MessageRecalled;
 #pragma warning restore CS0067
 
     public event Action<bool>? ConnectionChanged;
@@ -484,8 +484,8 @@ public sealed partial class OfficialBotGateway : IQqChatSource, IStagedReplyChat
                 ["properties"] = new JsonObject
                 {
                     ["$os"] = "linux",
-                    ["$browser"] = "qqchat-agent",
-                    ["$device"] = "qqchat-agent",
+                    ["$browser"] = "bot-agent",
+                    ["$device"] = "bot-agent",
                 },
             },
         };
@@ -724,7 +724,7 @@ public sealed partial class OfficialBotGateway : IQqChatSource, IStagedReplyChat
         }
         var media = ReadInboundContent(d, content);
 
-        MessageReceived?.Invoke(new QqChatMessage(
+        MessageReceived?.Invoke(new InboundChatMessage(
             MessageId: messageAlias,
             IsGroup: true,
             UserId: userAlias,
@@ -777,7 +777,7 @@ public sealed partial class OfficialBotGateway : IQqChatSource, IStagedReplyChat
         Log($"官方入站：私聊 {userAlias}");
         var media = ReadInboundContent(d, Text(d["content"]) ?? string.Empty);
 
-        MessageReceived?.Invoke(new QqChatMessage(
+        MessageReceived?.Invoke(new InboundChatMessage(
             MessageId: messageAlias,
             IsGroup: false,
             UserId: userAlias,

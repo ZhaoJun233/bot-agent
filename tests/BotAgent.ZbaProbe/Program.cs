@@ -364,6 +364,16 @@ internal static class Program
             => Req("DELETE", route.Template.Replace("{id}", "ws-smoke").Replace("{inputId}", "in-1"), null, AdminToken, idempotencyKey: "agent-route-smoke-6"),
         "agent.sessions.subagents.control"
             => Req("POST", route.Template.Replace("{id}", "ws-smoke").Replace("{childId}", "sub-1"), "{\"action\":\"stop\"}", AdminToken, idempotencyKey: "agent-route-smoke-7"),
+        "agent.sessions.approvalMode.update"
+            => Req("PATCH", route.Template.Replace("{id}", "ws-smoke"), "{\"approvalMode\":\"full_access\"}", AdminToken, idempotencyKey: "agent-route-smoke-8"),
+        "agent.sessions.defaultApprovalMode.update"
+            => Req("PATCH", route.Template, "{\"approvalMode\":\"tool_level\"}", AdminToken, idempotencyKey: "agent-route-smoke-9"),
+        "agent.sessions.target.update"
+            => Req("PATCH", route.Template.Replace("{id}", "ws-smoke"), "{\"targetId\":\"local.container\",\"cwd\":\"/workspace\"}", AdminToken, idempotencyKey: "agent-route-smoke-10"),
+        "agent.directories.list"
+            => Req("GET", route.Template, token: AdminToken, query: "?targetId=local.container"),
+        "agent.sessions.stream"
+            => Req("GET", route.Template.Replace("{id}", "ws-smoke"), token: AdminToken),
         "wakes.list" => Req("GET", route.Template, token: AdminToken),
         "wakes.create" => Req("POST", route.Template, "{\"targetSessionId\":\"ws-smoke\",\"displayName\":\"Smoke\",\"authMode\":\"bearer\"}", AdminToken, idempotencyKey: "wake-route-smoke-1"),
         "wakes.update" => Req("PATCH", route.Template.Replace("{id}", "wk-1"), "{\"enabled\":true}", AdminToken, idempotencyKey: "wake-route-smoke-2"),
@@ -811,7 +821,7 @@ internal static class Program
            + "\"sha256\":\"" + new string('a', 64) + "\","
            + "\"downloadUrl\":\"https://github.com/example-org/example-plugins/releases/download/"
            + manifestId + "-1.0.0/" + manifestId + "-1.0.0.zip\","
-           + "\"apiVersion\":1,\"targetFramework\":\"net10.0\",\"minimumHostVersion\":\"1.0.0\","
+           + "\"apiVersion\":1,\"targetFramework\":\"net10.0\",\"minimumHostVersion\":\"0.1.0\","
            + "\"permissions\":[],\"dependencies\":[],\"settings\":[]}";
 
     /// <summary>合成安装请求：清单是固定版本 + 全 a 的 SHA-256，绝不指向真实仓库。</summary>
@@ -825,7 +835,7 @@ internal static class Program
            + "\"sha256\":\"" + new string('a', 64) + "\","
            + "\"downloadUrl\":\"https://github.com/example-org/example-plugins/releases/download/"
            + manifestId + "-1.0.0/" + manifestId + "-1.0.0.zip\","
-           + "\"apiVersion\":1,\"targetFramework\":\"net10.0\",\"minimumHostVersion\":\"1.0.0\","
+           + "\"apiVersion\":1,\"targetFramework\":\"net10.0\",\"minimumHostVersion\":\"0.1.0\","
            + "\"permissions\":[],\"dependencies\":[],\"settings\":[]},"
            + "\"expectedRevision\":\"" + expectedRevision + "\","
            + "\"idempotencyKey\":\"" + idempotencyKey + "\","

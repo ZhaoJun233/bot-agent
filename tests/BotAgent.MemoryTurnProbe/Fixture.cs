@@ -101,14 +101,14 @@ internal sealed class Clock : TimeProvider
 
 internal sealed class SyntheticOwner : IPlatformSourceOwner
 {
-    public string? ConversationKey(QqChatMessage message, Func<string, bool> exists) => null;
+    public string? ConversationKey(InboundChatMessage message, Func<string, bool> exists) => null;
 }
 
-internal sealed class SyntheticSource : IQqChatSource
+internal sealed class SyntheticSource : IChatChannelSource
 {
-    public event Action<QqChatMessage>? MessageReceived { add { } remove { } }
-    public event Action<QqPokeEvent>? Poked { add { } remove { } }
-    public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+    public event Action<InboundChatMessage>? MessageReceived { add { } remove { } }
+    public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
+    public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
     public event Action<bool>? ConnectionChanged { add { } remove { } }
     public bool IsConnected => true;
     public Task<SendResult> SendTextAsync(bool isGroup, long targetId, string text, CancellationToken ct = default,

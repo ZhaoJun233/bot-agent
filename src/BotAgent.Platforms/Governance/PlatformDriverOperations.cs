@@ -110,7 +110,7 @@ public sealed class PlatformDriverRegistration
                     catch (ObjectDisposedException) { }
                     catch (Exception ex) { stopErrors.Add(ex); }
 
-                    if (Adapter is QqChatSourcePlatformAdapter stoppingAdapter)
+                    if (Adapter is ChannelSourcePlatformAdapter stoppingAdapter)
                     {
                         try { await stoppingAdapter.StopAsync().ConfigureAwait(false); }
                         catch (Exception ex) { stopErrors.Add(ex); }
@@ -128,7 +128,7 @@ public sealed class PlatformDriverRegistration
                 {
                     var operation = command == DriverCommand.Start ? _start : _test!;
                     await operation(ct).ConfigureAwait(false);
-                    if (command == DriverCommand.Start && Adapter is QqChatSourcePlatformAdapter startingAdapter)
+                    if (command == DriverCommand.Start && Adapter is ChannelSourcePlatformAdapter startingAdapter)
                         await startingAdapter.StartAsync(ct).ConfigureAwait(false);
                 }
                 lock (_gate)
@@ -172,7 +172,7 @@ public sealed class PlatformDriverRegistration
     {
         _lifetime.Cancel();
         var clean = true;
-        if (Adapter is QqChatSourcePlatformAdapter legacy)
+        if (Adapter is ChannelSourcePlatformAdapter legacy)
         {
             try { await legacy.StopAsync().ConfigureAwait(false); }
             catch (Exception) { clean = false; }

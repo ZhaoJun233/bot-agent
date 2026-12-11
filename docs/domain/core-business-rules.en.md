@@ -32,7 +32,7 @@ Bot Agent supports five isolated inbound channels. Every conversation is keyed b
 | Layer | Carrier | Owner | Precedence & Override Rules |
 | :--- | :--- | :--- | :--- |
 | **1. Compose Layer** | Root `.env` | Deployer | Used only for `${VAR}` substitution inside `docker-compose.yml`; not injected unless mapped under `environment:` |
-| **2. Host Env Layer** | Process / Container `environment` | Host startup | Canonical `BOTAGENT_*` overrides `QQCHAT_*` (with `{NAME}_FILE` secret-file support); **secrets are never written to `settings.json`**; infrastructure values override on every start |
+| **2. Host Env Layer** | Process / Container `environment` | Host startup | `BOTAGENT_*` is canonical; retired prefixes prevent startup. Supported secrets accept `{NAME}_FILE`. **Secrets are never written to `settings.json`**; infrastructure values override on every start |
 | **3. DB Truth Layer** | SQLite `settings` + `configuration_*` | Web Console & Runtime | Behavioral settings (persona, whitelists, thresholds, pacing) seed from env only when DB has no saved state; once saved in Console (CAS + singleflight), DB owns them exclusively |
 
 ### 2.2 Capability Intersection Chain

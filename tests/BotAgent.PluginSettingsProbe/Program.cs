@@ -6,9 +6,7 @@ using BotAgent.Domain.Plugins;
 var root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "botagent-plugin-settings-probe-" + Guid.NewGuid().ToString("N")));
 Directory.CreateDirectory(root);
 Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
-Environment.SetEnvironmentVariable("BOTAGENT_FILE_LOG", "0");
-Environment.SetEnvironmentVariable("QQCHAT_FILE_LOG", "0");
+Environment.SetEnvironmentVariable("BOTAGENT_LOG_FILE", "0");
 
 var checks = 0;
 void Check(bool value, string label)

@@ -15,7 +15,7 @@ namespace BotAgent.IntegrationHarness;
 ///   ⑤ 面板能看到这条通道的状态与出箱形状（**只有长度**，没有正文）；
 ///   ⑥ 名单外的本地 id 一封都不回（fail-closed）。
 ///
-/// 反向的“默认关”由**所有其它场景**覆盖：它们都没配 QQCHAT_LOCAL_CHANNEL_IDS，
+/// 反向的“默认关”由**所有其它场景**覆盖：它们都没配 BOTAGENT_LOCAL_CHANNEL_IDS，
 /// 于是这个通道在那些进程里根本不存在（/api/local 会如实报 available=false）。
 /// </summary>
 public static partial class Program
@@ -41,23 +41,23 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(4));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_STICKERS"] = "0",
-            ["QQCHAT_ENABLE_POKE"] = "0",
-            ["QQCHAT_ENABLE_VOICE"] = "0",
-            ["QQCHAT_ENABLE_MUSIC"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_PANEL_TOKEN"] = panelToken,
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_STICKERS"] = "0",
+            ["BOTAGENT_ENABLE_POKE"] = "0",
+            ["BOTAGENT_ENABLE_VOICE"] = "0",
+            ["BOTAGENT_ENABLE_MUSIC"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_PANEL_TOKEN"] = panelToken,
             // 批次 F：名单非空 = 这条通道才建（默认关）
-            ["QQCHAT_LOCAL_CHANNEL_IDS"] = localId.ToString(),
+            ["BOTAGENT_LOCAL_CHANNEL_IDS"] = localId.ToString(),
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 

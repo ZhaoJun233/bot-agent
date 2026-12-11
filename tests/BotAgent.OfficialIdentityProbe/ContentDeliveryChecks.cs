@@ -57,7 +57,7 @@ internal static partial class RuntimeDeliveryChecks
         await test("content music fallback exposes and persists a structured degraded receipt", async () =>
         {
             using var f = new Fixture(clock); f.Receive("first"); using var execution = PlatformSourceExecution.Enter(f.Lease("first"));
-            var sent = await ((IQqChatSource)f.Gateway).SendMusicWithReceiptAsync(true, f.Alias, "163", "10001", "synthetic-song");
+            var sent = await ((IChatChannelSource)f.Gateway).SendMusicWithReceiptAsync(true, f.Alias, "163", "10001", "synthetic-song");
             Require(sent.Ok && sent.Delivery?.Status == DeliveryStatus.Degraded && sent.Delivery.ReasonCode == "music_card_unavailable", "music fallback lost structured degradation");
             Require(sent.DeliveredText == f.Http.Messages.Single()["content"]!.GetValue<string>(), "music text missing");
             Require(f.Rows().Single()["Reason"]!.GetValue<string>() == "music_card_unavailable", "music reason not persisted");
@@ -65,14 +65,14 @@ internal static partial class RuntimeDeliveryChecks
         await test("content music title link preserves composite degradation", async () =>
         {
             using var f = new Fixture(clock); f.Receive("first"); using var execution = PlatformSourceExecution.Enter(f.Lease("first"));
-            var sent = await ((IQqChatSource)f.Gateway).SendMusicWithReceiptAsync(true, f.Alias, "163", "10001", "synthetic https://example.com");
+            var sent = await ((IChatChannelSource)f.Gateway).SendMusicWithReceiptAsync(true, f.Alias, "163", "10001", "synthetic https://example.com");
             Require(sent.Delivery?.ReasonCode == "music_link_degraded" && !sent.DeliveredText!.Contains("https://"), "music link cause lost");
         });
         await test("content music unknown receipt remains unknown", async () =>
         {
             using var f = new Fixture(clock); f.Receive("first"); using var execution = PlatformSourceExecution.Enter(f.Lease("first"));
             f.Http.BeforeMessage = _ => throw new HttpRequestException("synthetic-unknown");
-            var sent = await ((IQqChatSource)f.Gateway).SendMusicWithReceiptAsync(true, f.Alias, "163", "10001", "synthetic-song");
+            var sent = await ((IChatChannelSource)f.Gateway).SendMusicWithReceiptAsync(true, f.Alias, "163", "10001", "synthetic-song");
             Require(!sent.Ok && sent.Delivery?.Status == DeliveryStatus.Unknown && sent.DeliveredText is null && f.Http.Messages.Count == 1, "music collapsed unknown into bool");
         });
         await test("content receipt diagnostics and JSON omit delivered text", () =>

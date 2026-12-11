@@ -15,6 +15,7 @@ import SettingsHub from './features/settings/SettingsHub.vue'
 import { useHashRoute, type HashRouteState, type SettingsSectionId } from './shared/router/hash-route'
 import { registerAppResources, resetAppResourceSignals } from './shared/sync/app-resources'
 import { acquireScheduler, type SyncSubscriber } from './shared/sync/event-scheduler'
+import ThemePresetMenu from './shared/ui/ThemePresetMenu.vue'
 import ThemeToggle from './shared/ui/ThemeToggle.vue'
 import { toUiError, type UiError } from './shared/ui/ui-error'
 
@@ -414,6 +415,7 @@ defineExpose({
         :mode="mode"
         :writes-enabled="compatibility.writesEnabled"
         :active="hashRouter.route.value.view === 'agent'"
+        :meta="meta"
         :status="status"
         :approvals="approvals"
         :total-settings-draft-count="totalDraftCount"
@@ -456,7 +458,10 @@ defineExpose({
     </template>
 
     <template v-else>
-      <div class="auth-appearance"><ThemeToggle /></div>
+      <div class="auth-appearance">
+        <ThemePresetMenu />
+        <ThemeToggle />
+      </div>
       <main class="app-main auth-main">
         <AuthGate
           :configured="health?.configured ?? null"

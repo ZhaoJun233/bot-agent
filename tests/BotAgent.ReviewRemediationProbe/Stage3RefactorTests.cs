@@ -60,7 +60,7 @@ internal static class Stage3RefactorTests
         var source = new StubQqSource();
         var registry = new ConversationRegistry(store, box, source, _ => true, _ => { });
 
-        var groupMsg = new QqChatMessage(
+        var groupMsg = new InboundChatMessage(
             MessageId: 9001,
             IsGroup: true,
             UserId: 20001,
@@ -130,7 +130,7 @@ internal static class Stage3RefactorTests
         // 2. Negative / failure-retention test: failed incremental batch retains dirty state for retry.
         var faultyRepo = new FaultInjectingBatchRepo(failFirstSave: true);
         var retryRegistry = new ConversationRegistry(faultyRepo, box, source, _ => true, _ => { });
-        var retryConv = retryRegistry.GetOrCreate(new QqChatMessage(
+        var retryConv = retryRegistry.GetOrCreate(new InboundChatMessage(
             MessageId: 9002,
             IsGroup: true,
             UserId: 20002,
@@ -186,7 +186,7 @@ internal static class Stage3RefactorTests
             new object?[] { (Func<IOneBotTransport?>)(() => transport), lifetime, (Func<bool>)(() => false), new StubQqSource() },
             null)!;
 
-        Action<QqChatMessage> onMessage = m =>
+        Action<InboundChatMessage> onMessage = m =>
         {
             receivedIds.Enqueue(m.MessageId);
             firstEntered.Set();
@@ -202,8 +202,8 @@ internal static class Stage3RefactorTests
                 (Func<long>)(() => 99999L),
                 (Func<long>)(() => 99999L),
                 onMessage,
-                (Action<QqPokeEvent>)(_ => { }),
-                (Action<QqRecallEvent>)(_ => { }),
+                (Action<ChannelPokeEvent>)(_ => { }),
+                (Action<ChannelRecallEvent>)(_ => { }),
                 (Action<string>)(_ => { })
             },
             null)!;
@@ -588,15 +588,15 @@ internal static class Stage3RefactorTests
 
     private sealed class StubSourceOwner : IPlatformSourceOwner
     {
-        public string? ConversationKey(QqChatMessage message, Func<string, bool> exists) => "group:10001";
+        public string? ConversationKey(InboundChatMessage message, Func<string, bool> exists) => "group:10001";
     }
 
-    private sealed class StubQqSource : IQqChatSource
+    private sealed class StubQqSource : IChatChannelSource
     {
         public bool IsConnected => true;
-        public event Action<QqChatMessage>? MessageReceived { add { } remove { } }
-        public event Action<QqPokeEvent>? Poked { add { } remove { } }
-        public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+        public event Action<InboundChatMessage>? MessageReceived { add { } remove { } }
+        public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
+        public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
         public event Action<bool>? ConnectionChanged { add { } remove { } }
         public Task<SendResult> SendTextAsync(bool isGroup, long targetId, string text, CancellationToken ct = default,
             long? replyToMessageId = null, bool directAddress = false) => Task.FromResult(new SendResult(true));

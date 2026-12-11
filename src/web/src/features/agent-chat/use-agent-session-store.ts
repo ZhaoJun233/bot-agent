@@ -1,5 +1,6 @@
 import { computed, getCurrentScope, onScopeDispose, reactive, readonly, ref } from 'vue'
 import {
+  ZbaRequestError,
   type ZbaAgentAttemptView,
   type ZbaAgentInputKind,
   type ZbaAgentInputView,
@@ -7,13 +8,21 @@ import {
   type ZbaAgentSearchHitView,
   type ZbaAgentSessionCreateRequest,
   type ZbaAgentSessionSummary,
+  type ZbaAgentStreamFrame,
   type ZbaApprovalSummary,
   type ZbaClient,
   type ZbaEvent,
   type ZbaSubagentAction,
   type ZbaSubagentSummary,
+  type ZbaWorkspaceApprovalMode,
 } from '../../api/zba'
+import {
+  connectAgentSessionStream,
+  type AgentSessionStreamHandle,
+  type AgentSessionStreamState,
+} from '../../api/zba-agent-stream'
 import { acquireScheduler } from '../../shared/sync/event-scheduler'
+import { applyStreamFrame, type LiveRunState } from './live-run-state'
 import { groupRolloutEntries } from './transcript-groups'
 
 export interface AgentDraftConfig {
@@ -21,6 +30,7 @@ export interface AgentDraftConfig {
   targetId: string
   cwd: string
   modelProfileId: string
+  approvalMode: ZbaWorkspaceApprovalMode | null
 }
 
 export interface AgentSearchState {
@@ -46,9 +56,11 @@ export interface UseAgentSessionStoreOptions {
   getClient: () => ZbaClient
   canWrite: () => boolean
   manageApprovals?: () => boolean
+  streamEnabled?: () => boolean
   acquireEvents?: typeof acquireScheduler
   onError?: (err: unknown) => void
   onNotice?: (message: string) => void
+  onApprovalWaiting?: () => void
 }
 
 const LOCAL_TARGET_OPTION: ExecutionTargetOption = {
@@ -66,6 +78,7 @@ function emptyDraftConfig(): AgentDraftConfig {
     targetId: LOCAL_TARGET_OPTION.targetId,
     cwd: '',
     modelProfileId: '',
+    approvalMode: null,
   }
 }
 
@@ -77,6 +90,24 @@ export function deriveSessionTitleFromText(text: string, maxChars = 48): string 
   const normalized = firstLine.replace(/\s+/g, ' ').trim()
   if (normalized.length <= maxChars) return normalized
   return `${normalized.slice(0, Math.max(1, maxChars - 1))}…`
+}
+
+export function isApprovalForSession(
+  item: ZbaApprovalSummary,
+  sessionId: string,
+  childSessionIds?: ReadonlySet<string>
+): boolean {
+  if (!sessionId) return false
+  if (item.parentSessionId === sessionId || item.sessionId === sessionId) return true
+  if (item.sessionId && childSessionIds?.has(item.sessionId)) return true
+  const rawSession = item.session
+  if (!rawSession) return false
+  if (rawSession === sessionId || rawSession === `session:${sessionId}`) return true
+  if (rawSession.startsWith('session:')) {
+    const targetId = rawSession.slice('session:'.length)
+    return Boolean(childSessionIds?.has(targetId))
+  }
+  return Boolean(childSessionIds?.has(rawSession))
 }
 
 function hasAgentClientSupport(client: ZbaClient): boolean {
@@ -107,7 +138,11 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
 
   const workspaceTotalBytes = ref(0)
   const softLimitWarning = ref(false)
+  const workspaceDefaultApprovalMode = ref<ZbaWorkspaceApprovalMode>('tool_level')
   const busy = ref(false)
+
+  const liveRun = ref<LiveRunState | null>(null)
+  const streamState = ref<AgentSessionStreamState>('closed')
 
   const searchState = reactive<AgentSearchState>({
     query: '',
@@ -125,20 +160,67 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
   let attemptSeq = 0
   let targetSeq = 0
   let approvalSeq = 0
+  let activeStreamHandle: AgentSessionStreamHandle | null = null
+  let activeStreamSessionId: string | null = null
+  let activeStreamClient: ZbaClient | null = null
+  let activeStreamEpoch: number | null = null
+  let activeStreamReadyLatestSeq: number | null = null
+  let activeStreamReadyActiveRunId: string | null = null
+  let reconcileTimer: ReturnType<typeof setTimeout> | null = null
+  let reconcilingInFlight = false
+  const lastStreamSeqBySession = new Map<string, number>()
 
   const selectedSession = computed<ZbaAgentSessionSummary | null>(() => {
     if (isDraftMode.value || !selectedSessionId.value) return null
     return sessions.value.find((s) => s.sessionId === selectedSessionId.value) ?? null
   })
 
+  const visibleLiveRun = computed<LiveRunState | null>(() => {
+    const activeLive = liveRun.value
+    if (!activeLive || isDraftMode.value || activeLive.sessionId !== selectedSessionId.value) {
+      return null
+    }
+    return activeLive
+  })
+
   const isRunning = computed(() => Boolean(selectedSession.value?.activeRunId))
   const isArchived = computed(() => selectedSession.value?.status === 'archived')
-  const transcriptBlocks = computed(() => groupRolloutEntries(rolloutEntries.value))
+  const transcriptBlocks = computed(() => {
+    const activeLive = visibleLiveRun.value
+    if (!activeLive) {
+      return groupRolloutEntries(rolloutEntries.value)
+    }
+    if (activeLive.hasRunStart) {
+      // 实时阶段保持 user_input 与其它历史条目渲染，对当前 runId 的中间/收口产物去重以免双气泡闪烁
+      const filtered = rolloutEntries.value.filter(
+        (entry) => entry.runId !== activeLive.runId || entry.kind === 'user_input'
+      )
+      return groupRolloutEntries(filtered)
+    }
+
+    // 环形溢出半途恢复时仅去重 liveRun 已覆盖的步骤/正文，保留前序已落盘工具与思考步骤
+    const liveToolIds = new Set<string>()
+    let hasLiveAssistant = false
+    for (const step of activeLive.steps) {
+      if (step.assistantText.length > 0 || step.assistantActive) hasLiveAssistant = true
+      for (const tool of step.tools) {
+        if (tool.toolCallId) liveToolIds.add(tool.toolCallId)
+      }
+    }
+    const filtered = rolloutEntries.value.filter((entry) => {
+      if (entry.runId !== activeLive.runId || entry.kind === 'user_input') return true
+      if (entry.toolCallId && liveToolIds.has(entry.toolCallId)) return false
+      if (hasLiveAssistant && entry.kind === 'assistant_message') return false
+      return true
+    })
+    return groupRolloutEntries(filtered)
+  })
 
   const sessionApprovals = computed(() => {
     const sid = selectedSession.value?.sessionId
     if (!sid) return []
-    return pendingApprovals.value.filter((item) => item.sessionId === sid || item.session === sid)
+    const childIds = new Set(subagents.value.map((sub) => sub.childSessionId))
+    return pendingApprovals.value.filter((item) => isApprovalForSession(item, sid, childIds))
   })
 
   const hasDraft = computed(() => Boolean(
@@ -147,6 +229,13 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     || draftConfig.cwd.trim()
     || draftConfig.modelProfileId.trim()
   ))
+
+  const effectiveApprovalMode = computed<ZbaWorkspaceApprovalMode>(() => {
+    if (isDraftMode.value || !selectedSessionId.value) {
+      return draftConfig.approvalMode ?? workspaceDefaultApprovalMode.value
+    }
+    return selectedSession.value?.approvalMode === 'full_access' ? 'full_access' : 'tool_level'
+  })
 
   function notifyError(err: unknown): void {
     options.onError?.(err)
@@ -160,12 +249,36 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     Object.assign(draftConfig, emptyDraftConfig())
   }
 
+  function clearReconcileTimer(): void {
+    if (reconcileTimer !== null) {
+      clearTimeout(reconcileTimer)
+      reconcileTimer = null
+    }
+  }
+
+  function disconnectLiveStream(): void {
+    clearReconcileTimer()
+    const handle = activeStreamHandle
+    activeStreamHandle = null
+    activeStreamSessionId = null
+    activeStreamClient = null
+    activeStreamEpoch = null
+    activeStreamReadyLatestSeq = null
+    activeStreamReadyActiveRunId = null
+    if (handle) {
+      handle.close()
+    }
+    streamState.value = 'closed'
+  }
+
   function clearSessionDetailState(): void {
     rolloutEntries.value = []
     nextBeforeSeq.value = null
     pendingInputs.value = []
     subagents.value = []
     attempts.value = []
+    liveRun.value = null
+    clearReconcileTimer()
   }
 
   function beginBusy(): number {
@@ -196,6 +309,9 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
   }
 
   function clearSensitiveState(): void {
+    disconnectLiveStream()
+    lastStreamSeqBySession.clear()
+
     ++loadSeq
     ++contextEpoch
     ++mutationSeq
@@ -217,6 +333,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     composerKind.value = 'prompt'
     workspaceTotalBytes.value = 0
     softLimitWarning.value = false
+    workspaceDefaultApprovalMode.value = 'tool_level'
     pendingApprovals.value = []
     executionTargets.value = [LOCAL_TARGET_OPTION]
     executionNodesEnabled.value = null
@@ -239,6 +356,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     if (targetId.length > 0) req.targetId = targetId
     if (cwd.length > 0) req.cwd = cwd
     if (modelProfileId.length > 0) req.modelProfileId = modelProfileId
+    if (draftConfig.approvalMode !== null) req.approvalMode = draftConfig.approvalMode
     return req
   }
 
@@ -271,6 +389,39 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     }
     if (baseAttemptSeq === attemptSeq) {
       attempts.value = attemptsResp ? attemptsResp.items : []
+    }
+    convergeLiveRunWithPersistedState(sessionId)
+  }
+
+  function convergeLiveRunWithPersistedState(sessionId: string): void {
+    const currentLive = liveRun.value
+    if (!currentLive || currentLive.sessionId !== sessionId) return
+
+    const session = sessions.value.find((s) => s.sessionId === sessionId)
+    if (!session || session.activeRunId === currentLive.runId) return
+
+    const persisted = rolloutEntries.value.some(
+      (entry) => entry.runId === currentLive.runId && entry.kind !== 'user_input'
+    )
+    if (persisted || session.activeRunId !== null) {
+      liveRun.value = null
+      clearReconcileTimer()
+      return
+    }
+
+    if (currentLive.status === 'running') {
+      if (streamState.value === 'closed') {
+        liveRun.value = null
+        clearReconcileTimer()
+        return
+      }
+      if (!reconcilingInFlight && reconcileTimer === null) {
+        const expectedEpoch = contextEpoch
+        reconcileTimer = setTimeout(() => {
+          reconcileTimer = null
+          void reconcileTerminalRun(sessionId, currentLive.runId, expectedEpoch, 1)
+        }, 250)
+      }
     }
   }
 
@@ -343,16 +494,26 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
       sessions.value = page.items
       workspaceTotalBytes.value = page.workspaceTotalBytes
       softLimitWarning.value = page.softLimitWarning
+      workspaceDefaultApprovalMode.value = page.defaultApprovalMode === 'full_access'
+        ? 'full_access'
+        : 'tool_level'
 
       if (isDraftMode.value) {
         return
       }
 
-      const currentStillExists = selectedSessionId.value
-        && page.items.some((s) => s.sessionId === selectedSessionId.value)
+      const prevSessionId = selectedSessionId.value
+      const currentStillExists = prevSessionId
+        && page.items.some((s) => s.sessionId === prevSessionId)
       if (!currentStillExists) {
         const preferred = page.items.find((s) => s.isCurrent) ?? page.items[0] ?? null
-        selectedSessionId.value = preferred?.sessionId ?? null
+        const nextSessionId = preferred?.sessionId ?? null
+        if (nextSessionId !== prevSessionId) {
+          disconnectLiveStream()
+          clearSessionDetailState()
+          ++contextEpoch
+        }
+        selectedSessionId.value = nextSessionId
       }
 
       if (selectedSessionId.value) {
@@ -368,6 +529,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
   }
 
   function enterDraftSession(): void {
+    disconnectLiveStream()
     ++loadSeq
     ++contextEpoch
     ++subagentSeq
@@ -375,6 +537,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     ++mutationSeq
     isDraftMode.value = true
     selectedSessionId.value = null
+    draftConfig.approvalMode = null
     composerKind.value = 'prompt'
     clearSessionDetailState()
   }
@@ -382,6 +545,36 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
   async function selectSession(sessionId: string): Promise<void> {
     const client = options.getClient()
     if (!options.canWrite() || !hasAgentClientSupport(client) || !sessionId) return
+    const isSameActiveSession = !isDraftMode.value && selectedSessionId.value === sessionId
+    if (isSameActiveSession) {
+      // Repeat-selecting the active session preserves in-flight liveRun, contextEpoch, and a healthy SSE subscription.
+      if (
+        !activeStreamHandle
+        || activeStreamHandle.closed
+        || activeStreamSessionId !== sessionId
+        || activeStreamClient !== client
+        || activeStreamEpoch !== contextEpoch
+      ) {
+        connectLiveStream(sessionId)
+      }
+      const seq = ++loadSeq
+      try {
+        await loadSessionDetail(sessionId, client, seq)
+      } catch (err) {
+        if (
+          seq === loadSeq
+          && client === options.getClient()
+          && options.canWrite()
+          && selectedSessionId.value === sessionId
+          && !isDraftMode.value
+        ) {
+          notifyError(err)
+        }
+      }
+      return
+    }
+
+    disconnectLiveStream()
     isDraftMode.value = false
     selectedSessionId.value = sessionId
     clearSessionDetailState()
@@ -785,6 +978,267 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     includeArchivedSubagents.value = value
   }
 
+  async function setSessionApprovalMode(
+    mode: ZbaWorkspaceApprovalMode,
+    targetSessionId?: string
+  ): Promise<boolean> {
+    const sessionId = targetSessionId ?? selectedSessionId.value
+    const client = options.getClient()
+    if (!options.canWrite() || busy.value || !sessionId || typeof client.updateAgentSessionApprovalMode !== 'function') {
+      return false
+    }
+    const mSeq = ++mutationSeq
+    const bSeq = beginBusy()
+    try {
+      const updated = await client.updateAgentSessionApprovalMode(sessionId, mode)
+      if (mSeq !== mutationSeq || client !== options.getClient() || !options.canWrite()) {
+        return false
+      }
+      upsertSession(updated)
+      notifyNotice(
+        mode === 'full_access'
+          ? '已开启完全权限免审批模式，后续新工具将自动放行并记录审计。'
+          : '已切回审批受控模式。'
+      )
+      await refresh()
+      return true
+    } catch (err) {
+      if (mSeq === mutationSeq && client === options.getClient() && options.canWrite()) {
+        notifyError(err)
+      }
+      return false
+    } finally {
+      endBusy(bSeq)
+    }
+  }
+
+  async function updateSelectedSessionTarget(targetId: string, cwd: string): Promise<boolean> {
+    const normalizedTarget = targetId.trim() || LOCAL_TARGET_OPTION.targetId
+    const normalizedCwd = cwd.trim()
+    if (isDraftMode.value || !selectedSessionId.value) {
+      draftConfig.targetId = normalizedTarget
+      draftConfig.cwd = normalizedCwd
+      return true
+    }
+    if (isRunning.value) {
+      notifyNotice('会话运行中禁止切换节点/目录以防执行漂移')
+      return false
+    }
+    const sessionId = selectedSessionId.value
+    const client = options.getClient()
+    if (!options.canWrite() || busy.value || typeof client.updateAgentSessionTarget !== 'function') {
+      return false
+    }
+    const mSeq = ++mutationSeq
+    const bSeq = beginBusy()
+    try {
+      const updated = await client.updateAgentSessionTarget(sessionId, {
+        targetId: normalizedTarget,
+        cwd: normalizedCwd,
+      })
+      if (mSeq !== mutationSeq || client !== options.getClient() || !options.canWrite()) {
+        return false
+      }
+      upsertSession(updated)
+      notifyNotice(`已切换会话执行环境至 ${updated.targetId}${updated.cwd ? ` (${updated.cwd})` : ''}`)
+      await refresh()
+      return true
+    } catch (err) {
+      if (mSeq === mutationSeq && client === options.getClient() && options.canWrite()) {
+        if (err instanceof ZbaRequestError && err.code === 'session_busy') {
+          notifyError(new ZbaRequestError(409, 'session_busy', '会话运行中禁止切换节点/目录以防执行漂移', 'target_lock'))
+          void refresh()
+        } else {
+          notifyError(err)
+        }
+      }
+      return false
+    } finally {
+      endBusy(bSeq)
+    }
+  }
+
+  async function reconcileTerminalRun(sessionId: string, runId: string, epoch: number, attempt = 0): Promise<void> {
+    if (
+      epoch !== contextEpoch
+      || !options.canWrite()
+      || selectedSessionId.value !== sessionId
+      || isDraftMode.value
+    ) {
+      return
+    }
+    let synced = false
+    reconcilingInFlight = true
+    try {
+      await refresh(true)
+      synced = true
+    } catch {
+      synced = false
+    } finally {
+      reconcilingInFlight = false
+    }
+    if (
+      epoch !== contextEpoch
+      || !options.canWrite()
+      || selectedSessionId.value !== sessionId
+      || isDraftMode.value
+    ) {
+      return
+    }
+    const persisted = synced && rolloutEntries.value.some(
+      (entry) => entry.runId === runId && entry.kind !== 'user_input'
+    )
+    const stillActiveRun = selectedSession.value?.activeRunId === runId
+    if (persisted || (synced && ((!stillActiveRun && attempt >= 1) || attempt >= 3))) {
+      if (liveRun.value?.runId === runId && liveRun.value.sessionId === sessionId) {
+        liveRun.value = null
+      }
+      return
+    }
+    if (!synced && attempt >= 4) {
+      // Preserve terminal liveRun output instead of blanking out when loadSessionDetail fails repeatedly.
+      return
+    }
+    const delayMs = synced ? 250 : ([500, 1000, 2000, 4000][Math.min(attempt, 3)] ?? 4000)
+    clearReconcileTimer()
+    reconcileTimer = setTimeout(() => {
+      reconcileTimer = null
+      void reconcileTerminalRun(sessionId, runId, epoch, attempt + 1)
+    }, delayMs)
+  }
+
+  function isHistoricalReplayFrame(frame: ZbaAgentStreamFrame): boolean {
+    // Always admit frames belonging to the current in-memory run so reconnect tail/terminal events converge even when activeRunId has already cleared or moved on.
+    if (liveRun.value?.sessionId === frame.sessionId && liveRun.value.runId === frame.runId) {
+      return false
+    }
+    if (activeStreamReadyLatestSeq !== null) {
+      if (frame.seq > activeStreamReadyLatestSeq) return false
+      return !activeStreamReadyActiveRunId || frame.runId !== activeStreamReadyActiveRunId
+    }
+    if (selectedSession.value?.activeRunId === frame.runId) {
+      return false
+    }
+    return rolloutEntries.value.some((entry) => entry.runId === frame.runId && entry.kind !== 'user_input')
+  }
+
+  function handleStreamFrame(frame: ZbaAgentStreamFrame, expectedEpoch: number): void {
+    if (
+      expectedEpoch !== contextEpoch
+      || !options.canWrite()
+      || isDraftMode.value
+      || selectedSessionId.value !== frame.sessionId
+    ) {
+      return
+    }
+    lastStreamSeqBySession.set(frame.sessionId, frame.seq)
+    if (isHistoricalReplayFrame(frame)) {
+      return
+    }
+    liveRun.value = applyStreamFrame(liveRun.value, frame)
+
+    if (frame.kind === 'run_started') {
+      const targetSession = sessions.value.find((s) => s.sessionId === frame.sessionId)
+      if (targetSession && !targetSession.activeRunId) {
+        upsertSession({
+          ...targetSession,
+          activeRunId: frame.runId,
+        })
+      }
+    } else if (frame.kind === 'approval_waiting') {
+      if (shouldManageApprovals()) {
+        void loadApprovals()
+      }
+      options.onApprovalWaiting?.()
+    } else if (
+      frame.kind === 'run_completed'
+      || frame.kind === 'run_failed'
+      || frame.kind === 'run_cancelled'
+    ) {
+      void reconcileTerminalRun(frame.sessionId, frame.runId, expectedEpoch)
+    }
+  }
+
+  function connectLiveStream(sessionIdOverride?: string): void {
+    const client = options.getClient()
+    const sessionId = sessionIdOverride ?? selectedSessionId.value
+    const enabled = options.streamEnabled ? options.streamEnabled() : true
+    if (
+      !enabled
+      || !options.canWrite()
+      || isDraftMode.value
+      || !sessionId
+      || typeof client.openAgentSessionStreamResponse !== 'function'
+    ) {
+      disconnectLiveStream()
+      return
+    }
+    if (
+      activeStreamHandle
+      && activeStreamSessionId === sessionId
+      && activeStreamClient === client
+      && activeStreamEpoch === contextEpoch
+      && !activeStreamHandle.closed
+    ) {
+      return
+    }
+    disconnectLiveStream()
+    const streamEpoch = contextEpoch
+    const afterSeq = liveRun.value?.sessionId === sessionId
+      ? Math.max(liveRun.value.lastSeq, lastStreamSeqBySession.get(sessionId) ?? 0)
+      : 0
+    activeStreamSessionId = sessionId
+    activeStreamClient = client
+    activeStreamEpoch = streamEpoch
+    activeStreamHandle = connectAgentSessionStream({
+      client,
+      sessionId,
+      afterSeq,
+      onReady: (meta) => {
+        if (streamEpoch !== contextEpoch || activeStreamSessionId !== sessionId) return
+        activeStreamReadyLatestSeq = meta.latestSeq
+        activeStreamReadyActiveRunId = meta.activeRunId
+        if (
+          liveRun.value?.sessionId === sessionId
+          && liveRun.value.status === 'running'
+          && meta.activeRunId !== liveRun.value.runId
+          && meta.latestSeq !== null
+          && meta.latestSeq <= liveRun.value.lastSeq
+        ) {
+          void refresh()
+        }
+      },
+      onResync: (reason) => {
+        if (streamEpoch !== contextEpoch || activeStreamSessionId !== sessionId) return
+        if (reason === 'seq_reset') {
+          lastStreamSeqBySession.delete(sessionId)
+        }
+        if (liveRun.value?.sessionId === sessionId) {
+          void refresh()
+        }
+      },
+      onStateChange: (state) => {
+        if (streamEpoch === contextEpoch && activeStreamSessionId === sessionId) {
+          streamState.value = state
+        }
+      },
+      onFrame: (frame) => handleStreamFrame(frame, streamEpoch),
+      onAuthError: (status, code) => {
+        if (streamEpoch !== contextEpoch) return
+        disconnectLiveStream()
+        notifyError(new ZbaRequestError(status, code, status === 401 ? '会话令牌已失效。' : '需要管理员权限。'))
+      },
+      onFatalError: () => {
+        if (streamEpoch !== contextEpoch) return
+        const hadLiveRun = liveRun.value?.sessionId === sessionId
+        disconnectLiveStream()
+        if (hadLiveRun) {
+          void refresh()
+        }
+      },
+    })
+  }
+
   function connectEvents(clientOverride?: ZbaClient): () => void {
     const client = clientOverride ?? options.getClient()
     if (typeof client.listEvents !== 'function') {
@@ -836,9 +1290,16 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     }
 
     if (getCurrentScope()) {
-      onScopeDispose(disconnect)
+      onScopeDispose(() => {
+        disconnect()
+        disconnectLiveStream()
+      })
     }
     return disconnect
+  }
+
+  if (getCurrentScope()) {
+    onScopeDispose(disconnectLiveStream)
   }
 
   return {
@@ -864,9 +1325,13 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     sessionApprovals,
     workspaceTotalBytes: readonly(workspaceTotalBytes),
     softLimitWarning: readonly(softLimitWarning),
+    workspaceDefaultApprovalMode: readonly(workspaceDefaultApprovalMode),
+    effectiveApprovalMode,
     isRunning,
     isArchived,
     busy: readonly(busy),
+    liveRun: visibleLiveRun,
+    streamState: readonly(streamState),
     searchState,
     hasDraft,
     // Actions
@@ -882,6 +1347,8 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     controlSubagent,
     refreshSubagents,
     decideApproval,
+    setSessionApprovalMode,
+    updateSelectedSessionTarget,
     loadAttempts,
     loadExecutionTargets,
     loadApprovals,
@@ -894,5 +1361,7 @@ export function useAgentSessionStore(options: UseAgentSessionStoreOptions) {
     refresh,
     clearSensitiveState,
     connectEvents,
+    connectLiveStream,
+    disconnectLiveStream,
   }
 }

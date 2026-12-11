@@ -1,4 +1,3 @@
-using System.Collections;
 using System.Text.Json.Nodes;
 
 namespace BotAgent.IntegrationHarness;
@@ -52,28 +51,19 @@ public static partial class Program
 
         var env = new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
             ["BOTAGENT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://127.0.0.1:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_HEALTH_BIND"] = "127.0.0.1",
-            ["QQCHAT_PANEL_TOKEN"] = panelToken,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://127.0.0.1:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_HEALTH_BIND"] = "127.0.0.1",
+            ["BOTAGENT_PANEL_TOKEN"] = panelToken,
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken,
-            ["QQCHAT_LOG_FILE"] = "0",
+            ["BOTAGENT_LOG_FILE"] = "0",
         };
-        // StartBot clears QQCHAT_* but not their newer aliases (including *_FILE secrets).
-        foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables())
-        {
-            var key = entry.Key?.ToString();
-            if (key is not null && key.StartsWith("BOTAGENT_", StringComparison.OrdinalIgnoreCase)
-                && !env.ContainsKey(key))
-                env[key] = string.Empty;
-        }
 
         static bool? Flag(JsonNode? node, string field)
             => node?[field] is JsonValue value && value.TryGetValue<bool>(out var result) ? result : null;

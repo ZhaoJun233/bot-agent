@@ -21,7 +21,7 @@ public enum InboundCommandStage
 
 /// <summary>确定性入站命令上下文。</summary>
 public readonly record struct InboundCommandContext(
-    QqChatMessage Message,
+    InboundChatMessage Message,
     string StrippedText,
     bool AsideOnly,
     BotConversation? Conversation = null);
@@ -33,7 +33,7 @@ public interface IInboundCommandHandler
     InboundCommandStage Stage => InboundCommandStage.PreConversation;
     bool RequiresAllowCommands => true;
     bool IgnoreAsideOnly => false;
-    bool IsReserved(QqChatMessage message, string strippedText) => false;
+    bool IsReserved(InboundChatMessage message, string strippedText) => false;
     bool TryHandle(InboundCommandContext context);
 }
 
@@ -44,7 +44,7 @@ public sealed class DelegateInboundCommandHandler(
     InboundCommandStage stage = InboundCommandStage.PreConversation,
     bool requiresAllowCommands = true,
     bool ignoreAsideOnly = false,
-    Func<QqChatMessage, string, bool>? isReserved = null) : IInboundCommandHandler
+    Func<InboundChatMessage, string, bool>? isReserved = null) : IInboundCommandHandler
 {
     private readonly Func<InboundCommandContext, bool> _handle = handle ?? throw new ArgumentNullException(nameof(handle));
 
@@ -53,7 +53,7 @@ public sealed class DelegateInboundCommandHandler(
     public bool RequiresAllowCommands { get; } = requiresAllowCommands;
     public bool IgnoreAsideOnly { get; } = ignoreAsideOnly;
 
-    public bool IsReserved(QqChatMessage message, string strippedText)
+    public bool IsReserved(InboundChatMessage message, string strippedText)
         => isReserved?.Invoke(message, strippedText) ?? false;
 
     public bool TryHandle(InboundCommandContext context) => _handle(context);
@@ -64,7 +64,7 @@ public sealed record ReplyContextBindings(
     IUnifiedMemory? UnifiedMemory = null,
     Func<PlatformSourceLease, long, ParticipantId?>? MemoryParticipant = null,
     Action<string, UnifiedMemoryContext, string>? RecordProfileProvenance = null,
-    Action<QqChatMessage, string>? ObserveCommunityInbound = null,
+    Action<InboundChatMessage, string>? ObserveCommunityInbound = null,
     IReadOnlyList<ITurnContextContributor>? HostTurnContributors = null,
     BotAgent.Services.Plugins.PluginEventDispatcher? PluginEvents = null,
     Action<ConversationId, string>? SendPluginEventReply = null);
@@ -121,7 +121,7 @@ public sealed class InboundCommandDispatcher
             || text.StartsWith(prefix + "\r", StringComparison.OrdinalIgnoreCase)
             || text.StartsWith(prefix + "\t", StringComparison.OrdinalIgnoreCase);
 
-    public bool IsReservedCommand(QqChatMessage message, string strippedText)
+    public bool IsReservedCommand(InboundChatMessage message, string strippedText)
     {
         if (IsBuiltinReservedCommand(strippedText, message.Envelope?.Message.Text))
             return true;

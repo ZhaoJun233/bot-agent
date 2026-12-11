@@ -13,6 +13,7 @@ internal static class PhaseCSubagentTests
         await VerifyContextInheritPassiveProgressAndIdempotentWakeupAsync();
         await VerifyControlLifecycleAndWriteApprovalBubblingAsync();
         await VerifyBuiltInSearchSpawnAndControlToolsAsync();
+        await VerifySubagentApprovalInheritanceAndChatBoundaryAsync();
     }
 
     private static async Task VerifyContextInheritPassiveProgressAndIdempotentWakeupAsync()
@@ -198,6 +199,68 @@ internal static class PhaseCSubagentTests
         Require(acRes.Ok && acRes.Output.Contains("Helper"), "agent_control lists spawned child");
     }
 
+    private static async Task VerifySubagentApprovalInheritanceAndChatBoundaryAsync()
+    {
+        var now = new DateTimeOffset(2026, 12, 7, 13, 25, 0, TimeSpan.Zero);
+        var repo = new PhaseAAgentSessionTests.InMemoryAgentSessionRepository();
+        var subRepo = new InMemorySubagentRepo();
+        var coord = new AgentSessionCoordinator(repo, () => now);
+        var orch = new SubagentOrchestrator(repo, subRepo, coord, () => now, () => new HashSet<string>(["read", "write"]));
+
+        var owner = new AgentAccessContext(AgentScopeKind.WorkspaceOwner, "workspace:owner", IsOwner: true);
+        var fullParent = repo.CreateSession(owner, new AgentSessionRecord
+        {
+            SessionId = "p-fa-1", ScopeKind = AgentScopeKind.WorkspaceOwner, ScopeKey = "workspace:owner",
+            ApprovalGranularity = ApprovalGranularity.FullAccess,
+        }, now);
+        var (okFull, childFull, _) = await orch.SpawnAsync(owner, fullParent.SessionId, "FullChild", "run check", ["write"], null, false);
+        var childFullRecord = repo.GetSessionInternal(childFull!.ChildSessionId);
+        Require(okFull && childFullRecord?.ApprovalGranularity == ApprovalGranularity.FullAccess,
+            "Phase 1: workspace_owner FullAccess parent passes FullAccess to spawned child subagent");
+
+        // Direct update on subagent MUST be denied
+        var directSubDenied = false;
+        try
+        {
+            repo.UpdateApprovalGranularity(owner, childFull.ChildSessionId, ApprovalGranularity.ToolLevel, now);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            directSubDenied = true;
+        }
+        Require(directSubDenied, "Round1 fix: direct UpdateApprovalGranularity on subagent throws UnauthorizedAccessException");
+
+        // Parent revert cascades to child; parent enable cascades forward to child
+        repo.UpdateApprovalGranularity(owner, fullParent.SessionId, ApprovalGranularity.ToolLevel, now);
+        Require(repo.GetSessionInternal(childFull.ChildSessionId)?.ApprovalGranularity == ApprovalGranularity.ToolLevel,
+            "Round1 fix: parent revert cascades ToolLevel to existing child subagent");
+
+        var controlledParent = repo.CreateSession(owner, new AgentSessionRecord
+        {
+            SessionId = "p-tl-1", ScopeKind = AgentScopeKind.WorkspaceOwner, ScopeKey = "workspace:owner",
+            ApprovalGranularity = ApprovalGranularity.ToolLevel,
+        }, now);
+        var (okTl, childTl, _) = await orch.SpawnAsync(owner, controlledParent.SessionId, "SafeChild", "run check", ["read"], null, false);
+        var childTlRecord = repo.GetSessionInternal(childTl!.ChildSessionId);
+        Require(okTl && childTlRecord?.ApprovalGranularity == ApprovalGranularity.ToolLevel,
+            "Phase 1: workspace_owner ToolLevel parent keeps child subagent at ToolLevel");
+
+        repo.UpdateApprovalGranularity(owner, controlledParent.SessionId, ApprovalGranularity.FullAccess, now);
+        Require(repo.GetSessionInternal(childTl.ChildSessionId)?.ApprovalGranularity == ApprovalGranularity.FullAccess,
+            "Round1 fix: parent FullAccess toggle cascades forward to existing child subagent");
+
+        var chatOwner = new AgentAccessContext(AgentScopeKind.ChatAgent, "group:10002", IsOwner: true);
+        var chatParent = repo.CreateSession(chatOwner, new AgentSessionRecord
+        {
+            SessionId = "p-chat-1", ScopeKind = AgentScopeKind.ChatAgent, ScopeKey = "group:10002",
+            ApprovalGranularity = ApprovalGranularity.FullAccess,
+        }, now);
+        var (okChat, childChat, _) = await orch.SpawnAsync(chatOwner, chatParent.SessionId, "ChatChild", "run check", ["read"], null, false);
+        var childChatRecord = repo.GetSessionInternal(childChat!.ChildSessionId);
+        Require(okChat && childChatRecord?.ApprovalGranularity == ApprovalGranularity.ToolLevel,
+            "Phase 1 Fail-Closed: chat_agent parent never propagates FullAccess to subagent");
+    }
+
     private static void Require(bool ok, string msg)
     {
         if (!ok) throw new InvalidOperationException(msg);
@@ -309,6 +372,12 @@ internal static class PhaseCSubagentTests
             => inner.UpdateStatus(access, sessionId, nextStatus, now);
         public bool UpdateTitle(AgentAccessContext access, string sessionId, string title, bool autoNamed, DateTimeOffset now)
             => inner.UpdateTitle(access, sessionId, title, autoNamed, now);
+        public bool UpdateApprovalGranularity(AgentAccessContext access, string sessionId, ApprovalGranularity nextGranularity, DateTimeOffset now)
+            => inner.UpdateApprovalGranularity(access, sessionId, nextGranularity, now);
+        public ApprovalGranularity GetWorkspaceDefaultApprovalGranularity()
+            => inner.GetWorkspaceDefaultApprovalGranularity();
+        public ApprovalGranularity SetWorkspaceDefaultApprovalGranularity(ApprovalGranularity nextDefault, DateTimeOffset now)
+            => inner.SetWorkspaceDefaultApprovalGranularity(nextDefault, now);
         public bool SetCurrentChatSession(AgentAccessContext access, string scopeKey, string sessionId, DateTimeOffset now)
             => inner.SetCurrentChatSession(access, scopeKey, sessionId, now);
         public AgentRolloutEntry AppendRollout(string sessionId, AgentRolloutEntry entry, DateTimeOffset now)

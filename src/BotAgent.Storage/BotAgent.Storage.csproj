@@ -30,6 +30,7 @@
     <EmbeddedResource Include="Schema/host.agent.16-17.up.sql" LogicalName="BotAgent.Schema.host.agent.16-17.up.sql" />
     <EmbeddedResource Include="Schema/host.agent.17-18.up.sql" LogicalName="BotAgent.Schema.host.agent.17-18.up.sql" />
     <EmbeddedResource Include="Schema/host.agent.18-19.up.sql" LogicalName="BotAgent.Schema.host.agent.18-19.up.sql" />
+    <EmbeddedResource Include="Schema/host.naming.19-20.up.sql" LogicalName="BotAgent.Schema.host.naming.19-20.up.sql" />
   </ItemGroup>
 
 </Project>

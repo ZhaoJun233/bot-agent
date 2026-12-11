@@ -21,7 +21,7 @@ internal static class ReplyBindingChecks
         if (!condition) throw new InvalidOperationException(reason);
     }
     private static PlatformSourceLease Source(CancellationToken lifetime = default, Func<bool>? current = null, MessageRef? trigger = null)
-        => new(new Owner(), DispatchProxy.Create<IQqChatSource, NoIo>(),
+        => new(new Owner(), DispatchProxy.Create<IChatChannelSource, NoIo>(),
             new(new(PlatformId.QqOfficial, AccountScope.Legacy, "synthetic-driver"), trigger ?? First),
             lifetime, current ?? (() => true));
     private static IDisposable GenerateBinding(string key, long? id, bool proactive = false)
@@ -133,7 +133,7 @@ internal static class ReplyBindingChecks
 
     private sealed class Owner : IPlatformSourceOwner
     {
-        public string? ConversationKey(QqChatMessage message, Func<string, bool> exists) => throw new InvalidOperationException("unexpected routing IO");
+        public string? ConversationKey(InboundChatMessage message, Func<string, bool> exists) => throw new InvalidOperationException("unexpected routing IO");
     }
     public class NoIo : DispatchProxy
     {

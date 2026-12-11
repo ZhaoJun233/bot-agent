@@ -33,7 +33,6 @@ internal static class StorageMigrationTests
             {
                 root = Path.Combine(Path.GetTempPath(), "botagent-c2-import-" + Guid.NewGuid().ToString("N"));
                 Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-                Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
                 AppDatabase.Initialize();
                 var path = AppPaths.SettingsFile;
                 File.WriteAllText(path, "{\"verboseLog\":\"not-a-bool\"}");
@@ -130,12 +129,10 @@ internal static class StorageMigrationTests
         var path = Path.Combine(AppPaths.DataDir, "own-messages.json");
         File.WriteAllText(path, "[{\"id\":10004,\"text\":\"synthetic bound-root import\",\"at\":\"1970-01-01T00:00:00Z\"}]");
         var oldBot = Environment.GetEnvironmentVariable("BOTAGENT_DATA_DIR");
-        var oldQq = Environment.GetEnvironmentVariable("QQCHAT_DATA_DIR");
         try
         {
             var alternate = Path.Combine(AppPaths.RuntimeRoot, "c2-b-alternate");
             Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", alternate);
-            Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", alternate);
             var rows = new StorageOwnMessages().LoadRecent();
             check(rows.Count == 1 && rows[0].Text == "synthetic bound-root import",
                 "Storage legacy import reads the bound Host root despite changed environment aliases");
@@ -145,7 +142,6 @@ internal static class StorageMigrationTests
         finally
         {
             Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", oldBot);
-            Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", oldQq);
         }
         return Task.CompletedTask;
     }

@@ -6,7 +6,7 @@ namespace BotAgent.Domain.Conversation;
 /// 文本规则（纯函数、零 IO）：旁白括号的剥离与判定、内容标记识别、分句、缩短、同句比对、链接判定。
 /// 批次 1「纯函数下沉」：这些方法**从 BotAgentHost 原样搬来**，判断条件一字未改；唯一一处不是搬的是错位的文档注释
 /// （SplitSentences 的说明原本挂在 CarriesLink 上方）——搬回来时顺手归位。
-/// 例外：`AnnotateBracketAsides` 没有跟过来 —— 它要收协议端的 `QqChatMessage`（适配层类型），
+/// 例外：`AnnotateBracketAsides` 没有跟过来 —— 它要收协议端的 `InboundChatMessage`（适配层类型），
 /// 搬过来会让 domain 反向依赖适配层，所以留在 agent 里（见 docs/engineering/architecture-optimization.md §7）。
 /// </summary>
 public static partial class TextRules

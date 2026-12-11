@@ -40,8 +40,7 @@ internal static class ManagedCapabilityContractTests
             { "BOTAGENT", "QQCHAT", "OPENAI", "FEISHU", "MINIMAX", "TTS" }
             .Any(prefix => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))).ToArray())
             start.Environment.Remove(key);
-        start.Environment["BOTAGENT_FILE_LOG"] = "0";
-        start.Environment["QQCHAT_FILE_LOG"] = "0";
+        start.Environment["BOTAGENT_LOG_FILE"] = "0";
         using var process = Process.Start(start) ?? throw new InvalidOperationException("synthetic_child_not_started");
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
@@ -63,9 +62,7 @@ internal static class ManagedCapabilityContractTests
     {
         var root = Path.Combine(Path.GetTempPath(), "botagent-managed-validation-" + Guid.NewGuid().ToString("N"));
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("BOTAGENT_FILE_LOG", "0");
-        Environment.SetEnvironmentVariable("QQCHAT_FILE_LOG", "0");
+        Environment.SetEnvironmentVariable("BOTAGENT_LOG_FILE", "0");
         var passed = 0;
         void Check(bool condition)
         {

@@ -21,9 +21,9 @@ public enum GatewayState
 /// <summary>
 /// OneBot v11 网关门面：按设置选择传输层，统一分发事件与动作响应。
 /// 账号登录方案（NapCat / Lagrange / LLOneBot 等协议端）通过此网关接入，
-/// 同时实现统一消息源接口 IQqChatSource。
+/// 同时实现统一消息源接口 IChatChannelSource。
 /// </summary>
-public sealed class OneBotGateway : IQqChatSource, IPlatformHistorySource, IQqActions, IStagedReplyChatSource, IPlatformEventSource,
+public sealed class OneBotGateway : IChatChannelSource, IPlatformHistorySource, IQqActions, IStagedReplyChatSource, IPlatformEventSource,
     IPlatformSelfIdentityProvider, IPlatformDiagnosticsProvider, IPlatformDriverConfigurationState, IDisposable
 {
     /// <summary>
@@ -54,10 +54,10 @@ public sealed class OneBotGateway : IQqChatSource, IPlatformHistorySource, IQqAc
     /// </summary>
     public long SelfIdHint { get; set; }
 
-    public event Action<QqChatMessage>? MessageReceived;
+    public event Action<InboundChatMessage>? MessageReceived;
     public event Action<GatewayState>? StateChanged;
 
-    /// <summary>连接状态（IQqChatSource 统一事件）。</summary>
+    /// <summary>连接状态（IChatChannelSource 统一事件）。</summary>
     public event Action<bool>? ConnectionChanged;
 
     /// <summary>强类型平台事件补充流（如群文件上传通知）。</summary>
@@ -179,10 +179,10 @@ public sealed class OneBotGateway : IQqChatSource, IPlatformHistorySource, IQqAc
     }
 
     /// <summary>收到戳一戳（post_type=notice）。别人互戳也会报上来。</summary>
-    public event Action<QqPokeEvent>? Poked;
+    public event Action<ChannelPokeEvent>? Poked;
 
     /// <summary>收到撤回（post_type=notice 下的 group_recall / friend_recall）。</summary>
-    public event Action<QqRecallEvent>? MessageRecalled;
+    public event Action<ChannelRecallEvent>? MessageRecalled;
 
     Task<SendResult> IQqActions.SendTextAsync(bool isGroup, long targetId, string text, CancellationToken ct, long? replyToMessageId)
         => SendTextAsync(isGroup, targetId, text, ct, replyToMessageId, directAddress: false);
@@ -265,7 +265,7 @@ public sealed class OneBotGateway : IQqChatSource, IPlatformHistorySource, IQqAc
         => _queries.GetGroupMemberInfoAsync(groupId, userId, ct);
 
     /// <summary>拉取群历史消息（NapCat 扩展动作 get_group_msg_history）。</summary>
-    public Task<List<QqChatMessage>> GetGroupMsgHistoryAsync(long groupId, int count = 20, CancellationToken ct = default)
+    public Task<List<InboundChatMessage>> GetGroupMsgHistoryAsync(long groupId, int count = 20, CancellationToken ct = default)
         => _queries.GetGroupMsgHistoryAsync(groupId, count, ct);
 
     /// <summary>拉取机器人所在群列表（get_group_list）。</summary>

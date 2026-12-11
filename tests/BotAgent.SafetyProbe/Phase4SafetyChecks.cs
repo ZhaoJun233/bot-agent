@@ -48,14 +48,14 @@ public static partial class Program
         })!;
         var opsPrompt = (string)buildMethod.Invoke(null, new object?[]
         {
-            baseSettings, null, "/opt/qqchat/workspace",
+            baseSettings, null, "/opt/botagent/workspace",
             new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "bash", "docker", "read" },
             new HashSet<string>(StringComparer.OrdinalIgnoreCase),
             null, null, null
         })!;
 
-        Check("ServerAgentPromptBuilder GeneralAssistantMode 不含 docker 与 /opt/qqchat 运维约束",
-            !generalPrompt.Contains("/opt/qqchat", StringComparison.Ordinal)
+        Check("ServerAgentPromptBuilder GeneralAssistantMode 不含 docker 与 /opt/botagent 运维约束",
+            !generalPrompt.Contains("/opt/botagent", StringComparison.Ordinal)
             && !generalPrompt.Contains("docker", StringComparison.OrdinalIgnoreCase),
             generalPrompt[..Math.Min(120, generalPrompt.Length)]);
         Check("ServerAgentPromptBuilder ServerOpsMode 保留宿主运维提示",
@@ -170,7 +170,7 @@ public static partial class Program
         if (reqMatch is { Success: true })
         {
             var reqId = reqMatch.Groups[1].Value;
-            var approveMsg = new QqChatMessage(9002L, true, 20001L, 10001L, "owner", $"同意 {reqId}", DateTimeOffset.UtcNow, MentionedSelf: true);
+            var approveMsg = new InboundChatMessage(9002L, true, 20001L, 10001L, "owner", $"同意 {reqId}", DateTimeOffset.UtcNow, MentionedSelf: true);
             var firstHandled = approvalUseCase.HandleCommand(approveMsg);
             var waitUntil = DateTime.UtcNow.AddSeconds(3);
             while (executedArgs.Count == 0 && DateTime.UtcNow < waitUntil) Thread.Sleep(15);
@@ -225,7 +225,7 @@ public static partial class Program
             var id1 = reqOpen1 ? System.Text.RegularExpressions.Regex.Match(rbacReplies.Last(), @"编号 ([23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6})").Groups[1].Value : string.Empty;
 
             // Explicit Guest with native admin SenderRole AND in ApprovalApprovers fails closed
-            var guestAdminMsg = new QqChatMessage(9102L, true, 20003L, 10001L, "guestAdmin", $"同意 {id1}", DateTimeOffset.UtcNow, MentionedSelf: true, SenderRole: "admin");
+            var guestAdminMsg = new InboundChatMessage(9102L, true, 20003L, 10001L, "guestAdmin", $"同意 {id1}", DateTimeOffset.UtcNow, MentionedSelf: true, SenderRole: "admin");
             var guestHandled = rbacApprovals.HandleCommand(guestAdminMsg);
             Thread.Sleep(40);
             Check("显式 Guest RBAC 即使带 QQ 群 admin SenderRole 且在 ApprovalApprovers 中仍被 fail-closed 拦截",
@@ -233,7 +233,7 @@ public static partial class Program
 
             // Revoke GroupManager before deciding
             roleResolver.ReplaceAll(ImmutableArray<AccessRoleBinding>.Empty);
-            var revokedMgrMsg = new QqChatMessage(9103L, true, 20002L, 10001L, "revokedMgr", $"同意 {id1}", DateTimeOffset.UtcNow, MentionedSelf: true);
+            var revokedMgrMsg = new InboundChatMessage(9103L, true, 20002L, 10001L, "revokedMgr", $"同意 {id1}", DateTimeOffset.UtcNow, MentionedSelf: true);
             rbacApprovals.HandleCommand(revokedMgrMsg);
             Thread.Sleep(40);
             Check("RBAC 撤销 GroupManager 后立即无法批准在途待批单（无 120s 失效窗口）",

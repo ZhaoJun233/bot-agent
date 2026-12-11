@@ -259,7 +259,7 @@ def run_migration(args: argparse.Namespace) -> tuple[int, dict[str, object]]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Offline SQLite source_key/tenant_id migration tool.")
-    parser.add_argument("--db", required=True, help="Path to botagent.db / qqchat.db")
+    parser.add_argument("--db", required=True, help="Path to botagent.db")
     parser.add_argument("--feishu-map", help="Path to feishu-ids-v2.json")
     parser.add_argument("--official-map", help="Path to official-ids.json")
     parser.add_argument("--official-app-id", help="Optional OfficialAppId filter for official-ids.json")

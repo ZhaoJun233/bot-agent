@@ -7,7 +7,7 @@ namespace BotAgent.IntegrationHarness;
 /// S63 白名单在运行时热生效（#111）：面板改名单后不重启主机，下一条消息就按新名单判。
 ///
 /// 这份场景钉住的是解析与生效口径，不是面板 UI：
-///   ① 老的单名单（QQCHAT_WHITELIST）在没有新字段时仍是回落来源；
+///   ① 老的单名单（BOTAGENT_WHITELIST）在没有新字段时仍是回落来源；
 ///   ② 面板写入新的群聊名单后，群聊判定立刻换名单（旧单名单不再兜底）；
 ///   ③ 名单里重复/带空白/中文逗号混写时不重复处理、不误拦；
 ///   ④ 通配 * 全部放行；
@@ -32,16 +32,16 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock-s63",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock-s63",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
             // 只有老的单名单：没有新字段时它是回落来源。
-            ["QQCHAT_WHITELIST"] = "99999",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_WHITELIST"] = "99999",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken,
         });
         await WaitForPortAsync(botWsPort, cts.Token, bot);

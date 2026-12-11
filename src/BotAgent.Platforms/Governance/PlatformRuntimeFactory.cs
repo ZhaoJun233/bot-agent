@@ -31,7 +31,7 @@ public sealed class PlatformDriverBinding : IPlatformDriverBinding
     public PlatformDriverBinding(
         IPlatformAdapter adapter,
         IPlatformMessenger messenger,
-        IQqChatSource? legacySource,
+        IChatChannelSource? legacySource,
         IPlatformSelfIdentityProvider? selfIdentity,
         IPlatformDiagnosticsProvider? diagnostics,
         IPlatformDriverConfigurationState? configState,
@@ -72,7 +72,7 @@ public sealed class PlatformDriverBinding : IPlatformDriverBinding
 
     public IPlatformAdapter Adapter { get; }
     public IPlatformMessenger Messenger { get; }
-    public IQqChatSource? LegacySource { get; }
+    public IChatChannelSource? LegacySource { get; }
     public IPlatformSelfIdentityProvider? SelfIdentity { get; }
     public IPlatformDiagnosticsProvider? Diagnostics { get; }
     public IPlatformDriverConfigurationState? ConfigState { get; }
@@ -239,7 +239,7 @@ public sealed class PlatformRuntimeFactory : IPlatformDriverConfigSource, IPlatf
             SelfIdHint = _startupSettings.UinOrZero
         };
         var context = new PlatformContext(PlatformId.QqPrivate, instance.AccountScope, instance.InstanceId);
-        var adapter = new QqChatSourcePlatformAdapter(
+        var adapter = new ChannelSourcePlatformAdapter(
             gateway, context, PlatformCapabilities.QqOneBot, instance.DisplayName, instance.Tag);
         return new PlatformDriverBinding(
             adapter, adapter, gateway, gateway, gateway, gateway,
@@ -270,7 +270,7 @@ public sealed class PlatformRuntimeFactory : IPlatformDriverConfigSource, IPlatf
                 + "正式群里 @ 机器人不会被推送，日志里也不会有任何行。要在正式群用，取消面板「用沙箱环境」并重启。");
         }
         var context = new PlatformContext(PlatformId.QqOfficial, instance.AccountScope, instance.InstanceId);
-        var adapter = new QqChatSourcePlatformAdapter(
+        var adapter = new ChannelSourcePlatformAdapter(
             official, context, PlatformCapabilities.QqOfficial, instance.DisplayName, instance.Tag);
         return new PlatformDriverBinding(
             adapter, adapter, official, selfIdentity: null, diagnostics: null, configState: official,
@@ -305,7 +305,7 @@ public sealed class PlatformRuntimeFactory : IPlatformDriverConfigSource, IPlatf
     {
         var local = new LocalChannelSource(msg => _log("Local", msg));
         var context = new PlatformContext(PlatformId.Local, instance.AccountScope, instance.InstanceId);
-        var adapter = new QqChatSourcePlatformAdapter(
+        var adapter = new ChannelSourcePlatformAdapter(
             local, context, PlatformCapabilities.Local, instance.DisplayName, instance.Tag);
         _log("Channel", "本地通道已启用（名单非空；入口：面板 POST /zba/v1/ops/local/message，与另两条上行隔离）");
         return new PlatformDriverBinding(

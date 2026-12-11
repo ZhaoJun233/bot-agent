@@ -38,19 +38,19 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_STICKERS"] = "0",        // 只测识图那条路（表情包自己也下载，会干扰计数）
-            ["QQCHAT_HEALTH_PORT"] = "0",
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_STICKERS"] = "0",        // 只测识图那条路（表情包自己也下载，会干扰计数）
+            ["BOTAGENT_HEALTH_PORT"] = "0",
             // 假图片服务在 127.0.0.1（默认的 SSRF 防护会拦），测试里显式放开
-            ["QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "1"
+            ["BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "1"
         });
 
         await WaitForPortAsync(botWsPort, cts.Token, bot);

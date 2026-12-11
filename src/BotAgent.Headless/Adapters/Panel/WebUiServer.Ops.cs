@@ -68,7 +68,7 @@ public sealed partial class WebUiServer
 
     public static (bool Ready, JsonObject Payload) BuildReadyzPayload(
         IPlatformRegistry? platformRegistry,
-        IQqChatSource? fallbackSource = null)
+        IChatChannelSource? fallbackSource = null)
     {
         if (platformRegistry is null)
         {

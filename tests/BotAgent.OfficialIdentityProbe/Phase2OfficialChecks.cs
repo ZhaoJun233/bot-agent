@@ -79,7 +79,7 @@ internal static class Phase2OfficialChecks
                 () => new OfficialDeliveryLedger(new OfficialDeliverySnapshotFile(Path.Combine(dir.Root, "ledger.json")), "app-inter"))
                 .BindPluginSettings(() => dict);
 
-            var inbound = new List<QqChatMessage>();
+            var inbound = new List<InboundChatMessage>();
             gw.MessageReceived += inbound.Add;
             var dispatch = typeof(OfficialBotGateway).GetMethod("HandleDispatch", BindingFlags.Instance | BindingFlags.NonPublic)!;
 
@@ -194,7 +194,7 @@ internal static class Phase2OfficialChecks
                 _ => { },
                 () => new OfficialDeliveryLedger(new OfficialDeliverySnapshotFile(Path.Combine(dir2Path, "ledger.json")), "app-inter"))
                 .BindPluginSettings(() => dict);
-            var inbound2 = new List<QqChatMessage>();
+            var inbound2 = new List<InboundChatMessage>();
             gw2.MessageReceived += inbound2.Add;
             dispatch.Invoke(gw2, ["GROUP_AT_MESSAGE_CREATE", fileAndVoiceMsg, null]);
             var groupAlias2 = inbound2[0].GroupId;
@@ -239,7 +239,7 @@ internal static class Phase2OfficialChecks
                 () => new OfficialDeliveryLedger(new OfficialDeliverySnapshotFile(Path.Combine(dir.Root, "ledger.json")), "app-ws-inter"))
                 .BindPluginSettings(() => dict);
 
-            var inbound = new List<QqChatMessage>();
+            var inbound = new List<InboundChatMessage>();
             gw.MessageReceived += inbound.Add;
 
             var handleFrame = typeof(OfficialBotGateway).GetMethod(
@@ -307,7 +307,7 @@ internal static class Phase2OfficialChecks
 
     private sealed class DummyOwner : IPlatformSourceOwner
     {
-        public string? ConversationKey(QqChatMessage message, Func<string, bool> exists) => null;
+        public string? ConversationKey(InboundChatMessage message, Func<string, bool> exists) => null;
     }
 
     private sealed class InteractionHttp : IPlatformHttpFetcher

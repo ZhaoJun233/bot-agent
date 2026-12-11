@@ -10,7 +10,7 @@ Bot Agent uses embedded **SQLite** (`Microsoft.Data.Sqlite`) as its primary stor
 
 ### 1.1 Database Paths & Single-Binding Guard
 
-- **Canonical Path**: `<RuntimeRoot>/data/botagent.db` (falls back automatically to legacy `<RuntimeRoot>/data/qqchat.db` when upgrading).
+- **Only active database**: `<RuntimeRoot>/data/botagent.db`. An orphaned legacy database prevents startup; back it up and migrate it first.
 - **Single-Initialization Guard**: `StoragePaths.Initialize(runtimeRoot)` binds once at startup; uninitialized reads fail closed (`storage_paths_not_initialized`), and rebinding to another root throws `storage_paths_already_initialized`.
 - **POSIX `600` Permissions**: After migrations and each `VACUUM INTO` hot backup on Linux/macOS, `AppDatabase` tightens permissions on the main DB and snapshot files to `600` (owner read/write only; skipped on Windows, WARN on failure).
 
@@ -48,6 +48,7 @@ Startup throws `database_schema_newer` if `user_version > 19` and `configuration
 | v17 | `IExecutionTarget` env snapshots & tool-level approvals ([migration SQL](../../src/BotAgent.Storage/Schema/host.agent.16-17.up.sql) / [ADR-0013](../decisions/0013-execution-target-env-snapshot-native-tools-and-tool-approval.md)): added `agent_tool_suspensions`, `agent_env_snapshots` | Never stores HMAC secrets or signed tickets; startup reconciles `waiting` suspensions to `lost_on_restart` |
 | v18 | Single-layer persistent async subagents ([migration SQL](../../src/BotAgent.Storage/Schema/host.agent.17-18.up.sql) / [ADR-0014](../decisions/0014-single-layer-subagents-authorized-search-and-workconsole-transcript.md)): added `agent_subagents` + `trg_agent_subagents_no_nesting` | Enforces max 1-layer nesting at DB trigger level; startup settles `waiting_approval -> stopped`, `running -> failed` |
 | v19 | Controlled Wake endpoints ([migration SQL](../../src/BotAgent.Storage/Schema/host.agent.18-19.up.sql) / [ADR-0015](../decisions/0015-scheduler-decoupling-and-controlled-wake-endpoints.md)): added `agent_wake_endpoints`, `agent_wake_batches`, and `trg_agent_wake_no_subagent` | Stores only `secret_ref` + `secret_sha256` (secret managed in `secrets`), forbids binding subagents, disabled by default, prunes terminal batches > 7d / > 500 per endpoint |
+| v20 | Canonical model credential reference ([migration SQL](../../src/BotAgent.Storage/Schema/host.naming.19-20.up.sql) / [ADR-0017](../decisions/0017-legacy-naming-retirement.md)): migrates the old environment reference in `model_providers.secret_key_ref` to `'env:BOTAGENT_API_KEY'` | Idempotent in-place `UPDATE`; leaves `secret:apiKey` and registered `model:<key>` credential references untouched |
 
 ---
 
@@ -263,15 +264,15 @@ Phases 3–5 persist isolated state inside `meta` without incrementing `PRAGMA u
 │   ├── botagent.db                 # Primary SQLite DB (WAL, POSIX 600)
 │   ├── botagent.db-wal / -shm      # SQLite WAL & shared-memory files
 │   ├── backups/
-│   │   └── qqchat_daily_*.db       # Daily VACUUM INTO snapshots (POSIX 600, retains 3)
+│   │   └── botagent_daily_*.db       # Daily VACUUM INTO snapshots (POSIX 600, retains 3)
 │   ├── settings.json               # Legacy import-only file (archived to legacy-json/ by LegacyJsonImporter; never written at runtime)
 │   ├── feishu-ids-v2.json          # Feishu native ID <-> alias map (back up with DB)
 │   ├── plugins/                    # Installed packages, releases, and isolated package data
 │   └── zba-event-sequence.boot     # Persistent ZBA event cursor & process boot sequence
 ├── stickers/                       # Verified sticker image blobs indexed by stickers table
 └── logs/
-    ├── qqchat.log                  # Active log (rotates at >=10 MiB or daily)
-    └── qqchat-YYYY-MM-DD.log.gz    # Gzip-compressed daily archives (7-day retention)
+    ├── botagent.log                  # Active log (rotates at >=10 MiB or daily)
+    └── botagent-YYYY-MM-DD.log.gz    # Gzip-compressed daily archives (7-day retention)
 ```
 
 > [!TIP]
@@ -284,5 +285,5 @@ Phases 3–5 persist isolated state inside `meta` without incrementing `PRAGMA u
 1. **Append-Only Ledger & Trace Pruning**:
    - `trace_archive` enforces an automatic **7-day rolling TTL** on every `TraceArchiveStore.Append` write (deleting up to 500 expired rows per batch); no external pruning cron is needed.
    - `security_audit_log` is a genesis-anchored SHA-256 hash chain (`AuditLogStore.Verify()`) and is **strictly append-only with zero automatic in-place row deletion** so chain continuity stays verifiable; long-term archiving relies on offline full-DB snapshots taken during maintenance windows.
-2. **Off-Site Backup Sync & Retention Window**: Host-level daily jobs (`rclone` / `rsync` / object-storage CLI) replicate local `VACUUM INTO` snapshots (`data/backups/qqchat_daily_*.db`), `data/feishu-ids-v2.json`, and `data/plugins/` to encrypted off-site storage with **30-day daily retention** (and **≥ 14-day retention** for pre-upgrade snapshots).
+2. **Off-Site Backup Sync & Retention Window**: Host-level daily jobs (`rclone` / `rsync` / object-storage CLI) replicate local `VACUUM INTO` snapshots (`data/backups/botagent_daily_*.db`), `data/feishu-ids-v2.json`, and `data/plugins/` to encrypted off-site storage with **30-day daily retention** (and **≥ 14-day retention** for pre-upgrade snapshots).
 3. **Retirement Timeline for `data/settings.json`**: The SQLite `settings` table (`SettingsStore.cs`) is already the sole runtime source of truth. `data/settings.json` is formally deprecated and kept solely for one-time legacy import (`LegacyJsonImporter`, which moves imported files into `legacy-json/`), scheduled for full importer removal in `v2.0`.

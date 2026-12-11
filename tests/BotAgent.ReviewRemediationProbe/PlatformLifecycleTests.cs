@@ -39,7 +39,6 @@ internal static class PlatformLifecycleTests
         if (args.Length != 1 || args[0] != "--platform-lifecycle") return null;
         var syntheticRoot = Path.Combine(Path.GetTempPath(), "botagent-platform-lifecycle-" + Guid.NewGuid().ToString("N"));
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", syntheticRoot);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", syntheticRoot);
         FileLog.WriteToFile = false;
         FileLog.Verbose = false;
         ClockBindings.InitializePlatforms();
@@ -99,7 +98,7 @@ internal static class PlatformLifecycleTests
         {
             var source = new SyntheticSource();
             var context = new PlatformContext(platform, "account-A", "instance-A");
-            using var adapter = new QqChatSourcePlatformAdapter(source, context, PlatformCapabilities.Local, "synthetic", "test");
+            using var adapter = new ChannelSourcePlatformAdapter(source, context, PlatformCapabilities.Local, "synthetic", "test");
             var target = new ConversationId(platform, context.AccountScope, ConversationKind.GroupChat, "10001");
             check((await adapter.SendAsync(context, new(target, "synthetic"))).IsSuccess && source.Sends == 1, "text dispatch on registered source");
             check(!(await adapter.SendAsync(context with { InstanceId = "instance-B" }, new(target, "synthetic"))).IsSuccess && source.Sends == 1,
@@ -114,21 +113,21 @@ internal static class PlatformLifecycleTests
             check(quoted.Text is null && source.Quotes == 0, "quote cannot borrow another account");
             InboundMessage? received = null;
             adapter.InboundReceived += message => received = message;
-            source.Emit(new QqChatMessage(101, true, 20002, 10001, "synthetic", "synthetic", DateTimeOffset.UnixEpoch, true,
+            source.Emit(new InboundChatMessage(101, true, 20002, 10001, "synthetic", "synthetic", DateTimeOffset.UnixEpoch, true,
                 Channel: Channels.Official) { IsReliableIdentity = true });
             check(received?.Ref.Conversation.PlatformId == platform && received.Ref.Conversation.AccountScope == context.AccountScope,
                 "inbound identity comes from adapter not message body channel");
             received = null;
-            source.Emit(new QqChatMessage(0, true, 20002, 10001, "synthetic", "synthetic", DateTimeOffset.UnixEpoch, true));
+            source.Emit(new InboundChatMessage(0, true, 20002, 10001, "synthetic", "synthetic", DateTimeOffset.UnixEpoch, true));
             check(received is null, "normal message requires stable reference");
             adapter.Dispose();
-            source.Emit(new QqChatMessage(102, true, 20002, 10001, "synthetic", "synthetic", DateTimeOffset.UnixEpoch, true));
+            source.Emit(new InboundChatMessage(102, true, 20002, 10001, "synthetic", "synthetic", DateTimeOffset.UnixEpoch, true));
             check(received is null && !(await adapter.SendAsync(context, new(target, "synthetic"))).IsSuccess,
                 "disposed source rejects callbacks and sends");
         }
 
         var lifecycleSource = new SyntheticSource();
-        using var lifecycleAdapter = new QqChatSourcePlatformAdapter(lifecycleSource,
+        using var lifecycleAdapter = new ChannelSourcePlatformAdapter(lifecycleSource,
             new(PlatformId.Local, AccountScope.Legacy, ""), PlatformCapabilities.Local, "synthetic", "test");
         var starts = 0;
         var stops = 0;
@@ -150,7 +149,7 @@ internal static class PlatformLifecycleTests
         check((await operations.DispatchAsync(new DriverKey(PlatformId.Local, AccountScope.Legacy, "other"), DriverCommand.Stop)).Code == ManagedResultCode.NotFound
             && stops == 1, "unregistered instance cannot dispatch to default instance");
 
-        using var failedAdapter = new QqChatSourcePlatformAdapter(new SyntheticSource(),
+        using var failedAdapter = new ChannelSourcePlatformAdapter(new SyntheticSource(),
             new(PlatformId.Local, AccountScope.Legacy, "failed-start"), PlatformCapabilities.Local, "synthetic", "test");
         var failedStarts = 0;
         var failedStops = 0;
@@ -246,7 +245,7 @@ internal static class PlatformLifecycleTests
         var officialVoice = PlatformCapabilities.QqOfficial.EvaluateDegradation(wantsImage: false, wantsVoice: true, wantsQuote: false);
         var voiceSource = new SyntheticSource();
         var officialContext = new PlatformContext(PlatformId.QqOfficial, AccountScope.Legacy, "");
-        using var officialVoiceAdapter = new QqChatSourcePlatformAdapter(voiceSource, officialContext,
+        using var officialVoiceAdapter = new ChannelSourcePlatformAdapter(voiceSource, officialContext,
             PlatformCapabilities.QqOfficial, "synthetic", "test");
         var voiceTarget = new ConversationId(PlatformId.QqOfficial, AccountScope.Legacy, ConversationKind.GroupChat,
             officialTarget.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -271,11 +270,11 @@ internal static class PlatformLifecycleTests
         var first = new SyntheticSource();
         var second = new SyntheticSource();
         var third = new SyntheticSource();
-        using var firstAdapter = new QqChatSourcePlatformAdapter(first,
+        using var firstAdapter = new ChannelSourcePlatformAdapter(first,
             new(PlatformId.QqPrivate, AccountScope.Legacy, "instance-A"), PlatformCapabilities.QqOneBot, "synthetic", "test");
-        using var secondAdapter = new QqChatSourcePlatformAdapter(second,
+        using var secondAdapter = new ChannelSourcePlatformAdapter(second,
             new(PlatformId.QqPrivate, AccountScope.Legacy, "instance-B"), PlatformCapabilities.QqOneBot, "synthetic", "test");
-        using var thirdAdapter = new QqChatSourcePlatformAdapter(third,
+        using var thirdAdapter = new ChannelSourcePlatformAdapter(third,
             new(PlatformId.QqPrivate, "account-other", "instance-C"), PlatformCapabilities.QqOneBot, "synthetic", "test");
         var firstDriver = new PlatformDriverRegistration(firstAdapter, _ => Task.CompletedTask, _ => Task.CompletedTask);
         var secondDriver = new PlatformDriverRegistration(secondAdapter, _ => Task.CompletedTask, _ => Task.CompletedTask);
@@ -288,7 +287,7 @@ internal static class PlatformLifecycleTests
         var conversations = new ConversationRegistry(records, new SettingsBox(new AppSettings()), router, _ => true, _ => { });
         conversations.Restore();
         var models = new List<BotConversation?>();
-        var delivered = new List<QqChatMessage>();
+        var delivered = new List<InboundChatMessage>();
         var leases = new List<PlatformSourceLease>();
         var sends = new List<Task<SendResult>>();
         TaskCompletionSource? delay = null;
@@ -304,7 +303,7 @@ internal static class PlatformLifecycleTests
             if (PlatformSourceExecution.Current is { } source) leases.Add(source);
             sends.Add(SendReplyAsync(delay?.Task));
         };
-        QqChatMessage Message(long id) => new(id, true, 20002, 10001, "synthetic", "synthetic",
+        InboundChatMessage Message(long id) => new(id, true, 20002, 10001, "synthetic", "synthetic",
             DateTimeOffset.UnixEpoch, true, Channel: Channels.Official);
         first.Emit(Message(101));
         second.Emit(Message(102));
@@ -342,7 +341,7 @@ internal static class PlatformLifecycleTests
         // 这条策略必须照常生效，不能因为「存在实例目标」就把账户级通道整条关掉。
         var blankDriver = new DriverKey(PlatformId.QqPrivate, AccountScope.Legacy, "");
         var blankSource = new SyntheticSource();
-        using var blankAdapter = new QqChatSourcePlatformAdapter(blankSource, new PlatformContext(blankDriver.PlatformId, blankDriver.AccountScope, blankDriver.InstanceId),
+        using var blankAdapter = new ChannelSourcePlatformAdapter(blankSource, new PlatformContext(blankDriver.PlatformId, blankDriver.AccountScope, blankDriver.InstanceId),
             PlatformCapabilities.QqOneBot, "synthetic", "test");
         var blankRegistry = new PlatformRegistry(new[] { blankAdapter }, new[] { blankAdapter });
         var blankBox = new SettingsBox(new AppSettings
@@ -478,7 +477,7 @@ internal static class PlatformLifecycleTests
         var approvals = new ApprovalUseCase(settings, hooks, new SessionPolicyLedger(), new TurnTraceStore());
         var conversation = new BotConversation { SourceKey = "group:10001", Name = "synthetic", Kind = ConversationKind.GroupChat };
         Task<bool>? opened = null;
-        void OpenApproval(QqChatMessage message)
+        void OpenApproval(InboundChatMessage message)
         {
             if (PlatformSourceExecution.Current?.Origin.Driver == firstDriver.Key)
                 opened = approvals.OpenApprovalForTool(conversation, ApprovalFlow.FixedToolId, message.MessageId, approvals.Capabilities);
@@ -491,7 +490,7 @@ internal static class PlatformLifecycleTests
         if (approvals.PendingApprovals().Count == 1)
         {
             var requestId = approvals.PendingApprovals()[0].RequestId;
-            void DecideApproval(QqChatMessage message) => approvals.HandleCommand(message);
+            void DecideApproval(InboundChatMessage message) => approvals.HandleCommand(message);
             router.MessageReceived += DecideApproval;
             second.Emit(Message(110) with { Text = "同意 " + requestId, SenderRole = "admin" });
             router.MessageReceived -= DecideApproval;
@@ -543,7 +542,7 @@ internal static class PlatformLifecycleTests
     private static async Task VerifyIdentityInvalidationAsync(Action<bool, string> check)
     {
         var source = new SyntheticSource();
-        using var adapter = new QqChatSourcePlatformAdapter(source,
+        using var adapter = new ChannelSourcePlatformAdapter(source,
             new(PlatformId.QqPrivate, AccountScope.Legacy, "instance-A"), PlatformCapabilities.QqOneBot, "synthetic", "test");
         var registration = new PlatformDriverRegistration(adapter, _ => Task.CompletedTask, _ => Task.CompletedTask);
         var drivers = new PlatformDriverOperations(new[] { registration });
@@ -596,7 +595,7 @@ internal static class PlatformLifecycleTests
         using var router = new ChannelRouter(new[] { gateway }, registry, drivers);
         var conversations = new ConversationRegistry(new SyntheticConversationRepository(), box, router, _ => true, _ => { });
         BotConversation? tracked = null;
-        var received = new List<QqChatMessage>();
+        var received = new List<InboundChatMessage>();
         Task<SendResult>? reply = null;
         router.MessageReceived += message =>
         {
@@ -651,7 +650,7 @@ internal static class PlatformLifecycleTests
             legacyConversations.Restore();
             var restored = legacyConversations.Find(oldKey);
             BotConversation? reused = null;
-            void RestoreLegacyKey(QqChatMessage message) => reused = legacyConversations.GetOrCreate(message);
+            void RestoreLegacyKey(InboundChatMessage message) => reused = legacyConversations.GetOrCreate(message);
             router.MessageReceived += RestoreLegacyKey;
             var nextBody = JsonNode.Parse(body)!.AsObject();
             nextBody["header"]!["event_id"] = "synthetic-event-2";
@@ -685,18 +684,18 @@ internal static class PlatformLifecycleTests
         try { action(); return false; } catch (InvalidOperationException) { return true; }
     }
 
-    private sealed class SyntheticSource : IQqChatSource
+    private sealed class SyntheticSource : IChatChannelSource
     {
         public int Sends { get; private set; }
         public int Images { get; private set; }
         public int Quotes { get; private set; }
         public int Voices { get; private set; }
         public bool IsConnected => true;
-        public event Action<QqChatMessage>? MessageReceived;
-        public event Action<QqPokeEvent>? Poked { add { } remove { } }
-        public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+        public event Action<InboundChatMessage>? MessageReceived;
+        public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
+        public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
         public event Action<bool>? ConnectionChanged { add { } remove { } }
-        public void Emit(QqChatMessage message) => MessageReceived?.Invoke(message);
+        public void Emit(InboundChatMessage message) => MessageReceived?.Invoke(message);
         public Task<SendResult> SendTextAsync(bool isGroup, long targetId, string text, CancellationToken ct = default,
             long? replyToMessageId = null, bool directAddress = false)
         {
@@ -748,7 +747,7 @@ internal static class PlatformLifecycleTests
         public void Dispose() { }
     }
     private sealed class LifecycleOwner : IPlatformSourceOwner
-    { public string? ConversationKey(QqChatMessage message, Func<string, bool> exists) => null; }
+    { public string? ConversationKey(InboundChatMessage message, Func<string, bool> exists) => null; }
 
     private sealed class SyntheticDedupStore : IWebhookDedupStore
     {

@@ -69,7 +69,7 @@ public static class ReplyCommitBoundary
         return guard.TryBeforeSend();
     }
 
-    public static Task BeforeSourceSendAsync(IQqChatSource source)
+    public static Task BeforeSourceSendAsync(IChatChannelSource source)
         => source is IStagedReplyChatSource || PlatformSourceExecution.Current?.Source is IStagedReplyChatSource
             ? BeforePrepareAsync() : BeforeSendAsync();
 

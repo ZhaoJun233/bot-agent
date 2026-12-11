@@ -90,32 +90,32 @@ Bot Agent 是面向 Linux 构建的无界面、模块化、可插拔多聊天平
 Bot Agent 采用**三层配置所有权模型**（详尽 200+ 变量说明见 [`.env.example`](.env.example) 与 [`src/BotAgent.Headless/README.md`](src/BotAgent.Headless/README.md)）：
 
 1. **Compose 层（`.env`）**：仅用于 `docker-compose.yml` 的变量替换，需列入 `environment:` 才会进入容器。
-2. **宿主环境层（`BOTAGENT_*` 优先，兼容 `QQCHAT_*` / `OPENAI_*`）**：支持 `{NAME}_FILE` 读取 Docker Secret；密钥与端口/端点地址始终以环境为准。
-3. **数据库真源层（`data/botagent.db`，兼容 `qqchat.db`）**：行为类配置仅在首次无库时读取环境变量作种子，经面板保存后由库独占。
+2. **宿主环境层（`BOTAGENT_*` 规范名 + 通用回退 `OPENAI_*` / `HEALTH_PORT`）**：支持 `{NAME}_FILE` 读取 Docker Secret；密钥与端口/端点地址始终以环境为准。旧版前缀变量将在启动期触发 Fail-Closed 拒启，请先运行 `tools/migrate-env-to-botagent.py` 转换。
+3. **数据库真源层（`data/botagent.db`）**：行为类配置仅在首次无库时读取环境变量作种子，经面板保存后由库独占。
 
 ### 启动与鉴权核心环境变量
 
-| 规范名（优先） | 兼容别名 | 默认值 / 说明 |
+| 规范环境变量 | 通用生态回退 | 默认值 / 说明 |
 | :--- | :--- | :--- |
-| `BOTAGENT_DATA_DIR` | `QQCHAT_DATA_DIR` | `./runtime` 或 `/data`；运行时数据根目录（单次绑定） |
-| `BOTAGENT_API_KEY` | `QQCHAT_API_KEY`、`OPENAI_API_KEY` | 必填，主模型 API Key（支持 `_FILE`，永不落盘 `settings`） |
-| `BOTAGENT_BASE_URL` | `QQCHAT_BASE_URL`、`OPENAI_BASE_URL` | `https://api.openai.com/v1`；主模型兼容 API 地址 |
-| `BOTAGENT_MODEL` | `QQCHAT_MODEL`、`OPENAI_MODEL` | `gpt-4o-mini`；主模型标识 |
-| `BOTAGENT_QQ_ONEBOT_PROTOCOL` | `QQCHAT_ONEBOT_PROTOCOL` | `ForwardWebSocket` / `ReverseWebSocket` |
-| `BOTAGENT_QQ_ONEBOT_URL` | `QQCHAT_ONEBOT_URL` | `ws://127.0.0.1:3001`；OneBot WebSocket 地址 |
-| `BOTAGENT_QQ_ONEBOT_TOKEN` | `QQCHAT_ONEBOT_TOKEN` | OneBot 鉴权令牌（支持 `_FILE`） |
-| `BOTAGENT_HEALTH_PORT` / `BOTAGENT_HEALTH_BIND` | `QQCHAT_HEALTH_PORT`、`HEALTH_PORT` / `QQCHAT_HEALTH_BIND` | 原生 `18245`（容器 `8080`） / `127.0.0.1`（无口令时强制回环） |
-| `BOTAGENT_ZBA_TOKEN` / `BOTAGENT_ZBA_READ_TOKEN` | `QQCHAT_ZBA_TOKEN` / `QQCHAT_ZBA_READ_TOKEN` | ZBA 管理员与只读 Bearer 令牌；未配置时管理端点 Fail-Closed `503` |
-| `BOTAGENT_ZBA_ALLOW_LOOPBACK` / `BOTAGENT_ZBA_URL` | `QQCHAT_ZBA_ALLOW_LOOPBACK` / — | 仅本地开发设 `1` 放行回环无令牌 ZBA；CLI 连接基址 |
-| `BOTAGENT_FEISHU` / `BOTAGENT_FEISHU_APP_ID` / `BOTAGENT_FEISHU_APP_SECRET` | `QQCHAT_FEISHU` | 飞书通道开关、AppId 与 AppSecret（支持 `_FILE`） |
+| `BOTAGENT_DATA_DIR` | — | `./runtime` 或 `/data`；运行时数据根目录（单次绑定） |
+| `BOTAGENT_API_KEY` | `OPENAI_API_KEY` | 必填，主模型 API Key（支持 `_FILE`，永不落盘 `settings`） |
+| `BOTAGENT_BASE_URL` | `OPENAI_BASE_URL` | `https://api.openai.com/v1`；主模型兼容 API 地址 |
+| `BOTAGENT_MODEL` | `OPENAI_MODEL` | `gpt-4o-mini`；主模型标识 |
+| `BOTAGENT_QQ_ONEBOT_PROTOCOL` | — | `ForwardWebSocket` / `ReverseWebSocket` |
+| `BOTAGENT_QQ_ONEBOT_URL` | — | `ws://127.0.0.1:3001`；OneBot WebSocket 地址 |
+| `BOTAGENT_QQ_ONEBOT_TOKEN` | — | OneBot 鉴权令牌（支持 `_FILE`） |
+| `BOTAGENT_HEALTH_PORT` / `BOTAGENT_HEALTH_BIND` | `HEALTH_PORT` / — | 原生 `18245`（容器 `8080`） / `127.0.0.1`（无口令时强制回环） |
+| `BOTAGENT_ZBA_TOKEN` / `BOTAGENT_ZBA_READ_TOKEN` | — | ZBA 管理员与只读 Bearer 令牌；未配置时管理端点 Fail-Closed `503` |
+| `BOTAGENT_ZBA_ALLOW_LOOPBACK` / `BOTAGENT_ZBA_URL` | — | 仅本地开发设 `1` 放行回环无令牌 ZBA；CLI 连接基址 |
+| `BOTAGENT_FEISHU` / `BOTAGENT_FEISHU_APP_ID` / `BOTAGENT_FEISHU_APP_SECRET` | — | 飞书通道开关、AppId 与 AppSecret（支持 `_FILE`） |
 | `TZ` | — | 系统本地或 `Asia/Shanghai` |
 
 > [!NOTE]
-> 旧 `/api/*` 管理控制面已全部退役；现行 `BOTAGENT_PANEL_TOKEN` 仅用于保护 `GET /status`，`QQCHAT_PANEL_PASSWORD` 仅用于控制是否放开非回环监听与 `/status` 凭据。
+> 旧 `/api/*` 管理控制面已全部退役；现行 `BOTAGENT_PANEL_TOKEN` 仅用于保护 `GET /status`，`BOTAGENT_PANEL_PASSWORD` 仅用于控制是否放开非回环监听与 `/status` 凭据。
 
 ### QQ 官方开放平台（可选）
 
-官方通道与私域白名单、已发消息账本完全隔离（会话带 `official:` 前缀）：`BOTAGENT_OFFICIAL`（兼容 `QQCHAT_OFFICIAL`，`1` 启用）、`QQCHAT_OFFICIAL_APP_ID`、`BOTAGENT_OFFICIAL_APP_SECRET`（兼容 `QQCHAT_OFFICIAL_APP_SECRET`，仅读环境变量）。
+官方通道与私域白名单、已发消息账本完全隔离（会话带 `official:` 前缀）：`BOTAGENT_OFFICIAL`（`1` 启用）、`BOTAGENT_OFFICIAL_APP_ID`、`BOTAGENT_OFFICIAL_APP_SECRET`（仅读环境变量）。
 
 ---
 

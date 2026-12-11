@@ -10,7 +10,7 @@
       "downloadUrl": "https://example.com/plugin.zip",
       "apiVersion": 1,
       "targetFramework": "net10.0",
-      "minimumHostVersion": "1.0.0",
+      "minimumHostVersion": "0.1.0",
       "permissions": [
         "data.read",
         "message.send"
@@ -42,7 +42,7 @@
       "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "downloadUrl": "https://example.com/plugin.zip",
       "apiVersion": 2,
-      "minimumHostVersion": "1.0.0",
+      "minimumHostVersion": "0.1.0",
       "permissions": [
         "data.read",
         "message.send"
@@ -86,7 +86,7 @@
       "downloadUrl": "https://example.com/plugin.zip",
       "apiVersion": 1,
       "targetFramework": "net10.0",
-      "minimumHostVersion": "1.0.0",
+      "minimumHostVersion": "0.1.0",
       "permissions": [
         "data.read",
         "message.send"
@@ -128,7 +128,7 @@
       "downloadUrl": "https://example.com/plugin.zip",
       "apiVersion": 1,
       "targetFramework": "net10.0",
-      "minimumHostVersion": "1.0.0",
+      "minimumHostVersion": "0.1.0",
       "permissions": [
         "data.read",
         "message.send"
@@ -176,7 +176,7 @@
       "downloadUrl": "https://example.com/plugin.zip",
       "apiVersion": 1,
       "targetFramework": "net10.0",
-      "minimumHostVersion": "1.0.0",
+      "minimumHostVersion": "0.1.0",
       "permissions": [
         "data.read",
         "message.send"
@@ -234,7 +234,7 @@
       "downloadUrl": "https://example.com/plugin.zip",
       "apiVersion": 1,
       "targetFramework": "net10.0",
-      "minimumHostVersion": "1.0.0",
+      "minimumHostVersion": "0.1.0",
       "permissions": [
         "data.read",
         "message.send"
@@ -271,7 +271,7 @@
       "downloadUrl": "https://example.com/plugin-ui.zip",
       "apiVersion": 1,
       "targetFramework": "net10.0",
-      "minimumHostVersion": "1.0.0",
+      "minimumHostVersion": "0.1.0",
       "permissions": [],
       "dependencies": [],
       "settings": [],
@@ -353,7 +353,7 @@
     {
       "base": "dotnet",
       "path": "minimumHostVersion",
-      "value": "1.1.0",
+      "value": "0.0.9",
       "valid": true
     },
     {

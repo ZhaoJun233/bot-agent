@@ -59,19 +59,19 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_LOG_FILE"] = "0",
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_SPLIT_REPLIES"] = "0",   // 别分句，一条回复就是一次 send_group_msg
-            ["QQCHAT_PROFILE_SUMMARY"] = "0", // 别让画像巡检占掉脚本回复
-            ["QQCHAT_STICKERS"] = "0",        // 本场景只关心引用，关掉表情包避免干扰
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_LOG_FILE"] = "0",
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",   // 别分句，一条回复就是一次 send_group_msg
+            ["BOTAGENT_PROFILE_SUMMARY"] = "0", // 别让画像巡检占掉脚本回复
+            ["BOTAGENT_STICKERS"] = "0",        // 本场景只关心引用，关掉表情包避免干扰
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
@@ -451,15 +451,15 @@ public static partial class Program
 
         using var bot2 = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_LOG_FILE"] = "0",
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_LOG_FILE"] = "0",
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
         });
         await WaitForPortAsync(botWsPort, cts.Token, bot2);
         using var protocol2 = new MockProtocol { SelfId = 10001 };
@@ -495,15 +495,15 @@ public static partial class Program
         var freshDir = NewDataDir("s19b");
         using var bot3 = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = freshDir,
-            ["QQCHAT_LOG_FILE"] = "0",
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_DATA_DIR"] = freshDir,
+            ["BOTAGENT_LOG_FILE"] = "0",
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
         });
         await WaitForPortAsync(botWsPort, cts.Token, bot3);
         using var protocol3 = new MockProtocol { SelfId = 10001 };

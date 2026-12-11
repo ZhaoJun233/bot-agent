@@ -11,6 +11,7 @@ public enum ApprovalGranularity
 {
     ToolLevel = 0,
     TaskPreGate = 1,
+    FullAccess = 2,
 }
 
 public static class AgentSessionCodecs
@@ -35,6 +36,7 @@ public static class AgentSessionCodecs
     {
         ApprovalGranularity.ToolLevel => "tool_level",
         ApprovalGranularity.TaskPreGate => "task_pre_gate",
+        ApprovalGranularity.FullAccess => "full_access",
         _ => throw new ArgumentOutOfRangeException(nameof(granularity), granularity, "unknown_approval_granularity"),
     };
 
@@ -42,8 +44,28 @@ public static class AgentSessionCodecs
     {
         "tool_level" => ApprovalGranularity.ToolLevel,
         "task_pre_gate" => ApprovalGranularity.TaskPreGate,
+        "full_access" => ApprovalGranularity.FullAccess,
         _ => throw new InvalidOperationException("unknown_approval_granularity"),
     };
+
+    public static bool TryParseGranularity(string? value, out ApprovalGranularity granularity)
+    {
+        switch (value?.Trim())
+        {
+            case "tool_level":
+                granularity = ApprovalGranularity.ToolLevel;
+                return true;
+            case "task_pre_gate":
+                granularity = ApprovalGranularity.TaskPreGate;
+                return true;
+            case "full_access":
+                granularity = ApprovalGranularity.FullAccess;
+                return true;
+            default:
+                granularity = ApprovalGranularity.ToolLevel;
+                return false;
+        }
+    }
 }
 
 /// <summary>Immutable persistent Agent session snapshot backed by SQLite v16 agent_sessions.</summary>

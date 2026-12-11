@@ -50,7 +50,7 @@ const emit = defineEmits<{
         </div>
         <div>
           <dt>版本号</dt>
-          <dd class="mono">{{ props.plugin.version ? 'v' + props.plugin.version : '随宿主内置' }}</dd>
+          <dd class="mono tabular-nums">{{ props.plugin.version ? 'v' + props.plugin.version : '随宿主内置' }}</dd>
         </div>
         <div>
           <dt>生效机制</dt>
@@ -62,7 +62,7 @@ const emit = defineEmits<{
         </div>
         <div v-if="props.plugin.installed?.manifest.minimumHostVersion">
           <dt>最低宿主版本</dt>
-          <dd class="mono">{{ props.plugin.installed.manifest.minimumHostVersion }}</dd>
+          <dd class="mono tabular-nums">{{ props.plugin.installed.manifest.minimumHostVersion }}</dd>
         </div>
         <div v-if="props.plugin.installed?.manifest.permissions?.length">
           <dt>声明权限</dt>

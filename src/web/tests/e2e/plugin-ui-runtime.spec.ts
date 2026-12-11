@@ -4,6 +4,16 @@ import { connectToApp, goToSettingsSection } from './_helpers/navigation'
 
 const ADMIN = 'synthetic-web-admin-token'
 
+test.beforeAll(async ({ request }) => {
+  // /zba/v1/quotas goes through RequireBusiness(ct) and stays 503 until AttachBusiness completes.
+  await expect.poll(async () => {
+    const res = await request.get('/zba/v1/quotas', {
+      headers: { Authorization: `Bearer ${ADMIN}` },
+    })
+    return res.status()
+  }, { timeout: 20_000, intervals: [200, 500, 1000] }).toBe(200)
+})
+
 async function openMarketplace(page: import('@playwright/test').Page): Promise<void> {
   // Keep catalog deterministic & offline; /zba/v1/plugins/installed comes from the REAL Headless host.
   await page.route('**/zba/v1/plugins/catalog', route => route.fulfill({
@@ -138,6 +148,23 @@ test('runtime plugin UI: direct plugin card entry opens stickers iframe with syn
   await expect(btn).toBeVisible()
   await btn.click()
   await expect(page.getByTestId('plugin-ui-dialog')).toBeVisible()
+  const iframe = page.locator('[data-testid="plugin-ui-dialog"] iframe.plugin-ui-iframe')
+  await expect(iframe).not.toHaveClass(/is-pending/)
+  const hostStyles = await page.evaluate(() => {
+    const dialog = document.querySelector('[data-testid="plugin-ui-dialog"]')
+    const frameEl = dialog?.querySelector('iframe.plugin-ui-iframe')
+    const bodyEl = dialog?.querySelector('.management-dialog-body')
+    return {
+      frameColorScheme: frameEl ? getComputedStyle(frameEl).colorScheme : '',
+      bodyFlush: bodyEl?.classList.contains('management-dialog-body-flush') ?? false,
+      bodyOverflowY: bodyEl ? getComputedStyle(bodyEl).overflowY : '',
+    }
+  })
+  expect(hostStyles).toEqual({
+    frameColorScheme: 'dark',
+    bodyFlush: true,
+    bodyOverflowY: 'hidden',
+  })
   const frame = page.frameLocator('[data-testid="plugin-ui-dialog"] iframe.plugin-ui-iframe')
   await expect(frame.locator('#status-line')).toContainText('活跃代际会话已建立')
   await expect(frame.locator('html')).toHaveAttribute('data-theme', 'dark')

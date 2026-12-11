@@ -13,7 +13,7 @@ This document summarizes Bot Agent's repository layout, coding standards & autom
 ├── BotAgent.slnx                   # .NET 10 solution (Core/Engine/Platforms/Model/Storage/Mcp/Panel/Headless + 7 contracts + 9 system pkgs + TestKit + tests)
 ├── Directory.Build.props           # Single build baseline & host version source (Nullable/LangVersion/NuGetAudit/Version)
 ├── Dockerfile.app                  # Artifact-only runtime image for 1 GB hosts (extracts app.tar.gz)
-├── docker-compose.yml              # Container orchestration template (qqchat + napcat)
+├── docker-compose.yml              # Container orchestration template (botagent + napcat)
 ├── start.sh / stop.sh / status.sh  # Native Linux control scripts
 ├── contracts/                      # 7 SPI 2.0 contract assemblies + shared UI presentation/quota assets
 ├── packages/                       # 9 host-bundled system & platform driver packages (13 feature presets moved to official marketplace)
@@ -44,7 +44,7 @@ This document summarizes Bot Agent's repository layout, coding standards & autom
     ├── domain/                     # Core business rules (with .en.md mirror)
     ├── storage/                    # Database design & persistence (with .en.md mirror)
     ├── architecture/               # Module boundaries, resolvers, web design system & plugin SDK
-    ├── decisions/                  # ADR 0001–0016 & this index (with .en.md mirror)
+    ├── decisions/                  # ADR 0001–0017 & this index (with .en.md mirror)
     └── operations/                 # Deployment, CI gates, migrations, recovery & runbook (with .en.md mirror)
 ```
 
@@ -132,6 +132,7 @@ flowchart LR
 | **0014** | Single-Layer Persistent Async Subagents, Authorized Search & Unified WorkConsole (v18) | Adds `agent_subagents` with `trg_agent_subagents_no_nesting`, Q7 owner-only root admission, read-only default + permanent IM `send_message` exclusion, allowlisted model check, and idempotent terminal wakeup; exposes 19 `workspace:owner`-isolated `/zba/v1/agent/sessions*` routes and unifies `WorkspaceService` history | [ADR-0014](0014-single-layer-subagents-authorized-search-and-workconsole-transcript.md) |
 | **0015** | Scheduler Origin/Execution/Delivery Decoupling & Controlled Wake Endpoints (v19) | Extends `ScheduledJobRecord` with optional `OriginScopeKey`/`ExecutionSessionId`/`DeliveryTargetKey` preserving passive QQ Official guards; adds SQLite v19 `agent_wake_endpoints`/`agent_wake_batches` + `trg_agent_wake_no_subagent`, default-disabled high-entropy Bearer/HMAC triggers rejecting ZBA tokens, rate limiting/flood coalescing, and archive cascade | [ADR-0015](0015-scheduler-decoupling-and-controlled-wake-endpoints.md) |
 | **0016** | POC-Gated Remote `.NET 10 NativeAOT` Execution Node (v2.4) | Disabled by default (`BOTAGENT_EXECUTION_NODES_ENABLED`); adds reflection-free single-file NativeAOT worker (outbound WS + Server Pin + one-time pairing secret + `WorkRoot` containment), 32-byte per-command memory-only Bearer tokens with immediate revocation on exit/disconnect/kill, `switch_target` with handle affinity, and POC RSS budgets (`<= 5 MiB` disabled, `<= 15 MiB` 1 online node) | [ADR-0016](0016-remote-nativeaot-execution-node.md) |
+| **0017** | Legacy Naming Retirement, Startup Fail-Closed Guard & `v0.1.0` Reset | Completes 108 canonical `BOTAGENT_*` names, removes 149 retired aliases & 4 dead vars with startup Fail-Closed rejection; migrates the stored reference to `env:BOTAGENT_API_KEY` via Schema `v19 → v20`; switches logs/backups to `botagent.*`; resets dual-repo Releases/Tags/GHCR to `v0.1.0` while preserving SPI `2.0.0`, Tier B compat layers & the protected protocol container | [ADR-0017](0017-legacy-naming-retirement.md) |
 
 ### Adding a New ADR
 

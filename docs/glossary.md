@@ -9,7 +9,7 @@
 | 规范术语 | 定义 | 边界与易混淆概念 |
 | :--- | :--- | :--- |
 | **`SourceKey` / 会话键** | 标识平台、实例与目标会话的复合键（如 `group:10001`、`official:...`、`local:1`、`workspace:owner`） | 展示层可脱敏，存储与关联键必须保持原样；绝不跨平台混读消息正文 |
-| **`PlatformEvent` 与 `MessageSegment`** | Stage 5 统一平台主干确立的不可变入站事件树与结构化消息段（文本/图片/语音/引用等，`segments_json`） | 取代早期的伪造文本拼接与隐式 `IQqChatSource` 扩展依赖（[ADR-0009](decisions/0009-platform-trunk-inversion-and-message-segments.md)） |
+| **`PlatformEvent` 与 `MessageSegment`** | Stage 5 统一平台主干确立的不可变入站事件树与结构化消息段（文本/图片/语音/引用等，`segments_json`） | 取代早期的伪造文本拼接与隐式 `IChatChannelSource` 扩展依赖（[ADR-0009](decisions/0009-platform-trunk-inversion-and-message-segments.md)） |
 | **`OwnMessage` / `own_messages_scoped`** | 按 `(conversation_key, native_message_id)` 隔离存储的机器人自发消息台账 | 用于精确引用与防自触发；历史裸数字 `own_messages` 行不可反推作用域 |
 | **`ConversationProfile`** | 单会话可覆盖的对话与工具分层设置；只许收紧全局与平台策略 | 解析顺序为 `全局开关 ∩ 平台策略 ∩ 会话 Profile`，永不跨界放宽权限 |
 | **`workspace:owner`** | 本人 Web 工作台专属保留会话键（仅落盘 `meta['workspace:owner:messages:v1']`） | 严禁读写任何外部群聊/私聊，且排除出普通平台会话枚举 |

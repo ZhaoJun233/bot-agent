@@ -107,7 +107,7 @@ internal static class StopTransferScenarios
 
     private static BotConversation Seed(Fixture f, long target)
     {
-        var input = new QqChatMessage(1, true, 10002, target, "synthetic", "synthetic explicit request", f.Clock.Now, true);
+        var input = new InboundChatMessage(1, true, 10002, target, "synthetic", "synthetic explicit request", f.Clock.Now, true);
         var conversation = f.Registry.GetOrCreate(input) ?? throw new InvalidOperationException("missing conversation");
         conversation.Append(new ChatMessage { Role = MessageRole.Peer, SenderId = 10002, QqMessageId = 1,
             DirectToBot = true, MentionedBot = true, Text = "synthetic explicit request", Timestamp = f.Clock.Now });

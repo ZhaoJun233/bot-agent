@@ -14,11 +14,11 @@ namespace BotAgent.Services.Memory;
 /// </summary>
 public sealed class UnifiedMemoryCommandService
 {
-    private readonly IQqChatSource _source;
+    private readonly IChatChannelSource _source;
     private readonly IUnifiedMemory _memory;
     private readonly Func<UnifiedMemoryContext, bool> _isAdministrator;
 
-    public UnifiedMemoryCommandService(IQqChatSource source, IUnifiedMemory memory,
+    public UnifiedMemoryCommandService(IChatChannelSource source, IUnifiedMemory memory,
         Func<UnifiedMemoryContext, bool> isAdministrator)
     {
         _source = source ?? throw new ArgumentNullException(nameof(source));
@@ -27,14 +27,14 @@ public sealed class UnifiedMemoryCommandService
     }
 
     /// <summary>Synchronously consume the reserved prefix, including invalid/unattested attempts.</summary>
-    public bool TryHandle(QqChatMessage message)
+    public bool TryHandle(InboundChatMessage message)
     {
         if (!Recognized(message)) return false;
         _ = HandleAsync(message); // HandleAsync owns all failures; no command falls through to a model.
         return true;
     }
 
-    public async Task<bool> HandleAsync(QqChatMessage message)
+    public async Task<bool> HandleAsync(InboundChatMessage message)
     {
         if (!Recognized(message)) return false;
         try
@@ -49,7 +49,7 @@ public sealed class UnifiedMemoryCommandService
             catch { reply = context.Conversation.Kind == ConversationKind.PrivateChat ? MemoryCommandView.Unavailable : MemoryCommandView.GroupOnly; }
             if (!lease.IsCurrent || PlatformSourceExecution.Current != lease) return true;
             // Compatibility aliases belong exclusively to the current router; memory retains the
-            // full attested native identity, never the scalar fields of QqChatMessage.
+            // full attested native identity, never the scalar fields of InboundChatMessage.
             var target = router.CompatibilityTarget(ConversationIdCodec.Encode(context.Conversation));
             using (MemoryUseScope.EnterCommandResponse())
                 await _source.SendTextAsync(target.IsGroup, target.Id, reply).ConfigureAwait(false);
@@ -62,7 +62,7 @@ public sealed class UnifiedMemoryCommandService
     }
 
     /// <summary>Only the actual envelope plus its still-current driver lease can attest identity.</summary>
-    public static UnifiedMemoryContext? TryContext(QqChatMessage message)
+    public static UnifiedMemoryContext? TryContext(InboundChatMessage message)
     {
         var envelope = message.Envelope;
         var lease = PlatformSourceExecution.Current;
@@ -82,7 +82,7 @@ public sealed class UnifiedMemoryCommandService
         return new(actor, driver, conversation, IsReliableIdentity: true);
     }
 
-    private static bool Recognized(QqChatMessage message) => MemoryCommandSyntax.IsCommand(message.Text)
+    private static bool Recognized(InboundChatMessage message) => MemoryCommandSyntax.IsCommand(message.Text)
         || MemoryCommandSyntax.IsCommand(message.Envelope?.Message.Text);
 
     private string Execute(UnifiedMemoryContext context, string text)

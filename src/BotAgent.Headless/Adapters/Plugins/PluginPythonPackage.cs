@@ -47,8 +47,7 @@ internal sealed class PluginPythonPackage(PluginPackageManifest manifest, Plugin
         }
         catch { await worker.DisposeAsync().ConfigureAwait(false); throw; }
     }
-    internal static string Executable() => Environment.GetEnvironmentVariable("BOTAGENT_PYTHON_EXECUTABLE")
-        ?? Environment.GetEnvironmentVariable("QQCHAT_PYTHON_EXECUTABLE") ?? string.Empty;
+    internal static string Executable() => Environment.GetEnvironmentVariable("BOTAGENT_PYTHON_EXECUTABLE") ?? string.Empty;
     internal static async Task<string?> CompatibilityAsync(PluginPackageManifest manifest, CancellationToken ct)
     {
         if (!PluginPackageValidation.IsCompatible(manifest)) return "Host version or runtime is incompatible.";

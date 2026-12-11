@@ -3,10 +3,13 @@ import { computed } from 'vue'
 import type { ZbaApprovalSummary } from '../../api/zba'
 import { remainingTime } from '../../shared/friendly'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   approvals: readonly ZbaApprovalSummary[]
   busy: boolean
-}>()
+  fullAccess?: boolean
+}>(), {
+  fullAccess: false,
+})
 
 const emit = defineEmits<{
   decide: [approvalId: string, approve: boolean]
@@ -34,6 +37,13 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
         </span>
       </div>
       <p class="agw-approval-summary">{{ firstApproval.summary }}</p>
+      <p
+        v-if="props.fullAccess"
+        class="agw-approval-subnote"
+        data-testid="agent-approval-full-access-note"
+      >
+        已切入免审批模式：后续新工具将自动直通，请先结束当前在途待审批项。
+      </p>
     </div>
 
     <div class="agw-approval-actions">
@@ -44,7 +54,7 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
         :data-testid="`agent-approval-approve-${firstApproval.id}`"
         @click="emit('decide', firstApproval.id, true)"
       >
-        同意
+        同意放行
       </button>
       <button
         type="button"
@@ -57,12 +67,12 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
       </button>
       <button
         type="button"
-        class="tonal"
+        class="agw-approval-detail-btn"
         :disabled="props.busy"
         data-testid="agent-approval-detail"
         @click="emit('open-drawer')"
       >
-        抽屉详情
+        检视详情
       </button>
     </div>
   </section>
@@ -74,11 +84,11 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 14px;
-  padding: 10px 14px;
-  border: 1px solid var(--border);
-  border-left: 2px solid var(--warn-text);
-  border-radius: var(--radius-md);
+  gap: 4px 10px;
+  padding: 4px 12px;
+  border: 0;
+  border-left: 3px solid var(--signal-red);
+  border-radius: 0;
   background: var(--warn-bg);
   color: var(--text);
   min-width: 0;
@@ -89,7 +99,7 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 1px;
 }
 
 .agw-approval-head {
@@ -98,6 +108,7 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
   align-items: center;
   gap: 8px;
   font-size: var(--text-sm);
+  line-height: 1.3;
 }
 
 .agw-approval-tag {
@@ -120,25 +131,58 @@ const firstApproval = computed(() => props.approvals[0] ?? null)
   margin: 0;
   font-size: var(--text-sm);
   color: var(--text);
-  line-height: 1.5;
+  line-height: 1.35;
   overflow-wrap: anywhere;
+}
+
+.agw-approval-subnote {
+  margin: 2px 0 0;
+  font-size: var(--text-sm);
+  color: var(--signal-red-text);
+  font-weight: 500;
+  line-height: 1.35;
 }
 
 .agw-approval-actions {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+  align-items: stretch;
+  gap: 0;
+  border: 1px solid var(--border);
+  background: var(--bg);
   flex: none;
 }
 
 .agw-approval-actions button {
-  min-height: var(--control-sm);
+  min-height: 28px;
+  padding: 2px 10px;
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+}
+
+.agw-approval-actions button:last-child {
+  border-right: 0;
+}
+
+.agw-approval-detail-btn {
+  padding: 2px 10px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .agw-approval-detail-btn:hover:not(:disabled) {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
 }
 
 @media (max-width: 640px) {
   .agw-approval-strip {
-    padding: 8px 10px;
+    padding: 7px 10px;
     gap: 6px 10px;
   }
 }

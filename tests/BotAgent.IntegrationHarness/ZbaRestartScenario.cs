@@ -32,16 +32,16 @@ public static partial class Program
 
         Dictionary<string, string> Env(int panelPort, int wsPort, string? dataDirOverride = null) => new()
         {
-            ["QQCHAT_DATA_DIR"] = dataDirOverride ?? dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock-zba-restart",
-            ["QQCHAT_BASE_URL"] = "http://127.0.0.1:1/v1",
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{wsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = "99999",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_PANEL_TOKEN"] = SyntheticPanelToken,
+            ["BOTAGENT_DATA_DIR"] = dataDirOverride ?? dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock-zba-restart",
+            ["BOTAGENT_BASE_URL"] = "http://127.0.0.1:1/v1",
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{wsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = "99999",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_PANEL_TOKEN"] = SyntheticPanelToken,
             ["BOTAGENT_ZBA_TOKEN"] = adminToken,
             ["BOTAGENT_ZBA_READ_TOKEN"] = readToken
         };
@@ -300,7 +300,7 @@ public static partial class Program
                 "persisted=" + persisted);
         }
 
-        var corruptedLogPath = Path.Combine(dataDir, "logs", "qqchat.log");
+        var corruptedLogPath = Path.Combine(dataDir, "logs", "botagent.log");
         var corruptedLogged = File.Exists(corruptedLogPath)
                               && File.ReadLines(corruptedLogPath)
                                   .Any(line => line.Contains("事件序号文件内容无效", StringComparison.Ordinal));
@@ -442,7 +442,7 @@ public static partial class Program
             await bot.StopAsync();
         }
 
-        var faultLogPath = Path.Combine(faultDir, "logs", "qqchat.log");
+        var faultLogPath = Path.Combine(faultDir, "logs", "botagent.log");
         var faultLogged = File.Exists(faultLogPath)
                           && File.ReadLines(faultLogPath)
                               .Any(line => line.Contains("事件序号写入失败", StringComparison.Ordinal));

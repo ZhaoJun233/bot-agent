@@ -274,7 +274,8 @@ public sealed record ZbaApprovalSummary(
     int PolicyVersion,
     string? Granularity = null,
     string? SessionId = null,
-    string? SuspensionId = null)
+    string? SuspensionId = null,
+    string? ParentSessionId = null)
 {
     public override string ToString() => "ZbaApprovalSummary";
 }
@@ -584,6 +585,22 @@ public interface IZbaBackend
 
     ValueTask<ZbaAgentSessionSummary> RestoreAgentSessionAsync(
         ConfigurationCaller caller, string sessionId, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaAgentSessionSummary> UpdateAgentSessionApprovalModeAsync(
+        ConfigurationCaller caller, string sessionId, ZbaAgentApprovalModeRequest request, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaAgentSessionSummary> UpdateAgentSessionTargetAsync(
+        ConfigurationCaller caller, string sessionId, ZbaAgentSessionTargetRequest request, string idempotencyKey, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaAgentDirectoryListResponse> ListAgentDirectoriesAsync(
+        ConfigurationCaller caller, string? targetId, string? path, CancellationToken ct = default)
+        => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
+
+    ValueTask<ZbaWorkspaceApprovalDefaultResponse> UpdateWorkspaceDefaultApprovalModeAsync(
+        ConfigurationCaller caller, ZbaAgentApprovalModeRequest request, string idempotencyKey, CancellationToken ct = default)
         => throw new ZbaBackendException(503, "agent_sessions_unavailable", "Agent sessions are unavailable.");
 
     ValueTask<ZbaAgentRolloutPage> ReadAgentRolloutAsync(

@@ -461,12 +461,12 @@ internal static partial class ReviewEngineRegression
         public string? TakeNote(string key) { TakeNoteCalls++; return _notes.Remove(key, out var note) ? note : null; }
     }
     private sealed class Owner : IPlatformSourceOwner
-    { public string? ConversationKey(QqChatMessage message, Func<string, bool> exists) => "group:10001"; }
-    private sealed class Source : IQqChatSource
+    { public string? ConversationKey(InboundChatMessage message, Func<string, bool> exists) => "group:10001"; }
+    private sealed class Source : IChatChannelSource
     {
-        public event Action<QqChatMessage>? MessageReceived { add { } remove { } }
-        public event Action<QqPokeEvent>? Poked { add { } remove { } }
-        public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+        public event Action<InboundChatMessage>? MessageReceived { add { } remove { } }
+        public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
+        public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
         public event Action<bool>? ConnectionChanged { add { } remove { } }
         public bool IsConnected => true;
         public int Sends;

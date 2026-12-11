@@ -353,7 +353,7 @@ defineExpose({
       description="按驱动独立管理各消息平台通道的连接启停、接入凭据、白名单与实例访问策略。"
     >
       <template #metadata>
-        <span>共 <strong>{{ platforms.length }}</strong> 条通道 · <strong>{{ runningCount }}</strong> 条运行中</span>
+        <span class="tabular-nums">共 <strong>{{ platforms.length }}</strong> 条通道 · <strong>{{ runningCount }}</strong> 条运行中</span>
       </template>
       <button
         v-if="hasUnassignedPlatformConfig"
@@ -455,7 +455,7 @@ defineExpose({
             <div class="title-row">
               <h2 class="cap-name">{{ channel.title }}</h2>
               <span class="domain-pill" data-domain="platform">平台驱动</span>
-              <code v-if="channel.driverPackage?.version" class="pkg-ver">v{{ channel.driverPackage.version }}</code>
+              <code v-if="channel.driverPackage?.version" class="pkg-ver tabular-nums">v{{ channel.driverPackage.version }}</code>
             </div>
             <p class="platform-summary">{{ channel.summary }}</p>
           </div>
@@ -619,7 +619,7 @@ defineExpose({
 <style scoped>
 .platform-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(440px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
   gap: 16px;
 }
 .title-row {
@@ -630,7 +630,7 @@ defineExpose({
 }
 .pkg-ver {
   font-size: var(--text-xs);
-  color: var(--text-soft);
+  color: var(--text-muted);
 }
 .platform-summary {
   margin: 4px 0 0;

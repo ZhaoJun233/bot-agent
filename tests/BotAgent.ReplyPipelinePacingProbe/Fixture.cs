@@ -104,7 +104,7 @@ internal sealed class Fixture : IAsyncDisposable
     public async Task<BotConversation> Inbound(string text, bool direct = false, long target = 10001, bool group = true,
         long speaker = 10002, long? replyTo = null)
     {
-        var msg = new QqChatMessage(++_messageId, group, speaker, group ? target : 0, "synthetic", text, Clock.Now, direct,
+        var msg = new InboundChatMessage(++_messageId, group, speaker, group ? target : 0, "synthetic", text, Clock.Now, direct,
             ReplyToMessageId: replyTo);
         Pipeline.HandleInbound(msg);
         await Drain();

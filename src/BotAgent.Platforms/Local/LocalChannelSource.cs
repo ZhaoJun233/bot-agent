@@ -12,7 +12,7 @@ using BotAgent.Services.Platforms;
 namespace BotAgent.Services.Local;
 
 /// <summary>
-/// **本地通道**（general-agent-platform-plan.md 批次 F）：第三个 <see cref="IQqChatSource" /> 实现。
+/// **本地通道**（general-agent-platform-plan.md 批次 F）：第三个 <see cref="IChatChannelSource" /> 实现。
 ///
 /// 它存在的**唯一目的**是把"接入层可换"这件事变成可跑的证据：
 ///   · 入站：面板那张令牌门后的 `POST /api/local/message` → <see cref="InjectAsync" /> → 与 NapCat / 开放平台
@@ -25,7 +25,7 @@ namespace BotAgent.Services.Local;
 ///   · **自带白名单**：只有名单里的本地 id 收（空 = 全拦，与官方的"空 = 全收"故意不同）；
 ///   · **不越权**：它只是又一条上行 —— 工具、审批、预算、脱敏一概复用，没有任何"本地专用"的例外。
 /// </summary>
-public sealed class LocalChannelSource : IQqChatSource, ILocalPlatformIngress, IPlatformDriverConfigurationState, IDisposable
+public sealed class LocalChannelSource : IChatChannelSource, ILocalPlatformIngress, IPlatformDriverConfigurationState, IDisposable
 {
     /// <summary>出箱最多留多少条（内存台账要有界）。</summary>
     public const int OutboxCapacity = 200;
@@ -44,14 +44,14 @@ public sealed class LocalChannelSource : IQqChatSource, ILocalPlatformIngress, I
     /// <summary>本地通道没有"连接"这回事（它就是本进程里的一张表）—— 恒为在线。</summary>
     public bool IsConnected => !_disposed && _operations.IsActive;
 
-    public event Action<QqChatMessage>? MessageReceived;
+    public event Action<InboundChatMessage>? MessageReceived;
 
     // 这条通道没有"戳一戳 / 撤回 / 连接变化"三种信号（本地消息就是一句话）。
     // 用显式空访问器而不是字段式事件：后者会让编译器每次构建都报 CS0067（"从不使用"），
     // 于是"新增代码不新增警告"这条纪律就被一个**本来就该空着**的东西破坏了。
-    public event Action<QqPokeEvent>? Poked { add { } remove { } }
+    public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
 
-    public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+    public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
 
     public event Action<bool>? ConnectionChanged { add { } remove { } }
 
@@ -86,7 +86,7 @@ public sealed class LocalChannelSource : IQqChatSource, ILocalPlatformIngress, I
     /// 把一条本地消息**注入**成入站消息（与协议端推上来的是同一种东西）。
     /// 面板端点只做参数形状检查；"收不收"由白名单闸门说了算（这里不判，保持与另两条路一致）。
     /// </summary>
-    public QqChatMessage Inject(bool isGroup, long id, string senderName, string text, long? messageId = null, bool? mentioned = null, long? replyToMessageId = null)
+    public InboundChatMessage Inject(bool isGroup, long id, string senderName, string text, long? messageId = null, bool? mentioned = null, long? replyToMessageId = null)
     {
         using var operation = _operations.TryEnter(CancellationToken.None);
         if (_disposed || operation is null) throw new InvalidOperationException("source_unavailable");
@@ -96,7 +96,7 @@ public sealed class LocalChannelSource : IQqChatSource, ILocalPlatformIngress, I
         if (!string.IsNullOrEmpty(text))
             localSegments.Add(new BotAgent.Domain.Messaging.TextSegment(text));
 
-        var msg = new QqChatMessage(
+        var msg = new InboundChatMessage(
             MessageId: messageId ?? Interlocked.Increment(ref _nextMessageId),
             IsGroup: isGroup,
             UserId: isGroup ? Interlocked.Increment(ref _nextMessageId) : id,

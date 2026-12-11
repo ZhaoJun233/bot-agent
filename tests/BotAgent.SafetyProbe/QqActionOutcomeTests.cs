@@ -174,14 +174,14 @@ public static partial class Program
         public Task<bool> SetGroupLeaveAsync(long groupId, bool dismiss, CancellationToken ct = default) => Act();
     }
 
-    private sealed class OutcomeSource : IQqChatSource, IPlatformSourceOwner
+    private sealed class OutcomeSource : IChatChannelSource, IPlatformSourceOwner
     {
-        public event Action<QqChatMessage>? MessageReceived { add { } remove { } }
-        public event Action<QqPokeEvent>? Poked { add { } remove { } }
-        public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+        public event Action<InboundChatMessage>? MessageReceived { add { } remove { } }
+        public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
+        public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
         public event Action<bool>? ConnectionChanged { add { } remove { } }
         public bool IsConnected => true;
-        public string? ConversationKey(QqChatMessage message, Func<string, bool> exists) => null;
+        public string? ConversationKey(InboundChatMessage message, Func<string, bool> exists) => null;
         public Task<SendResult> SendTextAsync(bool isGroup, long targetId, string text, CancellationToken ct = default, long? replyToMessageId = null, bool directAddress = false) => throw new InvalidOperationException();
         public Task<(string? Text, long SenderId)> GetMessageInfoAsync(long messageId, CancellationToken ct = default) => throw new InvalidOperationException();
         public Task<bool> SendImageAsync(bool isGroup, long targetId, byte[] data, CancellationToken ct = default, long? replyToMessageId = null) => throw new InvalidOperationException();

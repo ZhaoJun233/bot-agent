@@ -140,7 +140,7 @@ internal sealed class AgentCommandAccessPolicy
         return (legacyAllowed ? WorkspaceRole.TrustedMember : WorkspaceRole.Member, false);
     }
 
-    public async Task<bool> AllowAgentCommandAsync(BotConversation conversation, QqChatMessage msg, string payload)
+    public async Task<bool> AllowAgentCommandAsync(BotConversation conversation, InboundChatMessage msg, string payload)
     {
         var who = msg.UserId > 0 ? msg.UserId.ToString() : (msg.Envelope?.Message.Sender.NativeUserId ?? "unknown");
         var subject = InboundSubjectIdentity.Resolve(msg, PlatformSourceExecution.Current?.Context);

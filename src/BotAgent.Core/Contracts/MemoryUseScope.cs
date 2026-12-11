@@ -128,7 +128,7 @@ public sealed class MemoryUseScope : IDisposable
 
     /// <summary>Legacy numeric IDs need the actual sending source's host lease.
     /// Never infer the destination from the origin, or accept a different driver.</summary>
-    public static IDisposable EnterLegacyDestination(IQqChatSource source, bool isGroup, long id)
+    public static IDisposable EnterLegacyDestination(IChatChannelSource source, bool isGroup, long id)
     {
         var lease = PlatformSourceExecution.Current;
         if (lease is null || !lease.IsCurrent || !ReferenceEquals(lease.Source, source))

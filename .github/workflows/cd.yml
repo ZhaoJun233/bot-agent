@@ -34,11 +34,6 @@ on:
         required: false
         type: boolean
         default: false
-      skip_ci_gate:
-        description: Skip waiting for CI workflow completion (rollback skips automatically)
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -56,8 +51,8 @@ jobs:
       contents: read
       actions: read
     steps:
-      - name: Wait for CI workflow (10/10 jobs) on commit
-        if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.action == 'rollback' || inputs.skip_ci_gate == true)) }}
+      - name: Wait for CI workflow (13/13 jobs) on commit
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.action == 'rollback') }}
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -75,6 +70,7 @@ jobs:
               'Browser end-to-end (chromium)',
               'Browser end-to-end (firefox)',
               'Browser end-to-end (webkit)',
+              *(f'Browser end-to-end (webkit shard {n}/3)' for n in (1, 2, 3)),
               'Browser end-to-end (chromium-rate-limit)',
               'Synthetic integration test (Core & Chat (S1-S17))',
               'Synthetic integration test (Media & Tools (S18-S31))',
@@ -93,23 +89,29 @@ jobs:
                   time.sleep(20)
                   continue
 
-              for run in runs:
-                  if run.get('status') != 'completed':
-                      continue
-                  if run.get('conclusion') != 'success':
-                      continue
+              runs = [r for r in runs if r['head_sha'] == sha and r['path'] == '.github/workflows/ci.yml'
+                      and r['event'] == 'push' and r['head_repository']['full_name'] == repo
+                      and r['head_branch'] == os.environ['GITHUB_REF_NAME']]
+              if not runs:
+                  time.sleep(20)
+                  continue
+              run = max(runs, key=lambda r: (r['run_number'], r['run_attempt']))
+              if run['status'] == 'completed':
+                  if run['conclusion'] != 'success':
+                      raise SystemExit('CI run did not succeed')
                   jobs_json = subprocess.check_output(
-                      ['gh', 'api', f'repos/{repo}/actions/runs/{run["id"]}/jobs?per_page=100'],
+                      ['gh', 'api', f'repos/{repo}/actions/runs/{run["id"]}/attempts/{run["run_attempt"]}/jobs?per_page=100'],
                       text=True,
                   )
-                  jobs = json.loads(jobs_json).get('jobs', [])
-                  passed = {j['name'] for j in jobs if j.get('conclusion') == 'success'}
-                  if expected_jobs.issubset(passed):
+                  data = json.loads(jobs_json)
+                  jobs = data['jobs']
+                  passed = {j['name'] for j in jobs if j['status'] == 'completed' and j['conclusion'] == 'success'
+                            and j['head_sha'] == sha and j['run_id'] == run['id'] and j['run_attempt'] == run['run_attempt']}
+                  if len(passed) == len(jobs) == data['total_count'] and expected_jobs.issubset(passed):
                       print(f'CI gate passed: run={run["id"]} jobs={len(passed)}', flush=True)
                       raise SystemExit(0)
 
-              if all(r.get('status') == 'completed' and r.get('conclusion') != 'success' for r in runs):
-                  raise SystemExit(f'CI run failed on {sha[:12]}: latest={runs[0]["id"]} ({runs[0].get("conclusion")})')
+                  raise SystemExit('Incomplete CI job evidence')
 
               print(f'CI still running on {sha[:12]} (runs={len(runs)})...', flush=True)
               time.sleep(30)
@@ -164,6 +166,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY"
           mkdir -p "$OUT/tools"
           cp tools/deploy-remote.py "$OUT/tools/deploy-remote.py"
+          cp tools/deployment_point.py tools/migrate-env-to-botagent.py "$OUT/tools/"
           cp tools/verify-web-deploy.sh "$OUT/tools/verify-web-deploy.sh"
           chmod +x "$OUT/tools/deploy-remote.py" "$OUT/tools/verify-web-deploy.sh"
       - name: Read bundle metadata
@@ -195,15 +198,15 @@ jobs:
             -e BOTAGENT_DATA_DIR=/tmp/data \
             -e BOTAGENT_HEALTH_PORT=18080 \
             -e BOTAGENT_HEALTH_BIND=+ \
-            -e QQCHAT_PANEL_PASSWORD=synthetic-cd-smoke-pass \
+            -e BOTAGENT_PANEL_PASSWORD=synthetic-cd-smoke-pass \
             -e BOTAGENT_ZBA_TOKEN=synthetic-cd-admin-token \
             -e BOTAGENT_ZBA_READ_TOKEN=synthetic-cd-read-token \
-            -e QQCHAT_API_KEY=sk-synthetic \
-            -e QQCHAT_BASE_URL=https://example.com/v1 \
-            -e QQCHAT_MODEL=synthetic-model \
-            -e QQCHAT_ONEBOT_PROTOCOL=ReverseWebSocket \
-            -e QQCHAT_ONEBOT_URL=http://127.0.0.1:13299 \
-            -e QQCHAT_WHITELIST=10001 \
+            -e BOTAGENT_API_KEY=sk-synthetic \
+            -e BOTAGENT_BASE_URL=https://example.com/v1 \
+            -e BOTAGENT_MODEL=synthetic-model \
+            -e BOTAGENT_QQ_ONEBOT_PROTOCOL=ReverseWebSocket \
+            -e BOTAGENT_QQ_ONEBOT_URL=http://127.0.0.1:13299 \
+            -e BOTAGENT_WHITELIST=10001 \
             -e BOTAGENT_PLUGIN_CATALOG_URL=https://example.invalid/synthetic/index.json \
             botagent-cd-smoke:test
           expected="${{ steps.meta.outputs.version }}"
@@ -401,6 +404,12 @@ jobs:
           DEPLOY_SITE_HOST: ${{ secrets.DEPLOY_SITE_HOST }}
           DEPLOY_APP_DIR: ${{ secrets.DEPLOY_APP_DIR }}
           DEPLOY_WEB_DIR: ${{ secrets.DEPLOY_WEB_DIR }}
+          DEPLOY_APP_CONTAINER: ${{ secrets.DEPLOY_APP_CONTAINER }}
+          DEPLOY_NAPCAT_CONTAINER: ${{ secrets.DEPLOY_NAPCAT_CONTAINER }}
+          DEPLOY_COMPOSE_PROJECT: ${{ secrets.DEPLOY_COMPOSE_PROJECT }}
+          DEPLOY_COMPOSE_SERVICE: ${{ secrets.DEPLOY_COMPOSE_SERVICE }}
+          DEPLOY_IMAGE_REPOSITORY: ${{ secrets.DEPLOY_IMAGE_REPOSITORY }}
+          DEPLOY_TRANSITION_DIR: ${{ secrets.DEPLOY_TRANSITION_DIR }}
           CD_ACTION: ${{ github.event_name == 'workflow_dispatch' && inputs.action || 'deploy' }}
           CD_SCOPE: ${{ github.event_name == 'workflow_dispatch' && inputs.scope || 'all' }}
           CD_ROLLBACK_STAMP: ${{ github.event_name == 'workflow_dispatch' && inputs.rollback_stamp || '' }}
@@ -415,7 +424,7 @@ jobs:
           chmod 600 "$SSH_DIR/id_deploy"
 
           PORT="${DEPLOY_SSH_PORT:-22}"
-          APP_DIR="${DEPLOY_APP_DIR:-/opt/qqchat}"
+          APP_DIR="${DEPLOY_APP_DIR:-/opt/botagent}"
           WEB_DIR="${DEPLOY_WEB_DIR:-/var/www/botagent-web}"
           SSH_OPTS=(-i "$SSH_DIR/id_deploy" -p "$PORT" -o BatchMode=yes -o ConnectTimeout=20 -o LogLevel=ERROR)
           SCP_OPTS=(-i "$SSH_DIR/id_deploy" -P "$PORT" -o BatchMode=yes -o ConnectTimeout=20 -o LogLevel=ERROR)
@@ -449,16 +458,22 @@ jobs:
           ssh "${SSH_OPTS[@]}" "$REMOTE_TARGET" "mkdir -p -m 700 '$REMOTE_TMP'"
           trap 'ssh "${SSH_OPTS[@]}" "$REMOTE_TARGET" "rm -rf '\''$REMOTE_TMP'\''" >/dev/null 2>&1 || true' EXIT
 
+          # SSH takes one shell command, not an argv array. Quote every remote argument once.
+          remote_args=(--app-dir "$APP_DIR" --web-dir "$WEB_DIR" --scope "$CD_SCOPE"
+            --app-container "${DEPLOY_APP_CONTAINER:-botagent-bot}" --napcat-container "${DEPLOY_NAPCAT_CONTAINER:-botagent-napcat}"
+            --compose-project "${DEPLOY_COMPOSE_PROJECT:-botagent}" --compose-service "${DEPLOY_COMPOSE_SERVICE:-botagent}"
+            --image-repository "${DEPLOY_IMAGE_REPOSITORY:-botagent-agent}" --public-log-safe --receipt-out "$REMOTE_TMP/receipt.json")
           if [ "$CD_ACTION" = "rollback" ]; then
-            scp "${SCP_OPTS[@]}" tools/deploy-remote.py "${REMOTE_TARGET}:${REMOTE_TMP}/deploy-remote.py"
-            ssh "${SSH_OPTS[@]}" "$REMOTE_TARGET" \
-              "sudo env DEPLOY_SITE_HOST='$DEPLOY_SITE_HOST' python3 '$REMOTE_TMP/deploy-remote.py' rollback --stamp '$CD_ROLLBACK_STAMP' --app-dir '$APP_DIR' --web-dir '$WEB_DIR' --scope '$CD_SCOPE' --public-log-safe --receipt-out '$REMOTE_TMP/receipt.json'"
+            scp "${SCP_OPTS[@]}" tools/deploy-remote.py tools/deployment_point.py "${REMOTE_TARGET}:${REMOTE_TMP}/"
+            remote_args+=(--stamp "$CD_ROLLBACK_STAMP")
           else
             (cd "$RUNNER_TEMP/bundle/assets" && sha256sum -c SHA256SUMS.txt)
-            scp "${SCP_OPTS[@]}" -r "$RUNNER_TEMP/bundle/assets" "$RUNNER_TEMP/bundle/tools/deploy-remote.py" "$RUNNER_TEMP/bundle/tools/verify-web-deploy.sh" "${REMOTE_TARGET}:${REMOTE_TMP}/"
-            ssh "${SSH_OPTS[@]}" "$REMOTE_TARGET" \
-              "sudo env DEPLOY_SITE_HOST='$DEPLOY_SITE_HOST' python3 '$REMOTE_TMP/deploy-remote.py' deploy --bundle-dir '$REMOTE_TMP/assets' --app-dir '$APP_DIR' --web-dir '$WEB_DIR' --scope '$CD_SCOPE' --expected-version '$EXPECTED_VERSION' --public-log-safe --receipt-out '$REMOTE_TMP/receipt.json'"
+            scp "${SCP_OPTS[@]}" -r "$RUNNER_TEMP/bundle/assets" "$RUNNER_TEMP/bundle/tools/"* "${REMOTE_TARGET}:${REMOTE_TMP}/"
+            remote_args+=(--bundle-dir "$REMOTE_TMP/assets" --expected-version "$EXPECTED_VERSION")
+            if [ -n "${DEPLOY_TRANSITION_DIR:-}" ]; then remote_args+=(--transition-dir "$DEPLOY_TRANSITION_DIR"); fi
           fi
+          printf -v remote_cmd '%q ' sudo env "DEPLOY_SITE_HOST=$DEPLOY_SITE_HOST" python3 "$REMOTE_TMP/deploy-remote.py" "$CD_ACTION" "${remote_args[@]}"
+          ssh "${SSH_OPTS[@]}" "$REMOTE_TARGET" "$remote_cmd"
 
           scp "${SCP_OPTS[@]}" "${REMOTE_TARGET}:${REMOTE_TMP}/receipt.json" "$LOCAL_RECEIPT"
           echo "has_receipt=true" >> "$GITHUB_OUTPUT"

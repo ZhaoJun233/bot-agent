@@ -29,7 +29,7 @@ internal static class PrivateReplyChecks
         var settings = new AppSettings { PrivateChatEnabled = true, EnableApprovals = false,
             WhitelistGroups = "10001", WhitelistPrivates = "10002" };
         var box = new Box(settings);
-        var source = Stub<IQqChatSource>((_, _) => null);
+        var source = Stub<IChatChannelSource>((_, _) => null);
         var registry = new ConversationRegistry(Stub<IConversationRepository>((_, _) => null), box, source, _ => true, _ => { });
         var policy = Policy();
         var policies = Stub<IPlatformPolicyResolver>((method, _) => method.Name == "IsChatEnabled" ? true : policy);
@@ -53,7 +53,7 @@ internal static class PrivateReplyChecks
             _ => parameter.HasDefaultValue ? parameter.DefaultValue : null
         }).ToArray();
         var pipeline = (ReplyPipeline)constructor.Invoke(values);
-        var incoming = new QqChatMessage(MessageId: 10004, IsGroup: isGroup, UserId: 10002,
+        var incoming = new InboundChatMessage(MessageId: 10004, IsGroup: isGroup, UserId: 10002,
             GroupId: isGroup ? 10001 : 0, SenderName: "Synthetic peer", Text: "你好",
             Time: DateTimeOffset.UnixEpoch, MentionedSelf: mentioned, Channel: Channels.Private);
         var checkpoint = false;

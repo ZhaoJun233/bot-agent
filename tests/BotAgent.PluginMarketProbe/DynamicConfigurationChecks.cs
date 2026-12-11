@@ -141,8 +141,8 @@ internal partial class Program
             ConfigurationAccess.ReadEditable | ConfigurationAccess.SaveConfiguration);
         internal DynamicConfigurationFixture()
         {
-            foreach (var name in new[] { "BOTAGENT_MODEL", "QQCHAT_MODEL", "OPENAI_MODEL",
-                "BOTAGENT_BASE_URL", "QQCHAT_BASE_URL", "OPENAI_BASE_URL" }) Environment.SetEnvironmentVariable(name, null);
+            foreach (var name in new[] { "BOTAGENT_MODEL", "OPENAI_MODEL",
+                "BOTAGENT_BASE_URL", "OPENAI_BASE_URL" }) Environment.SetEnvironmentVariable(name, null);
             var initial = new AppSettings { Model = "synthetic", ModelBaseUrl = "https://example.com/v1",
                 EnableWebSearch = false, LinkPreviewMax = 4 };
             new SettingsStore().Save(initial);

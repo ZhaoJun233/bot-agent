@@ -81,7 +81,7 @@ def main() -> int:
     print("▶ server-files.py（假 sftp 验参数）")
 
     # ① 环境变量里的坐标：端口 -P、私钥 -i、目标在最后
-    code, out, tmp = run_case(["ls", "/opt/qqchat"])
+    code, out, tmp = run_case(["ls", "/opt/botagent"])
     argv = (tmp / "argv.txt").read_text(encoding="utf-8").strip() if (tmp / "argv.txt").exists() else ""
     batch = (tmp / "batch.txt").read_text(encoding="utf-8").strip() if (tmp / "batch.txt").exists() else ""
     check("退出码 0（假 sftp 成功）", code == 0, out.strip()[:120])
@@ -90,7 +90,7 @@ def main() -> int:
     check("★ 目标在最后且是 $PI_SERVER_SSH", argv.rstrip().endswith("ec2-user@example.com"), argv)
     check("★ 非交互：带 -b 批处理 + BatchMode=yes（不然脚本会卡在提示符上）",
           "-b" in argv and "BatchMode=yes" in argv, argv)
-    check("★ 批处理里是 ls -l \"/opt/qqchat\"（双引号包裹）", batch == 'ls -l "/opt/qqchat"', batch)
+    check("★ 批处理里是 ls -l \"/opt/botagent\"（双引号包裹）", batch == 'ls -l "/opt/botagent"', batch)
 
     # ② 命令行覆盖环境变量
     code, out, tmp = run_case(["--port", "3333", "--ssh", "someone@host2", "ls", "."])

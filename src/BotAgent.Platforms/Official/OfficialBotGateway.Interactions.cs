@@ -208,7 +208,7 @@ public sealed partial class OfficialBotGateway
             var subject = new OfficialIdentityKey(new(_applicationId, OfficialIdentityKind.GroupMember, message.Scope.Conversation), operatorOpenId);
             var userAlias = _ids.Value.AliasFor(subject);
             var role = PeekMemberRole(subject);
-            MessageReceived?.Invoke(new QqChatMessage(
+            MessageReceived?.Invoke(new InboundChatMessage(
                 MessageId: messageAlias,
                 IsGroup: true,
                 UserId: userAlias,
@@ -227,7 +227,7 @@ public sealed partial class OfficialBotGateway
         }
 
         var c2cAlias = _ids.Value.AliasFor(TargetIdentity(false, operatorOpenId));
-        MessageReceived?.Invoke(new QqChatMessage(
+        MessageReceived?.Invoke(new InboundChatMessage(
             MessageId: messageAlias,
             IsGroup: false,
             UserId: c2cAlias,

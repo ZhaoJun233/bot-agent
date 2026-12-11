@@ -281,13 +281,16 @@ describe('Phase 5 AutomationAndPersonalPage & iframe bridge ownership', () => {
     await flushPromises()
     expect(client.toggleWorkspaceIdentity).toHaveBeenCalledTimes(1)
 
-    // Approve pending tool request on AgentWorkspaceView inline approval strip
+    // With no active selected session (draft mode), legacy workspace:owner approval does not leak into inline strip;
+    // admin approves it inside the hub approvals inspector drawer instead.
     const wsView = mount(AgentWorkspaceView, {
       props: { client, mode: 'admin', writesEnabled: true, active: true },
     })
     mounted.push(wsView)
     await flushPromises()
-    await wsView.get('[data-testid="agent-approval-approve-appr-1"]').trigger('click')
+    expect(wsView.find('[data-testid="agent-approval-strip"]').exists()).toBe(false)
+    await wsView.get('[data-testid="agent-open-approvals"]').trigger('click')
+    await wsView.get('[data-testid="inspector-approve-appr-1"]').trigger('click')
     await flushPromises()
     expect(client.decideApproval).toHaveBeenCalledWith('appr-1', true)
 

@@ -58,6 +58,26 @@ export type AppIconName =
   | 'cpu'
   | 'store'
   | 'upload'
+  | 'send'
+  | 'steer'
+  | 'queue'
+  | 'subagent'
+  | 'hub'
+  | 'panel-right'
+  | 'more'
+  | 'fork'
+  | 'archive'
+  | 'restore'
+  | 'compact'
+  | 'folder'
+  | 'folder-open'
+  | 'brain'
+  | 'wrench'
+  | 'chevron-up'
+  | 'chevron-left'
+  | 'x-circle'
+  | 'grip-vertical'
+  | 'paperclip'
 
 withDefaults(defineProps<{
   name: AppIconName
@@ -282,6 +302,96 @@ withDefaults(defineProps<{
     <template v-else-if="name === 'upload'">
       <path d="M12 15V4.5M8 8.5 12 4.5l4 4" />
       <path d="M4.5 15.5V18a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-2.5" />
+    </template>
+    <template v-else-if="name === 'send'">
+      <path d="m21 3-9.5 18-3.2-7.3L1 10.5 21 3Z" />
+      <path d="m21 3-9.7 9.7" />
+    </template>
+    <template v-else-if="name === 'steer'">
+      <path d="M12 19V5" />
+      <path d="m6.5 10.5 5.5-5.5 5.5 5.5" />
+    </template>
+    <template v-else-if="name === 'queue'">
+      <path d="M12 5v14" />
+      <path d="m6.5 13.5 5.5 5.5 5.5-5.5" />
+    </template>
+    <template v-else-if="name === 'subagent'">
+      <circle cx="6" cy="6" r="2.5" />
+      <circle cx="18" cy="8" r="2.5" />
+      <circle cx="18" cy="18" r="2.5" />
+      <path d="M6 8.5v7.5a2 2 0 0 0 2 2h7.5" />
+      <path d="M8.5 6H13a2 2 0 0 1 2 2v0" />
+    </template>
+    <template v-else-if="name === 'hub'">
+      <rect x="3.5" y="4" width="17" height="6" rx="1" />
+      <rect x="3.5" y="14" width="17" height="6" rx="1" />
+      <path d="M7.5 7h.01M7.5 17h.01M12 7h4.5M12 17h4.5" />
+    </template>
+    <template v-else-if="name === 'panel-right'">
+      <rect x="3" y="4" width="18" height="16" rx="1" />
+      <path d="M15 4v16" />
+    </template>
+    <template v-else-if="name === 'more'">
+      <circle cx="6" cy="12" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="18" cy="12" r="1.1" fill="currentColor" stroke="none" />
+    </template>
+    <template v-else-if="name === 'fork'">
+      <circle cx="6" cy="6" r="2.3" />
+      <circle cx="18" cy="6" r="2.3" />
+      <circle cx="12" cy="18" r="2.3" />
+      <path d="M6 8.3v1.9a2.5 2.5 0 0 0 2.5 2.5h7a2.5 2.5 0 0 0 2.5-2.5V8.3" />
+      <path d="M12 12.7v3" />
+    </template>
+    <template v-else-if="name === 'archive'">
+      <rect x="3" y="4" width="18" height="4.5" rx="0.8" />
+      <path d="M4.5 8.5V19a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1V8.5" />
+      <path d="M10 12.5h4" />
+    </template>
+    <template v-else-if="name === 'restore'">
+      <path d="M9 14 4.5 9.5 9 5" />
+      <path d="M4.5 9.5h10a5 5 0 1 1 0 10H11" />
+    </template>
+    <template v-else-if="name === 'compact'">
+      <path d="M4 12h16" />
+      <path d="m8 5 4 4 4-4" />
+      <path d="m8 19 4-4 4 4" />
+    </template>
+    <template v-else-if="name === 'folder'">
+      <path d="M3 6.5a1.5 1.5 0 0 1 1.5-1.5h4.7l1.8 2h8.5A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5v-11Z" />
+    </template>
+    <template v-else-if="name === 'folder-open'">
+      <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.4l1.7 2h7.9A1.5 1.5 0 0 1 20 8.5V10" />
+      <path d="M3 10h16.2a1 1 0 0 1 .96 1.28l-2 7A1 1 0 0 1 17.2 19H4.5A1.5 1.5 0 0 1 3 17.5V10Z" />
+    </template>
+    <template v-else-if="name === 'brain'">
+      <path d="M12 5.5a3.2 3.2 0 0 0-5.8 1.5 3 3 0 0 0-1.4 5.2 3.1 3.1 0 0 0 1.4 5.1A3.2 3.2 0 0 0 12 18.5" />
+      <path d="M12 5.5a3.2 3.2 0 0 1 5.8 1.5 3 3 0 0 1 1.4 5.2 3.1 3.1 0 0 1-1.4 5.1A3.2 3.2 0 0 1 12 18.5" />
+      <path d="M12 5.5v13M8.5 9.5h2M13.5 14h2" />
+    </template>
+    <template v-else-if="name === 'wrench'">
+      <path d="M14.7 6.3a4.8 4.8 0 0 0-6.3 6.3l-4.5 4.5a1.5 1.5 0 0 0 2.1 2.1l4.5-4.5a4.8 4.8 0 0 0 6.3-6.3l-2.6 2.6-2.1-.4-.4-2.1 3-2.2Z" />
+    </template>
+    <template v-else-if="name === 'chevron-up'">
+      <path d="m18 15-6-6-6 6" />
+    </template>
+    <template v-else-if="name === 'chevron-left'">
+      <path d="m15 18-6-6 6-6" />
+    </template>
+    <template v-else-if="name === 'x-circle'">
+      <circle cx="12" cy="12" r="9" />
+      <path d="m9 9 6 6M15 9l-6 6" />
+    </template>
+    <template v-else-if="name === 'grip-vertical'">
+      <circle cx="9.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
+      <circle cx="14.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
+      <circle cx="9.5" cy="12" r="1" fill="currentColor" stroke="none" />
+      <circle cx="14.5" cy="12" r="1" fill="currentColor" stroke="none" />
+      <circle cx="9.5" cy="17.5" r="1" fill="currentColor" stroke="none" />
+      <circle cx="14.5" cy="17.5" r="1" fill="currentColor" stroke="none" />
+    </template>
+    <template v-else-if="name === 'paperclip'">
+      <path d="m16.5 7.5-7.8 7.8a2.5 2.5 0 0 1-3.5-3.5l8.5-8.5a4 4 0 0 1 5.6 5.6l-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8l7.4-7.4" />
     </template>
     <template v-else>
       <path d="M13 2.5 4.8 13.4h6.1L9.9 21.5l8.3-11.1h-6.1l1-7.9Z" />

@@ -15,7 +15,9 @@ public sealed record ZbaAgentSessionSummary(
     long RolloutBytes,
     bool SoftLimitWarning,
     string TargetId,
-    DateTimeOffset UpdatedAt)
+    DateTimeOffset UpdatedAt,
+    string ApprovalMode = "tool_level",
+    string Cwd = "")
 {
     public override string ToString() => "ZbaAgentSessionSummary";
 }
@@ -23,7 +25,8 @@ public sealed record ZbaAgentSessionSummary(
 public sealed record ZbaAgentSessionPage(
     IReadOnlyList<ZbaAgentSessionSummary> Items,
     long WorkspaceTotalBytes,
-    bool SoftLimitWarning)
+    bool SoftLimitWarning,
+    string DefaultApprovalMode = "tool_level")
 {
     public override string ToString() => "ZbaAgentSessionPage";
 }
@@ -33,9 +36,22 @@ public sealed record ZbaAgentSessionCreateRequest(
     string? ModelProfileId = null,
     string? TargetId = null,
     string? Cwd = null,
-    string? IdempotencyKey = null)
+    string? IdempotencyKey = null,
+    string? ApprovalMode = null)
 {
     public override string ToString() => "ZbaAgentSessionCreateRequest";
+}
+
+public sealed record ZbaAgentApprovalModeRequest(
+    [property: JsonRequired] string ApprovalMode,
+    string? IdempotencyKey = null)
+{
+    public override string ToString() => "ZbaAgentApprovalModeRequest";
+}
+
+public sealed record ZbaWorkspaceApprovalDefaultResponse(string DefaultApprovalMode)
+{
+    public override string ToString() => "ZbaWorkspaceApprovalDefaultResponse";
 }
 
 public sealed record ZbaAgentPromptRequest(
@@ -213,7 +229,8 @@ public sealed record ZbaSubagentSummary(
     bool InheritContext,
     long LastReportSeq,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt)
+    DateTimeOffset UpdatedAt,
+    string ApprovalMode = "tool_level")
 {
     public override string ToString() => "ZbaSubagentSummary";
 }
@@ -241,4 +258,62 @@ public sealed record ZbaSubagentControlResult(
     string ReasonCode)
 {
     public override string ToString() => "ZbaSubagentControlResult";
+}
+
+public sealed record ZbaAgentDirectoryEntry(
+    string Name,
+    string FullPath,
+    bool HasWorkspaceMarker)
+{
+    public override string ToString() => "ZbaAgentDirectoryEntry";
+}
+
+public sealed record ZbaAgentDirectoryListResponse(
+    bool Ok,
+    string TargetId,
+    string CurrentPath,
+    string? ParentPath,
+    IReadOnlyList<string> SuggestedRoots,
+    IReadOnlyList<ZbaAgentDirectoryEntry> Directories,
+    string? ErrorCode = null)
+{
+    public override string ToString() => "ZbaAgentDirectoryListResponse";
+}
+
+public sealed record ZbaAgentSessionTargetRequest(
+    [property: JsonRequired] string TargetId,
+    string? Cwd = null,
+    string? IdempotencyKey = null)
+{
+    public override string ToString() => "ZbaAgentSessionTargetRequest";
+}
+
+public sealed record ZbaAgentStreamFrame(
+    long Seq,
+    string SessionId,
+    string RunId,
+    int StepIndex,
+    string Kind,
+    DateTimeOffset Timestamp,
+    string? Text = null,
+    string? ToolCallId = null,
+    string? ToolName = null,
+    string? ArgumentsJson = null,
+    bool? Ok = null,
+    long? DurationMs = null,
+    bool? AutoApproved = null,
+    string? ReasonCode = null)
+{
+    public override string ToString() => "ZbaAgentStreamFrame";
+}
+
+public sealed record ZbaStreamAuthResult(
+    bool Ok,
+    string? SessionId,
+    long AfterSeq,
+    ConfigurationCaller? Caller,
+    ZbaResponse? ErrorResponse,
+    string? StreamEpoch = null)
+{
+    public override string ToString() => "ZbaStreamAuthResult";
 }

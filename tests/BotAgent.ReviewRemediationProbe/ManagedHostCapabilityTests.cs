@@ -42,9 +42,7 @@ internal static class ManagedHostCapabilityTests
         ClearInheritedEnvironment();
         var root = Path.Combine(Path.GetTempPath(), TempPrefix + Guid.NewGuid().ToString("N"));
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("BOTAGENT_FILE_LOG", "0");
-        Environment.SetEnvironmentVariable("QQCHAT_FILE_LOG", "0");
+        Environment.SetEnvironmentVariable("BOTAGENT_LOG_FILE", "0");
         var passed = 0;
         void Check(bool condition, string label)
         {

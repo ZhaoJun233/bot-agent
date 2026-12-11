@@ -384,6 +384,14 @@ internal partial class Program
         var (stickersManifest, stickersZip, _) = OfficialMarketplaceTestHelper.ReadRelease("preset.feature.stickers");
         var (searchManifest, searchZip, _) = OfficialMarketplaceTestHelper.ReadRelease("preset.feature.websearch");
         var (musicManifest, musicZip, _) = OfficialMarketplaceTestHelper.ReadRelease("preset.feature.music");
+        var original = BotAgent.TestFixtures.OfficialPluginsTestLocator.ReadOfficialRelease(
+            OfficialMarketplaceTestHelper.MarketplaceRoot, "music", "preset.feature.music", original: true);
+        var rejectsOriginal = false;
+        try { PluginPackageValidation.Validate(original.Manifest); }
+        catch (InvalidDataException ex) when (ex.Message == "Incompatible host or framework.") { rejectsOriginal = true; }
+        Check(rejectsOriginal, "original pinned marketplace package rejects the reset host");
+        PluginPackageValidation.Validate(musicManifest);
+        Check(original.ArchiveBytes.SequenceEqual(musicZip), "synthetic compatible fixture keeps the exact original archive");
         Check(quotaManifest.Ui is { Assets.Count: > 0 } && quotaManifest.Ui.Assets.All(a => a.Sha256 != zeroSha),
             "official token-quota release has real non-zero UI asset hashes");
         Check(stickersManifest.Ui is { Assets.Count: > 0 } && stickersManifest.Ui.Assets.All(a => a.Sha256 != zeroSha),

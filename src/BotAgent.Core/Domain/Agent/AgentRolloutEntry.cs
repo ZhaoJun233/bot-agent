@@ -13,6 +13,7 @@ public enum AgentRolloutKind
     PassiveContext = 6,
     SubagentReport = 7,
     SystemNotice = 8,
+    Reasoning = 9,
 }
 
 public enum AgentRolloutRole
@@ -36,6 +37,7 @@ public static class AgentRolloutCodecs
         AgentRolloutKind.PassiveContext => "passive_context",
         AgentRolloutKind.SubagentReport => "subagent_report",
         AgentRolloutKind.SystemNotice => "system_notice",
+        AgentRolloutKind.Reasoning => "reasoning",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "unknown_rollout_kind"),
     };
 
@@ -50,6 +52,7 @@ public static class AgentRolloutCodecs
         "passive_context" => AgentRolloutKind.PassiveContext,
         "subagent_report" => AgentRolloutKind.SubagentReport,
         "system_notice" => AgentRolloutKind.SystemNotice,
+        "reasoning" => AgentRolloutKind.Reasoning,
         _ => throw new InvalidOperationException("unknown_rollout_kind"),
     };
 

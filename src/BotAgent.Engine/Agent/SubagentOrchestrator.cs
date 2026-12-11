@@ -114,7 +114,9 @@ public sealed class SubagentOrchestrator : ISubagentOrchestrator
             TargetId = parent.TargetId,
             Cwd = parent.Cwd,
             ModelProfileId = resolvedModel,
-            ApprovalGranularity = ApprovalGranularity.ToolLevel,
+            ApprovalGranularity = parent.ScopeKind == AgentScopeKind.WorkspaceOwner
+                ? parent.ApprovalGranularity
+                : ApprovalGranularity.ToolLevel,
         };
         _sessions.CreateSession(rootAccess, childRecord, now);
 

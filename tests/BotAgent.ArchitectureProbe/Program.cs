@@ -53,6 +53,7 @@ public static partial class Program
         if (args.SequenceEqual(new[] { "--self-test" }))
         {
             ScannerContractTests(index);
+            RetiredNaming.SelfTest(Check);
             Console.WriteLine($"扫描器契约自检：通过 {_passed}，失败 {_failed}（不是仓库架构验收）");
             return _failed == 0 ? 0 : 1;
         }
@@ -119,6 +120,8 @@ public static partial class Program
         }
 
         ScannerContractTests(index);
+        RetiredNaming.SelfTest(Check);
+        RetiredNaming.Check(index.Root, Check);
         ProjectChecks(index);
         RepositoryGovernanceChecks(index);
         DocumentationChecks(index);
@@ -329,17 +332,14 @@ public static partial class Program
     private static SourceIndex LoadFixture(string root)
     {
         var oldCanonical = Environment.GetEnvironmentVariable("BOTAGENT_SRC_ROOT");
-        var oldLegacy = Environment.GetEnvironmentVariable("QQCHAT_SRC_ROOT");
         try
         {
             Environment.SetEnvironmentVariable("BOTAGENT_SRC_ROOT", root);
-            Environment.SetEnvironmentVariable("QQCHAT_SRC_ROOT", root);
             return SourceIndex.Load();
         }
         finally
         {
             Environment.SetEnvironmentVariable("BOTAGENT_SRC_ROOT", oldCanonical);
-            Environment.SetEnvironmentVariable("QQCHAT_SRC_ROOT", oldLegacy);
         }
     }
 
@@ -422,6 +422,12 @@ public static partial class Program
         var braces = Metrics.BraceBalance(literals);
         Check("字符串 / 原生 / 插值 / 字符保持视图对齐与花括号配平",
             literals.Raw.Length == literals.NoComments.Length && literals.Raw.Length == literals.CodeOnly.Length && braces.Open == braces.Close);
+        var raw = SourceFile.FromText("src/BotAgent.Core/Domain/Raw.cs",
+            "class S { string M() => $$$\"\"\" shell() { printf '{{.Name}}'; } {{{RealCall(new object { })}}} \"\"\"; }");
+        var rawBraces = Metrics.BraceBalance(raw);
+        Check("raw interpolation keeps only the actual C# expression", raw.Raw.Length == raw.CodeOnly.Length
+            && rawBraces.Open == rawBraces.Close && raw.CodeOnly.Contains("RealCall(") && !raw.CodeOnly.Contains("shell(")
+            && !raw.CodeOnly.Contains(".Name"));
 
         SourceFile Part(string project, string ns, string name, int fields)
             => SourceFile.FromText($"src/{project}/Domain/{name}.cs", $"namespace {ns};\npublic partial class Rule\n{{\n"
@@ -460,7 +466,7 @@ public static partial class Program
             && !Baseline.AllowsSql("src/BotAgent.Storage/TokenUsageMigration.cs")
             && !Baseline.AllowsSql("src/BotAgent.Storage/AgentSchemaMigration.cs")
             && !Baseline.AllowsSql("src/BotAgent.Storage/LegacyAgentSessionImporter.cs")
-            && Baseline.SchemaSqlOwners.Count == 8 && Baseline.SchemaSqlOwners.Keys.All(Baseline.AllowsSql)
+            && Baseline.SchemaSqlOwners.Count == 9 && Baseline.SchemaSqlOwners.Keys.All(Baseline.AllowsSql)
             && !Baseline.FileIoAllowedFiles.ContainsKey("src/BotAgent.Headless/Services/Agent/ServerAgentRunner.cs")
             && !Baseline.AllowsSql("src/BotAgent.Storage/Schema/unregistered.sql")
             && !Baseline.AllowsSql("src/BotAgent.Storage/TokenUsageOther.cs")
@@ -475,8 +481,9 @@ public static partial class Program
             // ADR-0013 v17 工具级审批与环境快照：177 → 189（host.agent.16-17.up.sql=1、AgentToolSuspensionStore=8、AgentEnvSnapshotStore=3）。
             // ADR-0014 v18 单层异步子代理：189 → 198（host.agent.17-18.up.sql=1、AgentSubagentStore=8）。
             // ADR-0015 v19 受控 Wake 唤醒端点：198 → 212（host.agent.18-19.up.sql=1、AgentWakeStore=13）。
+            // ADR-0017 Phase 1 v20 凭据引用迁名：212 → 213（host.naming.19-20.up.sql=1）。
             // 这些都落在 R2 允许的位置，不属于「SQL 散出去」。
-            && Baseline.SqlLiteralTotal <= 212 && Baseline.FileIoTotal <= 62
+            && Baseline.SqlLiteralTotal <= 213 && Baseline.FileIoTotal <= 62
             && Baseline.ClockReads <= 3 && Baseline.HttpClientNews <= 4 && Baseline.PanelAgentCalls == 0
             && Baseline.ConcreteIoNews == 0 && Baseline.SettingsAssignments == 0 && Baseline.PanelSqlLiterals == 0
             && Baseline.PanelFileIo == 0 && Baseline.PanelClockReads == 0 && Baseline.PanelExemptFileIo <= 15
@@ -1051,6 +1058,7 @@ public static partial class Program
         var changelogPath = Path.Combine(index.Root, "CHANGELOG.md");
         var changelog = File.Exists(changelogPath) ? File.ReadAllText(changelogPath) : string.Empty;
         var hasUnreleased = changelog.Contains("## [Unreleased]", StringComparison.Ordinal);
+        Check("宿主版本与变更记录一致", changelog.Contains($"## [{versions.Host}]", StringComparison.Ordinal));
         Check("CHANGELOG.md 存在且带 Unreleased 段",
             hasUnreleased,
             hasUnreleased ? null : File.Exists(changelogPath) ? "CHANGELOG.md 里没有 ## [Unreleased] 段" : "缺 CHANGELOG.md");
@@ -1088,12 +1096,12 @@ public static partial class Program
             dockerfilesPinned,
             dockerfilesPinned ? null : dockerfiles.Count == 0 ? "一个 Dockerfile 都没找到" : string.Join("；", floating));
 
-        // ⑤ compose 里从外部拉取的镜像必须钉 digest；本地构建的 qqchat-* 没有远端 digest 可钉
+        // ⑤ compose 里从外部拉取的镜像必须钉 digest；本地构建的 botagent-* 没有远端 digest 可钉
         var composePath = Path.Combine(index.Root, "docker-compose.yml");
         var compose = File.Exists(composePath) ? File.ReadAllText(composePath) : string.Empty;
         var externalImages = Regex.Matches(compose, "^\\s*image:\\s*(\\S+)\\s*$", RegexOptions.Multiline)
             .Select(match => match.Groups[1].Value)
-            .Where(image => !image.StartsWith("qqchat-", StringComparison.Ordinal))
+            .Where(image => image != "${BOTAGENT_DEPLOY_IMAGE_REPOSITORY:-botagent-agent}:latest" && image != "botagent-tts:latest")
             .ToList();
         var unpinned = externalImages.Where(image => !Regex.IsMatch(image, "@sha256:[0-9a-f]{64}$")).ToList();
         var composePinned = externalImages.Count > 0 && unpinned.Count == 0;
@@ -1818,7 +1826,7 @@ public static partial class Program
     {
         Section("第三条通道（批次 F）");
 
-        Anchor(index, "LocalChannelSource", "本地通道（IQqChatSource 的第三个实现）");
+        Anchor(index, "LocalChannelSource", "本地通道（IChatChannelSource 的第三个实现）");
         Anchor(index, "/zba/v1/ops/local/message", "ZBA 本地通道入口（名单非空 + Bearer Admin）");
         Anchor(index, "local_channel_disabled", "名单空 → 整条通道不建（fail-closed）");
         Anchor(index, "LocalBase", "本地号段（路由器按数字路由，三段互不相撞）");

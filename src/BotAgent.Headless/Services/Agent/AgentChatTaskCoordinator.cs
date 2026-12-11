@@ -20,7 +20,7 @@ namespace BotAgent.Services.Agent;
 internal sealed class AgentChatTaskCoordinator
 {
     private readonly SettingsBox _box;
-    private readonly IQqChatSource _source;
+    private readonly IChatChannelSource _source;
     private readonly IModelClient _brain;
     private readonly ConversationRegistry _registry;
     private readonly IAgentSessionStore _agentSessions;
@@ -43,7 +43,7 @@ internal sealed class AgentChatTaskCoordinator
     private Func<HashSet<string>>? _configuredApprovers;
 
     public AgentChatTaskCoordinator(
-        SettingsBox box, IQqChatSource source, IModelClient brain, ConversationRegistry registry,
+        SettingsBox box, IChatChannelSource source, IModelClient brain, ConversationRegistry registry,
         IAgentSessionStore agentSessions, IUnifiedMemory? unifiedMemory, ServerAgentRunner? serverAgent,
         IAgentImageStore images, AgentHooks hooks, IQqActions? actionGateway,
         PlatformPolicyResolver? platformPolicies, Func<string, bool>? pluginAllows,
@@ -97,7 +97,7 @@ internal sealed class AgentChatTaskCoordinator
         return 1;
     }
 
-    public async Task<string> BuildAgentImageNoteAsync(QqChatMessage msg)
+    public async Task<string> BuildAgentImageNoteAsync(InboundChatMessage msg)
     {
         if (msg.ImageUrls is not { Count: > 0 } urls) return string.Empty;
 
@@ -126,7 +126,7 @@ internal sealed class AgentChatTaskCoordinator
 
             lines.Add($"  图{count}: {url}");
             if (saved is not null)
-                lines.Add($"        服务器留档: /data/agent-images/{saved}（宿主 /opt/qqchat/data/agent-images/{saved}）");
+                lines.Add($"        服务器留档: /data/agent-images/{saved}（宿主 /opt/botagent/data/agent-images/{saved}）");
         }
 
         _images.Prune(dir, TimeSpan.FromDays(3));
@@ -137,7 +137,7 @@ internal sealed class AgentChatTaskCoordinator
                "服务器上的 agent 直接读留档路径。）";
     }
 
-    public async Task RunOnServerWithRoleAsync(BotConversation conversation, QqChatMessage msg, string payload,
+    public async Task RunOnServerWithRoleAsync(BotConversation conversation, InboundChatMessage msg, string payload,
         string? ack = null, bool natural = false, bool isOpsAuthorized = false)
     {
         if (MemoryUseScope.HasMemory) return;
@@ -215,7 +215,7 @@ internal sealed class AgentChatTaskCoordinator
     }
 
     private async Task<bool> SubmitRuntimeTaskAsync(
-        BotConversation conversation, QqChatMessage msg, string payload, string? ack, bool natural,
+        BotConversation conversation, InboundChatMessage msg, string payload, string? ack, bool natural,
         ServerAgentAdmission admission, AgentTask task, AgentSession serverSession,
         string promptText, List<(string, string)> seededHistory, IReadOnlyList<string>? initialScope)
     {
@@ -339,7 +339,7 @@ internal sealed class AgentChatTaskCoordinator
         catch (Exception ex) { _hooks.Log("agent 进度回话失败: " + ex.Message); }
     }
 
-    public IQqActionHost? BuildQqHost(BotConversation conversation, QqChatMessage msg)
+    public IQqActionHost? BuildQqHost(BotConversation conversation, InboundChatMessage msg)
     {
         var lease = PlatformSourceExecution.Current;
         var (isGroup, targetId) = conversation.Target;

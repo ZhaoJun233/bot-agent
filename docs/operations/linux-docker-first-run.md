@@ -37,16 +37,15 @@ chmod 700 data
 BOTAGENT_DATA_DIR=/data
 BOTAGENT_HEALTH_PORT=8080
 BOTAGENT_HEALTH_BIND=+
-QQCHAT_PANEL_PASSWORD=synthetic-change-this-password
+BOTAGENT_PANEL_PASSWORD=synthetic-change-this-password
 BOTAGENT_ZBA_TOKEN=synthetic-change-this-admin-token
 BOTAGENT_ZBA_READ_TOKEN=synthetic-change-this-read-token
-QQCHAT_API_KEY=sk-test-replace-locally
-QQCHAT_BASE_URL=https://example.com/v1
-QQCHAT_MODEL=replace-with-your-model
-QQCHAT_IDLE_FALLBACK=0
+BOTAGENT_API_KEY=sk-test-replace-locally
+BOTAGENT_BASE_URL=https://example.com/v1
+BOTAGENT_MODEL=replace-with-your-model
 ```
 
-`QQCHAT_PANEL_PASSWORD` 仅用作初始化口令种子并决定是否放开非回环监听（无密码时强制绑定 `127.0.0.1`）以及 `/status` 校验（旧 `/api/auth/login` 与 `/api/auth/change-password` 接口已于 Stage 6B 退役）。Web 控制台仅通过 `BOTAGENT_ZBA_TOKEN`（管理员）与 `BOTAGENT_ZBA_READ_TOKEN`（只读）分权鉴权。
+`BOTAGENT_PANEL_PASSWORD` 仅用作初始化口令种子并决定是否放开非回环监听（无密码时强制绑定 `127.0.0.1`）以及 `/status` 校验（旧 `/api/auth/login` 与 `/api/auth/change-password` 接口已于 Stage 6B 退役）。Web 控制台仅通过 `BOTAGENT_ZBA_TOKEN`（管理员）与 `BOTAGENT_ZBA_READ_TOKEN`（只读）分权鉴权。
 
 ```sh
 chmod 600 .env

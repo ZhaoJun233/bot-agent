@@ -29,42 +29,42 @@ seedOfficialPlugins(dataDir)
 seedOfficialPlugins(noTokenDataDir)
 const inheritedEnv = Object.fromEntries(
   Object.entries(process.env).filter(([key, value]) =>
-    value !== undefined && !/^(BOTAGENT|QQCHAT|OPENAI|MINIMAX|TTS|HARNESS)_/i.test(key))
+    value !== undefined && key.toUpperCase() !== 'HEALTH_PORT' && !/^(BOTAGENT|QQCHAT|OPENAI|MINIMAX|TTS|HARNESS)_/i.test(key))
 ) as Record<string, string>
 
 const hostEnv: Record<string, string> = {
   ...inheritedEnv,
-  QQCHAT_DATA_DIR: dataDir,
-  QQCHAT_API_KEY: process.env.BOTAGENT_WEB_TEST_RECOVERY === '1' ? '' : 'sk-mock-s1',
+  BOTAGENT_DATA_DIR: dataDir,
+  BOTAGENT_API_KEY: process.env.BOTAGENT_WEB_TEST_RECOVERY === '1' ? '' : 'sk-mock-s1',
   // Reserved synthetic source: real-host tests must not consume public advisory updates.
   BOTAGENT_PLUGIN_CATALOG_URL: 'https://example.invalid/synthetic/index.json',
-  QQCHAT_BASE_URL: 'http://127.0.0.1:1/v1',
-  QQCHAT_MODEL: 'mock-model',
-  QQCHAT_ONEBOT_PROTOCOL: 'ReverseWebSocket',
-  QQCHAT_ONEBOT_URL: `http://0.0.0.0:${wsPort}`,
-  QQCHAT_UIN: '10001',
-  QQCHAT_WHITELIST: '99999',
-  QQCHAT_GROUP_INTERJECTION_PROBABILITY: '20',
-  QQCHAT_GROUP_INTERJECTION_COOLDOWN: '30',
-  QQCHAT_GROUP_CONTINUATION_WAIT: '3',
-  QQCHAT_PRIVATE_CONTINUATION_WAIT: '1.5',
-  QQCHAT_HEALTH_PORT: String(hostPort),
-  QQCHAT_HEALTH_BIND: '127.0.0.1',
-  QQCHAT_AGENT: '1',
-  QQCHAT_AGENT_SERVER: '1',
-  QQCHAT_AGENT_SERVER_URL: 'http://127.0.0.1:1/v1',
-  QQCHAT_AGENT_SERVER_MODEL: 'mock-model',
-  QQCHAT_AGENT_SERVER_TOOLS: '',
-  QQCHAT_PANEL_TOKEN: 'synthetic-web-panel-token',
+  BOTAGENT_BASE_URL: 'http://127.0.0.1:1/v1',
+  BOTAGENT_MODEL: 'mock-model',
+  BOTAGENT_QQ_ONEBOT_PROTOCOL: 'ReverseWebSocket',
+  BOTAGENT_QQ_ONEBOT_URL: `http://0.0.0.0:${wsPort}`,
+  BOTAGENT_QQ_UIN: '10001',
+  BOTAGENT_WHITELIST: '99999',
+  BOTAGENT_GROUP_INTERJECTION_PROBABILITY: '20',
+  BOTAGENT_GROUP_INTERJECTION_COOLDOWN: '30',
+  BOTAGENT_GROUP_CONTINUATION_WAIT: '3',
+  BOTAGENT_PRIVATE_CONTINUATION_WAIT: '1.5',
+  BOTAGENT_HEALTH_PORT: String(hostPort),
+  BOTAGENT_HEALTH_BIND: '127.0.0.1',
+  BOTAGENT_AGENT: '1',
+  BOTAGENT_AGENT_SERVER: '1',
+  BOTAGENT_AGENT_SERVER_URL: 'http://127.0.0.1:1/v1',
+  BOTAGENT_AGENT_SERVER_MODEL: 'mock-model',
+  BOTAGENT_AGENT_SERVER_TOOLS: '',
+  BOTAGENT_PANEL_TOKEN: 'synthetic-web-panel-token',
   BOTAGENT_ZBA_TOKEN: 'synthetic-web-admin-token',
   BOTAGENT_ZBA_READ_TOKEN: 'synthetic-web-read-token'
 }
 
 const hostEnvNoToken: Record<string, string> = {
   ...hostEnv,
-  QQCHAT_DATA_DIR: noTokenDataDir,
-  QQCHAT_ONEBOT_URL: `http://0.0.0.0:${noTokenWsPort}`,
-  QQCHAT_HEALTH_PORT: String(noTokenHostPort)
+  BOTAGENT_DATA_DIR: noTokenDataDir,
+  BOTAGENT_QQ_ONEBOT_URL: `http://0.0.0.0:${noTokenWsPort}`,
+  BOTAGENT_HEALTH_PORT: String(noTokenHostPort)
 }
 delete hostEnvNoToken.BOTAGENT_ZBA_TOKEN
 delete hostEnvNoToken.BOTAGENT_ZBA_READ_TOKEN

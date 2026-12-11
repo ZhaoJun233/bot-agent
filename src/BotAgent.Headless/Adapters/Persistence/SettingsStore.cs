@@ -365,15 +365,15 @@ public sealed partial class SettingsStore : ISettingsRepository
             _effectiveSource = effectiveSource ?? throw new ArgumentNullException(nameof(effectiveSource));
             _effect = effect ?? throw new ArgumentNullException(nameof(effect));
             var defaults = new AppSettings();
-            var modelFallback = FixedModelEnvironment("BOTAGENT_MODEL", "QQCHAT_MODEL", "OPENAI_MODEL") ?? defaults.Model;
-            _baseUrlFallback = FixedModelEnvironment("BOTAGENT_BASE_URL", "QQCHAT_BASE_URL", "OPENAI_BASE_URL")
+            var modelFallback = FixedModelEnvironment("BOTAGENT_MODEL", "OPENAI_MODEL") ?? defaults.Model;
+            _baseUrlFallback = FixedModelEnvironment("BOTAGENT_BASE_URL", "OPENAI_BASE_URL")
                 ?? defaults.ModelBaseUrl;
             _providerPlanner = new(primaryRequiresCredential, modelFallback, _baseUrlFallback);
         }
 
-        private static string? FixedModelEnvironment(string first, string second, string third)
+        private static string? FixedModelEnvironment(params string[] names)
         {
-            foreach (var name in new[] { first, second, third })
+            foreach (var name in names)
             {
                 var value = Environment.GetEnvironmentVariable(name);
                 if (!string.IsNullOrWhiteSpace(value)) return value.Trim();
@@ -476,7 +476,7 @@ public sealed partial class SettingsStore : ISettingsRepository
                 var bootstrap = _runtime.Current;
                 ModelProviderStore.UpsertMetadataInTransaction(connection, new ModelProviderDefinition("primary", 0, "Primary",
                     bootstrap.ModelBaseUrl, bootstrap.Model,
-                    string.IsNullOrWhiteSpace(bootstrap.ApiKeyOverride) ? "env:QQCHAT_API_KEY" : "secret:apiKey", true));
+                    string.IsNullOrWhiteSpace(bootstrap.ApiKeyOverride) ? "env:BOTAGENT_API_KEY" : "secret:apiKey", true));
                 fields.Add(ConfigurationFieldId.RegisteredProviders);
             }
             if (!ReadUserFacts(connection).HasStored)
@@ -543,9 +543,7 @@ public sealed partial class SettingsStore : ISettingsRepository
                 var seed = existing ?? legacy;
                 if (seed is null && !stored.HasStored)
                 {
-                    var first = Environment.GetEnvironmentVariable("BOTAGENT_FEISHU_VERIFICATION_TOKEN");
-                    seed = NormalizeVerificationToken(!string.IsNullOrWhiteSpace(first) ? first
-                        : Environment.GetEnvironmentVariable("QQCHAT_FEISHU_VERIFICATION_TOKEN"));
+                    seed = NormalizeVerificationToken(Environment.GetEnvironmentVariable("BOTAGENT_FEISHU_VERIFICATION_TOKEN"));
                 }
                 if (seed is not null)
                     StorageSecrets.SaveInTransaction(connection, WritableSecretSlot.FeishuVerificationToken, seed, serverUnixSeconds);

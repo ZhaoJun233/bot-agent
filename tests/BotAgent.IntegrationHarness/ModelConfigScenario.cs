@@ -26,16 +26,16 @@ public static partial class Program
 
         var env = new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-from-env",
-            ["QQCHAT_BASE_URL"] = openAiA.BaseUrl,
-            ["QQCHAT_MODEL"] = "model-from-env",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-from-env",
+            ["BOTAGENT_BASE_URL"] = openAiA.BaseUrl,
+            ["BOTAGENT_MODEL"] = "model-from-env",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken,
             ["BOTAGENT_ZBA_READ_TOKEN"] = SyntheticZbaReadToken,
         };

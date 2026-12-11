@@ -140,14 +140,14 @@ public sealed class WhitelistGate
     /// 收消息那道闸：它必须**按通道**选名单（<c>msg.Channel</c> 直接传进来，别包一层 ChannelOf ——
     /// 那是“从 key 前缀反推通道”的，传 "official" 进去会被判成私域）。
     /// </summary>
-    public bool AllowsMessage(QqChatMessage msg)
+    public bool AllowsMessage(InboundChatMessage msg)
         => AllowsKey(Channels.Key(
             msg.Channel,
             msg.IsGroup,
             msg.IsGroup ? msg.GroupId : msg.UserId));
 
     /// <summary>A caller must supply its authenticated source context; no instance is inferred from a key.</summary>
-    public bool AllowsMessage(PlatformContext context, QqChatMessage msg)
+    public bool AllowsMessage(PlatformContext context, InboundChatMessage msg)
         => AllowsSource(context, msg.IsGroup, msg.IsGroup ? msg.GroupId : msg.UserId);
 
     public bool AllowsSource(PlatformContext context, bool isGroup, long id)
@@ -184,7 +184,7 @@ public sealed class WhitelistGate
     }
 
     /// <summary>
-    /// 群/私聊是否在白名单里（戳一戳事件没有 QqChatMessage，只能单拎一个判据）。
+    /// 群/私聊是否在白名单里（戳一戳事件没有 InboundChatMessage，只能单拎一个判据）。
     /// 两边**各用各的名单**（管理员 2026-09-18：“私聊白名单和群聊白名单两个框分开”）：以前只比数字，
     /// 所以把一个 QQ 号填进去，连“同号的群”也一起放行了。
     /// </summary>

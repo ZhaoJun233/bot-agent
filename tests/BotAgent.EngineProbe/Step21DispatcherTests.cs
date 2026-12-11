@@ -25,7 +25,7 @@ internal static class Step21DispatcherTests
         ReplyPipelineCtorBudgetTests();
     }
 
-    private static QqChatMessage Msg(string text, bool allowsCommands = true, string? envelopeText = null)
+    private static InboundChatMessage Msg(string text, bool allowsCommands = true, string? envelopeText = null)
     {
         PlatformInboundEnvelope? env = null;
         if (envelopeText is not null)
@@ -38,7 +38,7 @@ internal static class Step21DispatcherTests
                 new PlatformMessageOrigin(driver, msgRef),
                 new InboundMessage(msgRef, sender, "群友A", envelopeText, DateTimeOffset.UtcNow));
         }
-        return new QqChatMessage(100, true, 20001, 10001, "群友A", text, DateTimeOffset.UtcNow, false)
+        return new InboundChatMessage(100, true, 20001, 10001, "群友A", text, DateTimeOffset.UtcNow, false)
         {
             AllowsCommands = allowsCommands,
             Envelope = env,

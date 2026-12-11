@@ -4,12 +4,12 @@ namespace BotAgent.Services;
 
 /// <summary>
 /// 应用路径中心（headless / 跨平台）。
-/// 优先级：QQCHAT_DATA_DIR 环境变量 → 工作区 ./runtime → /data（容器默认挂载点）→ 用户数据目录。
+/// 优先级：BOTAGENT_DATA_DIR 环境变量 → 工作区 ./runtime → /data（容器默认挂载点）→ 用户数据目录。
 /// </summary>
 public static class AppPaths
 {
     /// <summary>运行时根：数据/日志统一放这里（容器内建议挂载为卷）。</summary>
-    public static string RuntimeRoot { get; }
+    public static string RuntimeRoot => Initialized.Root;
 
     /// <summary>日志目录：{RuntimeRoot}/logs</summary>
     public static string LogsDir => Path.Combine(RuntimeRoot, "logs");
@@ -20,40 +20,36 @@ public static class AppPaths
     /// <summary>设置文件：{DataDir}/settings.json</summary>
     public static string SettingsFile => Path.Combine(DataDir, "settings.json");
 
-    static AppPaths()
+    private static class Initialized
     {
-        RuntimeRoot = ResolveRuntimeRoot();
-        EnsureDirectories();
+        internal static readonly string Root = PeekRuntimeRoot();
+
+        static Initialized()
+        {
+            Directory.CreateDirectory(Path.Combine(Root, "logs"));
+            Directory.CreateDirectory(Path.Combine(Root, "data"));
+        }
     }
 
-    private static string ResolveRuntimeRoot()
+    internal static string PeekRuntimeRoot()
     {
-        // 1) 显式指定（容器 / systemd 推荐，新中立变量优先）
         var configured = Environment.GetEnvironmentVariable("BOTAGENT_DATA_DIR");
-        if (string.IsNullOrWhiteSpace(configured))
-        {
-            configured = Environment.GetEnvironmentVariable("QQCHAT_DATA_DIR");
-        }
-
         if (!string.IsNullOrWhiteSpace(configured))
         {
             return Path.GetFullPath(configured.Trim());
         }
 
-        // 2) 工作区：从程序所在目录向上找 runtime/ 或 .git（开发环境）
         var workspace = FindWorkspaceRoot();
         if (workspace is not null)
         {
             return Path.Combine(workspace, "runtime");
         }
 
-        // 3) 容器约定：/data 存在且可写
-        if (Directory.Exists("/data") && IsWritable("/data"))
+        if (Directory.Exists("/data"))
         {
             return "/data";
         }
 
-        // 4) 兜底：当前工作目录下 runtime
         return Path.Combine(Directory.GetCurrentDirectory(), "runtime");
     }
 
@@ -79,33 +75,5 @@ public static class AppPaths
         }
 
         return null;
-    }
-
-    private static bool IsWritable(string dir)
-    {
-        try
-        {
-            var probe = Path.Combine(dir, ".write-probe");
-            File.WriteAllText(probe, string.Empty);
-            File.Delete(probe);
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private static void EnsureDirectories()
-    {
-        try
-        {
-            Directory.CreateDirectory(LogsDir);
-            Directory.CreateDirectory(DataDir);
-        }
-        catch
-        {
-            // 忽略：由上层在使用时报告
-        }
     }
 }

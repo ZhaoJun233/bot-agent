@@ -146,8 +146,8 @@ internal static class Phase2CapabilitiesSecurityTests
     {
         var box = new SettingsBox(new AppSettings { AgentMaskSensitive = false });
         var registry = new ConversationRegistry(new EmptyConversationRepo(), box, new MinimalChatSource(), _ => true, _ => { });
-        var convA = registry.GetOrCreate(new QqChatMessage(1, true, 20001, 10001, "群友A", "init", DateTimeOffset.UtcNow, true))!;
-        var convB = registry.GetOrCreate(new QqChatMessage(2, true, 20003, 10002, "群友C", "initB", DateTimeOffset.UtcNow, true))!;
+        var convA = registry.GetOrCreate(new InboundChatMessage(1, true, 20001, 10001, "群友A", "init", DateTimeOffset.UtcNow, true))!;
+        var convB = registry.GetOrCreate(new InboundChatMessage(2, true, 20003, 10002, "群友C", "initB", DateTimeOffset.UtcNow, true))!;
 
         var now = DateTimeOffset.UtcNow;
         convA.Append(new ChatMessage { Role = MessageRole.Peer, SenderName = "群友A", SenderId = 20001, Text = "保留的有效讨论：周五发版", Timestamp = now.AddMinutes(-5) });
@@ -293,7 +293,7 @@ internal static class Phase2CapabilitiesSecurityTests
         var code = approvals.PendingApprovals()[0].RequestId;
 
         // Surface 1: ApprovalUseCase.HandleCommand + ReplyInboundGates block AllowsCommands = false
-        var derivedApprove = new QqChatMessage(201, true, 20001, 10001, "群友A", $"同意 {code}", DateTimeOffset.UtcNow, true, SenderRole: "owner")
+        var derivedApprove = new InboundChatMessage(201, true, 20001, 10001, "群友A", $"同意 {code}", DateTimeOffset.UtcNow, true, SenderRole: "owner")
         {
             AllowsCommands = false
         };
@@ -310,7 +310,7 @@ internal static class Phase2CapabilitiesSecurityTests
         var spyAgent = new SpyAgentCommandService();
         var source = new MinimalChatSource();
         var registry = new ConversationRegistry(new EmptyConversationRepo(), box, source, _ => true, _ => { });
-        var seedConv = registry.GetOrCreate(new QqChatMessage(300, true, 20001, 10001, "群友A", "seed", DateTimeOffset.UtcNow, false))!;
+        var seedConv = registry.GetOrCreate(new InboundChatMessage(300, true, 20001, 10001, "群友A", "seed", DateTimeOffset.UtcNow, false))!;
         seedConv.HistoryLoaded = true;
         var pm = new PluginManager(_ => { });
         pm.Register(new SyntheticPresetRegistration("preset.feature.profiles", "synthetic profiles"), defaultEnabled: false);
@@ -340,11 +340,11 @@ internal static class Phase2CapabilitiesSecurityTests
                 }),
             ]));
 
-        memoryPipeline.HandleInbound(new QqChatMessage(301, true, 20001, 10001, "群友A", "//status", DateTimeOffset.UtcNow, false)
+        memoryPipeline.HandleInbound(new InboundChatMessage(301, true, 20001, 10001, "群友A", "//status", DateTimeOffset.UtcNow, false)
         {
             AllowsCommands = false
         });
-        memoryPipeline.HandleInbound(new QqChatMessage(304, true, 20001, 10001, "群友A", "/remember secret", DateTimeOffset.UtcNow, false)
+        memoryPipeline.HandleInbound(new InboundChatMessage(304, true, 20001, 10001, "群友A", "/remember secret", DateTimeOffset.UtcNow, false)
         {
             AllowsCommands = false
         });
@@ -353,7 +353,7 @@ internal static class Phase2CapabilitiesSecurityTests
         check(spyAgent.ExplicitCalls == 0 && memoryCmdHits == 0 && !appendedDerived.AllowsCommands,
             "security surface 2: AllowsCommands=false blocks explicit // command and memoryCommand and persists AllowsCommands=false on ChatMessage");
 
-        memoryPipeline.HandleInbound(new QqChatMessage(305, true, 20001, 10001, "群友A", "//status", DateTimeOffset.UtcNow, false)
+        memoryPipeline.HandleInbound(new InboundChatMessage(305, true, 20001, 10001, "群友A", "//status", DateTimeOffset.UtcNow, false)
         {
             AllowsCommands = true
         });
@@ -546,12 +546,12 @@ internal static class Phase2CapabilitiesSecurityTests
         public Task<HttpResponseMessage> PostAsync(string url, HttpContent content, CancellationToken ct = default) => throw new NotSupportedException();
     }
 
-    private sealed class MinimalChatSource : IQqChatSource
+    private sealed class MinimalChatSource : IChatChannelSource
     {
         public bool IsConnected => true;
-        public event Action<QqChatMessage>? MessageReceived { add { } remove { } }
-        public event Action<QqPokeEvent>? Poked { add { } remove { } }
-        public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+        public event Action<InboundChatMessage>? MessageReceived { add { } remove { } }
+        public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
+        public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
         public event Action<bool>? ConnectionChanged { add { } remove { } }
         public Task<SendResult> SendTextAsync(bool isGroup, long targetId, string text, CancellationToken ct = default, long? replyToMessageId = null, bool directAddress = false)
             => Task.FromResult(new SendResult(true, 1));
@@ -617,7 +617,7 @@ internal static class Phase2CapabilitiesSecurityTests
             payload = string.Empty;
             return false;
         }
-        public Task RunCommandSafeAsync(BotConversation conversation, QqChatMessage message, string payload)
+        public Task RunCommandSafeAsync(BotConversation conversation, InboundChatMessage message, string payload)
         {
             Interlocked.Increment(ref ExplicitCalls);
             return Task.CompletedTask;

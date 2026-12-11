@@ -27,8 +27,8 @@ internal static class PhaseDWakeStorageTests
             "SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='agent_wake_batches';");
         var trigCount = StorageDatabase.Scalar<long>(
             "SELECT COUNT(1) FROM sqlite_master WHERE type='trigger' AND name='trg_agent_wake_no_subagent';");
-        check(userVersion == 19 && epTable == 1 && batchTable == 1 && trigCount == 1,
-            "v19 upgrades SQLite cleanly with agent_wake_endpoints, agent_wake_batches, and trg_agent_wake_no_subagent");
+        check(userVersion == 20 && epTable == 1 && batchTable == 1 && trigCount == 1,
+            "v20 upgrades SQLite cleanly with agent_wake_endpoints, agent_wake_batches, and trg_agent_wake_no_subagent");
 
         var now = new DateTimeOffset(2026, 12, 5, 14, 0, 0, TimeSpan.Zero);
         var sessions = new StorageSessionRepo();

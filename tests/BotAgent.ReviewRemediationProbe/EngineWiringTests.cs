@@ -249,12 +249,12 @@ internal static class EngineWiringTests
 
         var msg = kind switch
         {
-            "music" => new QqChatMessage(40004, false, 10001, 0, "synthetic", "synthetic",
+            "music" => new InboundChatMessage(40004, false, 10001, 0, "synthetic", "synthetic",
                 DateTimeOffset.UnixEpoch, false,
                 MusicShares: new[] { new MusicShare("netease", "10001", "synthetic") }),
-            "link" => new QqChatMessage(40004, false, 10001, 0, "synthetic",
+            "link" => new InboundChatMessage(40004, false, 10001, 0, "synthetic",
                 "https://example.com/synthetic", DateTimeOffset.UnixEpoch, false),
-            _ => new QqChatMessage(40004, true, 10001, 10001, "synthetic", "synthetic",
+            _ => new InboundChatMessage(40004, true, 10001, 10001, "synthetic", "synthetic",
                 DateTimeOffset.UnixEpoch, false,
                 ImageUrls: new[] { "https://example.com/synthetic.png" }),
         };
@@ -358,7 +358,7 @@ internal static class EngineWiringTests
             .GetField("_historyRequested", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(pipeline)!;
         history.TryAdd(conversation.SourceKey, 0);
 
-        var msg = new QqChatMessage(40004, true, 10001, 10001, "synthetic", "synthetic",
+        var msg = new InboundChatMessage(40004, true, 10001, 10001, "synthetic", "synthetic",
             DateTimeOffset.UnixEpoch, false,
             ImageUrls: new[] { "https://example.com/first.png", "https://example.com/second.png" });
 
@@ -488,7 +488,7 @@ internal static class EngineWiringTests
         var repository = DispatchProxy.Create<IStickerRepository, ManualStickerRepositoryProxy>();
         var model = DispatchProxy.Create<IModelClient, ManualStickerModelProxy>();
         var counted = (ManualStickerModelProxy)(object)model;
-        var source = DispatchProxy.Create<IQqChatSource, ManualStickerSourceProxy>();
+        var source = DispatchProxy.Create<IChatChannelSource, ManualStickerSourceProxy>();
         var countedSource = (ManualStickerSourceProxy)(object)source;
 
         using var stickers = new StickerService(repository, model, source, box, _ => { });
@@ -524,7 +524,7 @@ internal static class EngineWiringTests
         var repository = DispatchProxy.Create<IStickerRepository, ManualStickerRepositoryProxy>();
         var model = DispatchProxy.Create<IModelClient, ManualStickerModelProxy>();
         var counted = (ManualStickerModelProxy)(object)model;
-        var source = DispatchProxy.Create<IQqChatSource, ManualStickerSourceProxy>();
+        var source = DispatchProxy.Create<IChatChannelSource, ManualStickerSourceProxy>();
         var countedSource = (ManualStickerSourceProxy)(object)source;
         counted.HoldFirstDownload = true;
 
@@ -652,7 +652,7 @@ internal static class EngineWiringTests
     // ── R3：后台作业必须显式捕获/恢复来源租约，不能回退到通道默认源 ──
     private static async Task QueuedSourceLeaseTests(Action<bool, string> check)
     {
-        using var router = new ChannelRouter(new IQqChatSource[] { new FakeSource() });
+        using var router = new ChannelRouter(new IChatChannelSource[] { new FakeSource() });
         var enqueue = typeof(ReplyPipeline).GetMethod("QueueBackground", BindingFlags.Instance | BindingFlags.NonPublic)!;
 
         // 缺少租约 + 已接路由器：拒绝启动，而不是让工作落到通道默认源。
@@ -768,7 +768,7 @@ internal static class EngineWiringTests
     private static object Component(ReplyPipeline pipeline, string field)
         => typeof(ReplyPipeline).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(pipeline)!;
 
-    private static ReplyPipeline NewBarePipeline(BackgroundEvaluatorQueue background, IQqChatSource source)
+    private static ReplyPipeline NewBarePipeline(BackgroundEvaluatorQueue background, IChatChannelSource source)
     {
         // Real construction initializes epoch ownership used by asynchronous quote enrichment.
         return new ReplyPipeline(new SettingsBox(new AppSettings()), source, null!, null!, null!, null!, null!, null!, null!,
@@ -942,13 +942,13 @@ internal static class EngineWiringTests
         public Task<bool> SetGroupLeaveAsync(long groupId, bool dismiss, CancellationToken ct = default) => Task.FromResult(true);
     }
 
-    private sealed class FakeSource : IQqChatSource
+    private sealed class FakeSource : IChatChannelSource
     {
         public int VoiceCalls;
         public int MessageInfoCalls;
-        public event Action<QqChatMessage>? MessageReceived { add { } remove { } }
-        public event Action<QqPokeEvent>? Poked { add { } remove { } }
-        public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+        public event Action<InboundChatMessage>? MessageReceived { add { } remove { } }
+        public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
+        public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
         public event Action<bool>? ConnectionChanged { add { } remove { } }
 
         public bool IsConnected => true;
@@ -1135,7 +1135,7 @@ public class ManualStickerSourceProxy : DispatchProxy
 
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
-        if (targetMethod?.Name == nameof(IQqChatSource.FetchCustomFacesAsync))
+        if (targetMethod?.Name == nameof(IChatChannelSource.FetchCustomFacesAsync))
         {
             Interlocked.Increment(ref Fetches);
             return Task.FromResult(new List<string>

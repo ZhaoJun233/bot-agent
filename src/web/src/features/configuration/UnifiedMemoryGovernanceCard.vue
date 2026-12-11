@@ -152,47 +152,48 @@ defineExpose({ reload: load })
   margin-bottom: var(--space-4, 1rem);
 }
 .umem-sub {
-  margin: 0.25rem 0 0;
-  color: var(--text-muted, #64748b);
-  font-size: 0.875rem;
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
 }
 .umem-actions {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 8px;
 }
 .umem-metrics {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 0.75rem;
-  margin: 0.75rem 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 12px;
+  margin: 12px 0;
 }
 .umem-metric {
-  padding: 0.625rem 0.75rem;
-  border: 1px solid var(--border, #e2e8f0);
-  border-radius: var(--radius, 8px);
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
 }
 .umem-metric dt {
-  font-size: 0.75rem;
-  color: var(--text-muted, #64748b);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
 }
 .umem-metric dd {
-  margin: 0.25rem 0 0;
-  font-size: 1.125rem;
+  margin: 4px 0 0;
+  font-size: var(--text-lg);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 .umem-rules {
-  margin: 0.5rem 0 0;
-  padding-left: 1.25rem;
-  font-size: 0.8125rem;
-  color: var(--text-muted, #64748b);
+  margin: 8px 0 0;
+  padding-left: 20px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
 }
 .umem-err {
-  color: var(--bad, #b91c1c);
-  font-size: 0.875rem;
+  color: var(--bad-text);
+  font-size: var(--text-sm);
 }
 .umem-empty {
-  color: var(--text-muted, #64748b);
-  font-size: 0.875rem;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
 }
 </style>

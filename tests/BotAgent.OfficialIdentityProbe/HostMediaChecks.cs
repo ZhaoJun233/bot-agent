@@ -7,7 +7,7 @@ using BotAgent.Services.OneBot;
 internal static class HostMediaChecks
 {
     private static void Require(bool value, string reason) { if (!value) throw new InvalidOperationException(reason); }
-    private static PlatformSourceLease Lease(ChannelRouter router, IQqChatSource source, Func<bool>? current = null)
+    private static PlatformSourceLease Lease(ChannelRouter router, IChatChannelSource source, Func<bool>? current = null)
         => new(router, source, new(new(PlatformId.QqOfficial, AccountScope.Legacy, "synthetic-host-media"), null),
             CancellationToken.None, current ?? (() => true));
     public static async Task RunAsync(Func<string, Func<Task>, Task> test)
@@ -27,7 +27,7 @@ internal static class HostMediaChecks
         });
         await test("host router preserves media receipts without calling boolean wrappers", async () =>
         {
-            var source = DispatchProxy.Create<IQqChatSource, MediaSource>(); var fake = (MediaSource)(object)source;
+            var source = DispatchProxy.Create<IChatChannelSource, MediaSource>(); var fake = (MediaSource)(object)source;
             using var router = new ChannelRouter(new[] { source });
             foreach (var delivery in new[] { DeliveryResult.Unknown("synthetic_unknown"), DeliveryResult.Throttled(7),
                 DeliveryResult.Rejected("synthetic_denied"), DeliveryResult.Degraded("10002", "synthetic_media"), DeliveryResult.Ok("10002") })
@@ -35,26 +35,26 @@ internal static class HostMediaChecks
                 fake.Result = new(delivery.IsSuccess) { Delivery = delivery };
                 Require(await router.SendImageWithReceiptAsync(true, Channels.AliasBase + 1, new byte[] { 1 }) == fake.Result, "image receipt changed");
                 Require(await router.SendVoiceWithReceiptAsync(true, Channels.AliasBase + 1, "https://example.com/synthetic") == fake.Result, "voice receipt changed");
-                Require(await ((IQqChatSource)router).SendMusicWithReceiptAsync(true, Channels.AliasBase + 1, "163", "10001") == fake.Result, "music receipt changed");
+                Require(await ((IChatChannelSource)router).SendMusicWithReceiptAsync(true, Channels.AliasBase + 1, "163", "10001") == fake.Result, "music receipt changed");
             }
             Require(fake.Calls == 15, "unexpected media dispatch count");
         });
         await test("host media receipt path retains source lifetime and owner gates", async () =>
         {
-            var source = DispatchProxy.Create<IQqChatSource, MediaSource>(); var fake = (MediaSource)(object)source;
+            var source = DispatchProxy.Create<IChatChannelSource, MediaSource>(); var fake = (MediaSource)(object)source;
             using var router = new ChannelRouter(new[] { source }); using var foreign = new ChannelRouter(new[] { source });
             foreach (var lease in new[] { Lease(router, source, () => false), Lease(foreign, source) })
             using (PlatformSourceExecution.Enter(lease))
             {
                 Require(!(await router.SendImageWithReceiptAsync(true, Channels.AliasBase + 1, new byte[] { 1 })).Ok, "retired image source admitted");
                 Require(!(await router.SendVoiceWithReceiptAsync(true, Channels.AliasBase + 1, "https://example.com/synthetic")).Ok, "retired voice source admitted");
-                Require(!(await ((IQqChatSource)router).SendMusicWithReceiptAsync(true, Channels.AliasBase + 1, "163", "10001")).Ok, "retired music source admitted");
+                Require(!(await ((IChatChannelSource)router).SendMusicWithReceiptAsync(true, Channels.AliasBase + 1, "163", "10001")).Ok, "retired music source admitted");
             }
             Require(fake.Calls == 0, "blocked source reached media transport");
         });
         await test("host media receipt path retains outbound feature authorization", async () =>
         {
-            var source = DispatchProxy.Create<IQqChatSource, MediaSource>(); var fake = (MediaSource)(object)source;
+            var source = DispatchProxy.Create<IChatChannelSource, MediaSource>(); var fake = (MediaSource)(object)source;
             using var router = new ChannelRouter(new[] { source });
             var features = new List<string>();
             Func<PlatformContext, bool, long, string, bool> deny = (_, _, _, feature) => { features.Add(feature); return false; };
@@ -62,7 +62,7 @@ internal static class HostMediaChecks
             using var scope = PlatformSourceExecution.Enter(Lease(router, source));
             Require(!(await router.SendImageWithReceiptAsync(true, Channels.AliasBase + 1, new byte[] { 1 })).Ok, "image authorization bypassed");
             Require(!(await router.SendVoiceWithReceiptAsync(true, Channels.AliasBase + 1, "https://example.com/synthetic")).Ok, "voice authorization bypassed");
-            Require(!(await ((IQqChatSource)router).SendMusicWithReceiptAsync(true, Channels.AliasBase + 1, "163", "10001")).Ok, "music authorization bypassed");
+            Require(!(await ((IChatChannelSource)router).SendMusicWithReceiptAsync(true, Channels.AliasBase + 1, "163", "10001")).Ok, "music authorization bypassed");
             Require(fake.Calls == 0 && features.SequenceEqual(new[] { "image", "voice", "music" }), "media feature gates changed");
         });
     }

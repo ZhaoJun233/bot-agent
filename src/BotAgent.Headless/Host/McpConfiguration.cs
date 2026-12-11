@@ -57,13 +57,13 @@ internal static class McpConfiguration
         BotAgent.Services.Plugins.PluginManager? plugins)
     {
         IMcpToolSource Combine(IMcpToolSource source) => packages is null ? source : new BotAgent.Adapters.Plugins.CompositePackageToolSource(source, packages);
-        if (!On(EnvironmentAliases.Get("BOTAGENT_MCP_ENABLED")))
+        if (!On(EnvironmentSelector.FirstNonEmpty("BOTAGENT_MCP_ENABLED")))
         {
             return new McpWiring(new McpToolUseCase(Combine(NullMcpToolSource.Instance), audit, log, plugins: plugins), null);
         }
 
-        var allowPrivate = On(EnvironmentAliases.Get("BOTAGENT_MCP_ALLOW_PRIVATE"));
-        var raw = EnvironmentAliases.Get("BOTAGENT_MCP_SERVERS");
+        var allowPrivate = On(EnvironmentSelector.FirstNonEmpty("BOTAGENT_MCP_ALLOW_PRIVATE"));
+        var raw = EnvironmentSelector.FirstNonEmpty("BOTAGENT_MCP_SERVERS");
         var servers = Parse(raw, secrets, allowPrivate, log);
         if (servers.Count == 0)
         {
@@ -85,7 +85,7 @@ internal static class McpConfiguration
         BotAgent.Services.Plugins.PluginManager? plugins,
         StorageMcpStore store)
     {
-        var allowPrivate = On(EnvironmentAliases.Get("BOTAGENT_MCP_ALLOW_PRIVATE"));
+        var allowPrivate = On(EnvironmentSelector.FirstNonEmpty("BOTAGENT_MCP_ALLOW_PRIVATE"));
         var http = new HttpFetcher(Timeout.InfiniteTimeSpan, log, "mcp",
             allowAutoRedirect: false, rejectPrivateDestinations: !allowPrivate, rejectLinkLocalWhenPrivate: allowPrivate);
         var reloadGate = new SemaphoreSlim(1, 1);
@@ -102,8 +102,8 @@ internal static class McpConfiguration
         }
 
         List<McpServerOptions> ReadEnvServers()
-            => On(EnvironmentAliases.Get("BOTAGENT_MCP_ENABLED"))
-                ? Parse(EnvironmentAliases.Get("BOTAGENT_MCP_SERVERS"), secrets, allowPrivate, log)
+            => On(EnvironmentSelector.FirstNonEmpty("BOTAGENT_MCP_ENABLED"))
+                ? Parse(EnvironmentSelector.FirstNonEmpty("BOTAGENT_MCP_SERVERS"), secrets, allowPrivate, log)
                 : new List<McpServerOptions>();
 
         IMcpToolSource BuildEffectiveSource()

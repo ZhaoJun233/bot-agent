@@ -115,6 +115,21 @@ function nodeTone(status: string): 'ok' | 'warn' | 'bad' | 'neutral' {
   return 'warn'
 }
 
+const nodeStatusLabels: Record<string, string> = {
+  ok: '正常',
+  success: '正常',
+  done: '正常',
+  completed: '正常',
+  failed: '失败',
+  error: '失败',
+  skipped: '已跳过',
+  cancelled: '已取消'
+}
+
+function nodeStatusLabel(status: string): string {
+  return nodeStatusLabels[status.toLowerCase()] ?? (status || '未知')
+}
+
 function openTraceDetail(trace: ZbaTraceSummary, event?: Event): void {
   selectedTrigger.value = event?.currentTarget instanceof HTMLElement ? event.currentTarget : null
   selectedTrace.value = trace
@@ -255,7 +270,7 @@ defineExpose({ reload })
             <h2 id="traces-list-title">最近轮次</h2>
             <p>点击「节点明细」可查看该轮每个执行节点的耗时、工具与状态。</p>
           </div>
-          <p v-if="items.length > 0" class="muted" data-testid="traces-count">共 {{ visibleItems.length }} / {{ items.length }} 轮</p>
+          <p v-if="items.length > 0" class="muted tabular-nums" data-testid="traces-count">共 {{ visibleItems.length }} / {{ items.length }} 轮</p>
         </div>
 
         <UiTabs
@@ -280,12 +295,12 @@ defineExpose({ reload })
               <tr>
                 <th scope="col">时间</th>
                 <th scope="col">结果</th>
-                <th scope="col">总耗时</th>
-                <th scope="col">输入 Token</th>
-                <th scope="col">输出 Token</th>
-                <th scope="col">缓存命中</th>
-                <th scope="col">缓存写入</th>
-                <th scope="col">回退</th>
+                <th scope="col" class="traces-num">总耗时</th>
+                <th scope="col" class="traces-num">输入 Token</th>
+                <th scope="col" class="traces-num">输出 Token</th>
+                <th scope="col" class="traces-num">缓存命中</th>
+                <th scope="col" class="traces-num">缓存写入</th>
+                <th scope="col" class="traces-num">回退</th>
                 <th scope="col">节点</th>
               </tr>
             </thead>
@@ -293,21 +308,21 @@ defineExpose({ reload })
               <tr v-for="trace in visibleItems" :key="trace.runId" data-testid="trace-row">
                 <td><time :datetime="trace.startedAt" :title="timeTitle(trace.startedAt)">{{ relativeTime(trace.startedAt) }}</time></td>
                 <td><StatusBadge :tone="outcomeTone(trace.outcome)" :label="outcomeName(trace.outcome)" dot /></td>
-                <td class="mono">{{ formatMs(trace.totalMs) }}</td>
-                <td class="mono">{{ formatCount(trace.promptTokens) }}</td>
-                <td class="mono">{{ formatCount(trace.completionTokens) }}</td>
-                <td class="mono">
+                <td class="mono traces-num">{{ formatMs(trace.totalMs) }}</td>
+                <td class="mono traces-num">{{ formatCount(trace.promptTokens) }}</td>
+                <td class="mono traces-num">{{ formatCount(trace.completionTokens) }}</td>
+                <td class="mono traces-num">
                   <span v-if="cacheUnknown(trace)" class="trace-unknown" data-testid="trace-cache-unknown">未知</span>
                   <template v-else>
                     <span data-testid="trace-cache-hit">{{ formatCount(trace.cachedPromptTokens) }}</span>
                     <span class="hit-rate"> ({{ cacheHitRate(trace) }})</span>
                   </template>
                 </td>
-                <td class="mono">
+                <td class="mono traces-num">
                   <span v-if="trace.cacheWriteTokens === null || trace.cacheWriteTokens === undefined" class="trace-unknown">未知</span>
                   <span v-else data-testid="trace-cache-write">{{ formatCount(trace.cacheWriteTokens) }}</span>
                 </td>
-                <td class="mono">{{ formatCount(trace.fallbackHops) }}</td>
+                <td class="mono traces-num">{{ formatCount(trace.fallbackHops) }}</td>
                 <td>
                   <button
                     type="button"
@@ -355,7 +370,7 @@ defineExpose({ reload })
           <li v-for="(node, idx) in selectedTrace.nodes" :key="idx" class="node-item">
             <div class="node-head">
               <strong>{{ node.kind }}<template v-if="node.toolId"> · <code class="mono">{{ node.toolId }}</code></template></strong>
-              <StatusBadge :tone="nodeTone(node.status)" :label="node.status" />
+              <StatusBadge :tone="nodeTone(node.status)" :label="nodeStatusLabel(node.status)" />
             </div>
             <div class="node-meta mono">
               <span>耗时 {{ formatMs(node.durationMs) }}</span>
@@ -377,24 +392,25 @@ defineExpose({ reload })
 .traces-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .traces-limit select { min-height: 36px; font-size: var(--text-sm); }
 .traces-panel { display: flex; flex-direction: column; gap: 14px; }
-.traces-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.traces-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 12px; }
 .traces-kpi { display: grid; gap: 5px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-muted); }
 .traces-kpi > span { font-size: var(--text-xs); color: var(--text-soft); font-weight: 500; }
-.traces-kpi > strong { font: 600 1.375rem/1.2 var(--font-display); letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.traces-kpi > strong { font: 600 1.375rem/1.2 var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; overflow-wrap: anywhere; }
 .traces-kpi > p { margin: 0; font-size: var(--text-xs); color: var(--text-muted); }
 .traces-kpi--unknown { border-color: var(--border); background: var(--warn-bg); }
 .traces-kpi--unknown > span, .traces-kpi--unknown > p, .traces-kpi--unknown > strong { color: var(--warn-text); }
 .traces-table-wrap { overflow-x: auto; }
 .traces-table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
-.traces-table th { padding: 10px 14px 10px 0; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; background: transparent; }
-.traces-table td { padding: 11px 14px 11px 0; border-bottom: 1px solid var(--border-subtle); white-space: nowrap; }
+.traces-table th { padding: 10px 14px 10px 0; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; background: transparent; font-variant-numeric: tabular-nums; }
+.traces-table td { padding: 11px 14px 11px 0; border-bottom: 1px solid var(--border-subtle); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.traces-table th.traces-num, .traces-table td.traces-num { text-align: right; font-variant-numeric: tabular-nums; }
 .traces-table tbody tr:last-child td { border-bottom: 0; }
 .trace-unknown, .hit-rate { color: var(--text-soft); font-size: var(--text-xs); }
 .traces-foot { margin: 0; color: var(--text-soft); font-size: var(--text-xs); line-height: 1.65; }
 .trace-drawer-body { display: grid; gap: 16px; }
 .trace-drawer-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin: 0; padding: 12px 14px; border-radius: var(--radius); background: var(--surface-muted); }
 .trace-drawer-meta dt { font-size: var(--text-xs); color: var(--text-soft); }
-.trace-drawer-meta dd { margin: 3px 0 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
+.trace-drawer-meta dd { margin: 3px 0 0; font-size: var(--text-sm); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .nodes-heading { margin: 4px 0 0; font-size: var(--text-md); font-weight: 600; }
 .node-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
 .node-item { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); display: grid; gap: 6px; }

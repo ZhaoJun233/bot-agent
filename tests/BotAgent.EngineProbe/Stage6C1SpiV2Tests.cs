@@ -159,7 +159,7 @@ internal static class Stage6C1SpiV2Tests
             var bridge = new PluginCommandBridge(manager, (_, text) => replies.Add(text), logs.Add);
             var dispatcher = new InboundCommandDispatcher([bridge]);
 
-            var blockedCmd = new QqChatMessage(1, true, 20001, 10001, "群友A", "/broken test", new DateTimeOffset(2026, 12, 3, 12, 0, 0, TimeSpan.Zero), false)
+            var blockedCmd = new InboundChatMessage(1, true, 20001, 10001, "群友A", "/broken test", new DateTimeOffset(2026, 12, 3, 12, 0, 0, TimeSpan.Zero), false)
             {
                 AllowsCommands = false,
                 SenderRole = "admin"
@@ -363,16 +363,16 @@ internal static class Stage6C1SpiV2Tests
                     SendPluginEventReply: (_, r) => eventReplies.Add(r)));
 
             // 3a. Non-whitelisted message must NEVER reach PluginEventDispatcher
-            pipeline.HandleInbound(new QqChatMessage(10, true, 20001, 10002, "外群", "hello", fakeClock.UtcNow, true));
+            pipeline.HandleInbound(new InboundChatMessage(10, true, 20001, 10002, "外群", "hello", fakeClock.UtcNow, true));
             Ensure(eventReplies.Count == 0, "Non-whitelisted message must not reach PluginEventDispatcher");
 
             // 3b. Whitelisted message reaches authorized PluginEventDispatcher with MessageText redacted, can emit reply + suppress default reply
-            pipeline.HandleInbound(new QqChatMessage(11, true, 29999, 10001, "群友B", "trigger suppress", fakeClock.UtcNow, true));
+            pipeline.HandleInbound(new InboundChatMessage(11, true, 29999, 10001, "群友B", "trigger suppress", fakeClock.UtcNow, true));
             Ensure(eventReplies.SequenceEqual(["event-ack:redacted"]),
                 "Whitelisted message must dispatch to events.metadata-authorized plugin with redacted MessageText and emit safe reply");
 
             // 3c. TurnContext escaping + host priority before plugin + ITurnDeliveryContributor blocking vs allowing text delivery
-            var conv = registry.GetOrCreate(new QqChatMessage(12, true, 20001, 10001, "群友A", "hello", fakeClock.UtcNow, true))!;
+            var conv = registry.GetOrCreate(new InboundChatMessage(12, true, 20001, 10001, "群友A", "hello", fakeClock.UtcNow, true))!;
             conv.HistoryLoaded = true;
             conv.Append(new ChatMessage { QqMessageId = 12, Role = MessageRole.Peer, SenderId = 20001, SenderName = "群友A", Text = "hello", DirectToBot = true, MentionedBot = true, Timestamp = fakeClock.UtcNow });
             var genMethod = typeof(ReplyPipeline).GetMethod("GenerateReplyAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -538,13 +538,13 @@ internal static class Stage6C1SpiV2Tests
         public bool IsChatEnabled(string? channel) => true;
     }
 
-    private sealed class RecordingQqSource : IQqChatSource
+    private sealed class RecordingQqSource : IChatChannelSource
     {
         public List<string> SentTexts { get; } = [];
         public bool IsConnected => true;
-        public event Action<QqChatMessage>? MessageReceived { add { } remove { } }
-        public event Action<QqPokeEvent>? Poked { add { } remove { } }
-        public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+        public event Action<InboundChatMessage>? MessageReceived { add { } remove { } }
+        public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
+        public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
         public event Action<bool>? ConnectionChanged { add { } remove { } }
         public Task<SendResult> SendTextAsync(bool isGroup, long targetId, string text, CancellationToken ct = default, long? replyToMessageId = null, bool directAddress = false)
         { SentTexts.Add(text); return Task.FromResult(new SendResult(true, SentTexts.Count)); }

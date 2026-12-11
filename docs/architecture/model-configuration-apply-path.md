@@ -32,7 +32,7 @@
 
 | 字段 | 级别 | 为什么 |
 | --- | --- | --- |
-| API Key / 凭据来源（`env:QQCHAT_API_KEY` ↔ `secret:apiKey` ↔ `model:<key>`） | **请求级 · 热** | 密钥每请求现取；换来源不改变任何结构 |
+| API Key / 凭据来源（`env:BOTAGENT_API_KEY` ↔ `secret:apiKey` ↔ `model:<key>`） | **请求级 · 热** | 密钥每请求现取；换来源不改变任何结构 |
 | Base URL、模型名（含 primary 的标量覆盖） | **请求级 · 热** | 只是拼 URL 与请求体 |
 | 采样参数、思考档位、快速回复档位 | **请求级 · 热** | 请求体字段 |
 | 协议（`ModelProtocol`）、`Options` | **候选表热重建** | 保存后模型投影步重建候选；运行请求仍核对当前行与已采用快照 |
@@ -45,7 +45,7 @@
 - `SettingsHotReload.RequiresRestart`（`src/BotAgent.Headless/Services/Settings/SettingsHotReload.cs`）明确排除供应商启用、优先级、地址、模型、协议、选项与密钥来源；其他装配级字段仍遵循各自 FieldEffect。
 
 > **曾经的错误**：凭据来源被当成装配级。面板第一次填 API Key 时 `SecretKeyRef` 从
-> `env:QQCHAT_API_KEY` 变成 `secret:apiKey`，运行期比对不相等 → 路由被拒 → **所有模型调用安全静默**，
+> `env:BOTAGENT_API_KEY` 变成 `secret:apiKey`，运行期比对不相等 → 路由被拒 → **所有模型调用安全静默**，
 > 机器人一个字都不回。表现是「保存成功了、回读也是新值，但就是没反应」。
 > 更糟的是当时有测试把这段静默当成期望行为断言，等于把 bug 固化成规范。
 ### 2.1 候选表为什么现在能热换（#128）
@@ -127,7 +127,7 @@
 | `//` 任务 · baseUrl + apiKey 成对 | 直接调用，不查注册表 | 无（唯一豁免） |
 
 - 只给一半覆盖为什么不并进注册表：`tests/BotAgent.IntegrationHarness/AgentServerKeyScenario.cs`（S37）钉住
-  「只改地址、密钥沿用聊天那把」这个语义；并进注册表会让 `QQCHAT_AGENT_SERVER_URL` 指向的自定义上游失效、
+  「只改地址、密钥沿用聊天那把」这个语义；并进注册表会让 `BOTAGENT_AGENT_SERVER_URL` 指向的自定义上游失效、
   请求悄悄跳到注册表端点，属可见回归。改成「单候选辅助上游」既保语义，又让坏端点按熔断快速失败、
   不再按调用次数硬超时（`src/BotAgent.Model/OpenAiClient.cs` 的 `CompleteAuxiliaryAsync`）。
 - 失败语义两条通道一致：`provider_circuit_open` / `provider_timeout` / `provider_exception` /

@@ -22,12 +22,13 @@ public sealed partial class WebUiServer
     }
 
     /// <summary>Every queued frame rechecks its originating authorization, not the newest login.</summary>
-    private sealed class SseClient : IDisposable
+    internal sealed class SseClient : IDisposable
     {
         private readonly Stream _stream;
         private readonly Func<bool> _authorized;
         private readonly object _authorizationGate;
         private readonly TimeSpan _writeTimeout;
+        private readonly bool _disposeStream;
         private readonly SemaphoreSlim _writeGate = new(1, 1);
         private readonly CancellationTokenSource _closed = new();
         private readonly Channel<string> _queue;
@@ -37,13 +38,18 @@ public sealed partial class WebUiServer
         public SseClient(Stream stream, Func<bool> authorized) : this(stream, authorized, new object(), SseWriteTimeout) { }
         public SseClient(Stream stream, Func<bool> authorized, object authorizationGate) : this(stream, authorized, authorizationGate, SseWriteTimeout) { }
         internal SseClient(Stream stream, Func<bool> authorized, object authorizationGate, TimeSpan writeTimeout)
+            : this(stream, authorized, authorizationGate, writeTimeout, disposeStream: true) { }
+        internal SseClient(Stream stream, Func<bool> authorized, object authorizationGate, TimeSpan writeTimeout, bool disposeStream)
+            : this(stream, authorized, authorizationGate, writeTimeout, disposeStream, SseClientQueueCapacity) { }
+        internal SseClient(Stream stream, Func<bool> authorized, object authorizationGate, TimeSpan writeTimeout, bool disposeStream, int queueCapacity)
         {
             _stream = stream;
             _authorized = authorized;
             _authorizationGate = authorizationGate;
             _writeTimeout = writeTimeout > TimeSpan.Zero ? writeTimeout : SseWriteTimeout;
+            _disposeStream = disposeStream;
             _queue = Channel.CreateBounded<string>(
-                new BoundedChannelOptions(SseClientQueueCapacity)
+                new BoundedChannelOptions(Math.Max(1, queueCapacity))
                 {
                     FullMode = BoundedChannelFullMode.DropWrite,
                     SingleReader = true,
@@ -57,10 +63,16 @@ public sealed partial class WebUiServer
         public bool IsAuthorized => Volatile.Read(ref _disposed) == 0 && _authorized();
         public bool IsEvicted => Volatile.Read(ref _overflowed) != 0;
 
-        public Task SendAsync(string @event, string data) => WriteRawAsync($"event: {@event}\ndata: {data}\n\n");
-        public Task SendCommentAsync(string comment) => WriteRawAsync($": {comment}\n\n");
+        public Task SendAsync(string @event, string data)
+            => WriteRawAsync($"event: {@event}\ndata: {data}\n\n", CancellationToken.None);
+        internal Task SendEventAsync(string @event, string data, CancellationToken ct = default)
+            => WriteRawAsync($"event: {@event}\ndata: {data}\n\n", ct);
+        internal Task SendEventWithIdAsync(long id, string @event, string data, CancellationToken ct = default)
+            => WriteRawAsync($"id: {id}\nevent: {@event}\ndata: {data}\n\n", ct);
+        public Task SendCommentAsync(string comment) => WriteRawAsync($": {comment}\n\n", CancellationToken.None);
 
         public bool TryEnqueueEvent(string @event, string data) => TryEnqueueRaw($"event: {@event}\ndata: {data}\n\n");
+        public bool TryEnqueueEventWithId(long id, string @event, string data) => TryEnqueueRaw($"id: {id}\nevent: {@event}\ndata: {data}\n\n");
         public bool TryEnqueueComment(string comment) => TryEnqueueRaw($": {comment}\n\n");
 
         private bool TryEnqueueRaw(string payload)
@@ -86,7 +98,7 @@ public sealed partial class WebUiServer
                 {
                     while (reader.TryRead(out var payload))
                     {
-                        await WriteRawAsync(payload).ConfigureAwait(false);
+                        await WriteRawAsync(payload, linked.Token).ConfigureAwait(false);
                     }
                 }
             }
@@ -96,12 +108,13 @@ public sealed partial class WebUiServer
             }
         }
 
-        private async Task WriteRawAsync(string payload)
+        private async Task WriteRawAsync(string payload, CancellationToken ct)
         {
-            await _writeGate.WaitAsync(_closed.Token);
+            using var gateCts = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token, ct);
+            await _writeGate.WaitAsync(gateCts.Token).ConfigureAwait(false);
             try
             {
-                using var writeCts = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token);
+                using var writeCts = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token, ct);
                 writeCts.CancelAfter(_writeTimeout);
                 var token = writeCts.Token;
                 ValueTask write;
@@ -119,7 +132,7 @@ public sealed partial class WebUiServer
                 }
                 await flush;
             }
-            catch (OperationCanceledException) when (!_closed.IsCancellationRequested)
+            catch (OperationCanceledException) when (!_closed.IsCancellationRequested && !ct.IsCancellationRequested)
             {
                 Dispose();
                 throw new TimeoutException("sse_write_timeout");
@@ -132,7 +145,10 @@ public sealed partial class WebUiServer
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             _queue.Writer.TryComplete();
             _closed.Cancel();
-            try { _stream.Dispose(); } catch { /* disconnected */ }
+            if (_disposeStream)
+            {
+                try { _stream.Dispose(); } catch { /* disconnected */ }
+            }
             // Writers may still release the gate; disposing it here races in-flight frames.
         }
     }

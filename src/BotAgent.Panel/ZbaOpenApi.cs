@@ -93,6 +93,40 @@ internal static partial class ZbaOpenApi
         }
 
         if (template == "/zba/v1/logs/feed") parameters.Add(LogFeedCursorParameter());
+        if (template == "/zba/v1/agent/directories")
+        {
+            parameters.Add(new JsonObject
+            {
+                ["name"] = "targetId",
+                ["in"] = "query",
+                ["required"] = false,
+                ["schema"] = String()
+            });
+            parameters.Add(new JsonObject
+            {
+                ["name"] = "path",
+                ["in"] = "query",
+                ["required"] = false,
+                ["schema"] = String()
+            });
+        }
+        if (template == "/zba/v1/agent/sessions/{id}/stream")
+        {
+            parameters.Add(new JsonObject
+            {
+                ["name"] = "afterSeq",
+                ["in"] = "query",
+                ["required"] = false,
+                ["schema"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0 }
+            });
+            parameters.Add(new JsonObject
+            {
+                ["name"] = "epoch",
+                ["in"] = "query",
+                ["required"] = false,
+                ["schema"] = new JsonObject { ["type"] = "string", ["maxLength"] = 64 }
+            });
+        }
         return parameters;
     }
 
@@ -114,27 +148,33 @@ internal static partial class ZbaOpenApi
         return responses;
     }
 
-    private static JsonObject StandardResponses(ZbaRouteInfo route) => new()
+    private static JsonObject StandardResponses(ZbaRouteInfo route)
     {
-        ["200"] = new JsonObject
+        var successMediaType = route.OperationId == "agent.sessions.stream"
+            ? "text/event-stream"
+            : "application/json";
+        return new()
         {
-            ["description"] = "成功",
-            ["content"] = new JsonObject
+            ["200"] = new JsonObject
             {
-                ["application/json"] = new JsonObject { ["schema"] = Ref(route.ResponseSchema) }
-            }
-        },
-        ["400"] = Error("请求无效"),
-        ["401"] = Error("未认证"),
-        ["403"] = Error("权限不足"),
-        ["404"] = Error("不存在"),
-        ["405"] = Error("方法不允许"),
-        ["409"] = Error("版本冲突 / 动作不支持"),
-        ["410"] = Error("操作键已过期"),
-        ["422"] = Error("动作不支持"),
-        ["429"] = Error("容量或认证失败次数超限"),
-        ["503"] = Error("存储不可用或服务未配置")
-    };
+                ["description"] = "成功",
+                ["content"] = new JsonObject
+                {
+                    [successMediaType] = new JsonObject { ["schema"] = Ref(route.ResponseSchema) }
+                }
+            },
+            ["400"] = Error("请求无效"),
+            ["401"] = Error("未认证"),
+            ["403"] = Error("权限不足"),
+            ["404"] = Error("不存在"),
+            ["405"] = Error("方法不允许"),
+            ["409"] = Error("版本冲突 / 动作不支持"),
+            ["410"] = Error("操作键已过期"),
+            ["422"] = Error("动作不支持"),
+            ["429"] = Error("容量或认证失败次数超限"),
+            ["503"] = Error("存储不可用或服务未配置")
+        };
+    }
 
     private static JsonObject Error(string description) => new()
     {
@@ -275,7 +315,9 @@ internal static partial class ZbaOpenApi
             ("task", Ref("ZbaTaskSummary")), ("taskId", NullableString()), ("acceptedAt", NullableString())),
         ["ZbaTaskCancelResult"] = Object(("state", Integer()), ("cancellationRequested", Boolean()), ("outcome", String())),
         ["ZbaApprovalSummary"] = Object(("id", String()), ("toolId", String()), ("summary", String()),
-            ("session", String()), ("expiresAt", String()), ("policyVersion", Integer())),
+            ("session", String()), ("expiresAt", String()), ("policyVersion", Integer()),
+            ("granularity", NullableString()), ("sessionId", NullableString()),
+            ("suspensionId", NullableString()), ("parentSessionId", NullableString())),
         ["ZbaApprovalSummaryList"] = new JsonObject
         {
             ["type"] = "array",

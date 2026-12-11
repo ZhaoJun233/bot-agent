@@ -43,10 +43,10 @@ public sealed class MockOfficialGateway : IDisposable
         _wsPort = wsPort;
     }
 
-    /// <summary>机器人侧要配的 REST 根地址（<c>QQCHAT_OFFICIAL_API_BASE</c>）。</summary>
+    /// <summary>机器人侧要配的 REST 根地址（<c>BOTAGENT_OFFICIAL_API_BASE</c>）。</summary>
     public string HttpBase => $"http://127.0.0.1:{_httpPort}";
 
-    /// <summary>取 token 的地址（<c>QQCHAT_OFFICIAL_TOKEN_URL</c>）——真实平台是与 REST 分开的域名。</summary>
+    /// <summary>取 token 的地址（<c>BOTAGENT_OFFICIAL_TOKEN_URL</c>）——真实平台是与 REST 分开的域名。</summary>
     public string TokenUrl => $"{HttpBase}/app/getAppAccessToken";
 
     /// <summary>网关地址：<c>GET /gateway/bot</c> 会把这个回给机器人（机器人不该硬编码 wss）。</summary>

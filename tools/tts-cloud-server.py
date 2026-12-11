@@ -462,7 +462,7 @@ def to_silk(pcm: bytes) -> bytes:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "qqchat-tts/2.0"
+    server_version = "botagent-tts/2.0"
 
     def log_message(self, fmt, *args):  # 默认会打访问日志，噪音太大；只留我们的
         return

@@ -5,6 +5,7 @@ import type { ZbaClient, ZbaHealth, ZbaMeta, ZbaStatus } from '../../api/zba'
 import type { SettingsSectionId } from '../../shared/router/hash-route'
 import AppIcon from '../../shared/ui/AppIcon.vue'
 import BrandMark from '../../shared/ui/BrandMark.vue'
+import ThemePresetMenu from '../../shared/ui/ThemePresetMenu.vue'
 import ThemeToggle from '../../shared/ui/ThemeToggle.vue'
 import type { UiError } from '../../shared/ui/ui-error'
 import SystemConfigurationPage from '../configuration/SystemConfigurationPage.vue'
@@ -360,8 +361,8 @@ defineExpose({
       </nav>
 
       <div class="settings-sidebar-footer">
-        <span>BotAgent Hub</span>
-        <span>{{ props.meta?.contractVersion || 'zba-1.0' }}</span>
+        <span>控制中枢</span>
+        <span class="mono">{{ props.meta?.contractVersion || 'zba-1.0' }}</span>
       </div>
     </aside>
 
@@ -370,11 +371,11 @@ defineExpose({
       <div class="settings-mobile-bar">
         <button
           type="button"
-          class="tonal settings-mobile-back"
+          class="settings-mobile-back"
           data-testid="settings-back-to-agent-mobile"
           @click="emit('back-to-agent')"
         >
-          ← 会话
+          ← 返回会话
         </button>
         <select
           class="settings-mobile-select"
@@ -439,7 +440,10 @@ defineExpose({
             </div>
           </details>
 
-          <ThemeToggle :test-id="props.active ? 'theme-toggle' : 'settings-theme-toggle'" />
+          <div class="settings-theme-pair">
+            <ThemePresetMenu compact />
+            <ThemeToggle :test-id="props.active ? 'theme-toggle' : 'settings-theme-toggle'" />
+          </div>
 
           <button type="button" class="tonal" data-testid="lock" @click="emit('lock', $event)">
             <AppIcon name="lock" :size="15" />
@@ -611,71 +615,79 @@ defineExpose({
   left: 0;
   bottom: 0;
   z-index: 24;
-  width: var(--settings-sidebar-w, 248px);
+  width: var(--settings-sidebar-w, var(--sidebar-w));
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 16px 12px 14px;
+  gap: 0;
+  padding: 0;
   border-right: 1px solid var(--border);
-  background: var(--bg);
+  background: var(--rail-bg);
+  color: var(--rail-text);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
 .settings-sidebar-brand {
+  height: 40px;
+  flex: 0 0 40px;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 2px 4px 12px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--border);
 }
 
 .settings-brand-copy strong {
-  display: block;
-  font: 600 var(--text-heading)/1.25 var(--font-sans);
-  letter-spacing: -0.02em;
+  display: inline;
+  font: 700 13px/1.25 var(--font-sans);
+  letter-spacing: 0.03em;
+  color: var(--rail-text);
 }
 
 .settings-brand-copy span {
-  display: block;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
+  display: inline;
+  margin-left: 6px;
+  font-size: var(--text-xs);
+  color: var(--rail-muted);
 }
 
 .settings-back-btn {
   width: 100%;
   justify-content: flex-start;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
   background: var(--surface);
-  color: var(--text);
+  color: var(--rail-text);
   font-size: var(--text-sm);
   font-weight: 500;
-}
-
-.settings-back-btn:hover:not(:disabled) {
-  background: var(--surface-muted);
 }
 
 .settings-nav {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 0;
   flex: 1;
 }
 
 .settings-nav-group {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
+  border-bottom: 1px solid var(--border);
 }
 
 .settings-nav-group-label {
-  margin: 4px 8px 2px;
-  font-size: var(--text-sm);
-  color: var(--text-soft);
-  font-weight: 600;
+  margin: 0;
+  padding: 6px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  color: var(--rail-muted);
+  font-weight: 700;
 }
 
 .settings-nav-item {
@@ -684,36 +696,32 @@ defineExpose({
   align-items: center;
   gap: 9px;
   min-height: 36px;
-  padding: 6px 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius);
+  padding: 7px 12px;
+  border: 0;
+  border-left: 3px solid transparent;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--rail-muted);
   font-size: var(--text-sm);
   font-weight: 500;
   text-align: left;
   width: 100%;
 }
 
-.settings-nav-item:hover:not(:disabled) {
-  background: var(--surface-muted);
-  color: var(--text);
+.settings-nav-item:last-child {
+  border-bottom: 0;
 }
 
 .settings-nav-item.active {
-  background: var(--accent);
-  color: var(--accent-deep);
+  background: var(--accent-wash);
+  border-left-color: var(--primary);
+  color: var(--rail-text);
   font-weight: 600;
 }
 
-.settings-nav-item.active::before {
-  content: "";
-  position: absolute;
-  left: -12px;
-  top: 6px;
-  bottom: 6px;
-  width: 2px;
-  background: var(--primary);
+.settings-nav-item.active .app-icon {
+  color: var(--rail-active-bar);
 }
 
 .settings-nav-label {
@@ -727,20 +735,33 @@ defineExpose({
 .settings-sidebar-footer {
   display: flex;
   justify-content: space-between;
-  padding: 10px 6px 0;
+  padding: 8px 12px;
   border-top: 1px solid var(--border);
   font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  color: var(--text-soft);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--rail-muted);
+}
+
+.settings-theme-pair {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  min-height: 32px;
+}
+
+.settings-theme-pair > * + * {
+  border-left: 1px solid var(--border);
 }
 
 .settings-frame {
   flex: 1;
   min-width: 0;
-  margin-left: var(--settings-sidebar-w, 248px);
+  margin-left: var(--settings-sidebar-w, var(--sidebar-w));
   display: flex;
   flex-direction: column;
-  background: var(--surface);
+  background: var(--bg);
 }
 
 .settings-mobile-bar {
@@ -748,8 +769,9 @@ defineExpose({
   align-items: center;
   gap: 8px;
   padding: 10px 14px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
+  border-bottom: 1px solid var(--rail-border);
+  background: var(--rail-bg);
+  color: var(--rail-text);
   min-width: 0;
 }
 
@@ -757,6 +779,10 @@ defineExpose({
   flex: none;
   min-height: 36px;
   padding-inline: 10px;
+  border: 1px solid var(--rail-border);
+  border-radius: var(--radius-sm);
+  background: var(--rail-surface);
+  color: var(--rail-text);
   white-space: nowrap;
 }
 
@@ -766,11 +792,34 @@ defineExpose({
   max-width: 100%;
   min-width: 0;
   min-height: 36px;
+  border-color: var(--rail-muted);
+  background: var(--rail-surface);
+  color: var(--rail-text);
+}
+
+.settings-mobile-select option,
+.settings-mobile-select optgroup {
+  background: var(--surface);
+  color: var(--text);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .settings-back-btn:hover:not(:disabled),
+  .settings-mobile-back:hover:not(:disabled) {
+    background: var(--rail-hover);
+    border-color: var(--rail-border);
+    color: var(--rail-text);
+  }
+  .settings-nav-item:hover:not(:disabled):not(.active) {
+    background: var(--rail-hover);
+    border-color: transparent;
+    color: var(--rail-text);
+  }
 }
 
 @media (max-width: 1200px) {
   .settings-hub {
-    --settings-sidebar-w: 204px;
+    --settings-sidebar-w: 216px;
   }
 }
 

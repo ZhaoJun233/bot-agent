@@ -170,9 +170,9 @@ test('Agent Hub: #/chat default, readonly isolation, G2 draft/IME, G4 approval s
     await expect.poll(() => approvedId).toBe('apr-hub-e2e-1')
     await expect(strip).toHaveCount(0)
 
-    // 6. G4 4-tab Inspector Drawer & G3 Attempts panel
+    // 6. G4 4-tab Companion Dock (>=1440px) & G3 Attempts panel
     await page.getByTestId('agent-open-attempts').click()
-    const drawer = page.getByTestId('agent-inspector-drawer')
+    const drawer = page.getByTestId('agent-companion-dock')
     await expect(drawer).toBeVisible()
     await expect(page.getByTestId('inspector-attempts-panel')).toBeVisible()
     await expect(page.getByTestId('inspector-attempt-att-e2e-1')).toContainText('primary_rate_limited')

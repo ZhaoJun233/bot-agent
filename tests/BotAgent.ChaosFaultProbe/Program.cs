@@ -22,7 +22,7 @@ public static class Program
         BotAgent.Adapters.Time.ClockBindings.InitializePlatforms();
         BotAgent.Adapters.Time.ClockBindings.InitializeModel();
         var dataRoot = Path.Combine(Path.GetTempPath(), "botagent-chaos-fault-" + Guid.NewGuid().ToString("N"));
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", dataRoot);
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", dataRoot);
         var passed = 0;
         var failed = 0;
         var failures = new List<string>();
@@ -205,7 +205,7 @@ public static class Program
             });
             var primary = providerStore.Find("primary");
             Check(primary is not null
-                && primary.SecretKeyRef == "env:QQCHAT_API_KEY"
+                && primary.SecretKeyRef == "env:BOTAGENT_API_KEY"
                 && primary.BaseUrl == "https://example.com/v1"
                 && primary.ModelName == "synthetic-model",
                 "Provider 元数据落库且只保存密钥引用", ref passed, ref failed, failures);

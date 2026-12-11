@@ -498,7 +498,7 @@ function setFeature(row: DisplayRow, featureId: number, value: string): void {
 .hot-tag,
 .badge-tag {
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: 0;
   background: var(--accent-soft);
   color: var(--accent-deep);
   font-size: var(--text-xs);
@@ -552,15 +552,18 @@ function setFeature(row: DisplayRow, featureId: number, value: string): void {
 .preset-btn {
   padding: 4px 10px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 0;
   background: var(--surface);
   color: var(--text);
   font-size: var(--text-xs);
   cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
-.preset-btn:hover:not(:disabled) {
-  border-color: var(--accent-brand);
-  color: var(--accent-deep);
+@media (hover: hover) and (pointer: fine) {
+  .preset-btn:hover:not(:disabled) {
+    border-color: var(--accent-brand);
+    color: var(--accent-deep);
+  }
 }
 .danger-link {
   border: none;
@@ -605,8 +608,8 @@ legend {
 .key-pill {
   font-size: var(--text-xs);
   padding: 1px 6px;
-  border-radius: 6px;
-  background: var(--surface-subtle, rgba(128, 128, 128, 0.12));
+  border-radius: 0;
+  background: var(--code-bg);
 }
 .profile-field {
   display: grid;

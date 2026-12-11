@@ -61,14 +61,14 @@ public sealed class PokeUseCase
             PlatformId.Local => Channels.Local,
             _ => Channels.Private
         };
-        OnPoked(new QqPokeEvent(isGroup, isGroup ? convTarget : 0, userId, targetId, evt.TargetsSelf, evt.Timestamp, channel)
+        OnPoked(new ChannelPokeEvent(isGroup, isGroup ? convTarget : 0, userId, targetId, evt.TargetsSelf, evt.Timestamp, channel)
         {
             SourceLifetime = evt.SourceLifetime
         });
     }
 
     /// <summary>收到戳一戳（在协议端线程上跑）：异常不许逃出去 —— 处理不了顶多是不回，不能带崩接收循环。</summary>
-    public void OnPoked(QqPokeEvent poke)
+    public void OnPoked(ChannelPokeEvent poke)
     {
         if (PluginEnabled?.Invoke() == false) return;
         try
@@ -86,7 +86,7 @@ public sealed class PokeUseCase
         }
     }
 
-    private void HandlePoke(QqPokeEvent poke)
+    private void HandlePoke(ChannelPokeEvent poke)
     {
         if (!_settings.EnablePoke)
         {
@@ -114,7 +114,7 @@ public sealed class PokeUseCase
             return;
         }
 
-        var conversation = _hooks.GetOrCreateConversation(new QqChatMessage(
+        var conversation = _hooks.GetOrCreateConversation(new InboundChatMessage(
             0, poke.IsGroup, poke.UserId, poke.GroupId, string.Empty, string.Empty, poke.Time, false) { Channel = poke.Channel });
         if (conversation is null)
         {
@@ -221,7 +221,7 @@ public sealed class PokeUseCase
 public readonly record struct PokeHooks(
     Func<long> SelfId,
     Func<bool, long, bool> IsSourceAllowed,
-    Func<QqChatMessage, BotConversation?> GetOrCreateConversation,
+    Func<InboundChatMessage, BotConversation?> GetOrCreateConversation,
     Action<BotConversation, ChatMessage> RecordInbound,
     Action<string, string> LogThrottled,
     Action<string> Log,

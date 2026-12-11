@@ -81,10 +81,12 @@ internal static class GeminiProtocol
         if (ProtocolJson.Text(candidate["finishReason"]) is "SAFETY" or "RECITATION" or "BLOCKLIST" or "PROHIBITED_CONTENT" or "SPII")
             return new JsonObject { ["choices"] = new JsonArray() };
         var text = new StringBuilder();
+        var reasoning = new StringBuilder();
         var calls = new JsonArray();
         foreach (var part in ProtocolJson.Objects(ProtocolJson.Array(candidate?["content"]?["parts"])))
         {
-            if (part["thought"]?.GetValue<bool>() != true) text.Append(ProtocolJson.Text(part["text"]));
+            if (part["thought"]?.GetValue<bool>() == true) reasoning.Append(ProtocolJson.Text(part["text"]));
+            else text.Append(ProtocolJson.Text(part["text"]));
             if (part["functionCall"] is JsonObject call)
             {
                 var mapped = ProtocolJson.Call(ProtocolJson.Text(call["id"]) is { Length: > 0 } id ? id : "call_" + calls.Count, ProtocolJson.Text(call["name"]), call["args"]);
@@ -94,6 +96,6 @@ internal static class GeminiProtocol
             }
         }
         var usage = root["usageMetadata"] as JsonObject;
-        return ProtocolJson.Envelope(text.ToString(), calls, usage is null ? null : ProtocolJson.Usage(usage, "promptTokenCount", "candidatesTokenCount", "cachedContentTokenCount"), ProtocolJson.Text(candidate?["finishReason"]) == "MAX_TOKENS" ? "length" : null);
+        return ProtocolJson.Envelope(text.ToString(), calls, usage is null ? null : ProtocolJson.Usage(usage, "promptTokenCount", "candidatesTokenCount", "cachedContentTokenCount"), ProtocolJson.Text(candidate?["finishReason"]) == "MAX_TOKENS" ? "length" : null, reasoning.ToString());
     }
 }

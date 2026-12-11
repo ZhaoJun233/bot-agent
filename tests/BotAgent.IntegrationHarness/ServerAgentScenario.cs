@@ -55,24 +55,24 @@ public static partial class Program
 
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_STICKERS"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = healthPort.ToString(),
-            ["QQCHAT_AGENT"] = "1",
-            ["QQCHAT_AGENT_USERS"] = "20002",
-            ["QQCHAT_AGENT_SERVER"] = "1",
-            ["QQCHAT_AGENT_SERVER_WORKDIR"] = "/tmp",
-            ["QQCHAT_AGENT_SERVER_URL"] = agentAi.BaseUrl,      // ← 服务器 agent 走自己的接口
-            ["QQCHAT_AGENT_SERVER_MODEL"] = "custom-agent-model",
-            ["QQCHAT_AGENT_PROGRESS"] = "0",      // 这轮只看结果，不看进度
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_STICKERS"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = healthPort.ToString(),
+            ["BOTAGENT_AGENT"] = "1",
+            ["BOTAGENT_AGENT_USERS"] = "20002",
+            ["BOTAGENT_AGENT_SERVER"] = "1",
+            ["BOTAGENT_AGENT_SERVER_WORKDIR"] = "/tmp",
+            ["BOTAGENT_AGENT_SERVER_URL"] = agentAi.BaseUrl,      // ← 服务器 agent 走自己的接口
+            ["BOTAGENT_AGENT_SERVER_MODEL"] = "custom-agent-model",
+            ["BOTAGENT_AGENT_PROGRESS"] = "0",      // 这轮只看结果，不看进度
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 

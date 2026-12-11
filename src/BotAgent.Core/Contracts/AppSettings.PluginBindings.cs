@@ -172,7 +172,7 @@ public sealed partial class AppSettings
     [LegacyPluginConfigurationField("preset.feature.music", "musicKeepAudio", 79)]
     public bool MusicKeepAudio { get; set; }
 
-    /// <summary>网易云 Cookie（环境变量专属 QQCHAT_NETEASE_COOKIE，不落配置 JSON）。</summary>
+    /// <summary>网易云 Cookie（环境变量专属 BOTAGENT_NETEASE_COOKIE，不落配置 JSON）。</summary>
     [JsonIgnore]
     public string NeteaseCookie { get; set; } = string.Empty;
 

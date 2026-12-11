@@ -8,10 +8,11 @@ if [ -z "$BASH_VERSION" ]; then
         exit 1
     fi
 fi
+set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PID_FILE="$DIR/runtime/bot-agent.pid"
-LOG_FILE="$DIR/runtime/logs/bot-agent.log"
+PID=""
 
 echo "=== Bot Agent 运行状态 ==="
 if [ -f "$PID_FILE" ]; then
@@ -25,27 +26,21 @@ else
     echo "[-] 状态: 未运行"
 fi
 
-# 动态自动发现面板监听端口：
-# 1. 优先提取当前服务实际监听绑定的端口（日志证据）
+read_port() {
+    awk -F= '/^(BOTAGENT_HEALTH_PORT|HEALTH_PORT)=/ {gsub(/["[:space:]]/, "", $2); if ($2 ~ /^[0-9]+$/) ports[$1]=$2}
+        END {print (("BOTAGENT_HEALTH_PORT" in ports) ? ports["BOTAGENT_HEALTH_PORT"] : ports["HEALTH_PORT"])}'
+}
 DETECTED_PORT=""
-if [ -f "$LOG_FILE" ]; then
-    DETECTED_PORT=$(grep -oE '面板已监听 http://[^:]+:[0-9]+' "$LOG_FILE" 2>/dev/null | tail -n 1 | grep -oE '[0-9]+$')
-    if [ -z "$DETECTED_PORT" ]; then
-        DETECTED_PORT=$(grep -oE 'Web 面板[[:space:]]+http://[^:]+:[0-9]+' "$LOG_FILE" 2>/dev/null | tail -n 1 | grep -oE '[0-9]+$')
-    fi
-fi
-
-# 2. 其次提取运行中进程的实际环境变量
-if [ -z "$DETECTED_PORT" ] && [ -n "$PID" ] && [ -r "/proc/$PID/environ" ]; then
-    DETECTED_PORT=$(tr '\0' '\n' < "/proc/$PID/environ" 2>/dev/null | grep -E '^(QQCHAT_HEALTH_PORT|HEALTH_PORT)=' | tail -n 1 | cut -d= -f2)
+if [[ "$PID" =~ ^[0-9]+$ && -r "/proc/$PID/environ" ]]; then
+    DETECTED_PORT=$(tr '\0' '\n' < "/proc/$PID/environ" | read_port)
 fi
 
 # 3. 再次从 .env 中读取配置
 if [ -z "$DETECTED_PORT" ] && [ -f "$DIR/.env" ]; then
-    DETECTED_PORT=$(grep -E '^(QQCHAT_HEALTH_PORT|HEALTH_PORT)=' "$DIR/.env" 2>/dev/null | tail -n 1 | cut -d= -f2 | tr -d ' "\r\t')
+    DETECTED_PORT=$(read_port < "$DIR/.env")
 fi
 
-PORT="${DETECTED_PORT:-${QQCHAT_HEALTH_PORT:-${HEALTH_PORT:-18245}}}"
+PORT="${DETECTED_PORT:-${BOTAGENT_HEALTH_PORT:-${HEALTH_PORT:-18245}}}"
 echo ""
 
 if [ "$PORT" = "0" ]; then
@@ -53,23 +48,11 @@ if [ "$PORT" = "0" ]; then
     echo "[*] Web 面板与健康检查已关闭 (端口设为 0)"
 else
     echo "=== HTTP 探针 (端口: $PORT) ==="
-    HEALTH=$(curl -s -m 2 "http://127.0.0.1:${PORT}/healthz" 2>/dev/null || true)
-    if [ -n "$HEALTH" ]; then
-        echo "[+] 存活探针 /healthz: $HEALTH"
-    else
-        echo "[-] 存活探针 /healthz: 无法连接"
-    fi
-
-    READY=$(curl -s -m 2 "http://127.0.0.1:${PORT}/readyz" 2>/dev/null || true)
-    if [ -n "$READY" ]; then
-        echo "[+] 就绪探针 /readyz: $READY"
-    else
-        echo "[-] 就绪探针 /readyz: 未就绪 (尚未连接到 OneBot 协议端或服务未起)"
-    fi
-fi
-
-if [ -f "$LOG_FILE" ]; then
-    echo ""
-    echo "=== 最近 10 行日志 ==="
-    tail -n 10 "$LOG_FILE"
+    for probe in healthz readyz; do
+        if code=$(curl -s -m 2 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PORT}/$probe"); then
+            echo "/$probe: HTTP $code"
+        else
+            echo "/$probe: 无法连接"
+        fi
+    done
 fi

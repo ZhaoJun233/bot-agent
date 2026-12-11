@@ -9,8 +9,7 @@ using BotAgent.Services;
 namespace BotAgent.Adapters.Persistence;
 
 /// <summary>
-/// 全局唯一的 SQLite 数据库：<c>{RuntimeRoot}/data/botagent.db</c>；
-/// 若同目录只有旧 <c>qqchat.db</c>，则继续使用旧文件（N1 只做回退，不自动复制）。
+/// 全局唯一的 SQLite 数据库：<c>{RuntimeRoot}/data/botagent.db</c>。
 ///
 /// 为什么从“一堆 JSON 文件”换成数据库（2026-09-13 管理员要求）：
 ///   • **一致性**：会话/消息/档案分散在 conversations.json + member_profiles/*.json + archive/*.jsonl 里，
@@ -55,15 +54,12 @@ public static class AppDatabase
         }
     }
 
-    /// <summary>Canonical botagent.db wins; an existing qqchat.db is used only when canonical is absent.</summary>
+    /// <summary>Canonical database path under runtimeRoot/data.</summary>
     public static string ResolveDatabasePath(string runtimeRoot)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(runtimeRoot);
         var dataDir = Path.Combine(Path.GetFullPath(runtimeRoot), "data");
-        var canonical = Path.Combine(dataDir, StoragePaths.CanonicalDatabaseFileName);
-        if (File.Exists(canonical)) return canonical;
-        var legacy = Path.Combine(dataDir, StoragePaths.LegacyDatabaseFileName);
-        return File.Exists(legacy) ? legacy : canonical;
+        return Path.Combine(dataDir, StoragePaths.CanonicalDatabaseFileName);
     }
 
     /// <summary>是否已经初始化过（面板/日志用来提示“数据在库里”）。</summary>
@@ -104,7 +100,7 @@ public static class AppDatabase
                     DefaultTimeout = 30
                 }.ToString();
                 using var conn = Open();
-                if (SchemaVersion() > 19) throw new InvalidOperationException("database_schema_newer");
+                if (SchemaVersion() > 20) throw new InvalidOperationException("database_schema_newer");
                 ValidateConfigurationModule(conn);
                 Exec(conn, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
                 Migrate(conn);
@@ -533,6 +529,7 @@ public static class AppDatabase
         if (version < 17) Write(AgentSchemaMigration.ApplyV17);
         if (version < 18) Write(AgentSchemaMigration.ApplyV18);
         if (version < 19) Write(AgentSchemaMigration.ApplyV19);
+        if (version < 20) Write(AgentSchemaMigration.ApplyV20);
     }
 
     private static void EnsureMessageSegmentsColumn(SqliteConnection conn)
@@ -870,7 +867,7 @@ public static class AppDatabase
 
     internal static void SetSchemaVersion(SqliteConnection connection, int version)
     {
-        if (version is not (1 or 2 or 3 or 4 or 6 or 7 or 9 or 10 or 11 or 12 or 13 or 14 or 15 or 16 or 17 or 18 or 19)) throw new ArgumentException("invalid_legacy_schema");
+        if (version is not (1 or 2 or 3 or 4 or 6 or 7 or 9 or 10 or 11 or 12 or 13 or 14 or 15 or 16 or 17 or 18 or 19 or 20)) throw new ArgumentException("invalid_legacy_schema");
         Exec(connection, $"PRAGMA user_version = {version};");
     }
 
@@ -1121,7 +1118,7 @@ public static class AppDatabase
 
         var timestamp = Clock.UtcNow.ToString("yyyyMMdd_HHmmss_fff", System.Globalization.CultureInfo.InvariantCulture)
             + "_" + Guid.NewGuid().ToString("N")[..6];
-        var backupPath = Path.Combine(targetDir, $"qqchat_daily_{timestamp}.db");
+        var backupPath = Path.Combine(targetDir, $"botagent_daily_{timestamp}.db");
         var escapedPath = backupPath.Replace("'", "''");
 
         using (var conn = Open())
@@ -1135,7 +1132,8 @@ public static class AppDatabase
 
         try
         {
-            var files = dirInfo.GetFiles("qqchat_daily_*.db")
+            var files = dirInfo.GetFiles("botagent_daily_*.db")
+                .Concat(dirInfo.GetFiles("qqchat_daily_*.db"))
                 .OrderByDescending(f => f.CreationTimeUtc)
                 .ToList();
             if (files.Count > maxRetained)

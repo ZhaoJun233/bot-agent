@@ -140,7 +140,7 @@ internal static class ReviewAgentStorageRegression
                 return Task.CompletedTask;
             }));
         var conversation = new BotConversation { SourceKey = "group:10002", Name = "synthetic" };
-        var message = new QqChatMessage(10001, true, 10001, 10002, "synthetic", "synthetic", DateTimeOffset.UnixEpoch, false);
+        var message = new InboundChatMessage(10001, true, 10001, 10002, "synthetic", "synthetic", DateTimeOffset.UnixEpoch, false);
         var busy = Field<ConcurrentDictionary<string, bool>>(service, "_serverAgentBusy");
         var current = Field<ConcurrentDictionary<string, (AgentTask Task, CancellationTokenSource Cts)>>(service, "_serverAgentCurrent");
         var run = typeof(AgentCommandService).GetMethod("RunOnServerAsync", BindingFlags.NonPublic | BindingFlags.Instance)!;

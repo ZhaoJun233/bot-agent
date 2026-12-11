@@ -58,6 +58,14 @@ function moveItem(index: number, delta: -1 | 1): void {
   emit('reorder', ordered)
 }
 
+function sourceKindLabel(source: string): string {
+  switch (source) {
+    case 'web': return '工作台'
+    case 'wake': return '外部唤醒'
+    default: return source
+  }
+}
+
 function resetEditing(): void {
   cancelEdit()
 }
@@ -87,7 +95,7 @@ defineExpose({ resetEditing })
         <div class="agw-queue-row">
           <div class="agw-queue-meta">
             <span class="agw-queue-kind" :data-kind="item.kind">{{ inputKindLabel(item.kind) }}</span>
-            <span class="agw-queue-seq">#{{ item.sortOrder }} · {{ item.sourceKind }}</span>
+            <span class="agw-queue-seq">#{{ item.sortOrder }} · {{ sourceKindLabel(item.sourceKind) }}</span>
           </div>
 
           <div v-if="editingId === item.inputId" class="agw-queue-edit">
@@ -125,7 +133,7 @@ defineExpose({ resetEditing })
         <div v-if="props.canWrite && editingId !== item.inputId" class="agw-queue-actions">
           <button
             type="button"
-            class="tonal"
+            class="agw-queue-act"
             :disabled="props.disabled"
             :data-testid="`wc-queue-edit-${item.inputId}`"
             @click="startEdit(item)"
@@ -135,16 +143,16 @@ defineExpose({ resetEditing })
           <button
             v-if="item.kind === 'followup'"
             type="button"
-            class="tonal"
+            class="agw-queue-act"
             :disabled="props.disabled"
             :data-testid="`wc-queue-promote-${item.inputId}`"
             @click="emit('promote', item.inputId)"
           >
-            升为 Steer
+            升为优先插队
           </button>
           <button
             type="button"
-            class="tonal"
+            class="agw-queue-act"
             :disabled="props.disabled || index === 0"
             :data-testid="`wc-queue-up-${item.inputId}`"
             @click="moveItem(index, -1)"
@@ -153,7 +161,7 @@ defineExpose({ resetEditing })
           </button>
           <button
             type="button"
-            class="tonal"
+            class="agw-queue-act"
             :disabled="props.disabled || index === props.items.length - 1"
             :data-testid="`wc-queue-down-${item.inputId}`"
             @click="moveItem(index, 1)"
@@ -162,7 +170,7 @@ defineExpose({ resetEditing })
           </button>
           <button
             type="button"
-            class="danger"
+            class="agw-queue-act agw-queue-act--danger"
             :disabled="props.disabled"
             :data-testid="`wc-queue-delete-${item.inputId}`"
             @click="emit('delete', item.inputId)"
@@ -179,11 +187,11 @@ defineExpose({ resetEditing })
 .agw-queue-strip {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface-muted);
+  gap: 1px;
+  padding: 3px 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   min-width: 0;
 }
 
@@ -193,6 +201,7 @@ defineExpose({ resetEditing })
   justify-content: space-between;
   gap: 8px;
   font-size: var(--text-sm);
+  line-height: 1.25;
 }
 
 .agw-queue-title {
@@ -220,37 +229,39 @@ defineExpose({ resetEditing })
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border);
+  gap: 2px 10px;
+  padding: 2px 0;
+  border-bottom: 1px solid var(--border-subtle);
   min-width: 0;
 }
 
 .agw-queue-item:last-child {
   border-bottom: 0;
-  padding-bottom: 2px;
+  padding-bottom: 1px;
 }
 
 .agw-queue-row {
   flex: 1 1 240px;
   min-width: 0;
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
 }
 
 .agw-queue-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   font-size: var(--text-sm);
+  line-height: 1.25;
 }
 
 .agw-queue-kind {
   padding: 1px 6px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border: 0;
+  border-radius: 0;
   background: var(--neutral-bg);
   color: var(--neutral-text);
   font-weight: 600;
@@ -268,9 +279,11 @@ defineExpose({ resetEditing })
 
 .agw-queue-text {
   margin: 0;
+  min-width: 0;
+  flex: 1 1 180px;
   font-size: var(--text-sm);
   color: var(--text);
-  line-height: 1.5;
+  line-height: 1.35;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -288,7 +301,7 @@ defineExpose({ resetEditing })
   min-height: var(--control-sm);
   padding: 5px 8px;
   border: 1px solid var(--border-input);
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: var(--surface);
   color: var(--text);
   font-size: var(--text-sm);
@@ -299,12 +312,35 @@ defineExpose({ resetEditing })
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .agw-queue-actions button {
   min-height: var(--control-sm);
   padding-inline: 10px;
   font-size: var(--text-sm);
+}
+
+.agw-queue-actions .agw-queue-act {
+  min-height: 22px;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .agw-queue-actions .agw-queue-act:hover:not(:disabled) {
+    background: var(--surface);
+    color: var(--text);
+  }
+
+  .agw-queue-actions .agw-queue-act--danger:hover:not(:disabled) {
+    background: var(--bad-bg);
+    color: var(--bad-text);
+  }
 }
 </style>

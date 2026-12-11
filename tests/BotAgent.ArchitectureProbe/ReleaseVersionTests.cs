@@ -28,6 +28,11 @@ public static partial class Program
         Check("发行：包独立升级不改变宿主及契约版本", updated.Host == original.Host
             && updated.Independent.Single(item => item.Kind == "contract") == original.Independent.Single(item => item.Kind == "contract"));
 
+        File.WriteAllText(Path.Combine(root, "Directory.Build.props"), Project("0.1.0"));
+        var reset = ReleaseVersions.Read(root);
+        Check("ADR-0017: the 0.1.0 host reset preserves independent package and contract versions",
+            reset.Host == "0.1.0" && reset.Independent.SequenceEqual(updated.Independent));
+
         Reject("未登记版本覆盖", "build/release-projects.json", "{\"schemaVersion\":1,\"projects\":[]}", "unregistered_version");
         Reject("未知版本登记字段", "build/release-projects.json", registration.Replace("\"schemaVersion\":1", "\"schemaVersion\":1,\"version\":\"2.0.0\""), "invalid_registration_fields");
         Reject("重复版本登记字段", "build/release-projects.json", registration.Replace("\"schemaVersion\":1", "\"schemaVersion\":1,\"schemaVersion\":1"), "invalid_registration_fields");

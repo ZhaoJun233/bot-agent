@@ -98,8 +98,8 @@ public sealed class NodeLocalExecutor : IDisposable
 
     public ExecutionBinding Bind(string? requestedCwd)
     {
-        var cwd = ResolveContainedPath(requestedCwd, allowMissing: false, defaultToRoot: true) ?? _workRoot;
-        if (!Directory.Exists(cwd)) cwd = _workRoot;
+        var cwd = ResolveContainedPath(requestedCwd, allowMissing: false, defaultToRoot: true) ?? _realWorkRoot;
+        if (!Directory.Exists(cwd)) cwd = _realWorkRoot;
         var shell = OperatingSystem.IsWindows() ? "cmd.exe" : "sh";
         return new ExecutionBinding(_targetId, cwd, shell, _targetEpoch, _workRoot);
     }
@@ -112,7 +112,14 @@ public sealed class NodeLocalExecutor : IDisposable
 
         var info = new FileInfo(resolved);
         if (!info.Exists) return new(false, string.Empty, 0, false, "file_not_found");
-        if (HasEscapingSymlinkInChain(resolved)) return new(false, string.Empty, 0, false, "path_outside_work_root");
+        if (!TryResolveContainedRealPath(resolved, _realWorkRoot, directoryOnly: false, requireSensitiveCheck: false, out var verifiedPath, out _)
+            || string.IsNullOrWhiteSpace(verifiedPath))
+        {
+            return new(false, string.Empty, 0, false, "path_outside_work_root");
+        }
+
+        info = new FileInfo(verifiedPath);
+        if (!info.Exists) return new(false, string.Empty, 0, false, "file_not_found");
 
         var bounded = Math.Clamp(req.MaxChars, 64, 64_000);
         await using var stream = info.Open(FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
@@ -139,11 +146,22 @@ public sealed class NodeLocalExecutor : IDisposable
         var bytes = Encoding.UTF8.GetByteCount(req.Content);
         if (bytes > MaxWriteBytes) return new(false, bytes, "write_size_limit_exceeded");
 
-        var parent = Path.GetDirectoryName(resolved);
-        if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
-        if (HasEscapingSymlinkInChain(resolved)) return new(false, 0, "path_outside_work_root");
-        await File.WriteAllTextAsync(resolved, req.Content, new UTF8Encoding(false), ct).ConfigureAwait(false);
-        return new(true, bytes, null);
+        try
+        {
+            var parent = Path.GetDirectoryName(resolved);
+            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+            if (!TryResolveContainedRealPath(resolved, _realWorkRoot, directoryOnly: false, requireSensitiveCheck: false, out var verifiedPath, out _)
+                || string.IsNullOrWhiteSpace(verifiedPath))
+            {
+                return new(false, 0, "path_outside_work_root");
+            }
+            await File.WriteAllTextAsync(verifiedPath, req.Content, new UTF8Encoding(false), ct).ConfigureAwait(false);
+            return new(true, bytes, null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new(false, 0, "file_write_io_error");
+        }
     }
 
     public async ValueTask<TargetFileWriteResult> EditFileAsync(NodeFileEditRequest req, CancellationToken ct)
@@ -153,10 +171,16 @@ public sealed class NodeLocalExecutor : IDisposable
         if (resolved is null) return new(false, 0, "path_outside_work_root");
         var info = new FileInfo(resolved);
         if (!info.Exists) return new(false, 0, "file_not_found");
-        if (HasEscapingSymlinkInChain(resolved)) return new(false, 0, "path_outside_work_root");
+        if (!TryResolveContainedRealPath(resolved, _realWorkRoot, directoryOnly: false, requireSensitiveCheck: false, out var verifiedPath, out _)
+            || string.IsNullOrWhiteSpace(verifiedPath))
+        {
+            return new(false, 0, "path_outside_work_root");
+        }
+        info = new FileInfo(verifiedPath);
+        if (!info.Exists) return new(false, 0, "file_not_found");
         if (info.Length > MaxEditFileBytes) return new(false, 0, "edit_file_too_large");
 
-        var text = await File.ReadAllTextAsync(resolved, Encoding.UTF8, ct).ConfigureAwait(false);
+        var text = await File.ReadAllTextAsync(verifiedPath, Encoding.UTF8, ct).ConfigureAwait(false);
         var idx = text.IndexOf(req.OldText, StringComparison.Ordinal);
         if (idx < 0) return new(false, 0, "old_text_not_found");
         if (!req.ReplaceAll && text.IndexOf(req.OldText, idx + req.OldText.Length, StringComparison.Ordinal) >= 0)
@@ -168,7 +192,7 @@ public sealed class NodeLocalExecutor : IDisposable
         var bytes = Encoding.UTF8.GetByteCount(next);
         if (bytes > MaxWriteBytes) return new(false, bytes, "write_size_limit_exceeded");
 
-        await File.WriteAllTextAsync(resolved, next, new UTF8Encoding(false), ct).ConfigureAwait(false);
+        await File.WriteAllTextAsync(verifiedPath, next, new UTF8Encoding(false), ct).ConfigureAwait(false);
         return new(true, bytes, null);
     }
 
@@ -180,7 +204,7 @@ public sealed class NodeLocalExecutor : IDisposable
             return new(false, null, null, string.Empty, string.Empty, true, false, "max_concurrent_processes_exceeded");
 
         var workDir = ResolveContainedPath(req.WorkDir, allowMissing: false, defaultToRoot: true, baseDir: req.Binding.Cwd);
-        if (workDir is null || !Directory.Exists(workDir)) workDir = _workRoot;
+        if (workDir is null || !Directory.Exists(workDir)) workDir = _realWorkRoot;
 
         var psi = new ProcessStartInfo
         {
@@ -362,20 +386,26 @@ public sealed class NodeLocalExecutor : IDisposable
         if (cwd is null || !Directory.Exists(cwd))
             return new(Array.Empty<SkillMetadata>(), null, string.Empty, true, "cwd_not_allowlisted");
 
-        var agentsPath = Path.Combine(cwd, "AGENTS.md");
+        var agentsCandidate = Path.Combine(cwd, "AGENTS.md");
         string? escaped = null;
         var hash = string.Empty;
-        var agentsInfo = new FileInfo(agentsPath);
-        if (agentsInfo.Exists || agentsInfo.LinkTarget is not null)
+        var rawAgentsFile = new FileInfo(agentsCandidate);
+        var rawAgentsDir = new DirectoryInfo(agentsCandidate);
+        if (rawAgentsFile.Exists || rawAgentsFile.LinkTarget is not null
+            || rawAgentsDir.Exists || rawAgentsDir.LinkTarget is not null)
         {
-            if (HasEscapingSymlinkInChain(agentsPath))
+            if (!TryResolveContainedRealPath(agentsCandidate, cwd, directoryOnly: false, requireSensitiveCheck: false, out var realAgentsPath, out _)
+                || string.IsNullOrWhiteSpace(realAgentsPath))
+            {
                 return new(Array.Empty<SkillMetadata>(), null, string.Empty, true, "agents_md_symlink_escape");
+            }
 
+            var agentsInfo = new FileInfo(realAgentsPath);
             if (agentsInfo.Exists && agentsInfo.Length <= MaxEditFileBytes)
             {
                 try
                 {
-                    var raw = File.ReadAllText(agentsPath, Encoding.UTF8);
+                    var raw = File.ReadAllText(realAgentsPath, Encoding.UTF8);
                     hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw))).ToLowerInvariant();
                     escaped = MessageMarkers.EscapeExternalControlTags(raw);
                 }
@@ -387,6 +417,95 @@ public sealed class NodeLocalExecutor : IDisposable
         }
         return new(Array.Empty<SkillMetadata>(), escaped, hash, false, null);
     }
+
+    public TargetDirectoryListResult ListDirectories(NodeListDirectoriesRequest req)
+    {
+        var suggested = SensitiveDirectoryFilter.IsSensitivePath(_workRoot) || SensitiveDirectoryFilter.IsUncOrDevicePath(_workRoot)
+            ? Array.Empty<string>()
+            : new[] { _realWorkRoot };
+        if (!string.IsNullOrEmpty(req.RequestedPath) && SensitiveDirectoryFilter.HasInvalidPathChars(req.RequestedPath))
+            return new(false, _targetId, string.Empty, null, suggested, Array.Empty<TargetDirectoryEntry>(), "invalid_path");
+        if (SensitiveDirectoryFilter.IsUncOrDevicePath(req.RequestedPath)
+            || SensitiveDirectoryFilter.IsExtendedOrNtDevicePrefix(req.RequestedPath)
+            || SensitiveDirectoryFilter.IsSensitivePath(req.RequestedPath))
+        {
+            return new(false, _targetId, string.Empty, null, suggested, Array.Empty<TargetDirectoryEntry>(), "path_forbidden");
+        }
+
+        var rawRequested = string.IsNullOrWhiteSpace(req.RequestedPath) ? _realWorkRoot : req.RequestedPath;
+        if (!TryResolveContainedRealPath(rawRequested, _realWorkRoot, directoryOnly: true, requireSensitiveCheck: true, out var realDir, out var resolveError)
+            || string.IsNullOrWhiteSpace(realDir))
+        {
+            return new(false, _targetId, string.Empty, null, suggested, Array.Empty<TargetDirectoryEntry>(), resolveError ?? "path_forbidden");
+        }
+
+        var dirInfo = new DirectoryInfo(realDir);
+        if (!dirInfo.Exists)
+            return new(false, _targetId, dirInfo.FullName, null, suggested, Array.Empty<TargetDirectoryEntry>(), "directory_not_found");
+
+        var entries = new List<TargetDirectoryEntry>();
+        try
+        {
+            foreach (var sub in dirInfo.EnumerateDirectories())
+            {
+                if (SensitiveDirectoryFilter.IsSensitiveDirectoryName(sub.Name)
+                    || SensitiveDirectoryFilter.IsUncOrDevicePath(sub.FullName)
+                    || SensitiveDirectoryFilter.IsSensitivePath(sub.FullName)
+                    || !TryResolveContainedRealPath(sub.FullName, realDir, directoryOnly: true, requireSensitiveCheck: true, out var subReal, out _)
+                    || string.IsNullOrWhiteSpace(subReal))
+                {
+                    continue;
+                }
+                var realSubInfo = new DirectoryInfo(subReal);
+                if (!realSubInfo.Exists)
+                    continue;
+                entries.Add(new TargetDirectoryEntry(sub.Name, realSubInfo.FullName, HasNodeWorkspaceMarker(realSubInfo)));
+            }
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            // Keep partial safe directory list on access boundary.
+        }
+
+        entries.Sort(static (a, b) =>
+        {
+            var markerCmp = b.HasWorkspaceMarker.CompareTo(a.HasWorkspaceMarker);
+            return markerCmp != 0 ? markerCmp : StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name);
+        });
+        if (entries.Count > 80) entries.RemoveRange(80, entries.Count - 80);
+
+        var normalizedCurrent = NormalizeDir(dirInfo.FullName);
+        string? parentPath = null;
+        if (!IsSameDir(normalizedCurrent, _workRoot)
+            && !IsSameDir(normalizedCurrent, _realWorkRoot)
+            && dirInfo.Parent is { } parent)
+        {
+            var normalizedParent = NormalizeDir(parent.FullName);
+            if (IsWithinWorkRoot(normalizedParent) && !SensitiveDirectoryFilter.IsSensitivePath(normalizedParent))
+                parentPath = normalizedParent;
+        }
+
+        return new(true, _targetId, dirInfo.FullName, parentPath, suggested, entries, null);
+    }
+
+    private static bool HasNodeWorkspaceMarker(DirectoryInfo sub)
+    {
+        try
+        {
+            if (new DirectoryInfo(Path.Combine(sub.FullName, ".git")).Exists) return true;
+            if (new FileInfo(Path.Combine(sub.FullName, "AGENTS.md")).Exists) return true;
+            if (new FileInfo(Path.Combine(sub.FullName, "package.json")).Exists) return true;
+            return sub.EnumerateFiles("*.sln", SearchOption.TopDirectoryOnly).Any()
+                || sub.EnumerateFiles("*.slnx", SearchOption.TopDirectoryOnly).Any();
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsSameDir(string a, string b)
+        => string.Equals(a, b, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     public void KillAllProcesses()
     {
@@ -414,21 +533,31 @@ public sealed class NodeLocalExecutor : IDisposable
         string? baseDir = null)
     {
         if (string.IsNullOrWhiteSpace(path))
-            return defaultToRoot ? _workRoot : null;
+            return defaultToRoot ? _realWorkRoot : null;
 
-        var trimmed = path.Trim();
-        var rootBase = string.IsNullOrWhiteSpace(baseDir) ? _workRoot : NormalizeDir(baseDir);
-        var candidate = Path.IsPathRooted(trimmed)
-            ? Path.GetFullPath(trimmed)
-            : Path.GetFullPath(Path.Combine(rootBase, trimmed));
-        var normalized = candidate.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        if (!IsWithinWorkRoot(normalized) || HasEscapingSymlinkInChain(candidate))
+        if (SensitiveDirectoryFilter.IsUncOrDevicePath(path) || SensitiveDirectoryFilter.IsExtendedOrNtDevicePrefix(path))
+            return null;
+
+        var basePhysicalDir = _realWorkRoot;
+        if (!string.IsNullOrWhiteSpace(baseDir))
+        {
+            if (!TryResolveContainedRealPath(baseDir, _realWorkRoot, directoryOnly: true, requireSensitiveCheck: false, out var resolvedBase, out _)
+                || string.IsNullOrWhiteSpace(resolvedBase))
+            {
+                return null;
+            }
+            basePhysicalDir = resolvedBase;
+        }
+
+        if (!TryResolveContainedRealPath(path, basePhysicalDir, directoryOnly: false, requireSensitiveCheck: false, out var realPath, out _)
+            || string.IsNullOrWhiteSpace(realPath))
         {
             return null;
         }
-        if (!allowMissing && !File.Exists(candidate) && !Directory.Exists(candidate))
-            return candidate;
-        return candidate;
+
+        if (!allowMissing && !File.Exists(realPath) && !Directory.Exists(realPath))
+            return realPath;
+        return realPath;
     }
 
     private bool IsWithinWorkRoot(string normalizedPath)
@@ -437,83 +566,262 @@ public sealed class NodeLocalExecutor : IDisposable
     private static bool IsUnderPrefix(string candidate, string root)
     {
         var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return string.Equals(candidate, root, cmp)
-            || candidate.StartsWith(root + Path.DirectorySeparatorChar, cmp);
+        if (string.Equals(candidate, root, cmp)) return true;
+        var prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
+        return candidate.StartsWith(prefix, cmp);
     }
 
-    private bool HasEscapingSymlinkInChain(string candidateFullPath)
+    private bool TryResolveContainedRealPath(
+        string rawPath,
+        string basePhysicalDir,
+        bool directoryOnly,
+        bool requireSensitiveCheck,
+        out string? realPath,
+        out string? errorCode)
     {
-        var full = NormalizeDir(candidateFullPath);
-        if (!IsWithinWorkRoot(full)) return true;
+        var hops = 0;
+        return TryResolveContainedRealPathCore(
+            rawPath,
+            basePhysicalDir,
+            directoryOnly,
+            requireSensitiveCheck,
+            enforceContainment: true,
+            isLinkHop: false,
+            ref hops,
+            out realPath,
+            out errorCode);
+    }
 
-        var baseRoot = IsUnderPrefix(full, _workRoot) ? _workRoot : _realWorkRoot;
-        var relative = Path.GetRelativePath(baseRoot, full);
-        if (relative == ".") return false;
-
-        var current = baseRoot;
-        foreach (var seg in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+    private bool TryResolveContainedRealPathCore(
+        string rawPath,
+        string basePhysicalDir,
+        bool directoryOnly,
+        bool requireSensitiveCheck,
+        bool enforceContainment,
+        bool isLinkHop,
+        ref int hops,
+        out string? realPath,
+        out string? errorCode)
+    {
+        realPath = null;
+        errorCode = null;
+        if (requireSensitiveCheck && SensitiveDirectoryFilter.IsSensitivePath(rawPath))
         {
-            if (seg == ".") continue;
-            if (seg == "..") return true;
-
-            current = Path.Combine(current, seg);
-            var fileInfo = new FileInfo(current);
-            var dirInfo = new DirectoryInfo(current);
-            var hasReparseAttr = (fileInfo.Exists && fileInfo.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                || (dirInfo.Exists && dirInfo.Attributes.HasFlag(FileAttributes.ReparsePoint));
-            var isLink = fileInfo.LinkTarget is not null || dirInfo.LinkTarget is not null || hasReparseAttr;
-
-            if (!isLink)
-            {
-                if (!fileInfo.Exists && !dirInfo.Exists) break;
-                continue;
-            }
-
-            FileSystemInfo? resolved;
-            try
-            {
-                resolved = fileInfo.LinkTarget is not null || fileInfo.Exists
-                    ? fileInfo.ResolveLinkTarget(returnFinalTarget: true)
-                    : dirInfo.ResolveLinkTarget(returnFinalTarget: true);
-            }
-            catch (Exception)
-            {
-                // Broken loops / unresolvable reparse points fail closed.
-                return true;
-            }
-
-            if (resolved is null) return true;
-            var targetFull = NormalizeDir(resolved.FullName);
-            if (!IsWithinWorkRoot(targetFull)) return true;
-            current = targetFull;
+            errorCode = "path_forbidden";
+            return false;
         }
-        return false;
+
+        if (!SensitiveDirectoryFilter.TryDecomposeRawPath(rawPath, basePhysicalDir, out var current, out var segments))
+        {
+            errorCode = directoryOnly || requireSensitiveCheck ? "path_forbidden" : "path_outside_work_root";
+            return false;
+        }
+
+        if (requireSensitiveCheck && (SensitiveDirectoryFilter.IsUncOrDevicePath(current) || SensitiveDirectoryFilter.IsSensitivePath(current)))
+        {
+            errorCode = "path_forbidden";
+            return false;
+        }
+
+        try
+        {
+            var enteredWorkRoot = IsWithinWorkRoot(SensitiveDirectoryFilter.TrimTrailingSeparatorsPreservingRoot(current));
+            var parentMissing = directoryOnly ? !Directory.Exists(current) : (!Directory.Exists(current) && !File.Exists(current));
+            foreach (var seg in segments)
+            {
+                if (seg == ".")
+                {
+                    if (!parentMissing && File.Exists(current) && !Directory.Exists(current))
+                    {
+                        errorCode = directoryOnly ? "path_forbidden" : "path_outside_work_root";
+                        return false;
+                    }
+                    continue;
+                }
+
+                if (seg == "..")
+                {
+                    if (!parentMissing && File.Exists(current) && !Directory.Exists(current))
+                    {
+                        errorCode = directoryOnly ? "path_forbidden" : "path_outside_work_root";
+                        return false;
+                    }
+                    current = SensitiveDirectoryFilter.StepParent(current);
+                    parentMissing = directoryOnly ? !Directory.Exists(current) : (!Directory.Exists(current) && !File.Exists(current));
+                    var normalizedStepped = SensitiveDirectoryFilter.TrimTrailingSeparatorsPreservingRoot(current);
+                    if (enforceContainment && enteredWorkRoot && !IsWithinWorkRoot(normalizedStepped))
+                    {
+                        errorCode = "path_outside_work_root";
+                        return false;
+                    }
+                    if (requireSensitiveCheck && (SensitiveDirectoryFilter.IsUncOrDevicePath(current) || SensitiveDirectoryFilter.IsSensitivePath(current)))
+                    {
+                        errorCode = "path_forbidden";
+                        return false;
+                    }
+                    enteredWorkRoot |= IsWithinWorkRoot(normalizedStepped);
+                    continue;
+                }
+
+                if (!parentMissing && File.Exists(current) && !Directory.Exists(current))
+                {
+                    errorCode = directoryOnly ? "path_forbidden" : "path_outside_work_root";
+                    return false;
+                }
+
+                var parentDir = current;
+                current = Path.Combine(current, seg);
+                if (requireSensitiveCheck && (SensitiveDirectoryFilter.IsUncOrDevicePath(current) || SensitiveDirectoryFilter.IsSensitivePath(current)))
+                {
+                    errorCode = "path_forbidden";
+                    return false;
+                }
+
+                enteredWorkRoot |= IsWithinWorkRoot(SensitiveDirectoryFilter.TrimTrailingSeparatorsPreservingRoot(current));
+                if (parentMissing) continue;
+
+                var dirInfo = new DirectoryInfo(current);
+                var fileInfo = directoryOnly ? null : new FileInfo(current);
+                if (!IsLinkSegment(current, fileInfo, dirInfo, directoryOnly))
+                {
+                    var exists = directoryOnly ? dirInfo.Exists : (fileInfo!.Exists || dirInfo.Exists);
+                    if (!exists) parentMissing = true;
+                    continue;
+                }
+
+                if (++hops > 16 || !TryFollowContainedLinkHop(
+                        current, parentDir, fileInfo, dirInfo, directoryOnly, requireSensitiveCheck, enforceContainment, ref hops, out var resolvedTarget, out errorCode))
+                {
+                    errorCode ??= directoryOnly ? "path_forbidden" : "path_outside_work_root";
+                    return false;
+                }
+
+                current = resolvedTarget!;
+                parentMissing = directoryOnly ? !Directory.Exists(current) : (!Directory.Exists(current) && !File.Exists(current));
+                enteredWorkRoot |= IsWithinWorkRoot(SensitiveDirectoryFilter.TrimTrailingSeparatorsPreservingRoot(current));
+            }
+
+            current = SensitiveDirectoryFilter.TrimTrailingSeparatorsPreservingRoot(current);
+            if (requireSensitiveCheck && (SensitiveDirectoryFilter.IsUncOrDevicePath(current) || SensitiveDirectoryFilter.IsSensitivePath(current)))
+            {
+                errorCode = "path_forbidden";
+                return false;
+            }
+            if (enforceContainment && !IsWithinWorkRoot(current))
+            {
+                errorCode = "path_outside_work_root";
+                return false;
+            }
+            if (directoryOnly && !parentMissing && File.Exists(current) && !Directory.Exists(current))
+            {
+                errorCode = "path_forbidden";
+                return false;
+            }
+            if (isLinkHop && directoryOnly && !Directory.Exists(current))
+            {
+                errorCode = "path_forbidden";
+                return false;
+            }
+
+            realPath = current;
+            return true;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException)
+        {
+            errorCode = directoryOnly ? "path_forbidden" : "path_outside_work_root";
+            return false;
+        }
+    }
+
+    private static bool IsLinkSegment(string current, FileInfo? fileInfo, DirectoryInfo dirInfo, bool directoryOnly)
+    {
+        if (dirInfo.LinkTarget is not null || (dirInfo.Exists && dirInfo.Attributes.HasFlag(FileAttributes.ReparsePoint)))
+            return true;
+        if (!directoryOnly)
+            return fileInfo!.LinkTarget is not null || (fileInfo.Exists && fileInfo.Attributes.HasFlag(FileAttributes.ReparsePoint));
+        var probeFile = new FileInfo(current);
+        return probeFile.LinkTarget is not null || (probeFile.Exists && probeFile.Attributes.HasFlag(FileAttributes.ReparsePoint));
+    }
+
+    private bool TryFollowContainedLinkHop(
+        string linkPath,
+        string linkParentDir,
+        FileInfo? fileInfo,
+        DirectoryInfo dirInfo,
+        bool directoryOnly,
+        bool requireSensitiveCheck,
+        bool enforceContainment,
+        ref int hops,
+        out string? resolvedTarget,
+        out string? errorCode)
+    {
+        resolvedTarget = null;
+        errorCode = null;
+        var rawTarget = !directoryOnly && fileInfo is not null && (fileInfo.LinkTarget is not null || fileInfo.Exists)
+            ? fileInfo.LinkTarget ?? dirInfo.LinkTarget
+            : dirInfo.LinkTarget ?? new FileInfo(linkPath).LinkTarget;
+        if (string.IsNullOrWhiteSpace(rawTarget))
+        {
+            errorCode = directoryOnly ? "path_forbidden" : "path_outside_work_root";
+            return false;
+        }
+
+        // Only enforce WorkRoot containment once inside WorkRoot so ancestor symlinks above _workRoot (e.g. /tmp -> /private/tmp) still resolve.
+        var childContainment = enforceContainment && IsWithinWorkRoot(SensitiveDirectoryFilter.TrimTrailingSeparatorsPreservingRoot(linkPath));
+        if (!TryResolveContainedRealPathCore(
+                rawTarget,
+                linkParentDir,
+                directoryOnly,
+                requireSensitiveCheck,
+                childContainment,
+                isLinkHop: true,
+                ref hops,
+                out var nextResolved,
+                out errorCode)
+            || string.IsNullOrWhiteSpace(nextResolved))
+        {
+            return false;
+        }
+
+        resolvedTarget = nextResolved;
+        return true;
     }
 
     private static string? TryResolveRealDirectoryPath(string dirPath)
     {
+        var hops = 0;
+        return TryResolveRealDirectoryPathCore(dirPath, string.Empty, ref hops);
+    }
+
+    private static string? TryResolveRealDirectoryPathCore(string rawDirPath, string basePhysicalDir, ref int hops)
+    {
         try
         {
-            var full = Path.GetFullPath(dirPath);
-            var root = Path.GetPathRoot(full);
-            if (string.IsNullOrEmpty(root)) return null;
-            var current = root;
-            var relative = Path.GetRelativePath(root, full);
-            if (relative == ".") return NormalizeDir(current);
+            if (!SensitiveDirectoryFilter.TryDecomposeRawPath(rawDirPath, basePhysicalDir, out var current, out var segments))
+                return null;
 
-            foreach (var seg in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+            foreach (var seg in segments)
             {
+                if (seg == ".") continue;
+                if (seg == "..")
+                {
+                    current = SensitiveDirectoryFilter.StepParent(current);
+                    continue;
+                }
+
+                var parentDir = current;
                 current = Path.Combine(current, seg);
                 var dir = new DirectoryInfo(current);
                 if (!dir.Exists) break;
                 if (dir.LinkTarget is not null || dir.Attributes.HasFlag(FileAttributes.ReparsePoint))
                 {
-                    var resolved = dir.ResolveLinkTarget(returnFinalTarget: true);
-                    if (resolved is null) return null;
-                    current = resolved.FullName;
+                    if (++hops > 16 || string.IsNullOrWhiteSpace(dir.LinkTarget)) return null;
+                    var next = TryResolveRealDirectoryPathCore(dir.LinkTarget, parentDir, ref hops);
+                    if (next is null) return null;
+                    current = next;
                 }
             }
-            return NormalizeDir(current);
+            return SensitiveDirectoryFilter.TrimTrailingSeparatorsPreservingRoot(current);
         }
         catch
         {
@@ -533,5 +841,5 @@ public sealed class NodeLocalExecutor : IDisposable
     }
 
     private static string NormalizeDir(string dir)
-        => Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        => SensitiveDirectoryFilter.TrimTrailingSeparatorsPreservingRoot(Path.GetFullPath(dir));
 }

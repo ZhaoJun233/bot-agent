@@ -190,7 +190,7 @@ curl -sS -X POST "$BASE/zba/v1/approvals/<requestId>/decide" \
 ## 5. 上线检查单（照抄）
 
 - [ ] 升级前快照已就位（`VACUUM INTO`，可被 `sqlite3` 打开），并记下实际 `user_version`；
-- [ ] 旧二进制 / 旧镜像 tag 已保留（`qqchat-agent:prev` 之类）；
+- [ ] 旧二进制 / 旧镜像 tag 已保留（`botagent-agent:prev` 之类）；
 - [ ] 新版本没有 schema 版本闸报错；当前候选 `PRAGMA user_version` = 16；
 - [ ] `agent_tasks` 表存在（`SELECT COUNT(*)` 能跑通）；
 - [ ] `/healthz` 200 且 `version` 正确；`/zba/v1/tasks` 200（或按预期 503）；

@@ -126,10 +126,10 @@ test('Phase C: WorkConsole Transcript, Queue Steer/FollowUp, Compact/Fork, Autho
     await page.getByTestId('wc-restore').click()
     await expect(page.getByTestId('ws-notice')).toContainText('恢复')
 
-    // 7. Subagent Drawer visibility
+    // 7. Subagent Companion visibility (>= 1440px docked companion collapses via agent-companion-collapse)
     await page.getByTestId('wc-subagents-toggle').click()
     await expect(page.getByTestId('wc-subagent-drawer')).toBeVisible()
-    await page.getByTestId('wc-sub-close').click()
+    await page.getByTestId('agent-companion-collapse').click()
     await expect(page.getByTestId('wc-subagent-drawer')).toHaveCount(0)
 
     // 8. Locking admin mode immediately clears WorkConsole state

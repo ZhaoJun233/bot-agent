@@ -55,7 +55,7 @@ namespace BotAgent.Host;
 internal sealed record AppGraph(
     AppSettings Settings,
     SettingsBox SettingsBox,
-    IQqChatSource Source,
+    IChatChannelSource Source,
     OpenAiClient Brain,
     BotAgentHost Agent,
     BootReport BootReport,
@@ -80,6 +80,7 @@ internal sealed record AppGraph(
     internal TurnTraceStore? Traces { get; init; }
     internal StorageModule.BotAgent.Adapters.Persistence.AgentSessionRepository? SessionRepository { get; init; }
     internal BotAgent.Engine.Agent.AgentSessionCoordinator? SessionCoordinator { get; init; }
+    internal BotAgent.Domain.Ports.IAgentLiveStreamHub? LiveStreamHub { get; init; }
     internal BotAgent.Headless.Adapters.Execution.ExecutionNodeHub? ExecutionNodeHub { get; init; }
     private readonly object _disposeGate = new();
     private Task? _disposeTask;
@@ -150,7 +151,7 @@ internal static partial class CompositionRoot
 
         var settings = BotConfig.Load();
         FileLog.Verbose = settings.VerboseLog;
-        FileLog.WriteToFile = EnvironmentAliases.Get("BOTAGENT_LOG_FILE", "QQCHAT_LOG_FILE") != "0";
+        FileLog.WriteToFile = EnvironmentSelector.FirstNonEmpty("BOTAGENT_LOG_FILE") != "0";
 
         // 面板日志页的首屏历史：从日志文件尾部回填一段（刷新页面 / 重启进程之后也不是空的）。
         // 回填要放在往文件里写第一行之前，否则会把"本次启动"的那几行再攒一遍（虽只是重复，没必要）。
@@ -241,7 +242,7 @@ internal static partial class CompositionRoot
         public FeishuWebhookDedupStore InboundDedup { get; set; } = null!;
 
         // ② AssembleChannels：统一平台驱动绑定与策略（零具体网关字段）
-        public IQqChatSource Source { get; set; } = null!;
+        public IChatChannelSource Source { get; set; } = null!;
         public IPlatformEventBus EventBus { get; set; } = null!;
         public IPlatformDriverConfigSource PlatformConfigSource { get; set; } = null!;
         public IPlatformRuntimeFactory PlatformFactory { get; set; } = null!;
@@ -324,6 +325,7 @@ internal static partial class CompositionRoot
         public Action<BotAgent.Domain.Agent.ToolSuspensionState>? OnToolApprovalWaiting { get; set; }
         public Action<string, string, string?, string?>? OnAgentSessionEvent { get; set; }
         public BotAgent.Engine.Agent.AgentSessionCoordinator? SessionCoordinator { get; set; }
+        public BotAgent.Domain.Ports.IAgentLiveStreamHub? LiveStreamHub { get; set; }
         public BotAgent.Engine.Agent.ISubagentOrchestrator? SubagentOrchestrator { get; set; }
         public AgentSessionStore Sessions { get; set; } = null!;
         public ServerAgentRunner ServerAgent { get; set; } = null!;
@@ -427,6 +429,7 @@ internal static partial class CompositionRoot
                 Traces = Traces,
                 SessionRepository = SessionRepository,
                 SessionCoordinator = SessionCoordinator,
+                LiveStreamHub = LiveStreamHub,
                 ExecutionNodeHub = ExecutionNodeHub
             };
         }

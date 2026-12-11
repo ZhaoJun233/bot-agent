@@ -90,32 +90,32 @@ Bot Agent is a headless, modular, pluggable multi-chat-platform Agent daemon bui
 Configuration uses a **three-layer ownership model** (see [`.env.example`](.env.example) and [`src/BotAgent.Headless/README.en.md`](src/BotAgent.Headless/README.en.md) for the full 200+ key reference):
 
 1. **Compose Layer (`.env`)**: Only substitutes `${VAR}` inside `docker-compose.yml`; add variables to `environment:` to pass them into the container.
-2. **Host Environment (`BOTAGENT_*` canonical, `QQCHAT_*` / `OPENAI_*` fallback)**: Supports `{NAME}_FILE` for Docker secrets; secrets, ports, and endpoints always win at startup.
-3. **Database Source of Truth (`data/botagent.db`, fallback `qqchat.db`)**: Behavioral settings are seeded from environment variables on first boot only; once saved via the console, SQLite owns them.
+2. **Host Environment (`BOTAGENT_*` canonical + ecosystem fallbacks `OPENAI_*` / `HEALTH_PORT`)**: Supports `{NAME}_FILE` for Docker secrets; secrets, ports, and endpoints always win at startup. Retired environment variable prefixes fail closed on startup; migrate `.env` with `tools/migrate-env-to-botagent.py`.
+3. **Database Source of Truth (`data/botagent.db`)**: Behavioral settings are seeded from environment variables on first boot only; once saved via the console, SQLite owns them.
 
 ### Core Startup & Auth Environment Variables
 
-| Canonical Key (Preferred) | Legacy Alias | Default / Notes |
+| Canonical Variable | Ecosystem Fallback | Default / Notes |
 | :--- | :--- | :--- |
-| `BOTAGENT_DATA_DIR` | `QQCHAT_DATA_DIR` | `./runtime` or `/data`; single-bound runtime data root |
-| `BOTAGENT_API_KEY` | `QQCHAT_API_KEY`, `OPENAI_API_KEY` | Required; primary LLM API key (supports `_FILE`, never saved to `settings`) |
-| `BOTAGENT_BASE_URL` | `QQCHAT_BASE_URL`, `OPENAI_BASE_URL` | `https://api.openai.com/v1`; OpenAI-compatible API endpoint |
-| `BOTAGENT_MODEL` | `QQCHAT_MODEL`, `OPENAI_MODEL` | `gpt-4o-mini`; primary model name |
-| `BOTAGENT_QQ_ONEBOT_PROTOCOL` | `QQCHAT_ONEBOT_PROTOCOL` | `ForwardWebSocket` / `ReverseWebSocket` |
-| `BOTAGENT_QQ_ONEBOT_URL` | `QQCHAT_ONEBOT_URL` | `ws://127.0.0.1:3001`; OneBot WebSocket endpoint |
-| `BOTAGENT_QQ_ONEBOT_TOKEN` | `QQCHAT_ONEBOT_TOKEN` | OneBot access token (supports `_FILE`) |
-| `BOTAGENT_HEALTH_PORT` / `BOTAGENT_HEALTH_BIND` | `QQCHAT_HEALTH_PORT`, `HEALTH_PORT` / `QQCHAT_HEALTH_BIND` | `18245` native (`8080` container) / `127.0.0.1` (forced loopback without auth) |
-| `BOTAGENT_ZBA_TOKEN` / `BOTAGENT_ZBA_READ_TOKEN` | `QQCHAT_ZBA_TOKEN` / `QQCHAT_ZBA_READ_TOKEN` | ZBA Admin & Read Bearer tokens (management endpoints fail closed `503` when unset) |
-| `BOTAGENT_ZBA_ALLOW_LOOPBACK` / `BOTAGENT_ZBA_URL` | `QQCHAT_ZBA_ALLOW_LOOPBACK` / — | Set `1` for local dev tokenless loopback ZBA; CLI target base URL |
-| `BOTAGENT_FEISHU` / `BOTAGENT_FEISHU_APP_ID` / `BOTAGENT_FEISHU_APP_SECRET` | `QQCHAT_FEISHU` | Feishu channel toggle, AppId, and AppSecret (supports `_FILE`) |
+| `BOTAGENT_DATA_DIR` | — | `./runtime` or `/data`; single-bound runtime data root |
+| `BOTAGENT_API_KEY` | `OPENAI_API_KEY` | Required; primary LLM API key (supports `_FILE`, never saved to `settings`) |
+| `BOTAGENT_BASE_URL` | `OPENAI_BASE_URL` | `https://api.openai.com/v1`; OpenAI-compatible API endpoint |
+| `BOTAGENT_MODEL` | `OPENAI_MODEL` | `gpt-4o-mini`; primary model name |
+| `BOTAGENT_QQ_ONEBOT_PROTOCOL` | — | `ForwardWebSocket` / `ReverseWebSocket` |
+| `BOTAGENT_QQ_ONEBOT_URL` | — | `ws://127.0.0.1:3001`; OneBot WebSocket endpoint |
+| `BOTAGENT_QQ_ONEBOT_TOKEN` | — | OneBot access token (supports `_FILE`) |
+| `BOTAGENT_HEALTH_PORT` / `BOTAGENT_HEALTH_BIND` | `HEALTH_PORT` / — | `18245` native (`8080` container) / `127.0.0.1` (forced loopback without auth) |
+| `BOTAGENT_ZBA_TOKEN` / `BOTAGENT_ZBA_READ_TOKEN` | — | ZBA Admin & Read Bearer tokens (management endpoints fail closed `503` when unset) |
+| `BOTAGENT_ZBA_ALLOW_LOOPBACK` / `BOTAGENT_ZBA_URL` | — | Set `1` for local dev tokenless loopback ZBA; CLI target base URL |
+| `BOTAGENT_FEISHU` / `BOTAGENT_FEISHU_APP_ID` / `BOTAGENT_FEISHU_APP_SECRET` | — | Feishu channel toggle, AppId, and AppSecret (supports `_FILE`) |
 | `TZ` | — | Host local or `Asia/Shanghai` |
 
 > [!NOTE]
-> All legacy `/api/*` management endpoints are retired. `BOTAGENT_PANEL_TOKEN` now protects only `GET /status`, and `QQCHAT_PANEL_PASSWORD` only governs whether non-loopback binding and `/status` access are permitted.
+> All legacy `/api/*` management endpoints are retired. `BOTAGENT_PANEL_TOKEN` now protects only `GET /status`, and `BOTAGENT_PANEL_PASSWORD` only governs whether non-loopback binding and `/status` access are permitted.
 
 ### QQ Official Open Platform (Optional)
 
-Strictly isolated from private QQ (`official:` conversation key prefix and separate ledger): `BOTAGENT_OFFICIAL` (`QQCHAT_OFFICIAL`, `1` to enable), `QQCHAT_OFFICIAL_APP_ID`, and `BOTAGENT_OFFICIAL_APP_SECRET` (`QQCHAT_OFFICIAL_APP_SECRET`, environment-only).
+Strictly isolated from private QQ (`official:` conversation key prefix and separate ledger): `BOTAGENT_OFFICIAL` (`1` to enable), `BOTAGENT_OFFICIAL_APP_ID`, and `BOTAGENT_OFFICIAL_APP_SECRET` (environment-only).
 
 ---
 

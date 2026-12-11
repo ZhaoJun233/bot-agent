@@ -85,26 +85,29 @@ function onKeydown(event: KeyboardEvent, index: number): void {
   min-height: 32px;
   padding: 6px 12px;
   border: 1px solid transparent;
-  border-radius: calc(var(--radius) - 2px);
+  border-radius: 0;
   background: transparent;
   color: var(--text-muted);
   font-size: var(--text-sm);
   font-weight: 500;
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
 }
-.ui-tab:hover:not(:disabled) {
-  color: var(--text);
-  background: var(--surface);
-  border-color: transparent;
+@media (hover: hover) and (pointer: fine) {
+  .ui-tab:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--surface);
+    border-color: transparent;
+  }
 }
 .ui-tabs--segmented .ui-tab.active {
   background: var(--surface);
   color: var(--accent-deep);
   border-color: var(--border-subtle);
-  box-shadow: var(--shadow-1);
+  box-shadow: none;
   font-weight: 600;
 }
 .ui-tabs--pills .ui-tab {
-  border-radius: 999px;
+  border-radius: 0;
   border-color: var(--border-subtle);
   background: var(--surface);
 }
@@ -120,10 +123,11 @@ function onKeydown(event: KeyboardEvent, index: number): void {
   justify-content: center;
   min-width: 20px;
   padding: 0 6px;
-  border-radius: 999px;
+  border-radius: 0;
   background: var(--neutral-bg);
   color: var(--text-muted);
   font: 600 var(--text-xs)/1.5 var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 .ui-tab.active .ui-tab-count {
   background: var(--accent-soft);

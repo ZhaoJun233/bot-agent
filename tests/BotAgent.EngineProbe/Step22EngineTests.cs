@@ -222,7 +222,7 @@ internal static class Step22EngineTests
                 NoopProxy.Create<IMusicUseCase>(), new NoopResearch(), null, NoopProxy.Create<IMoodRepository>(),
                 new ReplyHooks(_ => { }, () => 10001, () => false), traces, platformPolicies: policies, plugins: new PluginGate(pm));
 
-            var conv = registry.GetOrCreate(new QqChatMessage(1, true, 20001, 10001, "群友A", "@10001 记住", EngineClock.Now, true))!;
+            var conv = registry.GetOrCreate(new InboundChatMessage(1, true, 20001, 10001, "群友A", "@10001 记住", EngineClock.Now, true))!;
             conv.HistoryLoaded = true;
             conv.Append(new ChatMessage
             {
@@ -448,12 +448,12 @@ internal static class Step22EngineTests
         public bool IsChatEnabled(string? channel) => true;
     }
 
-    private sealed class Step22Source : IQqChatSource
+    private sealed class Step22Source : IChatChannelSource
     {
         public readonly List<string> SentTexts = [];
-        public event Action<QqChatMessage>? MessageReceived { add { } remove { } }
-        public event Action<QqPokeEvent>? Poked { add { } remove { } }
-        public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+        public event Action<InboundChatMessage>? MessageReceived { add { } remove { } }
+        public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
+        public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
         public event Action<bool>? ConnectionChanged { add { } remove { } }
         public bool IsConnected => true;
         public Task<SendResult> SendTextAsync(bool isGroup, long targetId, string text, CancellationToken ct = default, long? replyToMessageId = null, bool directAddress = false)

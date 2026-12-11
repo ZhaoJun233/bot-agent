@@ -46,14 +46,22 @@ internal static class ResponsesProtocol
     {
         if (ProtocolJson.Text(root["status"]) is "failed" or "cancelled") throw new ModelFault("model_upstream_error");
         if (root["output"] is not JsonArray output) throw new ModelFault("model_malformed_response");
-        var text = new StringBuilder(); var calls = new JsonArray();
+        var text = new StringBuilder(); var reasoning = new StringBuilder(); var calls = new JsonArray();
         foreach (var item in ProtocolJson.Objects(output))
         {
-            if (ProtocolJson.Text(item["type"]) == "function_call") calls.Add(ProtocolJson.Call(ProtocolJson.Text(item["call_id"]), ProtocolJson.Text(item["name"]), item["arguments"]));
+            var itemType = ProtocolJson.Text(item["type"]);
+            if (itemType == "function_call") calls.Add(ProtocolJson.Call(ProtocolJson.Text(item["call_id"]), ProtocolJson.Text(item["name"]), item["arguments"]));
+            if (itemType == "reasoning")
+            {
+                foreach (var sum in ProtocolJson.Objects(ProtocolJson.Array(item["summary"])))
+                    if (ProtocolJson.Text(sum["type"]) is "summary_text" or "text") reasoning.Append(ProtocolJson.Text(sum["text"]));
+                foreach (var part in ProtocolJson.Objects(ProtocolJson.Array(item["content"])))
+                    if (ProtocolJson.Text(part["type"]) is "reasoning_text" or "text") reasoning.Append(ProtocolJson.Text(part["text"]));
+            }
             foreach (var part in ProtocolJson.Objects(ProtocolJson.Array(item["content"]))) if (ProtocolJson.Text(part?["type"]) == "output_text") text.Append(ProtocolJson.Text(part?["text"]));
         }
         if (output.Count == 0) return new JsonObject { ["choices"] = new JsonArray() };
         var usage = root["usage"] as JsonObject;
-        return ProtocolJson.Envelope(text.ToString(), calls, usage is null ? null : ProtocolJson.Usage(usage, "input_tokens", "output_tokens", "input_tokens_details.cached_tokens"), ProtocolJson.Text(root["status"]) == "incomplete" ? "length" : null);
+        return ProtocolJson.Envelope(text.ToString(), calls, usage is null ? null : ProtocolJson.Usage(usage, "input_tokens", "output_tokens", "input_tokens_details.cached_tokens"), ProtocolJson.Text(root["status"]) == "incomplete" ? "length" : null, reasoning.ToString());
     }
 }

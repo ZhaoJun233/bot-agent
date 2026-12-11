@@ -314,6 +314,11 @@ function makeWorkspaceClient(overrides: Partial<Record<string, unknown>> = {}): 
       approvals = approvals.filter((a) => a.id !== id)
       return { ok: true, decision: approve ? 'approved' : 'rejected', reasonCode: 'ok' }
     }),
+    updateAgentSessionApprovalMode: vi.fn(async (sessionId: string, approvalMode: string) => {
+      const target = sessions.find((s) => s.sessionId === sessionId)!
+      target.approvalMode = approvalMode
+      return { ...target }
+    }),
     listAgentSessions: vi.fn(async (opts?: { includeArchived?: boolean }) => ({
       items: sessions.filter((s) => opts?.includeArchived || s.status !== 'archived'),
       workspaceTotalBytes: 269001536,
@@ -793,5 +798,267 @@ describe('AgentWorkspaceView Phase 2 UI', () => {
     await flushPromises()
     expect(client.createAgentSession).toHaveBeenCalledTimes(1)
     expect(client.promptAgentSession).toHaveBeenLastCalledWith('ws-created', '重试发出的第一句')
+  })
+
+  it('defaults compaction_summary body collapsed while keeping text testable, starts composer at rows=1, tracks scroll topbar hairline, and toggles draft extra options', async () => {
+    const client = makeWorkspaceClient()
+    const wrapper = mount(AgentWorkspaceView, {
+      props: {
+        client,
+        mode: 'admin',
+        writesEnabled: true,
+        active: true,
+        status: makeStatus(),
+      },
+    })
+    mounted.push(wrapper)
+    await flushPromises()
+
+    // 1. Composer textarea starts at rows="1"
+    expect(wrapper.get('[data-testid="wc-input-text"]').attributes('rows')).toBe('1')
+
+    // 2. Topbar toggles .is-scrolled only when transcript scrollTop > 8 and resets on session switch
+    const header = wrapper.get('[data-testid="agent-session-header"]')
+    const transcript = wrapper.get('[data-testid="wc-transcript"]')
+    expect(header.classes()).not.toContain('is-scrolled')
+    Object.defineProperty(transcript.element, 'scrollTop', { value: 24, writable: true, configurable: true })
+    await transcript.trigger('scroll')
+    expect(header.classes()).toContain('is-scrolled')
+
+    // Switch to ws-second (which contains compaction_summary): header hairline resets & compaction is default-collapsed
+    await wrapper.get('[data-testid="agent-thread-item-ws-second"] .agw-thread-main').trigger('click')
+    await flushPromises()
+    expect(header.classes()).not.toContain('is-scrolled')
+
+    const compactionToggle = wrapper.get('[data-testid="wc-compaction-card"] .agw-compaction-toggle')
+    const compactionBody = wrapper.get('[data-testid="wc-compaction-card"] .agw-compaction-body')
+    expect(compactionToggle.attributes('aria-expanded')).toBe('false')
+    expect((compactionBody.element as HTMLElement).style.display).toBe('none')
+    await compactionToggle.trigger('click')
+    expect(compactionToggle.attributes('aria-expanded')).toBe('true')
+    expect((compactionBody.element as HTMLElement).style.display).toBe('')
+
+    // 3. DraftBar mobile extra toggle updates aria-expanded while keeping cwd/model mounted
+    await wrapper.get('[data-testid="agent-new-session"]').trigger('click')
+    const moreBtn = wrapper.get('[data-testid="agent-draft-more-toggle"]')
+    expect(moreBtn.attributes('aria-expanded')).toBe('false')
+    await moreBtn.trigger('click')
+    expect(moreBtn.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.find('[data-testid="agent-draft-cwd"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="agent-draft-model"]').exists()).toBe(true)
+  })
+
+  it('supports inline full-access approval switch with Q2 in-flight approval preservation, draft approval override, and >=1440px companion dock resize/collapse without banners or chat SignalLineTrack', async () => {
+    const origWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { value: 1520, writable: true, configurable: true })
+    try {
+      const client = makeWorkspaceClient()
+      const wrapper = mount(AgentWorkspaceView, {
+        props: {
+          client,
+          mode: 'admin',
+          writesEnabled: true,
+          active: true,
+          status: makeStatus(),
+        },
+      })
+      mounted.push(wrapper)
+      await flushPromises()
+
+      // >=1440px auto-docks companion panel with left/right resizers, and never mounts #/chat SignalLineTrack
+      expect(wrapper.find('[data-testid="agent-companion-dock"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="agent-inspector-drawer"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="agent-left-resizer"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="agent-right-resizer"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="agent-signal-line"]').exists()).toBe(false)
+
+      // Collapsing companion dock hides right resizer and widens reading column & dock stack
+      await wrapper.get('[data-testid="agent-companion-collapse"]').trigger('click')
+      expect(wrapper.find('[data-testid="agent-companion-dock"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="agent-right-resizer"]').exists()).toBe(false)
+      expect(wrapper.get('.agw-reading-col').classes()).toContain('is-expanded-reading')
+      expect(wrapper.get('.agw-dock-stack').classes()).toContain('is-expanded-reading')
+
+      // Re-open via companion toggle button
+      await wrapper.get('[data-testid="agent-companion-toggle"]').trigger('click')
+      expect(wrapper.find('[data-testid="agent-companion-dock"]').exists()).toBe(true)
+
+      // Clicking composer approval switch opens confirmation modal; confirming keeps Q2 in-flight approval strip visible
+      await wrapper.get('[data-testid="agent-approval-mode-switch"]').trigger('click')
+      expect(wrapper.find('[data-testid="agent-full-access-confirm"]').exists()).toBe(true)
+      await wrapper.get('[data-testid="agent-full-access-submit"]').trigger('click')
+      await flushPromises()
+
+      expect(client.updateAgentSessionApprovalMode).toHaveBeenCalledWith('ws-main', 'full_access')
+      expect(wrapper.find('[data-testid="agent-approval-strip"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="agent-approval-full-access-note"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="agent-signal-line"]').exists()).toBe(false)
+
+      // Approving in-flight approval removes strip completely with NO full-access banner; state converges on mode switch & sidebar badge
+      await wrapper.get('[data-testid="agent-approval-approve-apr-1"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[data-testid="agent-approval-strip"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="agent-full-access-banner"]').exists()).toBe(false)
+      expect(wrapper.get('[data-testid="agent-approval-mode-switch"]').attributes('data-approval-mode')).toBe('full_access')
+
+      // One-click revert back to controlled without confirmation modal
+      await wrapper.get('[data-testid="agent-approval-mode-switch"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[data-testid="agent-full-access-confirm"]').exists()).toBe(false)
+      expect(client.updateAgentSessionApprovalMode).toHaveBeenLastCalledWith('ws-main', 'tool_level')
+      expect(wrapper.get('[data-testid="agent-approval-mode-switch"]').attributes('data-approval-mode')).toBe('tool_level')
+
+      // Draft approvalMode selection passes explicit approvalMode in createAgentSession
+      await wrapper.get('[data-testid="agent-new-session"]').trigger('click')
+      await wrapper.get('[data-testid="agent-draft-approval-mode"]').setValue('full_access')
+      await wrapper.get('[data-testid="wc-new-title"]').setValue('免审批草稿会话')
+      await wrapper.get('[data-testid="wc-create-session"]').trigger('click')
+      await flushPromises()
+      expect(client.createAgentSession).toHaveBeenCalledWith({
+        title: '免审批草稿会话',
+        targetId: 'local.container',
+        approvalMode: 'full_access',
+      })
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: origWidth, writable: true, configurable: true })
+    }
+  })
+
+  it('isolates foreign approvals, attributes subagent approvals, shows 空闲 vs 运行中, localizes attempt 成功, and displays real sub.approvalMode', async () => {
+    const client = makeWorkspaceClient({
+      listAgentSessions: vi.fn(async () => ({
+        items: [
+          {
+            sessionId: 'ws-main',
+            scopeKind: 'workspace_owner',
+            scopeKey: 'workspace:owner',
+            title: '主工作台会话',
+            status: 'active',
+            isCurrent: true,
+            activeRunId: null,
+            headSeq: 7,
+            compactionEpoch: 0,
+            rolloutBytes: 512,
+            softLimitWarning: false,
+            targetId: 'local.container',
+            updatedAt: '2026-12-05T08:00:00Z',
+            approvalMode: 'full_access',
+          },
+          {
+            sessionId: 'ws-second',
+            scopeKind: 'workspace_owner',
+            scopeKey: 'workspace:owner',
+            title: '诊断排查会话',
+            status: 'active',
+            isCurrent: false,
+            activeRunId: 'run-active',
+            headSeq: 3,
+            compactionEpoch: 1,
+            rolloutBytes: 1024,
+            softLimitWarning: false,
+            targetId: 'node:node-alpha',
+            updatedAt: '2026-12-05T07:00:00Z',
+            approvalMode: 'tool_level',
+          },
+        ],
+        workspaceTotalBytes: 1536,
+        softLimitWarning: false,
+        defaultApprovalMode: 'tool_level',
+      })),
+      listApprovals: vi.fn(async (): Promise<ZbaApprovalSummary[]> => [
+        {
+          id: 'apr-foreign-group',
+          toolId: 'shell',
+          summary: '外来群聊审批，不能串台到 ws-main',
+          session: 'group:10001',
+          expiresAt: '2030-01-01T00:00:00Z',
+          policyVersion: 1,
+        },
+        {
+          id: 'apr-other-session',
+          toolId: 'write',
+          summary: '另一工作台会话的审批',
+          session: 'session:ws-second',
+          sessionId: 'ws-second',
+          expiresAt: '2030-01-01T00:00:00Z',
+          policyVersion: 1,
+        },
+      ]),
+      listAgentSubagents: vi.fn(async (): Promise<{ parentSessionId: string; items: ZbaSubagentSummary[] }> => ({
+        parentSessionId: 'ws-main',
+        items: [
+          {
+            childSessionId: 'sub-real-1',
+            parentSessionId: 'ws-main',
+            title: '实态权限子代理',
+            state: 'completed',
+            delegatedTools: ['read'],
+            modelProfileId: 'fast',
+            inheritContext: true,
+            lastReportSeq: 2,
+            createdAt: '2026-12-05T08:00:00Z',
+            updatedAt: '2026-12-05T08:01:00Z',
+            approvalMode: 'tool_level',
+          },
+        ],
+      })),
+    })
+
+    const wrapper = mount(AgentWorkspaceView, {
+      props: {
+        client,
+        mode: 'admin',
+        writesEnabled: true,
+        active: true,
+        status: makeStatus(),
+      },
+    })
+    mounted.push(wrapper)
+    await flushPromises()
+
+    // Idle active session renders 空闲 (never 运行中) while ws-second with activeRunId renders 运行中
+    expect(wrapper.get('[data-testid="agent-session-header"]').text()).toContain('空闲')
+    expect(wrapper.get('[data-testid="agent-thread-item-ws-main"]').text()).toContain('空闲')
+    expect(wrapper.get('[data-testid="agent-thread-item-ws-second"]').text()).toContain('运行中')
+
+    // Foreign approvals (group:10001 & ws-second) do NOT populate ws-main approval strip or render full-access banner
+    expect(wrapper.find('[data-testid="agent-approval-strip"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="agent-full-access-banner"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="agent-approval-mode-switch"]').attributes('data-approval-mode')).toBe('full_access')
+
+    // Real sub.approvalMode overrides parent sessionApprovalMode inside drawer
+    await wrapper.get('[data-testid="wc-subagents-toggle"]').trigger('click')
+    expect(wrapper.get('[data-testid="wc-sub-approval-sub-real-1"]').text()).toContain('审批受控')
+
+    // Attempts status 'succeeded' is localized cleanly to '成功'
+    await wrapper.get('[data-testid="agent-open-attempts"]').trigger('click')
+    expect(wrapper.get('[data-testid="inspector-attempt-att-fb"]').text()).toContain('成功')
+    expect(wrapper.get('[data-testid="inspector-attempt-att-fb"]').text()).not.toContain('succeeded')
+
+    // Draft mode does NOT treat foreign approvals as in-flight approvals on modal
+    await wrapper.get('[data-testid="agent-new-session"]').trigger('click')
+    await wrapper.get('[data-testid="agent-approval-mode-switch"]').trigger('click')
+    expect(wrapper.get('[data-testid="agent-full-access-confirm"]').text()).not.toContain('当前已经在途挂起的审批仍保留')
+    await wrapper.get('[data-testid="agent-full-access-cancel"]').trigger('click')
+
+    // Subagent approval (parentSessionId = 'ws-main') DOES attribute cleanly to ws-main strip & sidebar
+    await wrapper.setProps({
+      approvals: [
+        {
+          id: 'apr-sub-1',
+          toolId: 'bash',
+          summary: '子代理待审批调用',
+          session: 'session:sub-real-1',
+          sessionId: 'sub-real-1',
+          parentSessionId: 'ws-main',
+          expiresAt: '2030-01-01T00:00:00Z',
+          policyVersion: 1,
+        },
+      ],
+    })
+    await wrapper.get('[data-testid="agent-thread-item-ws-main"] .agw-thread-main').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="agent-approval-strip"]').text()).toContain('子代理待审批调用')
+    expect(wrapper.get('[data-testid="agent-thread-item-ws-main"]').text()).toContain('待确认 · 免审批')
   })
 })

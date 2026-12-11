@@ -282,6 +282,78 @@ internal sealed class RemoteNodeExecutionTarget : IExecutionTarget, IExecutionTa
         }
     }
 
+    public async ValueTask<TargetDirectoryListResult> ListDirectoriesAsync(string? requestedPath, CancellationToken ct = default)
+    {
+        var fallbackRoots = !string.IsNullOrWhiteSpace(Hello.AgentHome)
+            && !SensitiveDirectoryFilter.IsUncOrDevicePath(Hello.AgentHome)
+            && !SensitiveDirectoryFilter.IsSensitivePath(Hello.AgentHome)
+            ? new[] { Hello.AgentHome }
+            : Array.Empty<string>();
+        var fallbackPath = fallbackRoots.Length > 0 ? fallbackRoots[0] : string.Empty;
+
+        if (!string.IsNullOrEmpty(requestedPath) && SensitiveDirectoryFilter.HasInvalidPathChars(requestedPath))
+            return new(false, TargetId, string.Empty, null, fallbackRoots, Array.Empty<TargetDirectoryEntry>(), "invalid_path");
+        if (SensitiveDirectoryFilter.IsUncOrDevicePath(requestedPath) || SensitiveDirectoryFilter.IsSensitivePath(requestedPath))
+            return new(false, TargetId, string.Empty, null, fallbackRoots, Array.Empty<TargetDirectoryEntry>(), "path_forbidden");
+        if (IsClosed)
+            return new(false, TargetId, fallbackPath, null, fallbackRoots, Array.Empty<TargetDirectoryEntry>(), "execution_target_unavailable");
+
+        try
+        {
+            var raw = await SendRpcAsync(
+                ExecutionNodeProtocolLimits.OpListDirectories,
+                new NodeListDirectoriesRequest(requestedPath),
+                ExecutionNodeJsonContext.Default.NodeListDirectoriesRequest,
+                ExecutionNodeJsonContext.Default.TargetDirectoryListResult,
+                TimeSpan.FromSeconds(15),
+                ct).ConfigureAwait(false);
+            return SanitizeRemoteDirectoryResult(raw, fallbackRoots);
+        }
+        catch (InvalidOperationException ex) when (string.Equals(ex.Message, "unsupported_rpc_op", StringComparison.Ordinal))
+        {
+            return new(false, TargetId, fallbackPath, null, fallbackRoots, Array.Empty<TargetDirectoryEntry>(), "dir_probe_unsupported");
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return new(false, TargetId, fallbackPath, null, fallbackRoots, Array.Empty<TargetDirectoryEntry>(), "execution_target_unavailable");
+        }
+    }
+
+    private TargetDirectoryListResult SanitizeRemoteDirectoryResult(TargetDirectoryListResult raw, string[] fallbackRoots)
+    {
+        var safeRoots = (raw.SuggestedRoots ?? Array.Empty<string>())
+            .Where(r => !string.IsNullOrWhiteSpace(r)
+                && !SensitiveDirectoryFilter.IsUncOrDevicePath(r)
+                && !SensitiveDirectoryFilter.IsSensitivePath(r))
+            .ToArray();
+        if (safeRoots.Length == 0) safeRoots = fallbackRoots;
+
+        if (!string.IsNullOrWhiteSpace(raw.CurrentPath)
+            && (SensitiveDirectoryFilter.IsUncOrDevicePath(raw.CurrentPath) || SensitiveDirectoryFilter.IsSensitivePath(raw.CurrentPath)))
+        {
+            return new(false, TargetId, string.Empty, null, safeRoots, Array.Empty<TargetDirectoryEntry>(), "path_forbidden");
+        }
+
+        var safeParent = !string.IsNullOrWhiteSpace(raw.ParentPath)
+            && !SensitiveDirectoryFilter.IsUncOrDevicePath(raw.ParentPath)
+            && !SensitiveDirectoryFilter.IsSensitivePath(raw.ParentPath)
+            ? raw.ParentPath
+            : null;
+        var safeDirs = (raw.Directories ?? Array.Empty<TargetDirectoryEntry>())
+            .Where(d => !SensitiveDirectoryFilter.IsSensitiveDirectoryName(d.Name)
+                && !SensitiveDirectoryFilter.IsUncOrDevicePath(d.FullPath)
+                && !SensitiveDirectoryFilter.IsSensitivePath(d.FullPath))
+            .Take(LocalDirectoryProbe.MaxDirectoryEntries)
+            .ToArray();
+        return raw with
+        {
+            TargetId = TargetId,
+            ParentPath = safeParent,
+            SuggestedRoots = safeRoots,
+            Directories = safeDirs,
+        };
+    }
+
     internal void HandleIncomingFrame(string json)
     {
         NodeEnvelope? envelope;

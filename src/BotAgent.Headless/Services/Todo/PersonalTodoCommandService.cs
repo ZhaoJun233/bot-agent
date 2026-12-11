@@ -27,7 +27,7 @@ public sealed class PersonalTodoCommandService
         - //todo delete <todoId>：删除待办并级联取消关联提醒
         """;
 
-    private readonly IQqChatSource _source;
+    private readonly IChatChannelSource _source;
     private readonly SettingsBox _box;
     private readonly IPlatformPolicyResolver _platformPolicies;
     private readonly PluginManager _plugins;
@@ -36,7 +36,7 @@ public sealed class PersonalTodoCommandService
     private readonly ConversationRegistry? _registry;
 
     public PersonalTodoCommandService(
-        IQqChatSource source,
+        IChatChannelSource source,
         SettingsBox box,
         IPlatformPolicyResolver platformPolicies,
         PluginManager plugins,
@@ -64,14 +64,14 @@ public sealed class PersonalTodoCommandService
             || trimmed.StartsWith("//todo\t", StringComparison.OrdinalIgnoreCase);
     }
 
-    public bool TryHandle(QqChatMessage msg)
+    public bool TryHandle(InboundChatMessage msg)
     {
         if (!msg.AllowsCommands || !IsCommand(msg.Text)) return false;
         _ = HandleAsync(msg);
         return true;
     }
 
-    public async Task<bool> HandleAsync(QqChatMessage msg)
+    public async Task<bool> HandleAsync(InboundChatMessage msg)
     {
         if (!msg.AllowsCommands || !IsCommand(msg.Text)) return false;
         if (!_box.Current.AiModeEnabled) return true;
@@ -87,7 +87,7 @@ public sealed class PersonalTodoCommandService
         return true;
     }
 
-    private string ExecuteCommand(QqChatMessage msg, string sourceKey, PlatformSourceLease? lease)
+    private string ExecuteCommand(InboundChatMessage msg, string sourceKey, PlatformSourceLease? lease)
     {
         var settings = _box.Current;
         if (!settings.AiModeEnabled)
@@ -174,7 +174,7 @@ public sealed class PersonalTodoCommandService
         return res.Ok ? $"已删除待办并取消关联提醒：{todoId}" : $"操作失败（{res.ReasonCode}）。";
     }
 
-    private async Task SendReplyAsync(QqChatMessage msg, PlatformSourceLease? lease, string reply)
+    private async Task SendReplyAsync(InboundChatMessage msg, PlatformSourceLease? lease, string reply)
     {
         try
         {

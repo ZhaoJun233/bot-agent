@@ -3,7 +3,7 @@
     "Id": "community.example.python-echo",
     "Version": "1.0.0",
     "ApiVersion": 2,
-    "MinimumHostVersion": "1.0.0",
+    "MinimumHostVersion": "0.1.0",
     "Permissions": [],
     "Dependencies": [],
     "Settings": [],

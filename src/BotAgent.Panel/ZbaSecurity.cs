@@ -122,6 +122,27 @@ internal sealed class ZbaSecurity
         return ZbaAuthOutcome.Allow(new ZbaPrincipal(scope, subject, IsLoopback(request.RemoteAddress)));
     }
 
+    internal bool IsAuthorizedReadOnly(ZbaRequest request, ZbaScope required)
+    {
+        if (!Configured)
+            return _options.AllowLoopbackWithoutToken && IsLoopback(request.RemoteAddress);
+
+        if (!request.Headers.TryGetValue("Authorization", out var header) || string.IsNullOrWhiteSpace(header))
+            return false;
+
+        var parts = header.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 2 || !parts[0].Equals("Bearer", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var tokenHash = Hash(parts[1]);
+        if (tokenHash is null) return false;
+
+        var isAdmin = Matches(tokenHash, _adminHash);
+        var isRead = Matches(tokenHash, _readHash);
+        if (!isAdmin && !isRead) return false;
+        return required != ZbaScope.Admin || isAdmin;
+    }
+
     private bool IsBlocked(string remote)
     {
         lock (_gate)

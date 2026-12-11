@@ -28,7 +28,7 @@ public class OpenAiClient : IModelClient
     private readonly IModelHttpFetcher _auxHttp = null!;
 
     /// <summary>
-    /// 聊天那次请求单独一个客户端，超时放宽（默认 120 秒，可用 <c>QQCHAT_MODEL_TIMEOUT_SECONDS</c> 覆盖）。
+    /// 聊天那次请求单独一个客户端，超时放宽（默认 120 秒，可用 <c>BOTAGENT_MODEL_TIMEOUT_SECONDS</c> 覆盖）。
     /// 为什么：上游是“思考型”模型 + 多账号网关，实测一次 12~40 秒起步，长上下文/带图更久；
     /// 60 秒太紧 —— 群里出现过 <c>TaskCanceledException: 60 秒超时</c> 把一整轮回复丢掉（管理员 11:32 截的图）。
     /// 但也不能无限等（群里干等几分钟也是一种坏体验），所以配一次“重试 + 30 秒封顶”：
@@ -44,7 +44,7 @@ public class OpenAiClient : IModelClient
     /// 装配点用同一个口径造聊天那条出网客户端（见 <c>CompositionRoot</c>）。</summary>
     public static TimeSpan ModelTimeout()
     {
-        var raw = EnvironmentAliases.Get("BOTAGENT_MODEL_TIMEOUT_SECONDS", "QQCHAT_MODEL_TIMEOUT_SECONDS");
+        var raw = EnvironmentSelector.FirstNonEmpty("BOTAGENT_MODEL_TIMEOUT_SECONDS");
         var seconds = double.TryParse(raw, out var parsed) && parsed > 0 ? parsed : 120;
         return TimeSpan.FromSeconds(Math.Clamp(seconds, 5, 1800));
     }
@@ -53,7 +53,7 @@ public class OpenAiClient : IModelClient
     private readonly IImageDownloader _imageDownloader;
 
     /// <summary>
-    /// 图片地址过期（QQ 的 rkey 时效）时，让协议端重新签发地址的回调（由 BotAgentHost 接到 IQqChatSource 上）。
+    /// 图片地址过期（QQ 的 rkey 时效）时，让协议端重新签发地址的回调（由 BotAgentHost 接到 IChatChannelSource 上）。
     /// 不接也能跑，只是过期图这轮看不到。
     /// </summary>
     public Func<long, CancellationToken, Task<IReadOnlyList<string>>>? RefreshImageUrls

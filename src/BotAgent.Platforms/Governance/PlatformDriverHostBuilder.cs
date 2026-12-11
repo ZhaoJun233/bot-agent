@@ -8,7 +8,7 @@ namespace BotAgent.Adapters.Platforms;
 /// <summary>Aggregated channel layer outputs built uniformly from <see cref="IPlatformDriverContribution" /> instances.</summary>
 public sealed record PlatformHostBuildResult(
     IReadOnlyList<IPlatformDriverBinding> Bindings,
-    IReadOnlyList<IQqChatSource> LegacySources,
+    IReadOnlyList<IChatChannelSource> LegacySources,
     IPlatformRegistry Registry,
     PlatformDriverOperations Operations);
 
@@ -33,7 +33,7 @@ public static class PlatformDriverHostBuilder
         var scopedServices = new ScopedDriverServices(hostServices, sink);
         var adapters = new List<IPlatformAdapter>();
         var messengers = new List<IPlatformMessenger>();
-        var legacySources = new List<IQqChatSource>();
+        var legacySources = new List<IChatChannelSource>();
         var registrations = new List<PlatformDriverRegistration>();
 
         foreach (var contribution in contributions)

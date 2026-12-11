@@ -24,16 +24,16 @@ public static partial class Program
     {
         var env = new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = baseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = "http://0.0.0.0:" + botWsPort,
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = "66741,66742,66743,66744",
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = "0"
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = baseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = "http://0.0.0.0:" + botWsPort,
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = "66741,66742,66743,66744",
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = "0"
         };
         foreach (var (key, value) in extra)
         {
@@ -135,8 +135,8 @@ public static partial class Program
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(150));
         using var bot = StartBot(InvariantEnv(dataDir, openAi.BaseUrl, botWsPort,
-            ("QQCHAT_PROFILE_SUMMARY", "0"),
-            ("QQCHAT_STICKERS", "0")));
+            ("BOTAGENT_PROFILE_SUMMARY", "0"),
+            ("BOTAGENT_STICKERS", "0")));
         await WaitForPortAsync(botWsPort, cts.Token, bot);
 
         using var protocol = new MockProtocol { SelfId = 10001 };
@@ -201,9 +201,9 @@ public static partial class Program
 
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         using var bot = StartBot(InvariantEnv(dataDir, openAi.BaseUrl, botWsPort,
-            ("QQCHAT_SPLIT_REPLIES", "1"),
-            ("QQCHAT_PROFILE_SUMMARY", "0"),
-            ("QQCHAT_STICKERS", "0")));
+            ("BOTAGENT_SPLIT_REPLIES", "1"),
+            ("BOTAGENT_PROFILE_SUMMARY", "0"),
+            ("BOTAGENT_STICKERS", "0")));
         await WaitForPortAsync(botWsPort, cts.Token, bot);
 
         using var protocol = new MockProtocol { SelfId = 10001 };
@@ -265,10 +265,10 @@ public static partial class Program
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var bot = StartBot(InvariantEnv(dataDir, openAi.BaseUrl, botWsPort,
-            ("QQCHAT_ENABLE_VOICE", "1"),
-            ("QQCHAT_VOICE", "zh_CN-huayan-medium"),
-            ("QQCHAT_VOICE_MAX_CHARS", "60"),
-            ("QQCHAT_TTS_URL", tts.BaseUrl)));
+            ("BOTAGENT_ENABLE_VOICE", "1"),
+            ("BOTAGENT_VOICE", "zh_CN-huayan-medium"),
+            ("BOTAGENT_VOICE_MAX_CHARS", "60"),
+            ("BOTAGENT_TTS_URL", tts.BaseUrl)));
         await WaitForPortAsync(botWsPort, cts.Token, bot);
 
         using var protocol = new MockProtocol { SelfId = 10001 };

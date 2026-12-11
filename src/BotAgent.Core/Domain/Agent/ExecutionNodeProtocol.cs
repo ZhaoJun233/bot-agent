@@ -12,6 +12,7 @@ public static class ExecutionNodeProtocolLimits
     public const int MaxPairingTtlSeconds = 900;
     public const string EphemeralTokenEnvVar = "BOTAGENT_EPHEMERAL_API_TOKEN";
     public const string TargetPrefix = "node:";
+    public const string OpListDirectories = "fs.list_dirs";
 }
 
 public sealed record NodeHello(
@@ -100,6 +101,8 @@ public sealed record NodeTerminateProcessRequest(
 public sealed record NodeDiscoverRequest(
     ExecutionBinding Binding,
     string[] AllowlistedRoots);
+
+public sealed record NodeListDirectoriesRequest(string? RequestedPath);
 
 public sealed record NodeBoolResult(bool Ok);
 

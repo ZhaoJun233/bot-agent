@@ -48,7 +48,7 @@ namespace BotAgent.Services.Reply;
 public sealed partial class ReplyPipeline : IConversationDeletionListener
 {
     private readonly ISettingsBox _box;
-    private readonly IQqChatSource _source;
+    private readonly IChatChannelSource _source;
     private readonly IModelClient _brain;
     private readonly IProfileRepository _profiles;
     private readonly ConversationRegistry _registry;
@@ -76,7 +76,7 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
     private readonly ReplyQuoteContext _quotes;
     private readonly IAgentCommandService _agentCmds;
     /// <summary>发消息（分句/节奏/记账）：聊天、agent 回话、审批回执都走它。</summary>
-    private readonly IQqMessageSender _plain;
+    private readonly IChatMessageSender _plain;
 
     private readonly StickerService _stickers;
     private readonly IVoiceUseCase _voice;
@@ -103,7 +103,7 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
     private readonly IUnifiedMemory? _unifiedMemory;
     private readonly InboundCommandDispatcher _commandDispatcher;
     private readonly Action<string, BotAgent.Domain.Memory.UnifiedMemoryContext, string>? _recordProfileProvenance;
-    private readonly Action<QqChatMessage, string>? _observeCommunityInbound;
+    private readonly Action<InboundChatMessage, string>? _observeCommunityInbound;
     private readonly BotAgent.Domain.Ports.IAccessRoleResolver? _accessRoles;
     private readonly PluginEventDispatcher? _pluginEvents;
     private readonly Action<ConversationId, string>? _sendPluginEventReply;
@@ -115,7 +115,7 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
 
     public ReplyPipeline(
         ISettingsBox box,
-        IQqChatSource source,
+        IChatChannelSource source,
         IModelClient brain,
         IProfileRepository profiles,
         ConversationRegistry registry,
@@ -128,7 +128,7 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
         MemberRoleUseCase roles,
         OwnMessageLedger ownLedger,
         IAgentCommandService agentCmds,
-        IQqMessageSender plain,
+        IChatMessageSender plain,
         StickerService stickers,
         IVoiceUseCase voice,
         IMusicUseCase music,
@@ -329,7 +329,7 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
         }
     }
 
-    private static QqChatMessage ToCompatibilityMessage(MessageReceivedEvent evt)
+    private static InboundChatMessage ToCompatibilityMessage(MessageReceivedEvent evt)
     {
         var inbound = evt.Message;
         var conv = inbound.Ref.Conversation;
@@ -350,7 +350,7 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
         var envelope = lease is not null && lease.IsCurrent && lease.Origin.Trigger == inbound.Ref
             ? new PlatformInboundEnvelope(lease.Origin, inbound, evt.IsReliableIdentity)
             : null;
-        return new QqChatMessage(
+        return new InboundChatMessage(
             messageId,
             isGroup,
             userId,
@@ -409,7 +409,7 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
             _inboundMedia.RegisterFileUploadNotice(conversation, evt, appended);
     }
 
-    public void HandleInbound(QqChatMessage msg)
+    public void HandleInbound(InboundChatMessage msg)
     {
         RefreshPacingPolicy();
         var pre = _inboundGates.Inspect(msg with { Text = MessageMarkers.EscapeExternalControlTags(msg.Text) });
@@ -579,7 +579,7 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
     ///   ② 给模型一次开口的机会（“撤回了啥”是人类最常见的反应），带冷却；
     ///   ③ 提示词里明确：“可以记得，但不要引用/复述/当众开玩笑”。
     /// </summary>
-    public void OnMessageRecalled(QqRecallEvent recall)
+    public void OnMessageRecalled(ChannelRecallEvent recall)
     {
         var platform = recall.Channel switch
         {
@@ -851,7 +851,7 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
             }
         }
     }
-    private bool DispatchPluginInboundEvent(QqChatMessage msg, BotConversation conversation)
+    private bool DispatchPluginInboundEvent(InboundChatMessage msg, BotConversation conversation)
     {
         if (_pluginEvents is null) return false;
         MessageReceivedEvent ev;
@@ -894,7 +894,7 @@ public sealed partial class ReplyPipeline : IConversationDeletionListener
         return result;
     }
 
-    private void AppendAttestedProfile(QqChatMessage message, string conversationName, long seq, string sourceKey)
+    private void AppendAttestedProfile(InboundChatMessage message, string conversationName, long seq, string sourceKey)
     {
         var context = UnifiedMemoryTurn.AttestedContext(message.Envelope);
         var key = _unifiedMemory is null ? message.UserId.ToString()

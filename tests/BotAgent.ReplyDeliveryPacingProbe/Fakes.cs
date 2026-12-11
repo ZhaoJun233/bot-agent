@@ -43,12 +43,12 @@ sealed class MemoryOwnMessages : IOwnMessageRepository
     public void PruneTo(int max) { }
 }
 
-class SyntheticSource : IQqChatSource
+class SyntheticSource : IChatChannelSource
 {
 #pragma warning disable CS0067
-    public event Action<QqChatMessage>? MessageReceived;
-    public event Action<QqPokeEvent>? Poked;
-    public event Action<QqRecallEvent>? MessageRecalled;
+    public event Action<InboundChatMessage>? MessageReceived;
+    public event Action<ChannelPokeEvent>? Poked;
+    public event Action<ChannelRecallEvent>? MessageRecalled;
     public event Action<bool>? ConnectionChanged;
 #pragma warning restore CS0067
     public bool IsConnected => true;
@@ -102,7 +102,7 @@ sealed class PacingOfficialSnapshot : IOfficialDeliverySnapshot
 }
 sealed class PacingOwner : IPlatformSourceOwner
 {
-    public string? ConversationKey(QqChatMessage message, Func<string, bool> exists) => null;
+    public string? ConversationKey(InboundChatMessage message, Func<string, bool> exists) => null;
 }
 
 sealed class SyntheticHttp : IPlatformHttpFetcher

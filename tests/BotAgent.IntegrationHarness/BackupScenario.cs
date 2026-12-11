@@ -40,17 +40,17 @@ public static partial class Program
         {
             using var bot = StartBot(new Dictionary<string, string>
             {
-                ["QQCHAT_DATA_DIR"] = dataDir,
-                ["QQCHAT_API_KEY"] = "sk-mock",
-                ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-                ["QQCHAT_MODEL"] = "mock-model",
-                ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-                ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-                ["QQCHAT_UIN"] = "10001",
-                ["QQCHAT_WHITELIST"] = "66741",
-                ["QQCHAT_AI_MODE"] = "1",
-                ["QQCHAT_STICKERS"] = "0",
-                ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
+                ["BOTAGENT_DATA_DIR"] = dataDir,
+                ["BOTAGENT_API_KEY"] = "sk-mock",
+                ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+                ["BOTAGENT_MODEL"] = "mock-model",
+                ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+                ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+                ["BOTAGENT_QQ_UIN"] = "10001",
+                ["BOTAGENT_WHITELIST"] = "66741",
+                ["BOTAGENT_AI_MODE"] = "1",
+                ["BOTAGENT_STICKERS"] = "0",
+                ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
                 ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
             });
 
@@ -78,7 +78,7 @@ public static partial class Program
             }
 
             var files = Directory.Exists(backupDir)
-                ? Directory.GetFiles(backupDir, "qqchat_daily_*.db").OrderBy(x => x, StringComparer.Ordinal).ToArray()
+                ? Directory.GetFiles(backupDir, "botagent_daily_*.db").OrderBy(x => x, StringComparer.Ordinal).ToArray()
                 : [];
             Check("② 面板能当场热备（每次调用都成功，产物落在 data/backups）",
                 backupResults.All(r => r == "200:true") && files.Length > 0,
@@ -132,17 +132,17 @@ public static partial class Program
             var restoredWsPort = FreePort(13162);
             using var restored = StartBot(new Dictionary<string, string>
             {
-                ["QQCHAT_DATA_DIR"] = restoredDir,
-                ["QQCHAT_API_KEY"] = "sk-mock",
-                ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-                ["QQCHAT_MODEL"] = "mock-model",
-                ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-                ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{restoredWsPort}",
-                ["QQCHAT_UIN"] = "10001",
-                ["QQCHAT_WHITELIST"] = "66741",
-                ["QQCHAT_AI_MODE"] = "1",
-                ["QQCHAT_STICKERS"] = "0",
-                ["QQCHAT_HEALTH_PORT"] = restoredPanelPort.ToString(),
+                ["BOTAGENT_DATA_DIR"] = restoredDir,
+                ["BOTAGENT_API_KEY"] = "sk-mock",
+                ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+                ["BOTAGENT_MODEL"] = "mock-model",
+                ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+                ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{restoredWsPort}",
+                ["BOTAGENT_QQ_UIN"] = "10001",
+                ["BOTAGENT_WHITELIST"] = "66741",
+                ["BOTAGENT_AI_MODE"] = "1",
+                ["BOTAGENT_STICKERS"] = "0",
+                ["BOTAGENT_HEALTH_PORT"] = restoredPanelPort.ToString(),
                 ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
             });
 

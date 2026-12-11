@@ -587,13 +587,13 @@ onBeforeUnmount(() => { discardSecretsOnLeave(); alive = false; ++readSequence }
 .model-row input { flex: 1 1 160px; }
 .model-row button { flex: 0 0 auto; white-space: nowrap; }
 .editor-fields label { display: grid; gap: 7px; font-size: 0.75rem; font-weight: 600; color: var(--text-muted); min-width: 0; }
-.editor-fields input:not([type=checkbox]), .editor-fields select { width: 100%; min-width: 0; min-height: 36px; border-radius: 8px; color: var(--text); }
+.editor-fields input:not([type=checkbox]), .editor-fields select { width: 100%; min-width: 0; min-height: 36px; border-radius: 0; color: var(--text); }
 .editor-fields input[type=number] { max-width: 180px; }
 .editor-fields input[readonly], .editor-fields input:disabled { color: var(--text-muted); background: var(--surface-muted); }
 .editor-fields .check-label { display: flex; flex-direction: row; align-items: center; gap: 10px; min-height: 36px; color: var(--text); }
 .check-label input { accent-color: var(--accent-deep); }
 .field-hint { margin: -6px 0 0; font-weight: 400; font-size: 0.75rem; }
-.credential-section { background: var(--surface-muted); border: 1px solid var(--border); border-radius: 8px; padding: 14px; display: grid; gap: 12px; min-width: 0; }
+.credential-section { background: var(--surface-muted); border: 1px solid var(--border); border-radius: 0; padding: 14px; display: grid; gap: 12px; min-width: 0; }
 .credential-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .credential-section h3 { margin: 0; font-size: 0.875rem; color: var(--text); }
 .primary-secret-panel, .independent-secret-box { display: grid; gap: 10px; min-width: 0; }
@@ -604,10 +604,10 @@ onBeforeUnmount(() => { discardSecretsOnLeave(); alive = false; ++readSequence }
 .advanced-credential { border-top: 1px solid var(--border-subtle); padding-top: 10px; font-size: 0.75rem; color: var(--text-muted); display: grid; gap: 10px; }
 .advanced-credential summary { cursor: pointer; font-weight: 600; color: var(--text-muted); }
 .editor-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; border-top: 1px solid var(--border); padding-top: 18px; }
-button { min-height: 36px; border-radius: 8px; }
+button { min-height: 36px; border-radius: 0; }
 .danger-zone { border-top: 1px solid var(--border); margin-top: 24px; padding-top: 16px; font-size: 0.75rem; line-height: 1.7; color: var(--text-muted); }
 .danger-zone > button, .danger-zone .notice button:first-of-type { color: var(--bad-text); }
-.notice { overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin-block: 12px; background: var(--surface-muted); color: var(--text-muted); font-size: 0.8125rem; line-height: 1.65; }
+.notice { overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: 0; padding: 12px 14px; margin-block: 12px; background: var(--surface-muted); color: var(--text-muted); font-size: 0.8125rem; line-height: 1.65; }
 .notice.warn { background: var(--warn-bg); color: var(--warn-text); border-color: var(--border-strong); }.notice.bad { background: var(--bad-bg); color: var(--bad-text); border-color: var(--border-strong); }.notice p { margin: 0 0 8px; }
 @media (max-width: 767px) { .editor-grid { grid-template-columns: 1fr; }.editor-actions > button { flex: 1 1 auto; }.credential-section { padding: 14px; }button, .editor-fields input:not([type=checkbox]), .editor-fields select, .editor-fields .check-label { min-height: 44px; } }
 </style>

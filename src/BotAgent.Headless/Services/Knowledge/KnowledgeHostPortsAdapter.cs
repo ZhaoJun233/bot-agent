@@ -183,13 +183,13 @@ public sealed class KnowledgeHostPortsAdapter : IKnowledgeHostPorts, IConversati
         _store.ClearScope(resolved.CompositeScope);
     }
 
-    public void ObserveSourceContext(QqChatMessage msg, string sourceKey)
+    public void ObserveSourceContext(InboundChatMessage msg, string sourceKey)
     {
         if (string.IsNullOrWhiteSpace(sourceKey)) return;
         _ = ResolveScope(sourceKey, msg);
     }
 
-    private (DriverKey Driver, ConversationId? Conversation, string CompositeScope) ResolveScope(string sourceKey, QqChatMessage? msg = null)
+    private (DriverKey Driver, ConversationId? Conversation, string CompositeScope) ResolveScope(string sourceKey, InboundChatMessage? msg = null)
     {
         if (string.Equals(sourceKey, "workspace:owner", StringComparison.Ordinal))
         {

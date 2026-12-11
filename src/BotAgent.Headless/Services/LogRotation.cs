@@ -18,15 +18,15 @@ public static class LogRotation
     public const int DefaultRetentionDays = 7;
 
     /// <summary>活跃文件名。</summary>
-    public const string ActiveFileName = "qqchat.log";
+    public const string ActiveFileName = "botagent.log";
 
     /// <summary>该不该滚：跨天或写满都滚。</summary>
     public static bool ShouldRoll(DateTime lastWriteLocal, long activeBytes, DateOnly today, long maxBytes) =>
         DateOnly.FromDateTime(lastWriteLocal) != today || activeBytes >= maxBytes;
 
-    /// <summary>归档基本名（压缩前）：qqchat-YYYY-MM-DD.log。</summary>
+    /// <summary>归档基本名（压缩前）：botagent-YYYY-MM-DD.log。</summary>
     public static string ArchiveName(DateOnly day) =>
-        "qqchat-" + day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".log";
+        "botagent-" + day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".log";
 
     /// <summary>
     /// 把活跃文件挪成归档并压缩：先改名（同目录内 rename，不复制内容），再 gzip，最后删明文。
@@ -101,17 +101,20 @@ public static class LogRotation
         }
 
         var compressed = 0;
-        foreach (var file in directory.GetFiles("qqchat-*.log", SearchOption.TopDirectoryOnly))
+        foreach (var pattern in new[] { "botagent-*.log", "qqchat-*.log" })
         {
-            if (string.Equals(file.Name, activeFileName, StringComparison.OrdinalIgnoreCase))
+            foreach (var file in directory.GetFiles(pattern, SearchOption.TopDirectoryOnly))
             {
-                continue;
-            }
+                if (string.Equals(file.Name, activeFileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
 
-            var result = CompressPlainArchive(file.FullName, level);
-            if (result.EndsWith(".gz", StringComparison.OrdinalIgnoreCase))
-            {
-                compressed++;
+                var result = CompressPlainArchive(file.FullName, level);
+                if (result.EndsWith(".gz", StringComparison.OrdinalIgnoreCase))
+                {
+                    compressed++;
+                }
             }
         }
 
@@ -129,21 +132,24 @@ public static class LogRotation
 
         var cutoff = now.UtcDateTime.AddDays(-retentionDays);
         var removed = 0;
-        foreach (var file in directory.GetFiles("qqchat-*.log*", SearchOption.TopDirectoryOnly))
+        foreach (var pattern in new[] { "botagent-*.log*", "qqchat-*.log*" })
         {
-            if (file.LastWriteTimeUtc >= cutoff)
+            foreach (var file in directory.GetFiles(pattern, SearchOption.TopDirectoryOnly))
             {
-                continue;
-            }
+                if (file.LastWriteTimeUtc >= cutoff)
+                {
+                    continue;
+                }
 
-            try
-            {
-                file.Delete();
-                removed++;
-            }
-            catch
-            {
-                // 单个文件删不掉不影响其它归档
+                try
+                {
+                    file.Delete();
+                    removed++;
+                }
+                catch
+                {
+                    // 单个文件删不掉不影响其它归档
+                }
             }
         }
 

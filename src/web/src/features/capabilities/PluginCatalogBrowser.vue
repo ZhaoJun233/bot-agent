@@ -134,9 +134,11 @@ function rollback(): void {
 .catalog-filters input, .catalog-filters select { width: 100%; min-width: 0; min-height: 2.65rem; padding: .5rem; border: 1px solid var(--border-input); border-radius: var(--radius-sm); color: var(--text); background: var(--surface); }
 .catalog-layout { display: grid; grid-template-columns: minmax(230px, .85fr) minmax(0, 1.6fr); gap: 1rem; align-items: start; }
 .catalog-list { display: grid; gap: .55rem; }
-.catalog-entry { display: grid; gap: .35rem; width: 100%; min-width: 0; text-align: left; padding: 1rem; border: 1px solid var(--border); border-left: 3px solid transparent; border-radius: var(--radius-sm); background: var(--surface); color: var(--text); cursor: pointer; }
+.catalog-entry { display: grid; gap: .35rem; width: 100%; min-width: 0; text-align: left; padding: 1rem; border: 1px solid var(--border); border-left: 3px solid transparent; border-radius: var(--radius-sm); background: var(--surface); color: var(--text); cursor: pointer; transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out); }
 .catalog-entry.selected { border-color: var(--accent-deep); background: var(--accent-soft); }
-.catalog-entry:hover { background: var(--accent-soft); }
+@media (hover: hover) and (pointer: fine) {
+  .catalog-entry:hover { background: var(--accent-soft); }
+}
 .catalog-entry code, .plugin-id { font-size: var(--text-xs); color: var(--text-muted); overflow-wrap: anywhere; }
 .entry-title { font-weight: 650; font-size: var(--text-md); }
 .entry-kicker { color: var(--text-muted); font-size: var(--text-xs); }
@@ -146,7 +148,7 @@ function rollback(): void {
 .catalog-detail h3 { margin: .7rem 0 .35rem; font-size: 1.35rem; }
 .detail-summary, .description-sections p { font-size: .88rem; line-height: 1.75; white-space: pre-line; overflow-wrap: anywhere; }
 .detail-badges, .plugin-tags { display: flex; flex-wrap: wrap; gap: .4rem; }
-.detail-badges span, .plugin-tags span { border: 1px solid var(--border); padding: .2rem .45rem; border-radius: 4px; font-size: .72rem; color: var(--text-muted); }
+.detail-badges span, .plugin-tags span { border: 1px solid var(--border); padding: .2rem .45rem; border-radius: 0; font-size: .72rem; color: var(--text-muted); }
 .detail-badges .reviewed { color: var(--ok-text); }
 .package-state { font-size: .85rem; font-weight: 600; }
 dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .4rem .8rem; font-size: .8rem; }
@@ -158,7 +160,7 @@ h4 { font-size: .85rem; margin: 1rem 0 .35rem; } .description-sections p { margi
 .artifact-details { margin: 1rem 0; font-size: .8rem; } .artifact-details summary { cursor: pointer; min-height: 2rem; }
 .hash { font-family: var(--font-mono, monospace); word-break: break-all; }.trust { display: flex; align-items: start; gap: .5rem; font-size: .8rem; line-height: 1.6; margin: 1rem 0; }
 .catalog-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .8rem; }
-.catalog-actions button, .builtin-actions button, .uninstall-confirm button { min-height: 2.75rem; padding: .5rem .9rem; border: 1px solid var(--border); border-radius: 6px; color: var(--text); background: var(--surface); cursor: pointer; }
+.catalog-actions button, .builtin-actions button, .uninstall-confirm button { min-height: 2.75rem; padding: .5rem .9rem; border: 1px solid var(--border); border-radius: 0; color: var(--text); background: var(--surface); cursor: pointer; }
 .catalog-actions button:first-child, .builtin-actions button { background: var(--primary); color: var(--on-primary); border-color: var(--accent-deep); }
 button:disabled { opacity: .5; cursor: not-allowed; }button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent-deep); outline-offset: 3px; }
 .pending-copy, .read-only, .builtin-actions p, .empty-copy { font-size: .8rem; line-height: 1.6; color: var(--text-muted); }.uninstall-confirm { margin-top: .75rem; padding: .75rem; border: 1px solid var(--warn-text); font-size: .8rem; }.uninstall-confirm button { margin-right: .5rem; }

@@ -26,12 +26,12 @@ public static partial class Program
         openAi.EnqueueReply($$"""{"suitability": 99, "reply": "{{chosenReply}}", "replyTo": {{imageId}}}""");
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         using var bot = StartBot(InvariantEnv(NewDataDir("s66"), openAi.BaseUrl, botWsPort,
-            ("QQCHAT_WHITELIST", $"{groupId},{recallGroupId}"),
-            ("QQCHAT_LOG_FILE", "0"),
-            ("QQCHAT_GROUP_CONTINUATION_WAIT", "1"),
-            ("QQCHAT_PROFILE_SUMMARY", "0"),
-            ("QQCHAT_STICKERS", "0"),
-            ("QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS", "1")));
+            ("BOTAGENT_WHITELIST", $"{groupId},{recallGroupId}"),
+            ("BOTAGENT_LOG_FILE", "0"),
+            ("BOTAGENT_GROUP_CONTINUATION_WAIT", "1"),
+            ("BOTAGENT_PROFILE_SUMMARY", "0"),
+            ("BOTAGENT_STICKERS", "0"),
+            ("BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS", "1")));
         await WaitForPortAsync(botWsPort, cts.Token, bot);
         using var protocol = new MockProtocol { SelfId = 10001 };
         await protocol.ConnectReverseAsync($"ws://127.0.0.1:{botWsPort}", cts.Token);

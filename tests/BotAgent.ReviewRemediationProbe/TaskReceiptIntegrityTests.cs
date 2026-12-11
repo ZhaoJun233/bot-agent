@@ -19,8 +19,11 @@ internal static class TaskReceiptIntegrityTests
     }
 
     private static object Store(string path, List<string> logs)
+        => OpenStore(path, logs.Add);
+
+    private static object OpenStore(string path, Action<string> log)
         => Activator.CreateInstance(StoreType, Instance, binder: null,
-            args: [path, (Func<DateTimeOffset>)(() => Now), (Action<string>)logs.Add],
+            args: [path, (Func<DateTimeOffset>)(() => Now), log],
             culture: CultureInfo.InvariantCulture)!;
 
     private static bool Add(object store, string key = "synthetic-new-key")
@@ -109,8 +112,33 @@ internal static class TaskReceiptIntegrityTests
                 "read failure remains closed after file becomes writable");
             check(Find(Store(lockedPath, [])) is not null, "new instance recovers from read failure");
             CheckMissingHistory(root, check);
+            if (OperatingSystem.IsWindows()) CheckSharingViolation(root, check);
         }
         finally { Directory.Delete(root, recursive: true); }
+    }
+
+    private static void CheckSharingViolation(string root, Action<bool, string> check)
+    {
+        var path = Path.Combine(root, "sharing.json");
+        File.WriteAllText(path, Document(Entry()));
+        FileStream? holder = null;
+        var conflicts = 0;
+        var store = OpenStore(path, line =>
+        {
+            if (!line.Contains("receipt_write_sharing_violation", StringComparison.Ordinal)) return;
+            conflicts++;
+            holder?.Dispose();
+        });
+        using (holder = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            check(Add(store) && conflicts == 1, "transient Windows sharing violation admits only after publishing the receipt");
+        check(Find(Store(path, []), "synthetic-new-key") is not null, "transient admission survives a new receipt reader");
+
+        var saved = File.ReadAllBytes(path);
+        using (var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            check(!Add(store, "synthetic-blocked-key"), "persistent sharing violation refuses admission");
+        check(File.ReadAllBytes(path).SequenceEqual(saved) && Find(store, "synthetic-blocked-key") is null,
+            "persistent conflict leaves durable and in-memory history unchanged");
+        check(!Directory.EnumerateFiles(root, "sharing.json*.tmp").Any(), "failed receipt publication leaves no candidate snapshots");
     }
 
     private static void CheckMissingHistory(string root, Action<bool, string> check)

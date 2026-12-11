@@ -21,13 +21,13 @@ internal sealed class OneBotActionClient
     private readonly Func<IOneBotTransport?> _transport;
     private readonly PlatformOperationLifetime _operations;
     private readonly Func<bool> _disposed;
-    private readonly IQqChatSource _source;
+    private readonly IChatChannelSource _source;
 
     public OneBotActionClient(
         Func<IOneBotTransport?> transport,
         PlatformOperationLifetime operations,
         Func<bool> disposed,
-        IQqChatSource source)
+        IChatChannelSource source)
     {
         _transport = transport;
         _operations = operations;

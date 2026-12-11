@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ZbaClient, ZbaRequestError } from '../../src/api/zba'
-import { errorName, stateName } from '../../src/shared/friendly'
+import { errorName, sessionStateName, stateName } from '../../src/shared/friendly'
 
 interface FetchCall {
   url: string
@@ -175,6 +175,31 @@ describe('ZbaClient Agent Sessions API & decoders', () => {
     await expect(client.listAgentSessions()).rejects.toMatchObject({ code: 'invalid_json' } satisfies Partial<ZbaRequestError>)
   })
 
+  it('supports approvalMode contracts and PATCH approval-mode endpoints fail-closed', async () => {
+    const responses: Array<() => Response> = [
+      () => jsonRes({ ...SESSION, approvalMode: 'full_access' }),
+      () => jsonRes({ defaultApprovalMode: 'full_access' }),
+      () => jsonRes({ defaultApprovalMode: 'unknown_mode' }),
+    ]
+    let idx = 0
+    const { fetchImpl, calls } = makeFakeFetch(() => responses[idx++]!())
+    const client = new ZbaClient({ baseUrl: '/zba/v1', token: 'synthetic-mem-token', fetchImpl })
+
+    const updated = await client.updateAgentSessionApprovalMode('ws-001', 'full_access')
+    expect(updated.approvalMode).toBe('full_access')
+    expect(calls[0]?.method).toBe('PATCH')
+    expect(calls[0]?.url).toBe('/zba/v1/agent/sessions/ws-001/approval-mode')
+    expect(calls[0]?.bodyText).toBe('{"approvalMode":"full_access"}')
+    expect((calls[0]?.headers.get('Idempotency-Key') ?? '').length).toBeGreaterThanOrEqual(8)
+
+    const defRes = await client.updateWorkspaceDefaultApprovalMode('full_access')
+    expect(defRes.defaultApprovalMode).toBe('full_access')
+    expect(calls[1]?.method).toBe('PATCH')
+    expect(calls[1]?.url).toBe('/zba/v1/agent/sessions/default-approval-mode')
+
+    await expect(client.updateWorkspaceDefaultApprovalMode('tool_level')).rejects.toMatchObject({ code: 'invalid_json' } satisfies Partial<ZbaRequestError>)
+  })
+
   it('maps Phase C error codes and subagent states to Chinese copy', () => {
     expect(errorName('scope_not_allowed')).toContain('workspace:owner')
     expect(errorName('session_busy')).toContain('Steer')
@@ -182,8 +207,18 @@ describe('ZbaClient Agent Sessions API & decoders', () => {
     expect(errorName('invalid_limit')).toContain('200')
     expect(errorName('subagent_archived')).toContain('归档')
     expect(errorName('model_profile_not_allowed')).toContain('白名单')
+    expect(stateName('active')).toBe('运行中')
     expect(stateName('idle')).toBe('空闲')
+    expect(stateName('started')).toBe('已开始')
+    expect(stateName('succeeded')).toBe('成功')
+    expect(stateName('cancelled')).toBe('已取消')
+    expect(stateName('retrying')).toBe('重试中')
     expect(stateName('waiting_approval')).toBe('等待审批')
     expect(stateName('archived')).toBe('已归档')
+    expect(stateName('deleted')).toBe('已删除')
+    expect(sessionStateName('active', null)).toBe('空闲')
+    expect(sessionStateName('active', 'run-1')).toBe('运行中')
+    expect(sessionStateName('idle', null)).toBe('空闲')
+    expect(sessionStateName('archived', null)).toBe('已归档')
   })
 })

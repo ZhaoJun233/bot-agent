@@ -7,6 +7,15 @@ public sealed record TargetFileReadResult(bool Ok, string Content, long TotalByt
 public sealed record TargetFileWriteResult(bool Ok, long BytesWritten, string? ErrorCode);
 public sealed record TargetProcessStartResult(bool Ok, string? ProcessHandleId, int? ExitCode, string Stdout, string Stderr, bool Completed, bool Truncated, string? ErrorCode);
 public sealed record TargetProcessIoResult(bool Ok, bool Exited, int? ExitCode, string Stdout, string Stderr, bool Truncated, string? ErrorCode);
+public sealed record TargetDirectoryEntry(string Name, string FullPath, bool HasWorkspaceMarker);
+public sealed record TargetDirectoryListResult(
+    bool Ok,
+    string TargetId,
+    string CurrentPath,
+    string? ParentPath,
+    IReadOnlyList<string> SuggestedRoots,
+    IReadOnlyList<TargetDirectoryEntry> Directories,
+    string? ErrorCode);
 public sealed record WorkspaceDiscoveryResult(IReadOnlyList<SkillMetadata> Skills, string? AgentsMdEscaped, string AgentsMdHash, bool Partial, string? ReasonCode);
 
 /// <summary>Execution target abstraction separating file/process/discovery operations from orchestration.</summary>
@@ -25,6 +34,10 @@ public interface IExecutionTarget
     ValueTask<bool> TerminateProcessAsync(ExecutionBinding binding, string processHandleId, CancellationToken ct = default);
 
     ValueTask<WorkspaceDiscoveryResult> DiscoverWorkspaceAsync(ExecutionBinding binding, IReadOnlyList<string> allowlistedRoots, CancellationToken ct = default);
+
+    ValueTask<TargetDirectoryListResult> ListDirectoriesAsync(string? requestedPath, CancellationToken ct = default)
+        => ValueTask.FromResult(new TargetDirectoryListResult(
+            false, TargetId, string.Empty, null, Array.Empty<string>(), Array.Empty<TargetDirectoryEntry>(), "dir_probe_unsupported"));
 }
 
 public interface IExecutionTargetMetadata

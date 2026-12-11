@@ -9,13 +9,13 @@ namespace BotAgent.IntegrationHarness;
 ///
 /// 两条锁：
 ///   ① 面板开关 <c>agentServerDocker</c>（默认关，高权限）—— 关着时工具表里没有 docker，
-///      提示词里也不提 <c>/host/qqchat</c> 与 <c>docker run -v /:/host</c> 这些用法；
+///      提示词里也不提 <c>/host/botagent</c> 与 <c>docker run -v /:/host</c> 这些用法；
 ///   ② 就算管理员在“工具”里手写了 docker，开关没开也不给用。
 ///
 /// 这里不依赖机器上真有 docker（CI/开发机不同）：断言的是**我们自己的行为** ——
 ///   • 关着时：模型看不到 docker 工具、调用被拒（请求体里能看到“没开”）、日志里没有 docker 行；
 ///   • 打开后：提示词里出现 docker 用法、真去调了 `docker ps -a`（日志里有那一行）、
-///     并能看到 <c>/host/qqchat</c> 这条挂载路径。
+///     并能看到 <c>/host/botagent</c> 这条挂载路径。
 /// </summary>
 public static partial class Program
 {
@@ -51,33 +51,32 @@ public static partial class Program
 
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_STICKERS"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = healthPort.ToString(),
-            ["QQCHAT_AGENT"] = "1",
-            ["QQCHAT_AGENT_USERS"] = ownerId.ToString(),
-            ["QQCHAT_AGENT_TOKEN"] = token,
-            ["QQCHAT_AGENT_SERVER"] = "1",
-            ["QQCHAT_AGENT_TARGET"] = "server",
-            ["QQCHAT_AGENT_SERVER_URL"] = agentAi.BaseUrl,
-            ["QQCHAT_AGENT_SERVER_MODEL"] = "custom-agent-model",
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_STICKERS"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = healthPort.ToString(),
+            ["BOTAGENT_AGENT"] = "1",
+            ["BOTAGENT_AGENT_USERS"] = ownerId.ToString(),
+            ["BOTAGENT_AGENT_TOKEN"] = token,
+            ["BOTAGENT_AGENT_SERVER"] = "1",
+            ["BOTAGENT_AGENT_SERVER_URL"] = agentAi.BaseUrl,
+            ["BOTAGENT_AGENT_SERVER_MODEL"] = "custom-agent-model",
             // 管理员手写了 docker —— 但开关没开，照样不给用（两把锁）
-            ["QQCHAT_AGENT_SERVER_TOOLS"] = "bash,read,docker",
-            ["QQCHAT_AGENT_PROGRESS"] = "0",
+            ["BOTAGENT_AGENT_SERVER_TOOLS"] = "bash,read,docker",
+            ["BOTAGENT_AGENT_PROGRESS"] = "0",
             // 显式声明 docker 在哪：容器里没有 socket 时 docker 工具会被摘掉（#131），
             // 本场景要测「开关打开后能用」，所以用 DOCKER_HOST 把可用性这一维固定下来；
             // 真去 `docker ps` 会因为环境里没有 docker CLI 而失败 —— 既有的断言只看我们自己记录的那行日志。
             ["DOCKER_HOST"] = "unix:///var/run/docker.sock",
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
-            // QQCHAT_AGENT_SERVER_DOCKER 故意不设 = 默认关
+            // BOTAGENT_AGENT_SERVER_DOCKER 故意不设 = 默认关
         });
 
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
@@ -129,9 +128,9 @@ public static partial class Program
         Check("★ 开关关着时，提示词里**不出现** docker 工具（模型压根看不到这个能力）",
             offRequest.Length > 0 && !offRequest.Contains("docker：跑一条 docker 命令"),
             offRequest.Length == 0 ? "(没找到那次请求)" : $"含 docker 工具描述={offRequest.Contains("docker：跑一条 docker 命令")}");
-        Check("★ 关着时也不提 /host/qqchat 这条挂载路径（不诱导它去读服务器文件）",
-            offRequest.Length > 0 && !offRequest.Contains("/host/qqchat"),
-            offRequest.Length == 0 ? "(没找到那次请求)" : $"含 /host/qqchat={offRequest.Contains("/host/qqchat")}");
+        Check("★ 关着时也不提 /host/botagent 这条挂载路径（不诱导它去读服务器文件）",
+            offRequest.Length > 0 && !offRequest.Contains("/host/botagent"),
+            offRequest.Length == 0 ? "(没找到那次请求)" : $"含 /host/botagent={offRequest.Contains("/host/botagent")}");
         Check("★★ 就算管理员在“工具”里手写了 docker，开关没开也调不动（模型收到“没开”）",
             RequestWith("没开").Contains("没开") && DockerToolLines() == 0,
             $"docker 工具被执行的次数={DockerToolLines()}；请求里有没有“没开”={RequestWith("没开").Contains("没开")}");

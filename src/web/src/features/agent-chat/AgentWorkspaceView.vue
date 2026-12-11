@@ -1,39 +1,57 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type {
-  ZbaAgentSearchHitView,
-  ZbaApprovalSummary,
-  ZbaClient,
-  ZbaStatus,
-  ZbaSubagentAction,
+import {
+  ZbaRequestError,
+  type ZbaAgentSearchHitView,
+  type ZbaApprovalSummary,
+  type ZbaClient,
+  type ZbaMeta,
+  type ZbaStatus,
+  type ZbaSubagentAction,
 } from '../../api/zba'
-import { errorName, stateName } from '../../shared/friendly'
+import { errorName, sessionStateName } from '../../shared/friendly'
 import type { SettingsSectionId } from '../../shared/router/hash-route'
 import AppIcon from '../../shared/ui/AppIcon.vue'
 import ErrorNotice from '../../shared/ui/ErrorNotice.vue'
+import ThemePresetMenu from '../../shared/ui/ThemePresetMenu.vue'
 import { restoreFocus } from '../../shared/ui/focus-restore'
 import { toUiError, type UiError } from '../../shared/ui/ui-error'
 import AgentApprovalStrip from './AgentApprovalStrip.vue'
 import AgentComposerDock from './AgentComposerDock.vue'
+import AgentCwdPicker from './AgentCwdPicker.vue'
 import AgentDraftBar from './AgentDraftBar.vue'
+import AgentFullAccessModal from './AgentFullAccessModal.vue'
 import AgentInspectorDrawer, { type InspectorTab } from './AgentInspectorDrawer.vue'
 import AgentQueueStrip from './AgentQueueStrip.vue'
 import AgentSearchModal from './AgentSearchModal.vue'
 import AgentThreadSidebar from './AgentThreadSidebar.vue'
 import AgentTranscriptFeed from './AgentTranscriptFeed.vue'
+import PaneResizer from './PaneResizer.vue'
 import { formatBytes } from './transcript-groups'
-import { useAgentSessionStore } from './use-agent-session-store'
+import { isApprovalForSession, useAgentSessionStore } from './use-agent-session-store'
+import {
+  LEFT_MAX_WIDTH,
+  LEFT_MIN_WIDTH,
+  LEFT_RESIZE_MIN_VIEWPORT,
+  RIGHT_AUTO_DOCK_MIN_VIEWPORT,
+  RIGHT_DOCK_MIN_VIEWPORT,
+  RIGHT_MAX_WIDTH,
+  RIGHT_MIN_WIDTH,
+  usePaneResize,
+} from './use-pane-resize'
 
 const props = withDefaults(defineProps<{
   client: ZbaClient
   mode: 'read' | 'admin'
   writesEnabled: boolean
   active: boolean
+  meta?: ZbaMeta | null
   status?: ZbaStatus | null
   approvals?: readonly ZbaApprovalSummary[]
   totalSettingsDraftCount?: number
   rail?: boolean
 }>(), {
+  meta: null,
   status: null,
   approvals: undefined,
   totalSettingsDraftCount: 0,
@@ -56,24 +74,36 @@ const notice = ref<string | null>(null)
 const mobileSidebarOpen = ref(false)
 const moreMenuOpen = ref(false)
 const searchOpen = ref(false)
+const cwdPickerOpen = ref(false)
 const inspectorOpen = ref(false)
 const inspectorTab = ref<InspectorTab>('subagents')
 const highlightedRunId = ref<string | null>(null)
+const transcriptScrolled = ref(false)
+const fullAccessConfirmOpen = ref(false)
+const initialViewport = typeof window !== 'undefined' ? window.innerWidth : RIGHT_AUTO_DOCK_MIN_VIEWPORT
+const companionCollapsed = ref(initialViewport < RIGHT_AUTO_DOCK_MIN_VIEWPORT)
 
 const headerHeadingRef = ref<HTMLElement | null>(null)
 const moreWrapRef = ref<HTMLElement | null>(null)
 const transcriptRef = ref<InstanceType<typeof AgentTranscriptFeed> | null>(null)
 const queueStripRef = ref<InstanceType<typeof AgentQueueStrip> | null>(null)
 const inspectorRef = ref<InstanceType<typeof AgentInspectorDrawer> | null>(null)
+const draftBarRef = ref<InstanceType<typeof AgentDraftBar> | null>(null)
 
 let searchTriggerEl: HTMLElement | null = null
+let cwdTriggerEl: HTMLElement | null = null
 let inspectorTriggerEl: HTMLElement | null = null
+let fullAccessTriggerEl: HTMLElement | null = null
 let disconnectEvents: (() => void) | null = null
 
 function handleError(cause: unknown): void {
   const ui = toUiError(cause)
-  const resolved = errorName(ui.code)
-  error.value = resolved ? { ...ui, message: resolved } : ui
+  if (cause instanceof ZbaRequestError && cause.reason === 'target_lock') {
+    error.value = { ...ui, message: cause.message }
+  } else {
+    const resolved = errorName(ui.code)
+    error.value = resolved ? { ...ui, message: resolved } : ui
+  }
   if (ui.status === 401 || (ui.status === 403 && ui.code === 'forbidden')) {
     emit('auth-expired', ui)
   }
@@ -88,19 +118,71 @@ const store = useAgentSessionStore({
   getClient: () => props.client,
   canWrite: () => canWrite.value,
   manageApprovals: () => props.approvals === undefined,
+  streamEnabled: () => props.active && (props.meta ? props.meta.features.includes('agent.sessions.stream') : true),
   onError: handleError,
   onNotice: handleNotice,
+  onApprovalWaiting: () => {
+    if (props.approvals !== undefined) {
+      emit('approvals-changed')
+    }
+  },
 })
 
 const effectiveApprovals = computed<readonly ZbaApprovalSummary[]>(() =>
   props.approvals !== undefined ? props.approvals : store.pendingApprovals.value
 )
 
+const selectedSubagentIds = computed(() =>
+  new Set(store.subagents.value.map((sub) => sub.childSessionId))
+)
+
+const subagentParentMap = computed<Record<string, string>>(() => {
+  const map: Record<string, string> = {}
+  for (const sub of store.subagents.value) {
+    map[sub.childSessionId] = sub.parentSessionId
+  }
+  return map
+})
+
 const sessionApprovals = computed<readonly ZbaApprovalSummary[]>(() => {
+  if (store.isDraftMode.value) return []
   const sid = store.selectedSession.value?.sessionId
   if (!sid) return []
-  return effectiveApprovals.value.filter((item) => item.sessionId === sid || item.session === sid)
+  return effectiveApprovals.value.filter((item) =>
+    isApprovalForSession(item, sid, selectedSubagentIds.value)
+  )
 })
+
+const hasAttachedTray = computed(
+  () => sessionApprovals.value.length > 0 || store.pendingInputs.value.length > 0
+)
+
+const canDockCompanion = computed(
+  () => paneResize.viewportWidth.value >= RIGHT_DOCK_MIN_VIEWPORT
+)
+
+const isAutoDockViewport = computed(
+  () => paneResize.viewportWidth.value >= RIGHT_AUTO_DOCK_MIN_VIEWPORT
+)
+
+const isCompanionDocked = computed(
+  () => canWrite.value && canDockCompanion.value && !companionCollapsed.value
+)
+
+const expandedReading = computed(
+  () => canWrite.value && canDockCompanion.value && companionCollapsed.value
+)
+
+const inspectorRendered = computed(() => isCompanionDocked.value || inspectorOpen.value)
+
+const paneResize = usePaneResize({
+  isLeftRail: () => props.rail,
+  isRightDocked: () => isCompanionDocked.value,
+})
+
+const showLeftResizer = computed(
+  () => paneResize.viewportWidth.value >= LEFT_RESIZE_MIN_VIEWPORT && !props.rail
+)
 
 const alertSummary = computed(() => {
   const components = props.status?.components ?? []
@@ -121,23 +203,75 @@ const headerTitle = computed(() => {
 })
 
 const headerTarget = computed(() => {
-  if (store.isDraftMode.value) return store.draftConfig.targetId
-  return store.selectedSession.value?.targetId ?? ''
+  if (store.isDraftMode.value || !store.selectedSession.value) return store.draftConfig.targetId
+  return store.selectedSession.value.targetId
+})
+
+const activeCwd = computed(() => {
+  if (store.isDraftMode.value || !store.selectedSession.value) return store.draftConfig.cwd
+  return store.selectedSession.value.cwd ?? ''
 })
 
 const headerStateLabel = computed(() => {
   if (store.isDraftMode.value) return '草稿未创建'
   const session = store.selectedSession.value
   if (!session) return ''
-  return session.activeRunId ? '运行中' : stateName(session.status)
+  return sessionStateName(session.status, session.activeRunId)
 })
+
+const composerModelLabel = computed(() => {
+  if (store.isDraftMode.value || !store.selectedSession.value) {
+    return store.draftConfig.modelProfileId.trim() || '默认模型'
+  }
+  const latestModel = store.attempts.value[0]?.modelId?.trim()
+  return latestModel || '默认模型'
+})
+
+const composerTelemetryText = computed(() => {
+  if (store.isDraftMode.value || !store.selectedSession.value) return ''
+  const s = store.selectedSession.value
+  const target = s.targetId === 'local.container' ? '本地容器' : s.targetId
+  const parts: string[] = []
+  const latestAttempt = store.attempts.value[0]
+  if (latestAttempt) {
+    parts.push(`↑ ${latestAttempt.promptTokens} · ↓ ${latestAttempt.completionTokens}`)
+  }
+  parts.push(`第 ${s.headSeq} 步`)
+  parts.push(formatBytes(s.rolloutBytes))
+  if (store.streamState.value === 'open') {
+    parts.push('流式同步')
+  } else if (store.streamState.value === 'reconnecting') {
+    parts.push('流式重连')
+  }
+  parts.push(target)
+  if (s.cwd) {
+    parts.push(s.cwd)
+  }
+  return parts.join(' · ')
+})
+
+function syncViewport(): void {
+  const prevWide = paneResize.viewportWidth.value >= RIGHT_AUTO_DOCK_MIN_VIEWPORT
+  paneResize.syncViewport()
+  const nextWidth = paneResize.viewportWidth.value
+  const nowWide = nextWidth >= RIGHT_AUTO_DOCK_MIN_VIEWPORT
+  if (!prevWide && nowWide) {
+    companionCollapsed.value = false
+    inspectorOpen.value = false
+  } else if (prevWide && !nowWide && nextWidth < RIGHT_DOCK_MIN_VIEWPORT) {
+    companionCollapsed.value = true
+  }
+}
 
 function resetUiOverlays(): void {
   mobileSidebarOpen.value = false
   moreMenuOpen.value = false
   searchOpen.value = false
+  cwdPickerOpen.value = false
   inspectorOpen.value = false
+  fullAccessConfirmOpen.value = false
   highlightedRunId.value = null
+  transcriptScrolled.value = false
   transcriptRef.value?.resetExpanded()
   queueStripRef.value?.resetEditing()
   inspectorRef.value?.clearDrafts()
@@ -188,16 +322,35 @@ function openInspector(tab: InspectorTab, trigger?: Event | HTMLElement | null, 
   }
   highlightedRunId.value = runId ?? null
   inspectorTab.value = tab
-  inspectorOpen.value = true
   moreMenuOpen.value = false
+  if (isAutoDockViewport.value || isCompanionDocked.value) {
+    companionCollapsed.value = false
+  } else {
+    inspectorOpen.value = true
+  }
 }
 
 async function closeInspector(): Promise<void> {
-  inspectorOpen.value = false
   highlightedRunId.value = null
+  if (isCompanionDocked.value) {
+    companionCollapsed.value = true
+    return
+  }
+  inspectorOpen.value = false
   await nextTick()
   restoreFocus(inspectorTriggerEl, headerHeadingRef.value)
   inspectorTriggerEl = null
+}
+
+function toggleCompanionDock(): void {
+  if (!canWrite.value) return
+  if (canDockCompanion.value) {
+    companionCollapsed.value = !companionCollapsed.value
+  } else if (inspectorOpen.value) {
+    void closeInspector()
+  } else {
+    openInspector(inspectorTab.value)
+  }
 }
 
 function handleNewDraft(): void {
@@ -205,8 +358,47 @@ function handleNewDraft(): void {
   notice.value = null
   mobileSidebarOpen.value = false
   moreMenuOpen.value = false
+  transcriptScrolled.value = false
   transcriptRef.value?.resetExpanded()
   store.enterDraftSession()
+}
+
+async function handleSelectSidebarTarget(targetId: string): Promise<void> {
+  if (store.isRunning.value && !store.isDraftMode.value) {
+    handleNotice('会话运行中禁止切换节点/目录以防执行漂移')
+    return
+  }
+  if (store.isDraftMode.value || !store.selectedSession.value) {
+    store.draftConfig.targetId = targetId
+    return
+  }
+  await store.updateSelectedSessionTarget(targetId, activeCwd.value)
+}
+
+function handleFocusCwd(trigger?: HTMLElement | null): void {
+  if (!canWrite.value) return
+  if (store.isRunning.value && !store.isDraftMode.value) {
+    handleNotice('会话运行中禁止切换节点/目录以防执行漂移')
+    return
+  }
+  mobileSidebarOpen.value = false
+  cwdTriggerEl = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+  cwdPickerOpen.value = true
+}
+
+async function closeCwdPicker(): Promise<void> {
+  cwdPickerOpen.value = false
+  await nextTick()
+  restoreFocus(cwdTriggerEl, headerHeadingRef.value)
+  cwdTriggerEl = null
+}
+
+async function handleApplyCwd(payload: { targetId: string; cwd: string }): Promise<void> {
+  error.value = null
+  const ok = await store.updateSelectedSessionTarget(payload.targetId, payload.cwd)
+  if (ok) {
+    await closeCwdPicker()
+  }
 }
 
 async function handleSelectSession(sessionId: string): Promise<void> {
@@ -214,7 +406,10 @@ async function handleSelectSession(sessionId: string): Promise<void> {
   notice.value = null
   mobileSidebarOpen.value = false
   moreMenuOpen.value = false
-  transcriptRef.value?.resetExpanded()
+  if (store.isDraftMode.value || store.selectedSessionId.value !== sessionId) {
+    transcriptScrolled.value = false
+    transcriptRef.value?.resetExpanded()
+  }
   await store.selectSession(sessionId)
 }
 
@@ -263,6 +458,42 @@ async function handleDecideApproval(approvalId: string, approve: boolean): Promi
   if (ok || props.approvals !== undefined) {
     emit('approvals-changed')
   }
+}
+
+async function handleToggleApprovalMode(): Promise<void> {
+  error.value = null
+  if (store.effectiveApprovalMode.value === 'full_access') {
+    if (store.isDraftMode.value || !store.selectedSessionId.value) {
+      store.draftConfig.approvalMode = 'tool_level'
+      handleNotice('新建会话已恢复为审批受控模式。')
+    } else {
+      await store.setSessionApprovalMode('tool_level')
+    }
+    return
+  }
+  fullAccessTriggerEl = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  fullAccessConfirmOpen.value = true
+}
+
+async function closeFullAccessModal(): Promise<void> {
+  fullAccessConfirmOpen.value = false
+  await nextTick()
+  restoreFocus(fullAccessTriggerEl, headerHeadingRef.value)
+  fullAccessTriggerEl = null
+}
+
+async function handleConfirmFullAccess(): Promise<void> {
+  error.value = null
+  fullAccessConfirmOpen.value = false
+  if (store.isDraftMode.value || !store.selectedSessionId.value) {
+    store.draftConfig.approvalMode = 'full_access'
+    handleNotice('新建会话已预置为完全权限免审批模式。')
+  } else {
+    await store.setSessionApprovalMode('full_access')
+  }
+  await nextTick()
+  restoreFocus(fullAccessTriggerEl, headerHeadingRef.value)
+  fullAccessTriggerEl = null
 }
 
 function handleOpenSettingsFromDrawer(section: SettingsSectionId): void {
@@ -342,7 +573,36 @@ watch(
   }
 )
 
+watch(
+  [
+    () => props.active,
+    canWrite,
+    () => props.client,
+    () => props.meta,
+    () => store.selectedSessionId.value,
+    () => store.isDraftMode.value,
+  ],
+  ([isActive, writable, _client, _meta, sid, draft]) => {
+    const streamSupported = props.meta ? props.meta.features.includes('agent.sessions.stream') : true
+    if (isActive && writable && streamSupported && sid && !draft) {
+      store.connectLiveStream(sid)
+    } else {
+      store.disconnectLiveStream()
+    }
+  },
+  { immediate: true }
+)
+
+watch(canDockCompanion, (dockable) => {
+  if (dockable && inspectorOpen.value) {
+    inspectorOpen.value = false
+    companionCollapsed.value = false
+  }
+})
+
 onMounted(() => {
+  syncViewport()
+  window.addEventListener('resize', syncViewport)
   window.addEventListener('keydown', onGlobalKeydown)
   window.addEventListener('click', onGlobalClick)
   syncEventSubscription()
@@ -352,8 +612,11 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('resize', syncViewport)
   window.removeEventListener('keydown', onGlobalKeydown)
   window.removeEventListener('click', onGlobalClick)
+  paneResize.dispose()
+  store.disconnectLiveStream()
   disconnectEvents?.()
   disconnectEvents = null
 })
@@ -369,7 +632,11 @@ defineExpose({
 </script>
 
 <template>
-  <div class="agw-shell" data-testid="agent-workspace-view">
+  <div
+    class="agw-shell"
+    :class="{ 'is-resizing': paneResize.activeSide.value !== null }"
+    data-testid="agent-workspace-view"
+  >
     <AgentThreadSidebar
       :sessions="store.sessions.value"
       :selected-session-id="store.selectedSessionId.value"
@@ -381,12 +648,23 @@ defineExpose({
       :mobile-open="mobileSidebarOpen"
       :busy="store.busy.value"
       :pending-approvals="effectiveApprovals"
+      :subagent-parent-map="subagentParentMap"
       :settings-draft-count="props.totalSettingsDraftCount"
       :alert-count="alertSummary.count"
       :alert-label="alertSummary.label"
       :active="props.active"
+      :execution-targets="store.executionTargets.value"
+      :active-target-id="headerTarget || 'local.container'"
+      :active-cwd="activeCwd"
+      :width-px="paneResize.leftWidth.value"
+      :has-adjacent-resizer="showLeftResizer"
+      :is-running="store.isRunning.value"
+      :full-access="canWrite && store.effectiveApprovalMode.value === 'full_access'"
       @new-draft="handleNewDraft"
       @select-session="handleSelectSession"
+      @select-target="handleSelectSidebarTarget"
+      @focus-cwd="handleFocusCwd"
+      @open-quick-status="() => openInspector('hub')"
       @open-search="openSearchModal"
       @toggle-archived="handleToggleArchived"
       @fork-session="(id) => handleSessionAction('fork', id)"
@@ -399,14 +677,34 @@ defineExpose({
       @close-mobile="mobileSidebarOpen = false"
     />
 
+    <PaneResizer
+      v-if="showLeftResizer"
+      side="left"
+      :value="paneResize.leftWidth.value"
+      :min="LEFT_MIN_WIDTH"
+      :max="LEFT_MAX_WIDTH"
+      :dragging="paneResize.activeSide.value === 'left'"
+      test-id="agent-left-resizer"
+      label="调整左侧会话栏宽度"
+      @drag-start="(e) => paneResize.startResize('left', e)"
+      @step="(dx) => paneResize.stepResize('left', dx)"
+      @reset="paneResize.resetWidth('left')"
+      @bound="(b) => paneResize.setBound('left', b)"
+    />
+
     <main class="agw-main-stage">
-      <header class="agw-topbar" data-testid="agent-session-header">
+      <header
+        class="agw-topbar"
+        :class="{ 'is-scrolled': transcriptScrolled }"
+        data-testid="agent-session-header"
+      >
         <div class="agw-topbar-left">
           <button
             type="button"
             class="agw-mobile-menu-btn"
             data-testid="agent-mobile-drawer-toggle"
             aria-label="打开线程栏"
+            title="打开线程栏"
             @click="mobileSidebarOpen = true"
           >
             <AppIcon name="sidebar" :size="16" />
@@ -420,7 +718,7 @@ defineExpose({
             <span class="agw-mono">{{ headerTarget }}</span>
             <span v-if="headerStateLabel"> · {{ headerStateLabel }}</span>
             <span v-if="store.selectedSession.value" class="agw-mono">
-              · seq {{ store.selectedSession.value.headSeq }}
+              · 第 {{ store.selectedSession.value.headSeq }} 步
             </span>
           </span>
         </div>
@@ -429,61 +727,104 @@ defineExpose({
           <button
             v-if="store.isRunning.value"
             type="button"
-            class="danger agw-top-btn"
+            class="agw-top-btn agw-top-btn--danger"
             :disabled="store.busy.value"
+            aria-label="停止运行"
+            title="停止当前运行"
             data-testid="wc-stop"
             @click="handleSessionAction('stop')"
           >
-            停止运行
+            <AppIcon name="stop" :size="14" />
+            <span class="agw-top-count">停止</span>
           </button>
 
           <button
             type="button"
-            class="tonal agw-top-btn"
+            class="agw-top-btn agw-mobile-secondary"
+            :aria-label="`子代理 (${store.subagents.value.length})`"
+            :title="`子代理 (${store.subagents.value.length})`"
             data-testid="wc-subagents-toggle"
             @click="(e) => openInspector('subagents', e)"
           >
-            子代理 ({{ store.subagents.value.length }})
+            <AppIcon name="subagent" :size="15" />
+            <span v-if="store.subagents.value.length > 0" class="agw-top-badge agw-mono">
+              {{ store.subagents.value.length }}
+            </span>
           </button>
 
           <button
             type="button"
             class="agw-top-btn"
-            :class="effectiveApprovals.length > 0 ? 'agw-top-btn--warn' : 'tonal'"
+            :class="[
+              effectiveApprovals.length > 0 ? 'agw-top-btn--warn' : '',
+              { 'agw-mobile-hide-when-zero': effectiveApprovals.length === 0 },
+            ]"
+            :aria-label="`待审批 (${effectiveApprovals.length})`"
+            :title="`待审批 (${effectiveApprovals.length})`"
             data-testid="agent-open-approvals"
             @click="(e) => openInspector('approvals', e)"
           >
-            待审批 ({{ effectiveApprovals.length }})
+            <AppIcon name="shield" :size="15" />
+            <span
+              v-if="effectiveApprovals.length > 0"
+              class="agw-top-badge agw-top-badge--warn agw-mono"
+            >
+              {{ effectiveApprovals.length }}
+            </span>
           </button>
 
           <button
             type="button"
-            class="tonal agw-top-btn"
+            class="agw-top-btn agw-mobile-secondary"
+            aria-label="调用诊断"
+            title="调用诊断"
             data-testid="agent-open-attempts"
             @click="(e) => openInspector('attempts', e)"
           >
-            调用诊断
+            <AppIcon name="traces" :size="15" />
           </button>
 
           <button
             type="button"
-            class="tonal agw-top-btn"
+            class="agw-top-btn"
+            aria-label="中枢状态"
+            title="中枢状态"
             data-testid="agent-open-hub-status"
             @click="(e) => openInspector('hub', e)"
           >
-            中枢状态
+            <AppIcon name="hub" :size="15" />
+          </button>
+
+          <div class="agw-top-preset-cell">
+            <ThemePresetMenu compact />
+          </div>
+
+          <button
+            v-if="canDockCompanion"
+            type="button"
+            class="agw-top-btn agw-companion-toggle"
+            :class="{ 'is-active': !companionCollapsed }"
+            :aria-expanded="!companionCollapsed"
+            :aria-label="companionCollapsed ? '展开伴随栏' : '收起伴随栏'"
+            :title="companionCollapsed ? '展开右侧伴随检视栏' : '收起右侧伴随检视栏'"
+            data-testid="agent-companion-toggle"
+            @click="toggleCompanionDock"
+          >
+            <AppIcon name="panel-right" :size="15" />
           </button>
 
           <div ref="moreWrapRef" class="agw-more-wrap">
             <button
               type="button"
-              class="tonal agw-top-btn"
+              class="agw-top-btn"
               aria-haspopup="menu"
               :aria-expanded="moreMenuOpen"
+              aria-label="更多会话操作"
+              title="更多会话操作"
               data-testid="agent-session-more"
               @click="moreMenuOpen = !moreMenuOpen"
             >
-              更多 ▾
+              <AppIcon name="more" :size="15" />
             </button>
 
             <div
@@ -500,7 +841,8 @@ defineExpose({
                 data-testid="wc-compact"
                 @click="handleSessionAction('compact')"
               >
-                压缩摘要
+                <AppIcon name="compact" :size="14" />
+                <span>压缩摘要</span>
               </button>
               <button
                 type="button"
@@ -510,7 +852,8 @@ defineExpose({
                 data-testid="wc-fork"
                 @click="handleSessionAction('fork')"
               >
-                独立分叉
+                <AppIcon name="fork" :size="14" />
+                <span>独立分叉</span>
               </button>
               <button
                 type="button"
@@ -520,7 +863,8 @@ defineExpose({
                 data-testid="wc-continue"
                 @click="handleSessionAction('continue')"
               >
-                继续
+                <AppIcon name="play" :size="14" />
+                <span>继续</span>
               </button>
               <button
                 v-if="!store.isArchived.value"
@@ -531,7 +875,8 @@ defineExpose({
                 data-testid="wc-archive"
                 @click="handleSessionAction('archive')"
               >
-                归档会话
+                <AppIcon name="archive" :size="14" />
+                <span>归档会话</span>
               </button>
               <button
                 v-else
@@ -542,7 +887,8 @@ defineExpose({
                 data-testid="wc-restore"
                 @click="handleSessionAction('restore')"
               >
-                恢复会话
+                <AppIcon name="restore" :size="14" />
+                <span>恢复会话</span>
               </button>
               <button
                 type="button"
@@ -552,12 +898,54 @@ defineExpose({
                 data-testid="wc-refresh"
                 @click="() => { moreMenuOpen = false; void refresh() }"
               >
-                刷新当前会话
+                <AppIcon name="refresh" :size="14" />
+                <span>刷新会话</span>
               </button>
             </div>
           </div>
         </div>
       </header>
+
+      <!-- Mobile <= 768px 2nd-row flush tab strip -->
+      <nav
+        v-if="canWrite"
+        class="agw-mobile-tabs"
+        aria-label="移动端视图切换"
+        data-testid="agent-mobile-tabs"
+      >
+        <button
+          type="button"
+          class="agw-mobile-tab"
+          :class="{ 'is-active': mobileSidebarOpen }"
+          @click="mobileSidebarOpen = true"
+        >
+          会话
+        </button>
+        <button
+          type="button"
+          class="agw-mobile-tab"
+          :class="{ 'is-active': !mobileSidebarOpen && !inspectorRendered }"
+          @click="() => { mobileSidebarOpen = false; void closeInspector() }"
+        >
+          对话
+        </button>
+        <button
+          type="button"
+          class="agw-mobile-tab"
+          :class="{ 'is-active': inspectorRendered && inspectorTab === 'approvals' }"
+          @click="(e) => openInspector('approvals', e)"
+        >
+          审批({{ effectiveApprovals.length }})
+        </button>
+        <button
+          type="button"
+          class="agw-mobile-tab"
+          :class="{ 'is-active': inspectorRendered && inspectorTab !== 'approvals' }"
+          @click="(e) => openInspector('hub', e)"
+        >
+          检视
+        </button>
+      </nav>
 
       <section
         v-if="!canWrite"
@@ -591,83 +979,151 @@ defineExpose({
       </section>
 
       <div v-else class="agw-workspace-body" data-testid="wc-console">
-        <div v-if="error || notice || store.softLimitWarning.value" class="agw-notices-band">
-          <div class="agw-reading-wrap">
-            <ErrorNotice :error="error" />
-            <div v-if="notice" class="inline-notice ok" role="status" :data-testid="props.active ? 'ws-notice' : 'agent-ws-notice'">
-              {{ notice }}
+        <div class="agw-center-col">
+          <div v-if="error || notice || store.softLimitWarning.value" class="agw-notices-band">
+            <div class="agw-reading-wrap" :class="{ 'is-expanded-reading': expandedReading }">
+              <ErrorNotice :error="error" />
+              <div v-if="notice" class="inline-notice ok" role="status" :data-testid="props.active ? 'ws-notice' : 'agent-ws-notice'">
+                {{ notice }}
+              </div>
+              <div
+                v-if="store.softLimitWarning.value"
+                class="inline-notice warn"
+                role="status"
+                data-testid="wc-soft-limit-banner"
+              >
+                工作台历史总容量已达 {{ formatBytes(store.workspaceTotalBytes.value) }}（软上限 256 MiB），建议及时压缩或归档旧会话。
+              </div>
             </div>
-            <div
-              v-if="store.softLimitWarning.value"
-              class="inline-notice warn"
-              role="status"
-              data-testid="wc-soft-limit-banner"
-            >
-              工作台历史总容量已达 {{ formatBytes(store.workspaceTotalBytes.value) }}（软上限 256 MiB），建议及时压缩或归档旧会话。
+          </div>
+
+          <AgentTranscriptFeed
+            ref="transcriptRef"
+            :blocks="store.transcriptBlocks.value"
+            :attempts="store.attempts.value"
+            :live-run="store.liveRun.value"
+            :is-draft-mode="store.isDraftMode.value"
+            :has-session="Boolean(store.selectedSession.value)"
+            :next-before-seq="store.nextBeforeSeq.value"
+            :busy="store.busy.value"
+            :expanded-reading="expandedReading"
+            @load-older="store.loadOlder()"
+            @prefill="handlePrefill"
+            @open-attempts="(runId) => openInspector('attempts', null, runId)"
+            @scroll-change="(val) => { transcriptScrolled = val }"
+          />
+
+          <div class="agw-dock-wrap">
+            <div class="agw-reading-wrap agw-dock-stack" :class="{ 'is-expanded-reading': expandedReading }">
+              <AgentDraftBar
+                v-if="store.isDraftMode.value || !store.selectedSessionId.value"
+                ref="draftBarRef"
+                :draft-config="store.draftConfig"
+                :execution-targets="store.executionTargets.value"
+                :busy="store.busy.value"
+                :workspace-default-approval-mode="store.workspaceDefaultApprovalMode.value"
+                @create-empty="handleCreateEmptySession"
+                @open-cwd-picker="handleFocusCwd()"
+              />
+
+              <div class="agw-dock-capsule">
+                <div v-if="hasAttachedTray" class="agw-attached-tray">
+                  <AgentApprovalStrip
+                    :approvals="sessionApprovals"
+                    :busy="store.busy.value"
+                    :full-access="store.effectiveApprovalMode.value === 'full_access'"
+                    @decide="handleDecideApproval"
+                    @open-drawer="openInspector('approvals')"
+                  />
+
+                  <AgentQueueStrip
+                    ref="queueStripRef"
+                    :items="store.pendingInputs.value"
+                    :can-write="canWrite && !store.isArchived.value"
+                    :disabled="store.busy.value"
+                    @edit="(id, text) => store.editQueueItem(id, text)"
+                    @promote="(id) => store.promoteQueueItem(id)"
+                    @reorder="(ids) => store.reorderQueue(ids)"
+                    @delete="(id) => store.deleteQueueItem(id)"
+                  />
+                </div>
+
+                <AgentComposerDock
+                  :model-value="store.composerText.value"
+                  :kind="store.composerKind.value"
+                  :is-draft-mode="store.isDraftMode.value || !store.selectedSessionId.value"
+                  :is-running="store.isRunning.value"
+                  :disabled="store.busy.value"
+                  :archived="store.isArchived.value"
+                  :attached-top="hasAttachedTray"
+                  :approval-mode="store.effectiveApprovalMode.value"
+                  :can-toggle-approval-mode="canWrite"
+                  :model-label="composerModelLabel"
+                  :cwd-label="activeCwd"
+                  :telemetry-text="composerTelemetryText"
+                  @update:model-value="(val) => { store.composerText.value = val }"
+                  @update:kind="(val) => { store.composerKind.value = val }"
+                  @toggle-approval-mode="handleToggleApprovalMode"
+                  @focus-cwd="handleFocusCwd"
+                  @submit="handleSubmitComposer"
+                  @stop="handleSessionAction('stop')"
+                />
+              </div>
             </div>
           </div>
         </div>
 
-        <AgentTranscriptFeed
-          ref="transcriptRef"
-          :blocks="store.transcriptBlocks.value"
-          :attempts="store.attempts.value"
-          :is-draft-mode="store.isDraftMode.value"
-          :has-session="Boolean(store.selectedSession.value)"
-          :next-before-seq="store.nextBeforeSeq.value"
-          :busy="store.busy.value"
-          @load-older="store.loadOlder()"
-          @prefill="handlePrefill"
-          @open-attempts="(runId) => openInspector('attempts', null, runId)"
+        <PaneResizer
+          v-if="isCompanionDocked"
+          side="right"
+          :value="paneResize.rightWidth.value"
+          :min="RIGHT_MIN_WIDTH"
+          :max="RIGHT_MAX_WIDTH"
+          :dragging="paneResize.activeSide.value === 'right'"
+          test-id="agent-right-resizer"
+          label="调整右侧检视栏宽度"
+          @drag-start="(e) => paneResize.startResize('right', e)"
+          @step="(dx) => paneResize.stepResize('right', dx)"
+          @reset="paneResize.resetWidth('right')"
+          @bound="(b) => paneResize.setBound('right', b)"
         />
 
-        <div class="agw-dock-wrap">
-          <div class="agw-reading-wrap agw-dock-stack">
-            <AgentApprovalStrip
-              :approvals="sessionApprovals.length > 0 ? sessionApprovals : effectiveApprovals"
-              :busy="store.busy.value"
-              @decide="handleDecideApproval"
-              @open-drawer="openInspector('approvals')"
-            />
-
-            <AgentQueueStrip
-              ref="queueStripRef"
-              :items="store.pendingInputs.value"
-              :can-write="canWrite && !store.isArchived.value"
-              :disabled="store.busy.value"
-              @edit="(id, text) => store.editQueueItem(id, text)"
-              @promote="(id) => store.promoteQueueItem(id)"
-              @reorder="(ids) => store.reorderQueue(ids)"
-              @delete="(id) => store.deleteQueueItem(id)"
-            />
-
-            <AgentDraftBar
-              v-if="store.isDraftMode.value || !store.selectedSessionId.value"
-              :draft-config="store.draftConfig"
-              :execution-targets="store.executionTargets.value"
-              :busy="store.busy.value"
-              @create-empty="handleCreateEmptySession"
-            />
-
-            <AgentComposerDock
-              :model-value="store.composerText.value"
-              :kind="store.composerKind.value"
-              :is-draft-mode="store.isDraftMode.value || !store.selectedSessionId.value"
-              :is-running="store.isRunning.value"
-              :disabled="store.busy.value"
-              :archived="store.isArchived.value"
-              @update:model-value="(val) => { store.composerText.value = val }"
-              @update:kind="(val) => { store.composerKind.value = val }"
-              @submit="handleSubmitComposer"
-            />
-          </div>
-        </div>
+        <AgentInspectorDrawer
+          v-if="isCompanionDocked"
+          ref="inspectorRef"
+          :open="true"
+          :docked="true"
+          :width-px="paneResize.rightWidth.value"
+          :session-approval-mode="store.effectiveApprovalMode.value"
+          :active-tab="inspectorTab"
+          :subagents="store.subagents.value"
+          :include-archived-subagents="store.includeArchivedSubagents.value"
+          :approvals="effectiveApprovals"
+          :selected-session-id="store.selectedSessionId.value"
+          :attempts="store.attempts.value"
+          :highlighted-run-id="highlightedRunId"
+          :status="props.status"
+          :execution-targets="store.executionTargets.value"
+          :can-write="canWrite"
+          :disabled="store.busy.value"
+          @close="closeInspector"
+          @update:active-tab="(tab) => { inspectorTab = tab }"
+          @update:include-archived-subagents="(val) => { store.setIncludeArchivedSubagents(val); void store.refreshSubagents() }"
+          @refresh-subagents="store.refreshSubagents()"
+          @control-subagent="handleControlSubagent"
+          @decide-approval="handleDecideApproval"
+          @refresh-attempts="store.loadAttempts()"
+          @open-settings="handleOpenSettingsFromDrawer"
+        />
       </div>
     </main>
 
     <AgentInspectorDrawer
+      v-if="!isCompanionDocked"
       ref="inspectorRef"
       :open="inspectorOpen"
+      :docked="false"
+      :session-approval-mode="store.effectiveApprovalMode.value"
       :active-tab="inspectorTab"
       :subagents="store.subagents.value"
       :include-archived-subagents="store.includeArchivedSubagents.value"
@@ -687,6 +1143,28 @@ defineExpose({
       @decide-approval="handleDecideApproval"
       @refresh-attempts="store.loadAttempts()"
       @open-settings="handleOpenSettingsFromDrawer"
+    />
+
+    <AgentCwdPicker
+      :open="cwdPickerOpen"
+      :client="props.client"
+      :execution-targets="store.executionTargets.value"
+      :target-id="headerTarget || 'local.container'"
+      :cwd="activeCwd"
+      :is-draft-mode="store.isDraftMode.value || !store.selectedSessionId.value"
+      :is-running="store.isRunning.value"
+      :busy="store.busy.value"
+      @close="closeCwdPicker"
+      @apply="handleApplyCwd"
+    />
+
+    <AgentFullAccessModal
+      :open="fullAccessConfirmOpen"
+      :has-pending-approvals="sessionApprovals.length > 0"
+      :busy="store.busy.value"
+      :is-draft-mode="store.isDraftMode.value || !store.selectedSessionId.value"
+      @cancel="closeFullAccessModal"
+      @confirm="handleConfirmFullAccess"
     />
 
     <AgentSearchModal
@@ -709,11 +1187,21 @@ defineExpose({
 .agw-shell {
   display: flex;
   height: 100dvh;
-  width: 100%;
-  background: var(--surface);
+  width: 100vw;
+  background: var(--bg);
   color: var(--text);
   overflow: hidden;
   min-width: 0;
+}
+
+.agw-shell.is-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.agw-shell.is-resizing :deep(.agw-sidebar),
+.agw-shell.is-resizing :deep(.agw-inspector-drawer.is-docked) {
+  transition: none !important;
 }
 
 .agw-main-stage {
@@ -722,20 +1210,24 @@ defineExpose({
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--surface);
+  background: var(--bg);
 }
 
 .agw-topbar {
-  flex: 0 0 auto;
-  min-height: 48px;
+  flex: 0 0 40px;
+  height: 40px;
   display: flex;
-  align-items: center;
+  align-items: stretch;
   justify-content: space-between;
-  gap: 12px;
-  padding: 6px 20px;
+  padding: 0;
   border-bottom: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--bg);
   min-width: 0;
+  transition: border-color var(--duration-fast) var(--ease-out);
+}
+
+.agw-topbar.is-scrolled {
+  border-bottom-color: var(--border-strong);
 }
 
 .agw-topbar-left {
@@ -743,28 +1235,31 @@ defineExpose({
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  padding: 0 12px;
 }
 
 .agw-mobile-menu-btn {
   display: none;
-  width: 34px;
-  min-width: 34px;
-  height: 34px;
-  min-height: 34px;
+  width: 36px;
+  min-width: 36px;
+  height: 39px;
+  min-height: 36px;
   padding: 0;
   place-items: center;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
   background: transparent;
   color: var(--text-muted);
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 
 .agw-session-title {
   margin: 0;
-  font-size: var(--text-heading);
+  font-size: 13px;
   font-weight: 600;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -774,7 +1269,7 @@ defineExpose({
 
 .agw-session-meta {
   flex: none;
-  font-size: var(--text-sm);
+  font-size: 12px;
   color: var(--text-muted);
   white-space: nowrap;
 }
@@ -787,58 +1282,148 @@ defineExpose({
 .agw-topbar-right {
   flex: none;
   display: flex;
-  align-items: center;
-  gap: 6px;
+  align-items: stretch;
 }
 
 .agw-top-btn {
-  min-height: var(--control-sm);
-  padding: 4px 10px;
-  font-size: var(--text-sm);
+  min-width: 36px;
+  min-height: 39px;
+  height: 100%;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
   white-space: nowrap;
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+.agw-top-btn.is-active {
+  background: var(--accent-wash);
+  color: var(--primary);
 }
 
 .agw-top-btn--warn {
-  border: 1px solid var(--border);
   background: var(--warn-bg);
   color: var(--warn-text);
   font-weight: 600;
 }
 
+.agw-top-btn--danger {
+  background: var(--signal-red-bg);
+  color: var(--signal-red-text);
+  font-weight: 600;
+}
+
+.agw-top-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--signal-teal-bg);
+  color: var(--signal-teal);
+}
+
+.agw-top-badge--warn {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.agw-top-count {
+  font-size: 11.5px;
+}
+
+.agw-top-preset-cell {
+  display: inline-flex;
+  align-items: stretch;
+  border-left: 1px solid var(--border);
+}
+
 .agw-more-wrap {
   position: relative;
+  display: inline-flex;
+  align-items: stretch;
 }
 
 .agw-more-menu {
   position: absolute;
-  top: calc(100% + 6px);
+  top: calc(100% + 1px);
   right: 0;
   z-index: 30;
-  min-width: 156px;
-  padding: 4px;
+  min-width: 152px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: 0;
   background: var(--surface);
-  box-shadow: var(--shadow-2);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  transform-origin: top right;
+  animation: popover-in var(--duration-fast) var(--ease-out);
 }
 
 .agw-menu-item {
   width: 100%;
-  min-height: 32px;
+  min-height: 34px;
   padding: 6px 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
   background: transparent;
   color: var(--text);
   font-size: var(--text-sm);
   text-align: left;
+  transition: background-color var(--duration-fast) var(--ease-out);
 }
 
-.agw-menu-item:hover:not(:disabled) {
-  background: var(--surface-muted);
+.agw-menu-item:last-child {
+  border-bottom: 0;
+}
+
+.agw-mobile-tabs {
+  display: none;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex: 0 0 40px;
+  height: 40px;
+}
+
+.agw-mobile-tab {
+  min-height: 39px;
+  height: 100%;
+  padding: 0 4px;
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.agw-mobile-tab:last-child {
+  border-right: 0;
+}
+
+.agw-mobile-tab.is-active {
+  background: var(--accent-wash);
+  color: var(--accent-deep);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--primary);
 }
 
 .agw-readonly-stage {
@@ -854,7 +1439,7 @@ defineExpose({
   width: min(480px, 100%);
   padding: 28px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
+  border-radius: 0;
   background: var(--surface);
   display: flex;
   flex-direction: column;
@@ -893,78 +1478,141 @@ defineExpose({
   text-decoration: none;
 }
 
-.agw-readonly-actions .link-button:hover:not(:disabled) {
-  background: transparent;
-  text-decoration: underline;
-}
-
 .agw-workspace-body {
   flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
   display: flex;
+  flex-direction: row;
+}
+
+.agw-center-col {
+  flex: 1 1 auto;
+  min-width: 420px;
+  min-height: 0;
+  display: flex;
   flex-direction: column;
+  background: var(--bg);
 }
 
 .agw-notices-band {
   flex: 0 0 auto;
-  padding: 10px 20px 0;
+  border-bottom: 1px solid var(--border);
+  padding: 8px 14px;
+  background: var(--surface);
 }
 
 .agw-reading-wrap {
   width: 100%;
-  max-width: var(--reading-max);
-  margin: 0 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .agw-dock-wrap {
   flex: 0 0 auto;
-  padding: 10px 20px 16px;
+  padding: 0;
   border-top: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--bg);
 }
 
 .agw-dock-stack {
-  gap: 8px;
+  gap: 0;
+}
+
+.agw-dock-capsule {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.agw-attached-tray {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.agw-attached-tray > :deep(* + *) {
+  border-top: 1px solid var(--border-subtle);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .agw-mobile-menu-btn:hover:not(:disabled),
+  .agw-top-btn:hover:not(:disabled),
+  .agw-menu-item:hover:not(:disabled) {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+
+  .agw-top-btn--danger:hover:not(:disabled) {
+    background: var(--signal-red);
+    color: var(--on-signal-red);
+  }
+
+  .agw-readonly-actions .link-button:hover:not(:disabled) {
+    background: transparent;
+    text-decoration: underline;
+  }
 }
 
 @media (max-width: 900px) {
+  .agw-center-col {
+    min-width: 0;
+  }
+
   .agw-topbar {
-    flex-wrap: wrap;
-    padding: 8px 14px;
+    height: 44px;
+    flex-basis: 44px;
+  }
+
+  .agw-topbar-left {
+    padding: 0 8px 0 0;
   }
 
   .agw-mobile-menu-btn {
     display: inline-grid;
+    height: 43px;
+    width: 40px;
+    min-width: 40px;
   }
 
-  .agw-session-meta {
+  .agw-session-title {
+    font-size: 13px;
+  }
+
+  .agw-session-meta,
+  .agw-mobile-secondary,
+  .agw-mobile-hide-when-zero {
     display: none;
   }
 
-  .agw-topbar-right {
-    width: 100%;
-    flex-wrap: wrap;
+  .agw-top-btn {
+    min-width: 36px;
+    min-height: 43px;
+    padding: 0 8px;
   }
 
   .agw-notices-band {
-    padding: 8px 14px 0;
+    padding: 8px 12px;
   }
+}
 
-  .agw-dock-wrap {
-    padding: 8px 14px 12px;
+@media (max-width: 768px) {
+  .agw-mobile-tabs {
+    display: grid;
   }
 }
 
 @media (max-width: 640px) {
   .agw-dock-wrap {
-    max-height: 48dvh;
+    max-height: 44dvh;
     overflow-y: auto;
-    padding: 8px 12px 10px;
   }
 }
 </style>

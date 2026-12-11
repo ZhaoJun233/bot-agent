@@ -23,7 +23,7 @@ public sealed class BotScheduler
     public const string ProfilesProviderId = "preset.feature.profiles";
     private const int ReplyMaintenanceSeconds = 60;
     private readonly SettingsBox _box;
-    private readonly IQqChatSource _source;
+    private readonly IChatChannelSource _source;
     private readonly IProfileRepository _profiles;
     private readonly IModelClient _brain;
     private readonly ReplyPipeline _reply;
@@ -53,7 +53,7 @@ public sealed class BotScheduler
 
     public BotScheduler(
         SettingsBox box,
-        IQqChatSource source,
+        IChatChannelSource source,
         IProfileRepository profiles,
         OpenAiClient brain,
         ReplyPipeline reply,

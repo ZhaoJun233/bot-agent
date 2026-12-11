@@ -147,8 +147,15 @@ const stateNames: Record<string, string> = {
   faulted: '出现故障',
   disconnected: '已断开',
   idle: '空闲',
+  started: '已开始',
+  succeeded: '成功',
+  cancelled: '已取消',
+  canceled: '已取消',
+  retrying: '重试中',
+  queued: '排队中',
   completed: '已完成',
   archived: '已归档',
+  deleted: '已删除',
   waitingapproval: '等待审批',
   unknown: '未知'
 }
@@ -273,7 +280,11 @@ const errorNames: Record<string, string> = {
   subagent_not_found: '指定的子代理不存在或不属于当前父会话',
   subagent_archived: '该子代理已归档，无法继续操作',
   invalid_subagent_action: '不支持的子代理控制动作',
-  subagent_control_rejected: '子代理控制请求未通过校验'
+  subagent_control_rejected: '子代理控制请求未通过校验',
+  dir_probe_unsupported: '当前远端执行节点暂不支持目录自检，请手动输入路径',
+  invalid_path: '工作目录路径格式无效或包含非法字符',
+  directory_not_found: '指定的目录不存在或无法访问',
+  too_many_streams: '实时流连接数已达上限，已回退常规同步'
 }
 
 export function workspaceRoleLabel(role: number): string {
@@ -372,6 +383,16 @@ function normalize(state: string): string {
 export function stateName(state: string | undefined | null): string {
   if (!state) return '未知'
   return stateNames[normalize(state)] ?? state
+}
+
+export function sessionStateName(
+  status: string | undefined | null,
+  activeRunId?: string | null
+): string {
+  if (activeRunId) return '运行中'
+  const normalized = status ? normalize(status) : ''
+  if (normalized === 'active' || normalized === 'idle') return '空闲'
+  return stateName(status)
 }
 
 export function errorName(code: string | undefined | null): string | null {

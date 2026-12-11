@@ -1,11 +1,13 @@
 import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { ADMIN_TOKEN, goToSettingsSection, openSettingsHub } from '../e2e/_helpers/navigation'
+import { ADMIN_TOKEN, connectToApp, goToSettingsSection, openSettingsHub } from '../e2e/_helpers/navigation'
+import { quota } from '../fixtures/quotas'
 
 const OUT = process.env.VISUAL_OUT ?? path.resolve('test-results/redesign')
 
 const viewports = [
+  { width: 1920, height: 1080 },
   { width: 1440, height: 900 },
   { width: 1024, height: 768 },
   { width: 768, height: 1000 },
@@ -15,6 +17,7 @@ const viewports = [
 ] as const
 
 const richViewports = [
+  { width: 1920, height: 1080 },
   { width: 1440, height: 900 },
   { width: 768, height: 1000 },
   { width: 390, height: 844 },
@@ -27,6 +30,7 @@ async function shot(page: Page, name: string, fullPageOverride?: boolean): Promi
     name.includes('dialog') ||
     name.includes('marketplace') ||
     name.includes('agent-') ||
+    name.includes('plugin-ui') ||
     name.includes('rich-transcript') ||
     name.includes('rich-attempts-drawer')
   await page.screenshot({
@@ -80,6 +84,14 @@ async function assertThemeContrast(page: Page): Promise<void> {
       ['--ok-text', '--ok-bg'],
       ['--warn-text', '--warn-bg'],
       ['--bad-text', '--bad-bg'],
+      ['--on-signal-red', '--signal-red'],
+      ['--on-signal-red', '--signal-red-hover'],
+      ['--signal-red-text', '--signal-red-bg'],
+      ['--rail-text', '--rail-bg'],
+      ['--rail-muted', '--rail-bg'],
+      ['--rail-muted', '--rail-surface'],
+      ['--rail-warn', '--rail-bg'],
+      ['--rail-danger', '--rail-bg'],
     ].map(([fg, bg]) => {
       const a = luminance(fg!)
       const b = luminance(bg!)
@@ -144,15 +156,44 @@ for (const vp of viewports) {
       }
       await expect(page.getByTestId('agent-draft-bar')).toBeVisible()
       await noOverflow(page)
+      if (vp.width <= 900) {
+        const headerBox = await page.getByTestId('agent-session-header').boundingBox()
+        expect(headerBox).not.toBeNull()
+        expect(headerBox!.height, 'mobile topbar should stay single-line <= 48px').toBeLessThanOrEqual(48)
+      }
+      if (vp.width >= 1440) {
+        const dockBox = await page.locator('.agw-dock-wrap').boundingBox()
+        expect(dockBox).not.toBeNull()
+        expect(dockBox!.height, 'desktop draft dock should stay <= 160px').toBeLessThanOrEqual(160)
+      }
       await shot(page, `${vp.width}-${theme}-01b-agent-chat-draft`, false)
 
-      // Inspector 4-tab drawer overlay
-      await page.getByTestId('agent-open-hub-status').click()
-      await expect(page.getByTestId('agent-inspector-drawer')).toBeVisible()
-      await noOverflow(page)
-      await shot(page, `${vp.width}-${theme}-01c-agent-drawer`, false)
-      await page.keyboard.press('Escape')
-      await expect(page.getByTestId('agent-inspector-drawer')).toHaveCount(0)
+      // Inspector 4-tab companion dock (>= 1440px auto, 1180-1439px manual dock) or drawer overlay (< 1180px)
+      if (vp.width >= 1440) {
+        await expect(page.getByTestId('agent-companion-dock')).toBeVisible()
+        await page.getByTestId('agent-open-hub-status').click()
+        await expect(page.getByTestId('agent-companion-dock')).toBeVisible()
+        await noOverflow(page)
+        await shot(page, `${vp.width}-${theme}-01c-agent-drawer`, false)
+        await page.getByTestId('agent-companion-collapse').click()
+        await expect(page.getByTestId('agent-companion-dock')).toHaveCount(0)
+        await noOverflow(page)
+        await shot(page, `${vp.width}-${theme}-01e-agent-expanded`, false)
+      } else if (vp.width >= 1180) {
+        await page.getByTestId('agent-open-hub-status').click()
+        await expect(page.getByTestId('agent-companion-dock')).toBeVisible()
+        await noOverflow(page)
+        await shot(page, `${vp.width}-${theme}-01c-agent-drawer`, false)
+        await page.getByTestId('agent-companion-collapse').click()
+        await expect(page.getByTestId('agent-companion-dock')).toHaveCount(0)
+      } else {
+        await page.getByTestId('agent-open-hub-status').click()
+        await expect(page.getByTestId('agent-inspector-drawer')).toBeVisible()
+        await noOverflow(page)
+        await shot(page, `${vp.width}-${theme}-01c-agent-drawer`, false)
+        await page.keyboard.press('Escape')
+        await expect(page.getByTestId('agent-inspector-drawer')).toHaveCount(0)
+      }
 
       // Open SettingsHub -> Overview
       await openSettingsHub(page)
@@ -422,6 +463,20 @@ for (const vp of richViewports) {
                   sourceSessionId: sessionId,
                   createdAt: now,
                 },
+                {
+                  entryId: 'ent-5',
+                  seq: 5,
+                  kind: 'compaction_summary',
+                  role: 'system',
+                  runId: 'run-vis-1',
+                  contentText: '历史第 1 轮工具输出与上下文已自动折叠归档。',
+                  payloadJson: '{}',
+                  contentBytes: 56,
+                  truncated: false,
+                  compactionEpoch: 1,
+                  sourceSessionId: sessionId,
+                  createdAt: now,
+                },
               ],
             },
           })
@@ -563,20 +618,46 @@ for (const vp of richViewports) {
       await page.getByTestId('agent-unlock-admin').click()
 
       await expect(page.getByTestId('wc-entry-4')).toBeVisible()
+      await expect(page.getByTestId('wc-compaction-card')).toBeVisible()
+      await expect(page.locator('[data-testid="wc-compaction-card"] .agw-compaction-body')).toBeHidden()
       await expect(page.getByTestId('agent-approval-strip')).toBeVisible()
       await expect(page.getByTestId('wc-queue-panel')).toBeVisible()
       // Expand first activity block to audit timeline rendering
       const activityToggle = page.locator('[data-testid^="wc-activity-toggle-"]').first()
       await activityToggle.click()
       await noOverflow(page)
+      if (vp.width <= 900) {
+        const headerBox = await page.getByTestId('agent-session-header').boundingBox()
+        expect(headerBox).not.toBeNull()
+        expect(headerBox!.height, 'mobile topbar should stay single-line <= 48px').toBeLessThanOrEqual(48)
+      }
+      const richDockBox = await page.locator('.agw-dock-wrap').boundingBox()
+      expect(richDockBox).not.toBeNull()
+      if (vp.width >= 1024) {
+        expect(richDockBox!.height, 'desktop rich overlay dock should stay <= 220px').toBeLessThanOrEqual(220)
+      }
+      if (vp.width <= 640) {
+        expect(richDockBox!.height, 'mobile rich overlay dock should stay <= 44dvh').toBeLessThanOrEqual(
+          Math.ceil(vp.height * 0.44) + 2
+        )
+        const transcriptBox = await page.getByTestId('wc-transcript').boundingBox()
+        expect(transcriptBox).not.toBeNull()
+        expect(
+          transcriptBox!.height,
+          'mobile reading area should stay >= 42% of viewport height'
+        ).toBeGreaterThanOrEqual(Math.floor(vp.height * 0.42))
+      }
+      await expect(page.getByTestId('agent-approval-mode-switch')).toBeVisible()
       await shot(page, `${vp.width}-${theme}-rich-transcript`, false)
 
-      // Open Attempts drawer via 1-line hint
+      // Open Attempts tab via 1-line hint
       await page.getByTestId('agent-attempt-hint-4').click()
       await expect(page.getByTestId('inspector-attempts-panel')).toBeVisible()
       await noOverflow(page)
       await shot(page, `${vp.width}-${theme}-rich-attempts-drawer`, false)
-      await page.keyboard.press('Escape')
+      if (vp.width < 1180) {
+        await page.keyboard.press('Escape')
+      }
 
       // Visit ExecutionNodesPage populated state
       await goToSettingsSection(page, 'execution-nodes')
@@ -586,3 +667,427 @@ for (const vp of richViewports) {
     })
   }
 }
+
+test('appearance 1440 dark full_access live contrast & screenshot verification', async ({ page }) => {
+  const vp = { width: 1440, height: 900 }
+  await page.setViewportSize(vp)
+  await page.addInitScript(() => localStorage.setItem('botagent-appearance', 'dark'))
+
+  let approvalMode: 'tool_level' | 'full_access' = 'tool_level'
+  const sessionId = 'ws-dark-contrast-1'
+  const now = '2026-12-07T08:00:00Z'
+
+  await page.route('**/zba/v1/approvals**', async (route) => {
+    await route.fulfill({ json: [] })
+  })
+
+  await page.route('**/zba/v1/agent/sessions**', async (route) => {
+    const req = route.request()
+    const pathname = new URL(req.url()).pathname
+    if (pathname === '/zba/v1/agent/sessions' && req.method() === 'GET') {
+      await route.fulfill({
+        json: {
+          items: [
+            {
+              sessionId,
+              scopeKind: 'workspace_owner',
+              scopeKey: 'workspace:owner',
+              title: 'Dark 全权限对比度核查',
+              status: 'active',
+              isCurrent: true,
+              activeRunId: null,
+              headSeq: 2,
+              compactionEpoch: 0,
+              rolloutBytes: 256,
+              softLimitWarning: false,
+              targetId: 'local.container',
+              updatedAt: now,
+              approvalMode,
+            },
+          ],
+          workspaceTotalBytes: 256,
+          softLimitWarning: false,
+          defaultApprovalMode: 'tool_level',
+        },
+      })
+      return
+    }
+    if (pathname.endsWith('/approval-mode') && req.method() === 'PATCH') {
+      approvalMode = 'full_access'
+      await route.fulfill({
+        json: {
+          sessionId,
+          scopeKind: 'workspace_owner',
+          scopeKey: 'workspace:owner',
+          title: 'Dark 全权限对比度核查',
+          status: 'active',
+          isCurrent: true,
+          activeRunId: null,
+          headSeq: 2,
+          compactionEpoch: 0,
+          rolloutBytes: 256,
+          softLimitWarning: false,
+          targetId: 'local.container',
+          updatedAt: now,
+          approvalMode,
+        },
+      })
+      return
+    }
+    if (pathname.endsWith('/rollout')) {
+      await route.fulfill({
+        json: {
+          sessionId,
+          headSeq: 2,
+          compactionEpoch: 0,
+          nextBeforeSeq: null,
+          items: [
+            {
+              entryId: 'ent-dc-1',
+              seq: 1,
+              kind: 'user_input',
+              role: 'user',
+              runId: 'run-dc-1',
+              contentText: '核验 Dark 模式完全权限按钮与横幅对比度',
+              payloadJson: '{}',
+              contentBytes: 42,
+              truncated: false,
+              compactionEpoch: 0,
+              sourceSessionId: sessionId,
+              createdAt: now,
+            },
+          ],
+        },
+      })
+      return
+    }
+    if (pathname.endsWith('/inputs') || pathname.endsWith('/subagents') || pathname.endsWith('/attempts')) {
+      await route.fulfill({ json: { sessionId, parentSessionId: sessionId, items: [] } })
+      return
+    }
+    await route.continue()
+  })
+
+  await page.goto('/web/')
+  await page.getByTestId('token-input').fill(ADMIN_TOKEN)
+  await page.getByTestId('connect-button').click()
+  await page.getByTestId('agent-unlock-admin').click()
+  await expect(page.getByTestId('agent-session-header')).toContainText('空闲')
+
+  async function measureElementContrast(selector: string): Promise<number> {
+    return page.evaluate((sel) => {
+      const el = document.querySelector(sel) as HTMLElement | null
+      if (!el) return 0
+      const cs = getComputedStyle(el)
+      const parseRgb = (raw: string): [number, number, number] => {
+        const m = raw.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/)
+        if (!m) return [0, 0, 0]
+        return [Number(m[1]), Number(m[2]), Number(m[3])]
+      }
+      const lum = ([r, g, b]: [number, number, number]) => {
+        const c = [r, g, b].map((v) => {
+          const n = v / 255
+          return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4
+        })
+        return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!
+      }
+      const l1 = lum(parseRgb(cs.color))
+      const l2 = lum(parseRgb(cs.backgroundColor))
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+    }, selector)
+  }
+
+  // 1. Open confirmation modal and assert >= 4.5:1 AA contrast on submit CTA (normal + hover)
+  await page.getByTestId('agent-approval-mode-switch').click()
+  await expect(page.getByTestId('agent-full-access-confirm')).toBeVisible()
+  expect(await measureElementContrast('[data-testid="agent-full-access-submit"]'), '.agw-fa-submit contrast >= 4.5').toBeGreaterThanOrEqual(4.5)
+  await page.getByTestId('agent-full-access-submit').hover()
+  expect(await measureElementContrast('[data-testid="agent-full-access-submit"]'), '.agw-fa-submit:hover contrast >= 4.5').toBeGreaterThanOrEqual(4.5)
+  await shot(page, '1440-dark-full-access-modal', false)
+
+  // 2. Confirm full_access -> zero banner mounted; verify switch and send button AA contrast (normal + hover)
+  await page.getByTestId('agent-full-access-submit').click()
+  await expect(page.getByTestId('agent-full-access-banner')).toHaveCount(0)
+  await expect(page.getByTestId('agent-approval-mode-switch')).toBeEnabled()
+  await page.getByTestId('wc-input-text').fill('验证免审批发送按钮对比度')
+  // Wait for 140ms CSS button color/background transitions to settle before measuring final state contrast
+  await expect.poll(() => measureElementContrast('[data-testid="agent-approval-mode-switch"]'), {
+    message: '.agw-perm-btn--full contrast >= 4.5',
+    timeout: 2_000,
+  }).toBeGreaterThanOrEqual(4.5)
+  await expect.poll(() => measureElementContrast('[data-testid="wc-input-submit"]'), {
+    message: '.agw-composer-submit.is-full-access contrast >= 4.5',
+    timeout: 2_000,
+  }).toBeGreaterThanOrEqual(4.5)
+  await page.getByTestId('agent-approval-mode-switch').hover()
+  await expect.poll(() => measureElementContrast('[data-testid="agent-approval-mode-switch"]'), {
+    message: '.agw-perm-btn--full:hover contrast >= 4.5',
+    timeout: 2_000,
+  }).toBeGreaterThanOrEqual(4.5)
+  await page.getByTestId('wc-input-submit').hover()
+  await expect.poll(() => measureElementContrast('[data-testid="wc-input-submit"]'), {
+    message: '.agw-composer-submit.is-full-access:hover contrast >= 4.5',
+    timeout: 2_000,
+  }).toBeGreaterThanOrEqual(4.5)
+  await noOverflow(page)
+  await shot(page, '1440-dark-full-access-active', false)
+})
+
+for (const theme of ['light', 'dark', 'paper', 'graphite'] as const) {
+  test(`4-theme preset AA contrast & hairline auth/chat check: ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.addInitScript((value) => localStorage.setItem('botagent-appearance', value), theme)
+    await page.goto('/web/')
+    await expect(page.getByTestId('auth-gate')).toBeVisible()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+    await assertThemeContrast(page)
+    await noOverflow(page)
+    await shot(page, `1440-${theme}-auth-preset`, false)
+
+    await page.getByTestId('token-input').fill(ADMIN_TOKEN)
+    await page.getByTestId('connect-button').click()
+    await page.getByTestId('agent-unlock-admin').click()
+    await expect(page.getByTestId('wc-console')).toBeVisible()
+    await expect(page.getByTestId('agent-companion-dock')).toBeVisible()
+    await noOverflow(page)
+    await shot(page, `1440-${theme}-chat-preset`, false)
+  })
+}
+
+const pluginUiViewports = [
+  { width: 1440, height: 900 },
+  { width: 390, height: 844 },
+  { width: 320, height: 700 },
+] as const
+
+const pluginUiCases = [
+  {
+    pluginId: 'preset.feature.token-quota',
+    shortName: 'token-quota',
+    expectedText: '测试群A',
+    versionLocator: '#quota-meta',
+  },
+  {
+    pluginId: 'preset.feature.stickers',
+    shortName: 'stickers',
+    expectedText: '活跃代际会话已建立',
+    versionLocator: '#generation-badge',
+  },
+  {
+    pluginId: 'preset.feature.personal-todo',
+    shortName: 'personal-todo',
+    expectedText: '复核插件外链样式与暗色对比度',
+    versionLocator: null,
+  },
+  {
+    pluginId: 'preset.feature.scheduler',
+    shortName: 'scheduler',
+    expectedText: 'job-syn-morning',
+    versionLocator: null,
+  },
+] as const
+
+test.describe('plugin-ui-visual', () => {
+  test.beforeAll(async ({ request }) => {
+    await expect.poll(async () => {
+      const res = await request.get('/zba/v1/quotas', {
+        headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
+      })
+      return res.status()
+    }, { timeout: 20_000, intervals: [200, 500, 1000] }).toBe(200)
+  })
+
+  for (const vp of pluginUiViewports) {
+    for (const theme of ['light', 'dark'] as const) {
+      test(`plugin-ui-matrix ${vp.width} ${theme}`, async ({ page }) => {
+        const consoleErrors: string[] = []
+        page.on('console', (msg) => {
+          if (msg.type() === 'error') consoleErrors.push(msg.text())
+        })
+        page.on('pageerror', (err) => consoleErrors.push(err.message))
+
+        await page.setViewportSize(vp)
+        await page.addInitScript((value) => {
+          if (window.top === window) localStorage.setItem('botagent-appearance', value)
+        }, theme)
+
+        await page.route('**/zba/v1/quotas', (route) => route.fulfill({
+          json: {
+            items: [
+              quota({
+                sourceKey: 'group:10001',
+                displayName: '测试群A',
+                dailyTokenLimit: 50000,
+                usedTokens: 1234,
+                revision: '3',
+              }),
+              quota({
+                sourceKey: 'group:10002',
+                displayName: '合成长标题工作群：多端配额与窄屏换行核查',
+                dailyTokenLimit: 120000,
+                usedTokens: 45678,
+                revision: '7',
+              }),
+            ],
+          },
+        }))
+
+        await page.route('**/zba/v1/todos', (route) => route.fulfill({
+          json: {
+            revision: 2,
+            items: [
+              {
+                todoId: 'todo-syn-1',
+                ownerScopeKey: 'owner',
+                title: '复核插件外链样式与暗色对比度',
+                notes: null,
+                priority: 1,
+                status: 'open',
+                dueUnix: null,
+                linkedJobId: null,
+                sourceHint: 'web',
+                createdUnix: 1733443200,
+                updatedUnix: 1733443200,
+              },
+              {
+                todoId: 'todo-syn-2',
+                ownerScopeKey: 'owner',
+                title: '确认 320px 窄屏无横向溢出',
+                notes: null,
+                priority: 2,
+                status: 'done',
+                dueUnix: null,
+                linkedJobId: null,
+                sourceHint: 'web',
+                createdUnix: 1733443200,
+                updatedUnix: 1733443200,
+              },
+            ],
+          },
+        }))
+
+        await page.route('**/zba/v1/scheduler/jobs', (route) => route.fulfill({
+          json: {
+            revision: 3,
+            jobs: [
+              {
+                jobId: 'job-syn-morning',
+                scopeKey: 'group:10001',
+                maskedScope: '群 10001',
+                kind: 'cron',
+                cronExpr: '0 9 * * *',
+                timezoneIana: 'Asia/Shanghai',
+                text: '合成晨报推送',
+                missedPolicy: 'skip_and_notify',
+                enabled: true,
+                nextFireUnix: 1765000000,
+                lastFiredUnix: null,
+                failureCount: 0,
+                originScopeKey: null,
+                executionSessionId: null,
+                deliveryTargetKey: null,
+              },
+              {
+                jobId: 'job-syn-weekly',
+                scopeKey: 'group:10002',
+                maskedScope: '群 10002',
+                kind: 'cron',
+                cronExpr: '0 18 * * 5',
+                timezoneIana: 'Asia/Shanghai',
+                text: '合成周报汇总',
+                missedPolicy: 'skip_and_notify',
+                enabled: false,
+                nextFireUnix: 1765500000,
+                lastFiredUnix: null,
+                failureCount: 0,
+                originScopeKey: null,
+                executionSessionId: null,
+                deliveryTargetKey: null,
+              },
+            ],
+          },
+        }))
+
+        await connectToApp(page, ADMIN_TOKEN, '/web/')
+        await goToSettingsSection(page, 'plugins')
+        await expect(page.getByTestId('plugins-page')).toBeVisible()
+        await page.getByTestId('plugins-enable-admin').click()
+        await expect(page.getByTestId('global-admin-toggle')).toHaveAttribute('data-mode', 'admin')
+
+        const releasesRoot = process.env.BOTAGENT_OFFICIAL_RELEASES_ROOT ?? ''
+        const expect202 = releasesRoot.includes('2.0.2')
+        const expect201 = !expect202 && releasesRoot.includes('2.0.1')
+        const expectStyled = expect202 || expect201
+        const expectedVersion = expect202 ? 'v2.0.2' : (expect201 ? 'v2.0.1' : null)
+        const expectedBg = theme === 'dark'
+          ? (expect202 ? 'rgb(22, 27, 34)' : 'rgb(23, 26, 29)')
+          : 'rgb(255, 255, 255)'
+
+        for (const item of pluginUiCases) {
+          const openBtn = page.getByTestId(`plugin-open-ui-${item.pluginId}`)
+          await openBtn.scrollIntoViewIfNeeded()
+          await expect(openBtn).toBeVisible()
+          await openBtn.click()
+
+          await expect(page.getByTestId('plugin-ui-dialog')).toBeVisible()
+          await dialogFits(page)
+
+          const iframe = page.locator('[data-testid="plugin-ui-dialog"] iframe.plugin-ui-iframe')
+          await expect(iframe).not.toHaveClass(/is-pending/)
+
+          const hostCheck = await page.evaluate(() => {
+            const dialog = document.querySelector('[data-testid="plugin-ui-dialog"]')
+            const frameEl = dialog?.querySelector('iframe.plugin-ui-iframe')
+            const bodyEl = dialog?.querySelector('.management-dialog-body')
+            return {
+              frameColorScheme: frameEl ? getComputedStyle(frameEl).colorScheme : '',
+              bodyFlush: bodyEl?.classList.contains('management-dialog-body-flush') ?? false,
+              bodyOverflowY: bodyEl ? getComputedStyle(bodyEl).overflowY : '',
+            }
+          })
+          expect(hostCheck).toEqual({
+            frameColorScheme: theme,
+            bodyFlush: true,
+            bodyOverflowY: 'hidden',
+          })
+
+          const frame = page.frameLocator('[data-testid="plugin-ui-dialog"] iframe.plugin-ui-iframe')
+          await expect(frame.locator('html')).toHaveAttribute('data-theme', theme)
+          await expect(frame.locator('body')).toContainText(item.expectedText)
+          if (expectedVersion && item.versionLocator) {
+            await expect(frame.locator(item.versionLocator)).toContainText(expectedVersion)
+          }
+          if (item.shortName === 'token-quota') {
+            await expect(frame.locator('#recovery-panel')).toBeHidden()
+          }
+
+          const frameHandle = await iframe.elementHandle()
+          const contentFrame = await frameHandle?.contentFrame()
+          expect(contentFrame).not.toBeNull()
+          const innerCheck = await contentFrame!.evaluate(() => ({
+            clientWidth: document.documentElement.clientWidth,
+            scrollWidth: document.documentElement.scrollWidth,
+            styleSheetsCount: document.styleSheets.length,
+            bodyBg: getComputedStyle(document.body).backgroundColor,
+          }))
+          expect(
+            innerCheck.scrollWidth,
+            `${item.shortName} iframe horizontal overflow (${innerCheck.scrollWidth} > ${innerCheck.clientWidth})`
+          ).toBeLessThanOrEqual(innerCheck.clientWidth + 1)
+          if (expectStyled) {
+            expect(innerCheck.styleSheetsCount, `${item.shortName} external style.css loaded`).toBeGreaterThanOrEqual(1)
+            expect(innerCheck.bodyBg, `${item.shortName} Swiss Transit theme bg`).toBe(expectedBg)
+          }
+
+          await noOverflow(page)
+          await shot(page, `plugin-ui-${vp.width}-${theme}-${item.shortName}`, false)
+
+          await frame.locator('#close-btn').click()
+          await expect(page.getByTestId('plugin-ui-dialog')).toHaveCount(0)
+        }
+
+        expect(consoleErrors).toEqual([])
+      })
+    }
+  }
+})

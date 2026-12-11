@@ -209,7 +209,7 @@ internal static partial class CompositionRoot
     private static WebUiServer BuildWebUiServer(
         AppSettings settings,
         SettingsBox settingsBox,
-        IQqChatSource source,
+        IChatChannelSource source,
         LoginQrService loginQr,
         SettingsHotReload settingsHotReload,
         StickerService stickers,
@@ -258,7 +258,7 @@ internal static partial class CompositionRoot
         var healthHttp = new HttpFetcher(TimeSpan.FromSeconds(6), msg => FileLog.Write("Net", msg), "health");
         a.OwnedTransports.Add(healthHttp);
         a.HealthReports = new HealthReportService(a.Box, a.Registry, a.Reply, a.Identity, a.Scheduler, a.Voice,
-            a.PlatformRegistry.GetCapability<IQqChatSource>() ?? a.Source, healthHttp,
+            a.PlatformRegistry.GetCapability<IChatChannelSource>() ?? a.Source, healthHttp,
             a.HostFacts, a.Backups, plugins: a.Plugins);
         a.PluginServices.RegisterForPlugin<IHealthReportHostPorts>("system.health-reporting", a.HealthReports.CreateHostPorts());
         a.HotReload.BindConfiguration(a.Configuration, a.Authorization, a.SettingsStore.LoadCommittedRuntimeSnapshot,

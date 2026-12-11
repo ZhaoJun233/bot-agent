@@ -61,6 +61,7 @@ export * from './zba-workspace'
 import {
   isAgentActionResult,
   isAgentAttemptPage,
+  isAgentDirectoryListResponse,
   isAgentInputListResponse,
   isAgentRolloutEntryView,
   isAgentRolloutPage,
@@ -69,8 +70,11 @@ import {
   isAgentSessionSummary,
   isSubagentControlResult,
   isSubagentListResponse,
+  isWorkspaceApprovalDefaultResponse,
   type ZbaAgentActionResult,
+  type ZbaAgentApprovalModeRequest,
   type ZbaAgentAttemptPage,
+  type ZbaAgentDirectoryListResponse,
   type ZbaAgentForkRequest,
   type ZbaAgentInputListResponse,
   type ZbaAgentInputRequest,
@@ -82,6 +86,9 @@ import {
   type ZbaAgentSessionCreateRequest,
   type ZbaAgentSessionPage,
   type ZbaAgentSessionSummary,
+  type ZbaAgentSessionTargetRequest,
+  type ZbaWorkspaceApprovalDefaultResponse,
+  type ZbaWorkspaceApprovalMode,
   type ZbaSubagentControlRequest,
   type ZbaSubagentControlResult,
   type ZbaSubagentListResponse
@@ -377,6 +384,7 @@ export interface ZbaApprovalSummary {
   granularity?: string | null
   sessionId?: string | null
   suspensionId?: string | null
+  parentSessionId?: string | null
 }
 
 export interface ZbaApprovalDecisionResult {
@@ -1933,6 +1941,31 @@ export class ZbaClient {
     }, 'required', isAgentSessionSummary)
   }
 
+  updateAgentSessionApprovalMode(
+    sessionId: string,
+    approvalMode: ZbaWorkspaceApprovalMode | string,
+    idempotencyKey = `ag-${newNonce()}`
+  ): Promise<ZbaAgentSessionSummary> {
+    const body: ZbaAgentApprovalModeRequest = { approvalMode }
+    return this.request(`/agent/sessions/${encodeURIComponent(sessionId)}/approval-mode`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(body),
+    }, 'required', isAgentSessionSummary)
+  }
+
+  updateWorkspaceDefaultApprovalMode(
+    approvalMode: ZbaWorkspaceApprovalMode | string,
+    idempotencyKey = `ag-${newNonce()}`
+  ): Promise<ZbaWorkspaceApprovalDefaultResponse> {
+    const body: ZbaAgentApprovalModeRequest = { approvalMode }
+    return this.request('/agent/sessions/default-approval-mode', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(body),
+    }, 'required', isWorkspaceApprovalDefaultResponse)
+  }
+
   readAgentRollout(
     sessionId: string,
     opts: { epoch?: number; beforeSeq?: number; limit?: number } = {}
@@ -1966,6 +1999,58 @@ export class ZbaClient {
       headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
       body: JSON.stringify(req),
     }, 'required', isSubagentControlResult)
+  }
+
+  listAgentDirectories(targetId?: string, path?: string): Promise<ZbaAgentDirectoryListResponse> {
+    const params = new URLSearchParams()
+    const trimmedTarget = typeof targetId === 'string' ? targetId.trim() : ''
+    const trimmedPath = typeof path === 'string' ? path.trim() : ''
+    if (trimmedTarget.length > 0) params.set('targetId', trimmedTarget)
+    if (trimmedPath.length > 0) params.set('path', trimmedPath)
+    const suffix = params.size > 0 ? `?${params.toString()}` : ''
+    return this.request(`/agent/directories${suffix}`, { method: 'GET' }, 'required', isAgentDirectoryListResponse)
+  }
+
+  updateAgentSessionTarget(
+    sessionId: string,
+    req: { targetId: string; cwd?: string | null },
+    idempotencyKey = `ag-${newNonce()}`
+  ): Promise<ZbaAgentSessionSummary> {
+    const body: ZbaAgentSessionTargetRequest = {
+      targetId: req.targetId,
+      cwd: req.cwd ?? '',
+    }
+    return this.request(`/agent/sessions/${encodeURIComponent(sessionId)}/target`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(body),
+    }, 'required', isAgentSessionSummary)
+  }
+
+  /**
+   * 通过 Bearer 请求头建立 Agent 实时流 SSE 响应，严禁把令牌放进 URL Query 或使用 EventSource。
+   */
+  openAgentSessionStreamResponse(
+    sessionId: string,
+    afterSeq: number,
+    signal: AbortSignal,
+    streamEpoch?: string | null
+  ): Promise<Response> {
+    const safeAfter = Number.isFinite(afterSeq) && afterSeq > 0 ? Math.floor(afterSeq) : 0
+    const headers = new Headers({ Accept: 'text/event-stream' })
+    if (this.token.length > 0) {
+      headers.set('Authorization', `Bearer ${this.token}`)
+    }
+    const epochQuery = safeAfter > 0 && typeof streamEpoch === 'string' && streamEpoch.length > 0
+      ? `&epoch=${encodeURIComponent(streamEpoch)}`
+      : ''
+    const url = `${this.baseUrl}/agent/sessions/${encodeURIComponent(sessionId)}/stream?afterSeq=${safeAfter}${epochQuery}`
+    return this.fetchImpl(url, {
+      method: 'GET',
+      headers,
+      signal,
+      cache: 'no-store',
+    })
   }
 
   /** ZbaScope.Read：只读态也可安全获取总特性开关与节点在线摘要。 */
@@ -2489,6 +2574,7 @@ function isApprovalSummary(value: unknown): value is ZbaApprovalSummary {
     && typeof value.session === 'string'
     && typeof value.expiresAt === 'string'
     && typeof value.policyVersion === 'number'
+    && (value.parentSessionId === undefined || value.parentSessionId === null || typeof value.parentSessionId === 'string')
 }
 
 /**

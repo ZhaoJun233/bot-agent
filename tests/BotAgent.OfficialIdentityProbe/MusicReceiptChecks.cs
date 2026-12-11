@@ -8,7 +8,7 @@ using BotAgent.Services.Qq;
 internal static class MusicReceiptChecks
 {
     private static void Require(bool value, string reason) { if (!value) throw new InvalidOperationException(reason); }
-    private static MusicUseCase UseCase(IQqChatSource source, List<string> logs)
+    private static MusicUseCase UseCase(IChatChannelSource source, List<string> logs)
     {
         var http = DispatchProxy.Create<IHttpFetcher, SearchHttp>();
         var catalog = new NeteaseMusicClient(http, () => null, () => "https://example.com", logs.Add);
@@ -54,7 +54,7 @@ internal static class MusicReceiptChecks
             foreach (var result in new[] { DeliveryResult.Unknown("synthetic_unknown"), DeliveryResult.Throttled(7),
                 DeliveryResult.Rejected("synthetic_denied"), DeliveryResult.Degraded("10002", "music"), DeliveryResult.Ok("10002") })
             {
-                var source = DispatchProxy.Create<IQqChatSource, MusicSource>(); var fake = (MusicSource)(object)source;
+                var source = DispatchProxy.Create<IChatChannelSource, MusicSource>(); var fake = (MusicSource)(object)source;
                 fake.Result = new(result.IsSuccess, result.IsSuccess ? 10002 : 0) { Delivery = result, DeliveredText = result.IsSuccess ? "synthetic-confirmed" : null };
                 var sent = await ((IMusicUseCase)UseCase(source, new())).ShareWithReceiptAsync("synthetic-song", true, 10001);
                 Require(sent == fake.Result && fake.MusicCalls == 1 && fake.LegacyCalls == 0 && fake.TextCalls == 0, "structured music receipt collapsed or retried");
@@ -62,21 +62,21 @@ internal static class MusicReceiptChecks
         });
         await test("music use case rejects contradictory bool success with unknown receipt", async () =>
         {
-            var source = DispatchProxy.Create<IQqChatSource, MusicSource>(); var fake = (MusicSource)(object)source;
+            var source = DispatchProxy.Create<IChatChannelSource, MusicSource>(); var fake = (MusicSource)(object)source;
             fake.Result = new(true) { Delivery = DeliveryResult.Unknown("synthetic_unknown") };
             var sent = await ((IMusicUseCase)UseCase(source, new())).ShareWithReceiptAsync("synthetic-song", false, 10001);
             Require(!sent.Ok && sent.Delivery?.Status == DeliveryStatus.Unknown && fake.TextCalls == 0, "unknown music claimed success");
         });
         await test("music legacy boolean failure retains one link fallback and its receipt", async () =>
         {
-            var source = DispatchProxy.Create<IQqChatSource, MusicSource>(); var fake = (MusicSource)(object)source;
+            var source = DispatchProxy.Create<IChatChannelSource, MusicSource>(); var fake = (MusicSource)(object)source;
             fake.Result = new(false); fake.TextResult = new(false) { Delivery = DeliveryResult.Unknown("synthetic_link_unknown") };
             var sent = await ((IMusicUseCase)UseCase(source, new())).ShareWithReceiptAsync("synthetic-song", true, 10001);
             Require(sent == fake.TextResult && fake.TextCalls == 1 && fake.LastText == "https://music.163.com/song?id=10001", "legacy fallback changed or lost receipt");
         });
         await test("music receipt log contains no song or transmitted text", async () =>
         {
-            var source = DispatchProxy.Create<IQqChatSource, MusicSource>(); var fake = (MusicSource)(object)source;
+            var source = DispatchProxy.Create<IChatChannelSource, MusicSource>(); var fake = (MusicSource)(object)source;
             fake.Result = new(true) { Delivery = DeliveryResult.Degraded("10002", "music"), DeliveredText = "synthetic-transmitted" };
             var logs = new List<string>();
             var sent = await ((IMusicUseCase)UseCase(source, logs)).ShareWithReceiptAsync("synthetic-private-song", true, 10001);

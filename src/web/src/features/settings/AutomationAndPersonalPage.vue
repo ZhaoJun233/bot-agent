@@ -89,6 +89,26 @@ const linkedPersonIds = computed(() => {
   return [...counts.entries()].filter(([, c]) => c >= 2).map(([id]) => id)
 })
 
+function todoStatusLabel(status: string): string {
+  return status === 'done' ? '已完成 (done)' : status === 'open' ? '进行中' : status
+}
+
+function jobKindLabel(kind: string): string {
+  return kind === 'once_reminder' ? '一次性提醒' : kind === 'cron_text' ? '周期 Cron' : kind
+}
+
+function msgModeLabel(mode: string): string {
+  return mode === 'task' ? '后台任务' : mode === 'chat' ? '快速对话' : mode
+}
+
+function runStatusLabel(status: string): string {
+  const normalized = status.toLowerCase()
+  if (normalized === 'delivered' || normalized === 'sent' || normalized === 'ok') return '已投递'
+  if (normalized === 'skipped') return '已跳过'
+  if (normalized === 'failed' || normalized === 'error') return '失败'
+  return status
+}
+
 let schedulerHandle: ReturnType<typeof acquireScheduler> | null = null
 let unsubSync: (() => void) | null = null
 let pendingReload = false
@@ -687,7 +707,7 @@ defineExpose({ reload, draftCount, requestLeave, discardSecretsOnLeave })
       description="统一管理个人待办（级联提醒）、定时任务与 Wake 外部唤醒、ADR-0006 跨端身份及过渡期快速文档问答。"
     >
       <template #metadata>
-        <span>待办 <strong>{{ todos.length }}</strong> · 定时 <strong>{{ jobs.length }}</strong></span>
+        <span class="tabular-nums">待办 <strong>{{ todos.length }}</strong> · 定时 <strong>{{ jobs.length }}</strong></span>
       </template>
 
       <template #actions>
@@ -737,13 +757,13 @@ defineExpose({ reload, draftCount, requestLeave, discardSecretsOnLeave })
     </div>
 
     <!-- 分段 1：个人待办（级联提醒） -->
-    <section v-show="activeTab === 'todos'" class="ap-section" data-testid="ap-section-todos">
+    <section v-show="activeTab === 'todos'" class="panel ap-section" data-testid="ap-section-todos">
       <div class="ap-section-head">
         <div>
           <h2>个人待办</h2>
           <p class="ap-hint">严格限于本人工作台与可靠私聊作用域，群聊不可见；含截止时间的待办会自动挂接一次性定时提醒。</p>
         </div>
-        <span class="ap-count">{{ todos.length }} 项</span>
+        <span class="ap-count tabular-nums">{{ todos.length }} 项</span>
       </div>
 
       <div v-if="canWrite" class="ap-inline-form">
@@ -756,7 +776,7 @@ defineExpose({ reload, draftCount, requestLeave, discardSecretsOnLeave })
         <li v-for="item in todos" :key="item.todoId" class="ap-row">
           <div class="ap-row-main">
             <strong>[P{{ item.priority }}] {{ item.title }}</strong>
-            <span class="muted"> · {{ item.status }}<template v-if="item.linkedJobId"> · 提醒 {{ item.linkedJobId }}</template></span>
+            <span class="muted tabular-nums"> · {{ todoStatusLabel(item.status) }}<template v-if="item.linkedJobId"> · 提醒 {{ item.linkedJobId }}</template></span>
           </div>
           <div v-if="canWrite" class="ap-row-actions">
             <button v-if="item.status === 'open'" type="button" class="tonal" :disabled="mutating" :data-testid="`ws-todo-complete-${item.todoId}`" @click="completeTodo(item)">完成</button>
@@ -768,7 +788,7 @@ defineExpose({ reload, draftCount, requestLeave, discardSecretsOnLeave })
     </section>
 
     <!-- 分段 2：定时任务与 Wake 外部受控唤醒 -->
-    <section v-show="activeTab === 'automation'" class="ap-section" data-testid="ap-section-automation">
+    <section v-show="activeTab === 'automation'" class="panel ap-section" data-testid="ap-section-automation">
       <div class="ap-section-head">
         <div>
           <h2>定时与提醒</h2>
@@ -794,7 +814,7 @@ defineExpose({ reload, draftCount, requestLeave, discardSecretsOnLeave })
         <li v-for="j in jobs" :key="j.jobId" class="ap-row">
           <div class="ap-row-main">
             <strong>{{ j.text }}</strong>
-            <div class="muted">{{ j.maskedScope }} · {{ j.kind }} · {{ j.enabled ? '启用' : '暂停' }}</div>
+            <div class="muted tabular-nums">{{ j.maskedScope }} · {{ jobKindLabel(j.kind) }} · {{ j.enabled ? '启用' : '暂停' }}</div>
           </div>
           <div v-if="canWrite" class="ap-row-actions">
             <button type="button" class="tonal" :disabled="mutating" :data-testid="`ws-sched-toggle-${j.jobId}`" @click="toggleJob(j)">{{ j.enabled ? '暂停' : '启用' }}</button>
@@ -805,8 +825,8 @@ defineExpose({ reload, draftCount, requestLeave, discardSecretsOnLeave })
       </ul>
 
       <ul v-if="showRuns" class="ap-list" data-testid="ws-sched-runs-list">
-        <li v-for="r in runs" :key="r.runKey" class="ap-row muted">
-          {{ r.jobId }} · {{ r.deliveryStatus }} ({{ r.reasonCode || 'ok' }})
+        <li v-for="r in runs" :key="r.runKey" class="ap-row muted tabular-nums">
+          {{ r.jobId }} · {{ runStatusLabel(r.deliveryStatus) }} ({{ r.reasonCode || 'ok' }})
         </li>
       </ul>
 
@@ -822,14 +842,14 @@ defineExpose({ reload, draftCount, requestLeave, discardSecretsOnLeave })
     </section>
 
     <!-- 分段 3：跨平台本人身份（ADR-0006）与过渡期快速文档问答 -->
-    <section v-show="activeTab === 'identity-chat'" class="ap-section" data-testid="ap-section-identity-chat">
+    <section v-show="activeTab === 'identity-chat'" class="panel ap-section" data-testid="ap-section-identity-chat">
       <div class="ap-subblock">
         <div class="ap-section-head">
           <div>
             <h2>跨平台本人身份（ADR-0006）</h2>
             <p class="ap-hint">默认关闭；仅共享明确勾选的个人数据，永不共享聊天记录与群权限。</p>
           </div>
-          <span class="ap-count">已绑定 {{ identity.links.length }} 个端点</span>
+          <span class="ap-count tabular-nums">已绑定 {{ identity.links.length }} 个端点</span>
         </div>
 
         <div class="ap-checks">
@@ -885,7 +905,7 @@ defineExpose({ reload, draftCount, requestLeave, discardSecretsOnLeave })
             <div v-for="m in messages" :key="m.sequence" class="ap-msg" :class="`ap-msg--${m.role}`">
               <div class="ap-msg-meta">
                 <strong>{{ m.role === 'assistant' ? 'BotAgent' : '本人' }}</strong>
-                <span> · {{ m.mode }}</span>
+                <span> · {{ msgModeLabel(m.mode) }}</span>
                 <span v-if="m.attachmentName"> · 附件: {{ m.attachmentName }}</span>
                 <span v-if="m.taskId"> · 任务 {{ m.taskId }}</span>
               </div>
@@ -938,9 +958,17 @@ defineExpose({ reload, draftCount, requestLeave, discardSecretsOnLeave })
   color: var(--text-muted);
   padding: 6px 12px;
   min-height: 32px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: var(--text-sm);
   font-weight: 500;
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ap-seg-btn:hover:not(:disabled):not(.active) {
+    background: var(--surface);
+    color: var(--text);
+  }
 }
 
 .ap-seg-btn.active {
@@ -998,7 +1026,7 @@ defineExpose({ reload, draftCount, requestLeave, discardSecretsOnLeave })
 .ap-inline-form,
 .ap-form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
   gap: 10px;
   align-items: center;
 }

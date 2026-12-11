@@ -22,7 +22,7 @@ public sealed record FeishuOutboxItem(long MessageId, string SourceKey, string T
 /// <summary>
 /// 飞书平台网关与适配器（Phase 2 全功能版：Webhook + pbbp2 长连接、AES 解密、富媒体、话题回复与 Markdown 卡片）。
 /// </summary>
-public sealed partial class FeishuBotGateway : IQqChatSource, IPlatformAdapter, IPlatformMessenger, IPlatformInboundChatSource, IFeishuTargetMap, IStagedReplyChatSource,
+public sealed partial class FeishuBotGateway : IChatChannelSource, IPlatformAdapter, IPlatformMessenger, IPlatformInboundChatSource, IFeishuTargetMap, IStagedReplyChatSource,
     IPlatformDriverConfigurationState, IPlatformWebhookHandler, IPlatformMediaResolver, IPlatformProfileSubjectResolver, IPlatformSettingsSync, IDisposable
 {
     private const int OutboxCapacity = 200;
@@ -151,11 +151,11 @@ public sealed partial class FeishuBotGateway : IQqChatSource, IPlatformAdapter, 
 
     public IReadOnlyList<FeishuOutboxItem> Outbox => _outbox.ToArray();
 
-    public event Action<QqChatMessage>? MessageReceived;
+    public event Action<InboundChatMessage>? MessageReceived;
     public event Action<InboundMessage>? InboundReceived;
-    public event Action<QqChatMessage, InboundMessage>? RichInboundReceived;
-    public event Action<QqPokeEvent>? Poked { add { } remove { } }
-    public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+    public event Action<InboundChatMessage, InboundMessage>? RichInboundReceived;
+    public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
+    public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
     public event Action<bool>? ConnectionChanged;
     public event Action<PlatformEvent>? EventReceived;
 
@@ -166,7 +166,7 @@ public sealed partial class FeishuBotGateway : IQqChatSource, IPlatformAdapter, 
         EventReceived?.Invoke(new ConnectionStateEvent(Context, Clock.UtcNow, connected, LastErrorCode));
     }
 
-    private void EmitInbound(QqChatMessage qqMsg, InboundMessage inMsg, CancellationToken ct)
+    private void EmitInbound(InboundChatMessage qqMsg, InboundMessage inMsg, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         RichInboundReceived?.Invoke(qqMsg, inMsg);
@@ -468,7 +468,7 @@ public sealed partial class FeishuBotGateway : IQqChatSource, IPlatformAdapter, 
             inboundSegments = withReply.AsReadOnly();
         }
 
-        var qqMsg = new QqChatMessage(
+        var qqMsg = new InboundChatMessage(
             MessageId: internalMsgId,
             IsGroup: isGroup,
             UserId: internalSender,
@@ -587,7 +587,7 @@ public sealed partial class FeishuBotGateway : IQqChatSource, IPlatformAdapter, 
             if (!apReg.Registered) return (true, 200, "{\"toast\":{\"type\":\"info\",\"content\":\"该审批已提交过\"}}");
 
             var apSenderName = ResolveCachedSenderName(apSnapshot.AppId, operatorOpenId);
-            var apQqMsg = new QqChatMessage(
+            var apQqMsg = new InboundChatMessage(
                 MessageId: apMsgId, IsGroup: isGroup, UserId: apSender, GroupId: isGroup ? apTarget : 0,
                 SenderName: apSenderName, Text: approvalCmd, Time: Clock.Now,
                 MentionedSelf: true, SenderRole: null, Channel: Channels.Feishu)
@@ -629,7 +629,7 @@ public sealed partial class FeishuBotGateway : IQqChatSource, IPlatformAdapter, 
         if (!registration.Registered) return (true, 200, "{\"toast\":{\"type\":\"info\",\"content\":\"该确认已处理\"}}");
 
         var displaySender = ResolveCachedSenderName(snapshot.AppId, operatorOpenId);
-        var qqMsg = new QqChatMessage(
+        var qqMsg = new InboundChatMessage(
             MessageId: internalMsgId, IsGroup: false, UserId: internalSender, GroupId: 0,
             SenderName: displaySender, Text: memoryCmd!, Time: Clock.Now,
             MentionedSelf: true, Channel: Channels.Feishu)

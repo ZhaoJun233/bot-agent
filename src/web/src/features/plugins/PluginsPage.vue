@@ -315,7 +315,7 @@ defineExpose({
       description="管理对话功能插件与第三方扩展的启停、参数、运行界面及市场安装；模型供应商与消息平台已独立分栏。"
     >
       <template #metadata>
-        <span>已安装 <strong>{{ plugins.length }}</strong> 个插件 · 已启用 <strong>{{ enabledCount }}</strong></span>
+        <span class="tabular-nums">已安装 <strong>{{ plugins.length }}</strong> 个插件 · 已启用 <strong>{{ enabledCount }}</strong></span>
       </template>
       <UiTabs
         :model-value="activeTab"
@@ -502,6 +502,9 @@ defineExpose({
 .search-field input {
   width: 100%;
   padding-left: 34px;
+}
+.plugins-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
 }
 .recovery-row {
   display: flex;

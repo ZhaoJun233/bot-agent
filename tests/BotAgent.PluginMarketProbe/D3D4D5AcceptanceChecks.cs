@@ -203,9 +203,9 @@ internal static partial class Program
         var panelUrlV2 = "https://github.com/example/ext/releases/download/panel-2/panel-2.zip";
 
         var noteManifestV1 = new PluginPackageManifest("community.ext.chat-note", "1.0.0", "ext.dll", typeof(CommunityChatNotePluginV1).FullName!,
-            ShaHex(noteZipV1), noteUrlV1, 1, "net10.0", "1.0.0", [], [], []) { SharedContracts = [convContract], Adoption = PluginAdoptionMode.Cold };
+            ShaHex(noteZipV1), noteUrlV1, 1, "net10.0", "0.1.0", [], [], []) { SharedContracts = [convContract], Adoption = PluginAdoptionMode.Cold };
         var noteManifestV2 = new PluginPackageManifest("community.ext.chat-note", "2.0.0", "ext.dll", typeof(CommunityChatNotePluginV2).FullName!,
-            ShaHex(noteZipV2), noteUrlV2, 1, "net10.0", "1.0.0", [], [], []) { SharedContracts = [convContract], Adoption = PluginAdoptionMode.Cold };
+            ShaHex(noteZipV2), noteUrlV2, 1, "net10.0", "0.1.0", [], [], []) { SharedContracts = [convContract], Adoption = PluginAdoptionMode.Cold };
         var panelUiV1 = new PluginUiDeclaration(1, "web/index.html",
             [new("web/index.html", ShaHex(panelHtmlV1), "text/html; charset=utf-8"), new("web/app.js", ShaHex(panelJs), "text/javascript; charset=utf-8")],
             ["dialog.close"], "dialog", "Custom Panel v1");
@@ -213,9 +213,9 @@ internal static partial class Program
             [new("web/index.html", ShaHex(panelHtmlV2), "text/html; charset=utf-8"), new("web/app.js", ShaHex(panelJs), "text/javascript; charset=utf-8")],
             ["dialog.close"], "dialog", "Custom Panel v2");
         var panelManifestV1 = new PluginPackageManifest("community.ext.custom-panel", "1.0.0", "ext.dll", typeof(CommunityCustomPanelPlugin).FullName!,
-            ShaHex(panelZipV1), panelUrlV1, 1, "net10.0", "1.0.0", [], [], []) { Ui = panelUiV1 };
+            ShaHex(panelZipV1), panelUrlV1, 1, "net10.0", "0.1.0", [], [], []) { Ui = panelUiV1 };
         var panelManifestV2 = new PluginPackageManifest("community.ext.custom-panel", "2.0.0", "ext.dll", typeof(CommunityCustomPanelPluginV2).FullName!,
-            ShaHex(panelZipV2), panelUrlV2, 1, "net10.0", "1.0.0", [], [], []) { Ui = panelUiV2 };
+            ShaHex(panelZipV2), panelUrlV2, 1, "net10.0", "0.1.0", [], [], []) { Ui = panelUiV2 };
 
         var a31Http = new MultiUrlHttp(new Dictionary<string, byte[]>(StringComparer.Ordinal)
         {
@@ -283,7 +283,7 @@ internal static partial class Program
 
         // ── 4. D0-PLATFORM-LIFETIME-01~04: Drain + throwing cancel callback + ConnectionChanged drain ──
         var fakeSource = new SyntheticDrainSource();
-        var adapter = new QqChatSourcePlatformAdapter(fakeSource,
+        var adapter = new ChannelSourcePlatformAdapter(fakeSource,
             new PlatformContext(PlatformId.QqPrivate, AccountScope.Legacy),
             PlatformCapabilities.FeishuTextOnly, "QQ Synthetic", "qq-synthetic");
         var stopCalls = 0;
@@ -429,13 +429,13 @@ internal static partial class Program
         return Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
     }
 
-    private sealed class SyntheticDrainSource : IQqChatSource
+    private sealed class SyntheticDrainSource : IChatChannelSource
     {
         public bool IsConnected => true;
         public string? LastErrorCode => null;
-        public event Action<QqChatMessage>? MessageReceived { add { } remove { } }
-        public event Action<QqPokeEvent>? Poked { add { } remove { } }
-        public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+        public event Action<InboundChatMessage>? MessageReceived { add { } remove { } }
+        public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
+        public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
         public event Action<bool>? ConnectionChanged;
         public event Action<string>? LogMessage { add { } remove { } }
         public void RaiseConnectionChanged(bool connected) => ConnectionChanged?.Invoke(connected);

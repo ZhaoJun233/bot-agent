@@ -56,6 +56,7 @@ internal static class ZbaRoutes
         new("GET", "/zba/v1/agent/sessions", ZbaScope.Read, false, "agent.sessions.list", "List workspace:owner persistent agent sessions", null, "ZbaAgentSessionPage"),
         new("POST", "/zba/v1/agent/sessions", ZbaScope.Admin, false, "agent.sessions.create", "Create a new workspace:owner persistent agent session", "ZbaAgentSessionCreateRequest", "ZbaAgentSessionSummary"),
         new("POST", "/zba/v1/agent/sessions/search", ZbaScope.Read, false, "agent.sessions.search", "Search authorized workspace:owner rollout history", "ZbaAgentSearchRequest", "ZbaAgentSearchResponse"),
+        new("PATCH", "/zba/v1/agent/sessions/default-approval-mode", ZbaScope.Admin, false, "agent.sessions.defaultApprovalMode.update", "Update global default approval mode for newly created workspace:owner sessions", "ZbaAgentApprovalModeRequest", "ZbaWorkspaceApprovalDefaultResponse"),
         new("POST", "/zba/v1/agent/sessions/{id}/prompt", ZbaScope.Admin, false, "agent.sessions.prompt", "Start an execution run on an idle workspace agent session", "ZbaAgentPromptRequest", "ZbaAgentActionResult"),
         new("GET", "/zba/v1/agent/sessions/{id}/inputs", ZbaScope.Read, false, "agent.sessions.inputs.list", "List pending driver inputs queued for a session", null, "ZbaAgentInputListResponse"),
         new("POST", "/zba/v1/agent/sessions/{id}/inputs", ZbaScope.Admin, false, "agent.sessions.inputs.enqueue", "Enqueue steer or followup input for a session", "ZbaAgentInputRequest", "ZbaAgentActionResult"),
@@ -68,6 +69,10 @@ internal static class ZbaRoutes
         new("POST", "/zba/v1/agent/sessions/{id}/fork", ZbaScope.Admin, false, "agent.sessions.fork", "Fork an isolated detached copy of a session", "ZbaAgentForkRequest", "ZbaAgentSessionSummary"),
         new("POST", "/zba/v1/agent/sessions/{id}/archive", ZbaScope.Admin, false, "agent.sessions.archive", "Archive an agent session", "ZbaAgentOptionalActionRequest", "ZbaAgentSessionSummary"),
         new("POST", "/zba/v1/agent/sessions/{id}/restore", ZbaScope.Admin, false, "agent.sessions.restore", "Restore an archived agent session", "ZbaAgentOptionalActionRequest", "ZbaAgentSessionSummary"),
+        new("PATCH", "/zba/v1/agent/sessions/{id}/approval-mode", ZbaScope.Admin, false, "agent.sessions.approvalMode.update", "Update workspace:owner session approval mode for subsequent tool calls", "ZbaAgentApprovalModeRequest", "ZbaAgentSessionSummary"),
+        new("PATCH", "/zba/v1/agent/sessions/{id}/target", ZbaScope.Admin, false, "agent.sessions.target.update", "Hot-switch execution target and cwd on an idle workspace:owner session", "ZbaAgentSessionTargetRequest", "ZbaAgentSessionSummary"),
+        new("GET", "/zba/v1/agent/directories", ZbaScope.Admin, false, "agent.directories.list", "List safe subdirectories on an execution target without exposing files", null, "ZbaAgentDirectoryListResponse"),
+        new("GET", "/zba/v1/agent/sessions/{id}/stream", ZbaScope.Admin, false, "agent.sessions.stream", "Stream live execution events for an authorized agent session over Bearer SSE", null, "ZbaAgentStreamFrame"),
         new("GET", "/zba/v1/agent/sessions/{id}/rollout", ZbaScope.Read, false, "agent.sessions.rollout", "Paginate rollout history entries for an authorized session", null, "ZbaAgentRolloutPage"),
         new("GET", "/zba/v1/agent/sessions/{id}/attempts", ZbaScope.Read, false, "agent.sessions.attempts", "List bounded model attempts recorded for a session", null, "ZbaAgentAttemptPage"),
         new("GET", "/zba/v1/agent/sessions/{id}/subagents", ZbaScope.Read, false, "agent.sessions.subagents.list", "List direct 1-layer subagents under a root session", null, "ZbaSubagentListResponse"),
@@ -101,6 +106,8 @@ internal static class ZbaRoutes
         "agent.sessions.rollout" => new[] { "epoch", "beforeSeq", "limit" },
         "agent.sessions.attempts" => new[] { "limit" },
         "agent.sessions.subagents.list" => new[] { "includeArchived" },
+        "agent.directories.list" => new[] { "targetId", "path" },
+        "agent.sessions.stream" => new[] { "afterSeq", "epoch" },
         "wakes.list" => new[] { "targetSessionId" },
         _ => Array.Empty<string>()
     };

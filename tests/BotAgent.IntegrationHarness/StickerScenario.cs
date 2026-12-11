@@ -36,22 +36,22 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_STICKER_MAX"] = "3",
-            ["QQCHAT_STICKER_CANDIDATES"] = "6",
-            ["QQCHAT_STICKER_CURATE_INTERVAL"] = "0", // 巡检由测试手动触发，避免跟断言抢时序
-            ["QQCHAT_STICKER_COOLDOWN"] = "120",      // 频率门：刚发过的同张不再重发
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_STICKER_MAX"] = "3",
+            ["BOTAGENT_STICKER_CANDIDATES"] = "6",
+            ["BOTAGENT_STICKER_CURATE_INTERVAL"] = "0", // 巡检由测试手动触发，避免跟断言抢时序
+            ["BOTAGENT_STICKER_COOLDOWN"] = "120",      // 频率门：刚发过的同张不再重发
             // 测试用的图片服务器在 127.0.0.1：默认的 SSRF 防护会拦它（生产行为不变）
-            ["QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "1",
+            ["BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "1",
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
@@ -165,7 +165,7 @@ public static partial class Program
         var trimmed = await WaitUntilAsync(
             () => CountStickers(dataDir) == 3,
             TimeSpan.FromSeconds(30));
-        Check("★ 存储上限可配置：收 5 张后库里只剩 3 张（QQCHAT_STICKER_MAX=3）", trimmed,
+        Check("★ 存储上限可配置：收 5 张后库里只剩 3 张（BOTAGENT_STICKER_MAX=3）", trimmed,
             $"当前 {CountStickers(dataDir)} 张：{ReadIndex(dataDir)}");
         Check("★ 淘汰的是“用得少 + 最久没用”的（刚用过那张被留下）",
             ReadIndex(dataDir).Contains(id1), Truncate(ReadIndex(dataDir), 400));

@@ -247,22 +247,24 @@ defineExpose({ reload: poll })
 
 <style scoped>
 .runtime-logs-page { display: flex; flex-direction: column; gap: 14px; min-width: 0; width: 100%; }
-.safe-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; background: var(--ok-bg); color: var(--ok-text); font-size: var(--text-xs); font-weight: 500; }
+.safe-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: var(--radius-sm); background: var(--ok-bg); color: var(--ok-text); font-size: var(--text-xs); font-weight: 500; font-variant-numeric: tabular-nums; }
 .logs-toolbar, .logs-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; min-width: 0; }
 .logs-search { position: relative; flex: 1 1 220px; display: inline-flex; align-items: center; }
 .logs-search > .app-icon { position: absolute; left: 11px; color: var(--text-soft); pointer-events: none; }
 .logs-search input { width: 100%; min-width: 0; padding: 8px 12px 8px 34px; }
 .logs-select select { max-width: 100%; font-size: var(--text-sm); }
 .logs-receive { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); color: var(--text-muted); cursor: pointer; }
-.logs-follow-state { font-size: var(--text-xs); color: var(--text-soft); margin-right: auto; }
-.logs-notice, .logs-footnote { margin: 0; color: var(--text-muted); font-size: var(--text-xs); line-height: 1.6; overflow-wrap: anywhere; }
-.logs-panel { min-width: 0; overflow: hidden; border: 1px solid var(--term-border); border-radius: var(--radius-lg); background: var(--term-bg); color: var(--term-text); box-shadow: var(--shadow-1); }
-.logs-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 9px 14px; border-bottom: 1px solid var(--term-border); background: var(--term-head); font-family: var(--font-mono); font-size: var(--text-xs); color: var(--term-muted); }
+.logs-follow-state { font-size: var(--text-xs); color: var(--text-soft); margin-right: auto; font-variant-numeric: tabular-nums; }
+.logs-notice, .logs-footnote { margin: 0; color: var(--text-muted); font-size: var(--text-xs); line-height: 1.6; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.logs-panel { min-width: 0; overflow: hidden; border: 1px solid var(--term-border); border-radius: 0; background: var(--term-bg); color: var(--term-text); box-shadow: none; }
+.logs-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 9px 14px; border-bottom: 1px solid var(--term-border); background: var(--term-head); font-family: var(--font-mono); font-size: var(--text-xs); color: var(--term-muted); font-variant-numeric: tabular-nums; }
 .term-title { color: var(--term-text); font-weight: 600; overflow-wrap: anywhere; }
 .term-meta { color: var(--term-muted); font-variant-numeric: tabular-nums; }
 .logs-terminal { height: clamp(300px, 60vh, 720px); overflow-y: auto; overflow-x: hidden; min-width: 0; padding: 8px 0; overscroll-behavior: contain; overflow-anchor: none; outline-offset: -3px; scrollbar-color: var(--term-scroll) var(--term-bg); scrollbar-width: thin; }
-.log-row { display: grid; grid-template-columns: auto 5ch minmax(6ch, max-content) minmax(0, 1fr) auto; align-items: baseline; gap: 0 1ch; padding: 2px 14px; font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.55; min-width: 0; }
-.log-row:hover { background: var(--term-hover); }
+.log-row { display: grid; grid-template-columns: auto 5ch minmax(6ch, max-content) minmax(0, 1fr) auto; align-items: baseline; gap: 0 1ch; padding: 2px 14px; font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.55; min-width: 0; transition: background-color var(--duration-fast) var(--ease-out); }
+@media (hover: hover) and (pointer: fine) {
+  .log-row:hover { background: var(--term-hover); }
+}
 .log-row time { color: var(--term-time); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .log-row time::before { content: '['; }
 .log-row time::after { content: ']'; }

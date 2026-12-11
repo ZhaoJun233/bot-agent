@@ -7,14 +7,14 @@
 #     docker compose up -d tts
 #
 # 首次准备音色模型（约 63MB，落到 ./tts/，容器里就是 /data）：
-#     cd /opt/qqchat/tts
+#     cd /opt/botagent/tts
 #     docker run --rm -v "$PWD:/data" --entrypoint python piper-tts:latest \
 #         -m piper.download_voices zh_CN-huayan-medium --download-dir /data
 # 换音色就是换一个 onnx：把 <voice>.onnx 与 <voice>.onnx.json 放进 ./tts/ 即可
 # （中文现成音色：zh_CN-huayan-medium / zh_CN-huayan-x_low / zh_CN-xiao_ya-medium / zh_CN-chaowen-medium）。
 #
 # pinyin 类音色（xiao_ya）额外要一份 G2PW 数据，放**子目录 g2pW/**（约 113MB 压缩 / 150MB 解压）：
-#     cd /opt/qqchat/tts
+#     cd /opt/botagent/tts
 #     mkdir -p g2pW && curl -L -o /tmp/g2pw.tar.gz \
 #       'https://huggingface.co/datasets/rhasspy/piper-checkpoints/resolve/main/zh/zh_CN/_resources/g2pw.tar.gz?download=true'
 #     tar -xzf /tmp/g2pw.tar.gz -C g2pW && rm /tmp/g2pw.tar.gz

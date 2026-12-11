@@ -15,7 +15,7 @@ namespace BotAgent.IntegrationHarness;
 ///   ④ 日志里有 `[循环] 当场搜索`（证明走的是当场那条路），**且没有** `[Search] 模型想搜`（没有被重复排一次）；
 ///   ⑤ 面板的轨迹里那一轮有 **2 个模型节点 + 1 个当场执行节点**（批 C 的观测面把这件事记下来了）。
 ///
-/// 反向的"默认行为不变"由其它场景覆盖：它们的 `QQCHAT_MAX_AGENT_STEPS` 都是默认 1。
+/// 反向的"默认行为不变"由其它场景覆盖：它们的 `BOTAGENT_MAX_AGENT_STEPS` 都是默认 1。
 /// </summary>
 public static partial class Program
 {
@@ -42,25 +42,25 @@ public static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(4));
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = "sk-mock",
-            ["QQCHAT_BASE_URL"] = openAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_STICKERS"] = "0",
-            ["QQCHAT_ENABLE_POKE"] = "0",
-            ["QQCHAT_ENABLE_VOICE"] = "0",
-            ["QQCHAT_ENABLE_MUSIC"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_WEB_SEARCH"] = "1",
-            ["QQCHAT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "1",
-            ["QQCHAT_SEARCH_SOURCES"] = search.SearxSource,
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = "sk-mock",
+            ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_STICKERS"] = "0",
+            ["BOTAGENT_ENABLE_POKE"] = "0",
+            ["BOTAGENT_ENABLE_VOICE"] = "0",
+            ["BOTAGENT_ENABLE_MUSIC"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_WEB_SEARCH"] = "1",
+            ["BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "1",
+            ["BOTAGENT_SEARCH_SOURCES"] = search.SearxSource,
             // 批次 E 的开关：2 = 允许"查完再问一次"
-            ["QQCHAT_MAX_AGENT_STEPS"] = "2",
+            ["BOTAGENT_MAX_AGENT_STEPS"] = "2",
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 

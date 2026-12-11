@@ -23,7 +23,12 @@ internal sealed partial class ZbaHostBackend
     private readonly BoundedReceiptCache<ZbaAgentSessionSummary> _sessionCreateReceipts = new();
     private readonly BoundedReceiptCache<ZbaAgentRolloutEntryView> _compactReceipts = new();
     private readonly BoundedReceiptCache<ZbaAgentSessionSummary> _forkReceipts = new();
+    private readonly BoundedReceiptCache<FingerprintedReceipt<ZbaAgentSessionSummary>> _approvalModeReceipts = new();
+    private readonly BoundedReceiptCache<FingerprintedReceipt<ZbaWorkspaceApprovalDefaultResponse>> _defaultApprovalReceipts = new();
+    private readonly BoundedReceiptCache<FingerprintedReceipt<ZbaAgentSessionSummary>> _targetSwitchReceipts = new();
     private readonly BoundedReceiptCache<ZbaSubagentControlResult> _subagentControlReceipts = new();
+
+    private readonly record struct FingerprintedReceipt<T>(string Fingerprint, T Value);
 
     internal void AttachAgentSessions(
         IAgentSessionRepository? agentSessions,
@@ -61,7 +66,8 @@ internal sealed partial class ZbaHostBackend
             .Sum(s => s.RolloutBytes);
         var softWarning = totalBytes >= AgentRetentionPolicy.WorkspaceSoftLimitBytes;
         var views = items.Select(s => ToSummary(s, softWarning)).ToArray();
-        return ValueTask.FromResult(new ZbaAgentSessionPage(views, totalBytes, softWarning));
+        var defaultMode = AgentSessionCodecs.ToDbValue(repo.GetWorkspaceDefaultApprovalGranularity());
+        return ValueTask.FromResult(new ZbaAgentSessionPage(views, totalBytes, softWarning, defaultMode));
     }
 
     public ValueTask<ZbaAgentSessionSummary> CreateAgentSessionAsync(
@@ -90,6 +96,10 @@ internal sealed partial class ZbaHostBackend
             throw new ZbaBackendException(400, "execution_target_not_found", "指定的执行目标不存在或未连接。");
         }
 
+        var granularity = string.IsNullOrWhiteSpace(request.ApprovalMode)
+            ? repo.GetWorkspaceDefaultApprovalGranularity()
+            : ParseWorkspaceApprovalMode(request.ApprovalMode);
+
         var created = repo.CreateSession(WorkspaceOwnerAccess(), new AgentSessionRecord
         {
             SessionId = "ws-" + Guid.NewGuid().ToString("N")[..10],
@@ -101,6 +111,7 @@ internal sealed partial class ZbaHostBackend
             TargetId = targetId,
             Cwd = (request.Cwd ?? string.Empty).Trim(),
             ModelProfileId = profileId,
+            ApprovalGranularity = granularity,
         }, _now());
 
         var summary = ToSummary(created, false);
@@ -357,6 +368,161 @@ internal sealed partial class ZbaHostBackend
         }
     }
 
+    public ValueTask<ZbaAgentSessionSummary> UpdateAgentSessionApprovalModeAsync(
+        ConfigurationCaller caller,
+        string sessionId,
+        ZbaAgentApprovalModeRequest request,
+        string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var repo = RequireAgentSessionRepo();
+        var nextMode = ParseWorkspaceApprovalMode(request.ApprovalMode);
+        var session = RequireAccessibleSession(sessionId, requireActive: true);
+        if (session.ScopeKind != AgentScopeKind.WorkspaceOwner)
+            throw new ZbaBackendException(403, "scope_not_allowed", "仅允许修改 workspace:owner 根会话的权限模式。");
+
+        var fingerprint = $"{sessionId}:{AgentSessionCodecs.ToDbValue(nextMode)}";
+        if (_approvalModeReceipts.TryGetValue(idempotencyKey, out var cached))
+        {
+            if (!string.Equals(cached.Fingerprint, fingerprint, StringComparison.Ordinal))
+                throw new ZbaBackendException(409, "idempotency_conflict", "同一幂等键已用于不同的会话或权限模式请求。");
+            return ValueTask.FromResult(cached.Value);
+        }
+
+        try
+        {
+            if (session.ApprovalGranularity != nextMode
+                && !repo.UpdateApprovalGranularity(WorkspaceOwnerAccess(), sessionId, nextMode, _now()))
+            {
+                throw new ZbaBackendException(404, "session_not_found", "Agent 会话不存在。");
+            }
+        }
+        catch (UnauthorizedAccessException)
+        {
+            throw new ZbaBackendException(403, "scope_not_allowed", "仅允许修改 workspace:owner 根会话的权限模式。");
+        }
+
+        var updated = repo.GetSession(WorkspaceOwnerAccess(), sessionId) ?? session with { ApprovalGranularity = nextMode };
+        var summary = ToSummary(updated, false);
+        _approvalModeReceipts[idempotencyKey] = new FingerprintedReceipt<ZbaAgentSessionSummary>(fingerprint, summary);
+        EmitAgentSessionEvent(
+            "agent.session.updated",
+            sessionId,
+            AgentSessionCodecs.ToDbValue(updated.Status),
+            "approval_mode:" + AgentSessionCodecs.ToDbValue(updated.ApprovalGranularity));
+        return ValueTask.FromResult(summary);
+    }
+
+    public ValueTask<ZbaWorkspaceApprovalDefaultResponse> UpdateWorkspaceDefaultApprovalModeAsync(
+        ConfigurationCaller caller,
+        ZbaAgentApprovalModeRequest request,
+        string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var repo = RequireAgentSessionRepo();
+        var nextDefault = ParseWorkspaceApprovalMode(request.ApprovalMode);
+        var fingerprint = AgentSessionCodecs.ToDbValue(nextDefault);
+        if (_defaultApprovalReceipts.TryGetValue(idempotencyKey, out var cached))
+        {
+            if (!string.Equals(cached.Fingerprint, fingerprint, StringComparison.Ordinal))
+                throw new ZbaBackendException(409, "idempotency_conflict", "同一幂等键已用于不同的默认权限模式请求。");
+            return ValueTask.FromResult(cached.Value);
+        }
+
+        var saved = repo.SetWorkspaceDefaultApprovalGranularity(nextDefault, _now());
+        var result = new ZbaWorkspaceApprovalDefaultResponse(AgentSessionCodecs.ToDbValue(saved));
+        _defaultApprovalReceipts[idempotencyKey] = new FingerprintedReceipt<ZbaWorkspaceApprovalDefaultResponse>(fingerprint, result);
+        EmitAgentSessionEvent("agent.workspace.default_approval", SchedulerLimits.WorkspaceOwnerScopeKey, result.DefaultApprovalMode, null);
+        return ValueTask.FromResult(result);
+    }
+
+    public async ValueTask<ZbaAgentDirectoryListResponse> ListAgentDirectoriesAsync(
+        ConfigurationCaller caller, string? targetId, string? path, CancellationToken ct = default)
+    {
+        using var scope = Authorize(caller, ConfigurationAccess.SaveConfiguration);
+        ct.ThrowIfCancellationRequested();
+        var resolvedTargetId = string.IsNullOrWhiteSpace(targetId) ? "local.container" : targetId.Trim();
+        if (_executionTargets is null || !_executionTargets.TryGet(resolvedTargetId, out var target) || target is null)
+            throw new ZbaBackendException(404, "execution_target_not_found", "指定的执行目标不存在或未连接。");
+
+        var res = await target.ListDirectoriesAsync(path, ct).ConfigureAwait(false);
+        if (!res.Ok)
+        {
+            if (string.Equals(res.ErrorCode, "invalid_path", StringComparison.Ordinal))
+                throw new ZbaBackendException(400, "invalid_path", "路径包含非法字符或格式无效。");
+            if (string.Equals(res.ErrorCode, "path_forbidden", StringComparison.Ordinal))
+                throw new ZbaBackendException(403, "path_forbidden", "禁止访问受保护的敏感目录。");
+        }
+
+        var entries = res.Directories
+            .Select(d => new ZbaAgentDirectoryEntry(d.Name, d.FullPath, d.HasWorkspaceMarker))
+            .ToArray();
+        return new ZbaAgentDirectoryListResponse(
+            res.Ok, res.TargetId, res.CurrentPath, res.ParentPath, res.SuggestedRoots, entries, res.ErrorCode);
+    }
+
+    public async ValueTask<ZbaAgentSessionSummary> UpdateAgentSessionTargetAsync(
+        ConfigurationCaller caller,
+        string sessionId,
+        ZbaAgentSessionTargetRequest request,
+        string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        using var scope = Authorize(caller, ConfigurationAccess.SaveConfiguration);
+        ct.ThrowIfCancellationRequested();
+        var repo = RequireAgentSessionRepo();
+        var targetId = (request.TargetId ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(targetId))
+            throw new ZbaBackendException(400, "missing_target_id", "执行目标 ID 不能为空。");
+        var cwd = (request.Cwd ?? string.Empty).Trim();
+        if (SensitiveDirectoryFilter.HasInvalidPathChars(cwd))
+            throw new ZbaBackendException(400, "invalid_path", "工作目录路径包含非法字符。");
+
+        var session = RequireAccessibleSession(sessionId, requireActive: true);
+        if (session.ScopeKind != AgentScopeKind.WorkspaceOwner)
+            throw new ZbaBackendException(403, "scope_not_allowed", "仅允许切换 workspace:owner 根会话的执行目标。");
+
+        var fingerprint = $"{sessionId}:{targetId}:{cwd}";
+        if (_targetSwitchReceipts.TryGetValue(idempotencyKey, out var cached))
+        {
+            if (!string.Equals(cached.Fingerprint, fingerprint, StringComparison.Ordinal))
+                throw new ZbaBackendException(409, "idempotency_conflict", "同一幂等键已用于不同的目标切换请求。");
+            return cached.Value;
+        }
+
+        if (session.ActiveRunId is not null)
+            throw new ZbaBackendException(409, "session_busy", "会话运行中禁止切换执行节点或工作目录。");
+
+        IExecutionTarget? nextTarget = null;
+        if (_executionTargets is not null)
+        {
+            if (!_executionTargets.TryGet(targetId, out nextTarget) || nextTarget is null)
+                throw new ZbaBackendException(400, "execution_target_not_found", "指定的执行目标不存在或未连接。");
+        }
+        else if (!string.Equals(targetId, "local.container", StringComparison.Ordinal))
+        {
+            throw new ZbaBackendException(400, "execution_target_not_found", "指定的执行目标不存在或未连接。");
+        }
+
+        var (boundTargetId, boundCwd) = await BindTargetForSwitchAsync(nextTarget, targetId, cwd, ct).ConfigureAwait(false);
+        var latestBeforeWrite = repo.GetSession(WorkspaceOwnerAccess(), sessionId)
+            ?? throw new ZbaBackendException(404, "session_not_found", "Agent 会话不存在。");
+        if (latestBeforeWrite.ActiveRunId is not null)
+            throw new ZbaBackendException(409, "session_busy", "会话运行中禁止切换执行节点或工作目录。");
+
+        if (!repo.UpdateTarget(WorkspaceOwnerAccess(), sessionId, boundTargetId, boundCwd, _now()))
+            throw new ZbaBackendException(404, "session_not_found", "Agent 会话不存在。");
+
+        var updated = repo.GetSession(WorkspaceOwnerAccess(), sessionId)
+            ?? latestBeforeWrite with { TargetId = boundTargetId, Cwd = boundCwd };
+        var summary = ToSummary(updated, false);
+        _targetSwitchReceipts[idempotencyKey] = new FingerprintedReceipt<ZbaAgentSessionSummary>(fingerprint, summary);
+        EmitAgentSessionEvent("agent.session.updated", sessionId, "active", "target_updated");
+        return summary;
+    }
+
     public ValueTask<ZbaAgentRolloutPage> ReadAgentRolloutAsync(
         ConfigurationCaller caller, string sessionId, int compactionEpoch, long? beforeSeq, int limit, CancellationToken ct = default)
     {
@@ -424,10 +590,13 @@ internal sealed partial class ZbaHostBackend
         ct.ThrowIfCancellationRequested();
         if (_subagentOrchestrator is null)
             throw new ZbaBackendException(503, "subagents_unavailable", "子代理编排器不可用。");
-        RequireAccessibleSession(sessionId, requireActive: false);
+        var repo = RequireAgentSessionRepo();
+        var parent = RequireAccessibleSession(sessionId, requireActive: false);
 
         var items = _subagentOrchestrator.ListByParent(WorkspaceOwnerAccess(), sessionId, includeArchived);
-        var views = items.Select(ToSubagentSummary).ToArray();
+        var views = items
+            .Select(link => ToSubagentSummary(link, ResolveSubagentApprovalMode(repo, parent, link.ChildSessionId)))
+            .ToArray();
         return ValueTask.FromResult(new ZbaSubagentListResponse(sessionId, views));
     }
 
@@ -555,12 +724,43 @@ internal sealed partial class ZbaHostBackend
         catch { return payloadJson; }
     }
 
+    private static ApprovalGranularity ParseWorkspaceApprovalMode(string? raw)
+    {
+        if (!AgentSessionCodecs.TryParseGranularity(raw, out var parsed)
+            || parsed is not (ApprovalGranularity.ToolLevel or ApprovalGranularity.FullAccess))
+        {
+            throw new ZbaBackendException(400, "invalid_approval_mode", "不支持的权限模式，仅允许 tool_level 或 full_access。");
+        }
+        return parsed;
+    }
+
+    private static async ValueTask<(string TargetId, string Cwd)> BindTargetForSwitchAsync(
+        IExecutionTarget? nextTarget, string targetId, string cwd, CancellationToken ct)
+    {
+        if (nextTarget is null) return (targetId, cwd);
+        try
+        {
+            var bound = await nextTarget.BindAsync(cwd, ct).ConfigureAwait(false);
+            return (bound.TargetId, bound.Cwd);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            throw new ZbaBackendException(503, "execution_target_unavailable", "指定的执行目标当前不可用。");
+        }
+    }
+
     private static ZbaAgentSessionSummary ToSummary(AgentSessionRecord s, bool softLimitWarning)
         => new(
             s.SessionId, AgentScopeCodec.ToDbValue(s.ScopeKind), s.ScopeKey, s.Title,
             AgentSessionCodecs.ToDbValue(s.Status), s.IsCurrent, s.ActiveRunId, s.CurrentHeadSeq,
             s.CompactionEpoch, s.RolloutBytes, softLimitWarning, s.TargetId,
-            DateTimeOffset.FromUnixTimeSeconds(Math.Max(s.UpdatedUnix, 0)));
+            DateTimeOffset.FromUnixTimeSeconds(Math.Max(s.UpdatedUnix, 0)),
+            AgentSessionCodecs.ToDbValue(s.ApprovalGranularity),
+            s.Cwd);
 
     private static ZbaAgentRolloutEntryView ToRolloutView(AgentRolloutEntry e)
         => new(
@@ -569,11 +769,35 @@ internal sealed partial class ZbaHostBackend
             e.ContentBytes, e.Truncated, e.CompactionEpoch, e.SourceSessionId,
             DateTimeOffset.FromUnixTimeSeconds(Math.Max(e.CreatedUnix, 0)));
 
-    private static ZbaSubagentSummary ToSubagentSummary(SubagentLink link)
+    private static string ResolveSubagentApprovalMode(
+        IAgentSessionRepository repo, AgentSessionRecord parent, string childSessionId)
+    {
+        if (parent is not
+            {
+                ScopeKind: AgentScopeKind.WorkspaceOwner,
+                Status: AgentSessionStatus.Active,
+                ApprovalGranularity: ApprovalGranularity.FullAccess,
+            })
+        {
+            return "tool_level";
+        }
+
+        var child = repo.GetSessionInternal(childSessionId);
+        return child is
+        {
+            ScopeKind: AgentScopeKind.Subagent,
+            ApprovalGranularity: ApprovalGranularity.FullAccess,
+        }
+            ? "full_access"
+            : "tool_level";
+    }
+
+    private static ZbaSubagentSummary ToSubagentSummary(SubagentLink link, string approvalMode)
         => new(
             link.ChildSessionId, link.ParentSessionId, link.Title, SubagentStateCodec.ToDb(link.State),
             link.Delegation.DelegatedTools, link.Delegation.ModelProfileId, link.Delegation.InheritContext,
             link.Progress.LastReportSeq,
             DateTimeOffset.FromUnixTimeSeconds(Math.Max(link.Progress.CreatedUnix, 0)),
-            DateTimeOffset.FromUnixTimeSeconds(Math.Max(link.Progress.UpdatedUnix, 0)));
+            DateTimeOffset.FromUnixTimeSeconds(Math.Max(link.Progress.UpdatedUnix, 0)),
+            approvalMode);
 }

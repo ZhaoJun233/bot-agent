@@ -46,7 +46,6 @@ internal static class ModelHotApplyFailureTests
         var root = Path.Combine(Path.GetTempPath(), "botagent-model-hot-apply-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
         var stage = "initialize";
         try
         {

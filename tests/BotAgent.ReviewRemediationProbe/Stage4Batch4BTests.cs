@@ -224,7 +224,7 @@ internal static class Stage4Batch4BTests
             new ThrowingMoodRepo(),
             new ReplyHooks(_ => { }, () => 10001, () => false), traces, platformPolicies: policies, background: null);
 
-        rejectedPipeline.HandleInbound(new QqChatMessage(501, false, 20001, 0, "群友A", "看看 https://example.com/a", DateTimeOffset.UtcNow, true));
+        rejectedPipeline.HandleInbound(new InboundChatMessage(501, false, 20001, 0, "群友A", "看看 https://example.com/a", DateTimeOffset.UtcNow, true));
 
         var mediaField = typeof(ReplyPipeline).GetField("_inboundMedia", BindingFlags.NonPublic | BindingFlags.Instance)!;
         var mediaObj = mediaField.GetValue(rejectedPipeline)!;
@@ -257,16 +257,16 @@ internal static class Stage4Batch4BTests
                 new ThrowingMoodRepo(),
                 new ReplyHooks(_ => { }, () => 10001, () => false), traces, platformPolicies: policies, background: bg);
 
-            var conv = registry.GetOrCreate(new QqChatMessage(502, false, 20002, 0, "群友B", "seed", DateTimeOffset.UtcNow, true))!;
+            var conv = registry.GetOrCreate(new InboundChatMessage(502, false, 20002, 0, "群友B", "seed", DateTimeOffset.UtcNow, true))!;
             var cm1 = new ChatMessage { Role = MessageRole.Peer, SenderId = 20002, Text = "https://example.com/one" };
             var cm2 = new ChatMessage { Role = MessageRole.Peer, SenderId = 20002, Text = "https://example.com/two" };
             var media2 = mediaField.GetValue(concurrentPipeline)!;
             var registerMethod = media2.GetType().GetMethod("Register", BindingFlags.Public | BindingFlags.Instance)!;
             var tasks2 = (ConcurrentDictionary<string, Task>)linkTasksField.GetValue(media2)!;
 
-            registerMethod.Invoke(media2, [conv, new QqChatMessage(503, false, 20002, 0, "群友B", "https://example.com/one", DateTimeOffset.UtcNow, true), cm1]);
+            registerMethod.Invoke(media2, [conv, new InboundChatMessage(503, false, 20002, 0, "群友B", "https://example.com/one", DateTimeOffset.UtcNow, true), cm1]);
             await linkStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
-            registerMethod.Invoke(media2, [conv, new QqChatMessage(504, false, 20002, 0, "群友B", "https://example.com/two", DateTimeOffset.UtcNow, true), cm2]);
+            registerMethod.Invoke(media2, [conv, new InboundChatMessage(504, false, 20002, 0, "群友B", "https://example.com/two", DateTimeOffset.UtcNow, true), cm2]);
             var secondTask = tasks2.TryGetValue(conv.SourceKey, out var t2) ? t2 : null;
             releaseFirstLink.TrySetResult();
             await Task.Delay(60);
@@ -285,7 +285,7 @@ internal static class Stage4Batch4BTests
 
         // 3. ReplyPipeline.Generation try/finally MUST reset SetThinking(conversation, false) when BuildAsync throws after SetThinking(true).
         thinkingLog.Clear();
-        var faultConv = registry.GetOrCreate(new QqChatMessage(510, false, 20003, 0, "群友C", "你好", DateTimeOffset.UtcNow, true))!;
+        var faultConv = registry.GetOrCreate(new InboundChatMessage(510, false, 20003, 0, "群友C", "你好", DateTimeOffset.UtcNow, true))!;
         faultConv.Append(new ChatMessage { Role = MessageRole.Peer, SenderId = 20003, Text = "你好", QqMessageId = 510, Timestamp = DateTimeOffset.UtcNow, DirectToBot = true });
         var genMethod = typeof(ReplyPipeline).GetMethod("GenerateReplyAsync", BindingFlags.NonPublic | BindingFlags.Instance)!;
         var threw = false;
@@ -329,13 +329,17 @@ internal static class Stage4Batch4BTests
                     "stage4b LogRotation.CompressPlainArchive: decompressed content intact");
             }
 
-            // CompressPendingPlainArchives compresses residual qqchat-*.log while leaving active qqchat.log untouched.
-            var strayPlain = Path.Combine(tempDir, "qqchat-2026-11-30.log");
-            await File.WriteAllTextAsync(strayPlain, "2026-11-30 23:59:59.000 [Probe] residual\n");
+            // CompressPendingPlainArchives compresses residual botagent-*.log and legacy qqchat-*.log while leaving active botagent.log untouched.
+            var strayBotPlain = Path.Combine(tempDir, "botagent-2026-11-30.log");
+            var strayLegacyPlain = Path.Combine(tempDir, "qqchat-2026-11-29.log");
+            await File.WriteAllTextAsync(strayBotPlain, "2026-11-30 23:59:59.000 [Probe] residual-bot\n");
+            await File.WriteAllTextAsync(strayLegacyPlain, "2026-11-29 23:59:59.000 [Probe] residual-legacy\n");
             await File.WriteAllTextAsync(active, "2026-12-01 12:01:00.000 [Probe] active\n");
             var swept = LogRotation.CompressPendingPlainArchives(tempDir, CompressionLevel.Fastest);
-            check(swept == 1 && !File.Exists(strayPlain) && File.Exists(strayPlain + ".gz") && File.Exists(active),
-                "stage4b LogRotation.CompressPendingPlainArchives: compresses residual plain archive and keeps active log");
+            check(swept == 2 && !File.Exists(strayBotPlain) && File.Exists(strayBotPlain + ".gz")
+                && !File.Exists(strayLegacyPlain) && File.Exists(strayLegacyPlain + ".gz")
+                && File.Exists(active),
+                "stage4b LogRotation.CompressPendingPlainArchives: compresses residual canonical and legacy plain archives and keeps active log");
 
             // FileLog.FlushAsync is idempotent and completes cleanly.
             await FileLog.FlushAsync(CancellationToken.None);
@@ -391,7 +395,7 @@ internal static class Stage4Batch4BTests
         var pending = (ConcurrentDictionary<(long Group, long UserId), Task>)pendingField.GetValue(useCase)!;
 
         // 1. Concurrent Remember calls for the same (group, user) schedule exactly 1 lookup.
-        var msg = new QqChatMessage(601, true, 20001, 10001, "群友A", "hi", DateTimeOffset.UtcNow, false);
+        var msg = new InboundChatMessage(601, true, 20001, 10001, "群友A", "hi", DateTimeOffset.UtcNow, false);
         useCase.Remember(msg, "group:10001");
         useCase.Remember(msg, "group:10001");
         useCase.Remember(msg, "group:10001");
@@ -408,7 +412,7 @@ internal static class Stage4Batch4BTests
         // 2. Fast/synchronous completion never leaks stale entry in _pending.
         for (var u = 20010; u < 20040; u++)
         {
-            useCase.Remember(new QqChatMessage(602 + u, true, u, 10001, "群友B", "hi", DateTimeOffset.UtcNow, false), "group:10001");
+            useCase.Remember(new InboundChatMessage(602 + u, true, u, 10001, "群友B", "hi", DateTimeOffset.UtcNow, false), "group:10001");
         }
         await useCase.WaitForPendingAsync(10001, TimeSpan.FromSeconds(2));
         await Task.Delay(50);
@@ -429,7 +433,7 @@ internal static class Stage4Batch4BTests
             crossThreadReadSucceeded = readTask.Wait(TimeSpan.FromSeconds(2)) && readTask.Result >= 1;
         };
 
-        var created = registry.GetOrCreate(new QqChatMessage(701, true, 20001, 10001, "群友A", "hello", DateTimeOffset.UtcNow, false));
+        var created = registry.GetOrCreate(new InboundChatMessage(701, true, 20001, 10001, "群友A", "hello", DateTimeOffset.UtcNow, false));
         check(created is not null && crossThreadReadSucceeded,
             "stage4b ConversationRegistry.GetOrCreate: fires Changed outside _gate without deadlocking cross-thread Snapshot");
     }
@@ -682,12 +686,12 @@ internal static class Stage4Batch4BTests
         public Task<HttpResponseMessage> PostAsync(string url, HttpContent content, CancellationToken ct = default) => Task.FromResult(next());
     }
 
-    private sealed class MinimalStage4Source : IQqChatSource
+    private sealed class MinimalStage4Source : IChatChannelSource
     {
         public bool IsConnected => true;
-        public event Action<QqChatMessage>? MessageReceived { add { } remove { } }
-        public event Action<QqPokeEvent>? Poked { add { } remove { } }
-        public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+        public event Action<InboundChatMessage>? MessageReceived { add { } remove { } }
+        public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
+        public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
         public event Action<bool>? ConnectionChanged { add { } remove { } }
         public Task<SendResult> SendTextAsync(bool isGroup, long targetId, string text, CancellationToken ct = default, long? replyToMessageId = null, bool directAddress = false)
             => Task.FromResult(new SendResult(true, 1));
@@ -699,12 +703,12 @@ internal static class Stage4Batch4BTests
             => Task.FromResult<string?>("测试群");
     }
 
-    private sealed class RoleLookupSource(Func<long, long, CancellationToken, Task<GroupMemberInfo?>> lookup) : IQqChatSource
+    private sealed class RoleLookupSource(Func<long, long, CancellationToken, Task<GroupMemberInfo?>> lookup) : IChatChannelSource
     {
         public bool IsConnected => true;
-        public event Action<QqChatMessage>? MessageReceived { add { } remove { } }
-        public event Action<QqPokeEvent>? Poked { add { } remove { } }
-        public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+        public event Action<InboundChatMessage>? MessageReceived { add { } remove { } }
+        public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
+        public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
         public event Action<bool>? ConnectionChanged { add { } remove { } }
         public Task<SendResult> SendTextAsync(bool isGroup, long targetId, string text, CancellationToken ct = default, long? replyToMessageId = null, bool directAddress = false)
             => Task.FromResult(new SendResult(true, 1));

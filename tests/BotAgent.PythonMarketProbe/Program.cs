@@ -18,8 +18,7 @@ var root = Path.Combine(Path.GetTempPath(), "python-market-probe-" + Guid.NewGui
 Directory.CreateDirectory(root);
 if (args.Length == 1) args = ProbeFixture.Prepare(root, args[0]);
 Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", root);
-Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", root);
-Environment.SetEnvironmentVariable("BOTAGENT_FILE_LOG", "0");
+Environment.SetEnvironmentVariable("BOTAGENT_LOG_FILE", "0");
 Environment.SetEnvironmentVariable("BOTAGENT_PLUGIN_CATALOG_URL", "https://example.com/index.json");
 Environment.SetEnvironmentVariable("BOTAGENT_PYTHON_EXECUTABLE", args[2]);
 var count = 0;

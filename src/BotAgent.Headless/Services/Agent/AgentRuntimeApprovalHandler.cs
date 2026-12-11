@@ -42,7 +42,7 @@ internal sealed class AgentRuntimeApprovalHandler
         _getConfiguredApprovers = getConfiguredApprovers;
     }
 
-    public bool HasPendingApprovalInConversation(QqChatMessage msg)
+    public bool HasPendingApprovalInConversation(InboundChatMessage msg)
     {
         if (_getTaskRuntime() is null) return false;
         var parsed = ApprovalFlow.TryParseCommand(msg.Text);
@@ -58,7 +58,7 @@ internal sealed class AgentRuntimeApprovalHandler
         return string.Equals(key, origin.ConversationKey, StringComparison.Ordinal);
     }
 
-    public bool TryHandleApproval(QqChatMessage msg, ApprovalCommand cmd)
+    public bool TryHandleApproval(InboundChatMessage msg, ApprovalCommand cmd)
     {
         var taskRuntime = _getTaskRuntime();
         if (taskRuntime is null) return false;

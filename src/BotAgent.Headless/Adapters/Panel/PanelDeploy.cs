@@ -1,6 +1,6 @@
 using System.Diagnostics;
-using System.Text;
 using System.Text.Json.Nodes;
+using BotAgent.Domain.Configuration;
 using BotAgent.Domain.Ports;
 using BotAgent.Services;
 
@@ -13,7 +13,7 @@ namespace BotAgent.Adapters.Panel;
 /// 两种给产物的方式：
 ///   • **上传**：把 app.tar.gz 拖上去（离线也能用）；适合从这台开发机手动发。
 ///   • **URL 拉取**：给个地址（GitHub release 资产 / 自建文件站都行），服务器自己下载；地址会记住 —— **以后就是一个按钮**。
-/// 还能**回滚**：部署前会把当前镜像打上 `qqchat-agent:prev`，一键退回去。
+/// 回滚使用当前部署镜像仓库的 `:prev`。
 ///
 /// 为什么不自己在容器里跑 compose：
 ///   我们就在要被替换的那个容器里 —— `docker compose up -d` 会先把我们杀掉（命令也就断了），
@@ -28,13 +28,13 @@ public sealed partial class WebUiServer
     private const long DeployMaxBytes = 64L * 1024 * 1024;
     private static readonly HttpClient DeployHttp = new() { Timeout = TimeSpan.FromMinutes(5) };
 
-    /// <summary>部署相关文件都在宿主机部署目录里（容器里挂在 /host/qqchat）。</summary>
-    private const string DeployDir = "/host/qqchat";
-    private const string DeployTar = DeployDir + "/app.tar.gz";
-    private const string DeployTarPrev = DeployDir + "/app.tar.gz.prev";
-    private const string DeployTarNew = DeployDir + "/app.tar.gz.new";
-    private const string DeployLog = DeployDir + "/deploy.last.log";
-    private const string DeployExit = DeployDir + "/deploy.last.exit";
+    private readonly DeploymentTopology _deploy = DeploymentTopology.Read(Environment.GetEnvironmentVariable);
+    private string DeployDir => _deploy.MountDir;
+    private string DeployTar => Path.Combine(DeployDir, "app.tar.gz");
+    private string DeployTarPrev => DeployTar + ".prev";
+    private string DeployTarNew => DeployTar + ".new";
+    private string DeployLog => Path.Combine(DeployDir, "deploy.last.log");
+    private string DeployExit => Path.Combine(DeployDir, "deploy.last.exit");
 
     internal Task<JsonObject> GetDeployStatusAsync() => BuildDeployStatusAsync();
 
@@ -42,9 +42,9 @@ public sealed partial class WebUiServer
 
     private async Task<JsonObject> BuildDeployStatusAsync()
     {
-        var containerStart = await RunDockerAsync("inspect --format \"{{.State.StartedAt}}\" qqchat-bot", 15);
-        var imageInfo = await RunDockerAsync("inspect --format \"{{.Id}} {{.Created}}\" qqchat-agent:latest", 15);
-        var prevInfo = await RunDockerAsync("inspect --format \"{{.Id}} {{.Created}}\" qqchat-agent:prev", 15);
+        var containerStart = await RunDockerAsync(15, "container", "inspect", "--format", "{{.State.StartedAt}}", _deploy.AppContainer);
+        var imageInfo = await RunDockerAsync(15, "image", "inspect", "--format", "{{.Id}} {{.Created}}", _deploy.ImageRepository + ":latest");
+        var prevInfo = await RunDockerAsync(15, "image", "inspect", "--format", "{{.Id}} {{.Created}}", _deploy.ImageRepository + ":prev");
         var tarFile = new FileInfo(DeployTar);
 
         var payload = new JsonObject
@@ -92,7 +92,7 @@ public sealed partial class WebUiServer
         if (archiveBytes.Length < 1024)
             return (400, "deploy_archive_too_small", new JsonObject { ["error"] = "产物不像是 app.tar.gz（太小）" });
 
-        var temp = Path.Combine(Path.GetTempPath(), $"qqchat-deploy-{Guid.NewGuid():N}.tar.gz");
+        var temp = Path.Combine(Path.GetTempPath(), $"botagent-deploy-{Guid.NewGuid():N}.tar.gz");
         try
         {
             await using (var output = File.Create(temp))
@@ -180,11 +180,11 @@ public sealed partial class WebUiServer
         if (!_settings.PanelDeployEnabled)
             return (403, "deploy_disabled", new JsonObject { ["error"] = "面板一键部署没开：先在设置里打开「面板一键部署」（默认关）" });
 
-        var prev = await RunDockerAsync("inspect --format \"{{.Id}}\" qqchat-agent:prev", 15);
+        var prev = await RunDockerAsync(15, "image", "inspect", "--format", "{{.Id}}", _deploy.ImageRepository + ":prev");
         if (!prev.Ok || prev.Output.Trim().Length == 0)
             return (400, "deploy_no_rollback", new JsonObject { ["error"] = "没有上一个镜像可回滚（还没在这里部署过）" });
 
-        FileLog.Write("部署", "[部署] 回滚到上一个镜像（qqchat-agent:prev）");
+        FileLog.Write("部署", "[部署] 回滚到上一个镜像（:prev）");
         var started = await StartDeployAsync(build: false);
         return (started.Ok ? 200 : 500, started.Ok ? "ok" : "deploy_rollback_failed", started.Payload);
     }
@@ -222,10 +222,14 @@ public sealed partial class WebUiServer
     {
         try
         {
-            var current = await RunDockerAsync("inspect qqchat-bot --format '{{.Image}}'", 30);
+            var current = await RunDockerAsync(30, "container", "inspect", "--format", "{{.Image}}", _deploy.AppContainer);
             var currentImage = current.Output.Trim();
             if (!current.Ok || !PanelDeploymentPlan.IsImageId(currentImage))
                 return (false, new JsonObject { ["error"] = "无法确认当前宿主镜像，未启动部署。" });
+            var config = await RunDockerAsync(30, PanelDeploymentPlan.DockerArguments(_deploy, false,
+                "compose", "-p", _deploy.Project, "--project-directory", _deploy.HostDir, "-f", Path.Combine(_deploy.HostDir, "docker-compose.yml"), "config", "--format", "json"));
+            if (!config.Ok) return (false, new JsonObject { ["error"] = "无法验证部署配置，未启动部署。" });
+            var configHash = PanelDeploymentPlan.VerifyCompose(_deploy, config.Output);
             if (build)
             {
                 if (File.Exists(DeployTar))
@@ -239,20 +243,17 @@ public sealed partial class WebUiServer
             var rollbackImage = string.Empty;
             if (!build)
             {
-                var selected = await RunDockerAsync("image inspect qqchat-agent:prev --format '{{.Id}}'", 30);
+                var selected = await RunDockerAsync(30, "image", "inspect", "--format", "{{.Id}}", _deploy.ImageRepository + ":prev");
                 rollbackImage = selected.Output.Trim();
                 if (!selected.Ok || !PanelDeploymentPlan.IsImageId(rollbackImage))
                     return (false, new JsonObject { ["error"] = "没有可用的回滚镜像，未修改镜像标签。" });
             }
-            var script = PanelDeploymentPlan.HelperScript(build, rollbackImage, currentImage,
-                Path.Combine(AppPaths.DataDir, "plugins"));
+            var script = PanelDeploymentPlan.HelperScript(_deploy, build, rollbackImage, currentImage,
+                Path.Combine(AppPaths.DataDir, "plugins"), configHash);
 
             // helper 容器：它挂宿主 docker，负责把我们这个容器换掉（我们在自己肚子里跑 compose 是跑不成的）
-            var run = await RunDockerAsync(
-                "run --rm -d --name qqchat-deploy-helper " +
-                "-v /var/run/docker.sock:/var/run/docker.sock " +
-                "-v /opt/qqchat:/work -w /work " +
-                $"docker:cli sh -c {ShellQuote(script)}", 60);
+            // Relative Compose bind sources must resolve to the same path on the daemon and inside the helper.
+            var run = await RunDockerAsync(60, PanelDeploymentPlan.DockerArguments(_deploy, true, "sh", "-c", script));
 
             if (!run.Ok)
             {
@@ -282,9 +283,7 @@ public sealed partial class WebUiServer
 
     // ───────────────────────── docker 调用 ─────────────────────────
 
-    private static string ShellQuote(string text) => "'" + text.Replace("'", "'\\''") + "'";
-
-    private static async Task<(bool Ok, string Output)> RunDockerAsync(string args, int timeoutSeconds)
+    private static async Task<(bool Ok, string Output)> RunDockerAsync(int timeoutSeconds, params string[] args)
     {
         var psi = new ProcessStartInfo("docker")
         {
@@ -293,7 +292,7 @@ public sealed partial class WebUiServer
             UseShellExecute = false
         };
 
-        foreach (var piece in SplitArgs(args))
+        foreach (var piece in args)
         {
             psi.ArgumentList.Add(piece);
         }
@@ -327,8 +326,9 @@ public sealed partial class WebUiServer
                 return (false, $"docker 超时（{timeoutSeconds}s）");
             }
 
-            var text = (await stdout) + (await stderr);
-            return (process.ExitCode == 0, text);
+            var output = await stdout;
+            var error = await stderr;
+            return (process.ExitCode == 0, process.ExitCode == 0 ? output : error);
         }
         catch (Exception ex)
         {
@@ -336,53 +336,4 @@ public sealed partial class WebUiServer
         }
     }
 
-    /// <summary>把参数串拆成 argv（认单/双引号；docker 的参数里空格很少，但 compose 的 sh -c 里有）。</summary>
-    private static List<string> SplitArgs(string text)
-    {
-        var list = new List<string>();
-        var current = new StringBuilder();
-        var quote = '\0';
-        foreach (var ch in text)
-        {
-            if (quote != '\0')
-            {
-                if (ch == quote)
-                {
-                    quote = '\0';
-                }
-                else
-                {
-                    current.Append(ch);
-                }
-
-                continue;
-            }
-
-            if (ch is '\'' or '"')
-            {
-                quote = ch;
-                continue;
-            }
-
-            if (char.IsWhiteSpace(ch))
-            {
-                if (current.Length > 0)
-                {
-                    list.Add(current.ToString());
-                    current.Clear();
-                }
-
-                continue;
-            }
-
-            current.Append(ch);
-        }
-
-        if (current.Length > 0)
-        {
-            list.Add(current.ToString());
-        }
-
-        return list;
-    }
 }

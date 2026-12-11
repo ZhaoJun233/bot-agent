@@ -33,16 +33,16 @@ public static partial class Program
         var directory = NewDataDir("s74-content"); var panelPort = FreePort(18186); var botPort = FreePort(13086);
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = directory, ["QQCHAT_API_KEY"] = "sk-mock", ["QQCHAT_BASE_URL"] = model.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model", ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://127.0.0.1:{botPort}", ["QQCHAT_UIN"] = "10001", ["QQCHAT_WHITELIST"] = "66695",
-            ["QQCHAT_STICKERS"] = "0", ["QQCHAT_WEB_SEARCH"] = "0", ["QQCHAT_ENABLE_VOICE"] = "0",
-            ["QQCHAT_SPLIT_REPLIES"] = mode == "split" ? "1" : "0", ["QQCHAT_SEGMENT_DELAY_MS"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(), ["QQCHAT_HEALTH_BIND"] = "127.0.0.1", ["QQCHAT_OFFICIAL"] = "1",
-            ["QQCHAT_OFFICIAL_APP_ID"] = "100000008", ["QQCHAT_OFFICIAL_APP_SECRET"] = "test-secret-not-real",
-            ["QQCHAT_OFFICIAL_API_BASE"] = official.HttpBase, ["QQCHAT_OFFICIAL_TOKEN_URL"] = official.TokenUrl, ["QQCHAT_OFFICIAL_SANDBOX"] = "1",
-            ["QQCHAT_NETEASE_BASE_URL"] = music.BaseUrl, ["QQCHAT_MUSIC_SOURCES"] = music.SourceTemplate(999001),
-            ["QQCHAT_MUSIC_MODEL"] = "mock-audio-model",
+            ["BOTAGENT_DATA_DIR"] = directory, ["BOTAGENT_API_KEY"] = "sk-mock", ["BOTAGENT_BASE_URL"] = model.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model", ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://127.0.0.1:{botPort}", ["BOTAGENT_QQ_UIN"] = "10001", ["BOTAGENT_WHITELIST"] = "66695",
+            ["BOTAGENT_STICKERS"] = "0", ["BOTAGENT_WEB_SEARCH"] = "0", ["BOTAGENT_ENABLE_VOICE"] = "0",
+            ["BOTAGENT_SPLIT_REPLIES"] = mode == "split" ? "1" : "0", ["BOTAGENT_SEGMENT_DELAY_MS"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(), ["BOTAGENT_HEALTH_BIND"] = "127.0.0.1", ["BOTAGENT_OFFICIAL"] = "1",
+            ["BOTAGENT_OFFICIAL_APP_ID"] = "100000008", ["BOTAGENT_OFFICIAL_APP_SECRET"] = "test-secret-not-real",
+            ["BOTAGENT_OFFICIAL_API_BASE"] = official.HttpBase, ["BOTAGENT_OFFICIAL_TOKEN_URL"] = official.TokenUrl, ["BOTAGENT_OFFICIAL_SANDBOX"] = "1",
+            ["BOTAGENT_NETEASE_BASE_URL"] = music.BaseUrl, ["BOTAGENT_MUSIC_SOURCES"] = music.SourceTemplate(999001),
+            ["BOTAGENT_MUSIC_MODEL"] = "mock-audio-model",
         });
         await WaitForPortAsync(panelPort, cts.Token, bot);
         Check(label + " connected", await official.WaitForIdentifyAsync(1, TimeSpan.FromSeconds(15)));

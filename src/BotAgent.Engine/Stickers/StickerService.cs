@@ -21,7 +21,7 @@ public sealed class StickerService : IDisposable
 
     private readonly IStickerRepository _store;
     private readonly IModelClient _brain;
-    private readonly IQqChatSource _source;
+    private readonly IChatChannelSource _source;
     private readonly ISettingsBox _box;
     private readonly Action<string> _log;
     private readonly PluginManager? _plugins;
@@ -50,7 +50,7 @@ public sealed class StickerService : IDisposable
            && (PluginEnabled?.Invoke() ?? true)
            && (_directRuntime is not null || (_plugins is not null && _plugins.IsReady(ProviderId)));
 
-    public StickerService(IStickerRepository store, IModelClient brain, IQqChatSource source, ISettingsBox box, Action<string> log, PluginManager? plugins = null)
+    public StickerService(IStickerRepository store, IModelClient brain, IChatChannelSource source, ISettingsBox box, Action<string> log, PluginManager? plugins = null)
     {
         _store = store;
         _brain = brain;

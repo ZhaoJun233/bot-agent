@@ -37,9 +37,9 @@ internal sealed class OneBotInboundEvents
     private readonly PlatformOperationLifetime _operations;
     private readonly Func<long> _selfId;
     private readonly Func<long> _selfIdHint;
-    private readonly Action<QqChatMessage> _messageReceived;
-    private readonly Action<QqPokeEvent> _poked;
-    private readonly Action<QqRecallEvent> _messageRecalled;
+    private readonly Action<InboundChatMessage> _messageReceived;
+    private readonly Action<ChannelPokeEvent> _poked;
+    private readonly Action<ChannelRecallEvent> _messageRecalled;
     private readonly Action<string> _log;
     private readonly Action<PlatformEvent>? _platformEvent;
     public const int InboundChannelCapacity = 512;
@@ -58,9 +58,9 @@ internal sealed class OneBotInboundEvents
         PlatformOperationLifetime operations,
         Func<long> selfId,
         Func<long> selfIdHint,
-        Action<QqChatMessage> messageReceived,
-        Action<QqPokeEvent> poked,
-        Action<QqRecallEvent> messageRecalled,
+        Action<InboundChatMessage> messageReceived,
+        Action<ChannelPokeEvent> poked,
+        Action<ChannelRecallEvent> messageRecalled,
         Action<string> log)
         : this(client, operations, selfId, selfIdHint, messageReceived, poked, messageRecalled, log, null)
     {
@@ -71,9 +71,9 @@ internal sealed class OneBotInboundEvents
         PlatformOperationLifetime operations,
         Func<long> selfId,
         Func<long> selfIdHint,
-        Action<QqChatMessage> messageReceived,
-        Action<QqPokeEvent> poked,
-        Action<QqRecallEvent> messageRecalled,
+        Action<InboundChatMessage> messageReceived,
+        Action<ChannelPokeEvent> poked,
+        Action<ChannelRecallEvent> messageRecalled,
         Action<string> log,
         Action<PlatformEvent>? platformEvent)
     {
@@ -284,7 +284,7 @@ internal sealed class OneBotInboundEvents
         }
 
         var time = root["time"]?.GetValue<long>() ?? Clock.Now.ToUnixTimeSeconds();
-        _poked(new QqPokeEvent(
+        _poked(new ChannelPokeEvent(
             groupId > 0,
             groupId,
             userId,
@@ -309,7 +309,7 @@ internal sealed class OneBotInboundEvents
         }
 
         var time = root["time"]?.GetValue<long>() ?? Clock.Now.ToUnixTimeSeconds();
-        _messageRecalled(new QqRecallEvent(
+        _messageRecalled(new ChannelRecallEvent(
             isGroup,
             OneBotInboundParser.ReadLong(root, "group_id"),
             OneBotInboundParser.ReadLong(root, "user_id"),
@@ -417,7 +417,7 @@ internal sealed class OneBotInboundEvents
             }
         }
 
-        _messageReceived(new QqChatMessage(
+        _messageReceived(new InboundChatMessage(
             messageId,
             isGroup,
             userId,

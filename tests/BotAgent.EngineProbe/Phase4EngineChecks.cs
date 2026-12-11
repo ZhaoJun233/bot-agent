@@ -181,7 +181,7 @@ internal static class Phase4EngineChecks
         conv.Append(new ChatMessage { Role = MessageRole.Peer, SenderName = "guest", Text = "hi", SenderId = 55001, QqMessageId = 1, Timestamp = DateTimeOffset.UtcNow });
         conv.Append(new ChatMessage { Role = MessageRole.Peer, SenderName = "member", Text = "hi", SenderId = 55002, QqMessageId = 2, Timestamp = DateTimeOffset.UtcNow });
 
-        var source = Stub<IQqChatSource>((_, _) => null);
+        var source = Stub<IChatChannelSource>((_, _) => null);
         var registry = new ConversationRegistry(Stub<IConversationRepository>((_, _) => null), box, source, _ => true, _ => { });
         var policy = new EffectivePlatformPolicy(
             new PlatformContext(PlatformId.QqPrivate, AccountScope.Legacy),

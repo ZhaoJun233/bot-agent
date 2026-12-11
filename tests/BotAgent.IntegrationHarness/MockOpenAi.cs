@@ -47,6 +47,9 @@ public sealed class MockOpenAi : IDisposable
     public int CompletionTokens { get; set; }
     public Func<JsonObject?, string?>? ReplySelector { get; set; }
     public Func<JsonObject?, JsonObject?>? RawMessageSelector { get; set; }
+    /// <summary>Optional per-chunk delay for SSE responses so coalescing hubs emit distinct frames under test.</summary>
+    public int SseChunkDelayMs { get; set; }
+    public Func<JsonObject?, IReadOnlyList<string>?>? SseChunksSelector { get; set; }
 
     /// <summary>收到的请求体（已解析）。</summary>
     public IReadOnlyList<JsonObject> Requests
@@ -541,6 +544,14 @@ public sealed class MockOpenAi : IDisposable
             return;
         }
 
+        if (payload?["stream"]?.GetValue<bool>() == true
+            && SseChunksSelector?.Invoke(payload) is { Count: > 0 } sseChunks)
+        {
+            if (responseDelayMs > 0) await Task.Delay(responseDelayMs);
+            await WriteSseCompletionAsync(context, sseChunks, SseChunkDelayMs);
+            return;
+        }
+
         if (RawMessageSelector?.Invoke(payload) is { } rawMsg)
         {
             if (responseDelayMs > 0) await Task.Delay(responseDelayMs);
@@ -694,6 +705,27 @@ public sealed class MockOpenAi : IDisposable
         context.Response.ContentType = "application/json";
         context.Response.ContentLength64 = bytes.Length;
         await context.Response.OutputStream.WriteAsync(bytes);
+        context.Response.Close();
+    }
+
+    private static async Task WriteSseCompletionAsync(HttpListenerContext context, IReadOnlyList<string> chunks, int chunkDelayMs)
+    {
+        context.Response.StatusCode = 200;
+        context.Response.ContentType = "text/event-stream; charset=utf-8";
+        context.Response.SendChunked = true;
+        foreach (var chunk in chunks)
+        {
+            var bytes = Encoding.UTF8.GetBytes($"data: {chunk}\n\n");
+            await context.Response.OutputStream.WriteAsync(bytes);
+            await context.Response.OutputStream.FlushAsync();
+            if (chunkDelayMs > 0)
+            {
+                await Task.Delay(chunkDelayMs);
+            }
+        }
+        var doneBytes = Encoding.UTF8.GetBytes("data: [DONE]\n\n");
+        await context.Response.OutputStream.WriteAsync(doneBytes);
+        await context.Response.OutputStream.FlushAsync();
         context.Response.Close();
     }
 

@@ -39,7 +39,7 @@ internal sealed class CommandFixture
     public static string Confirm(UnifiedMemoryEntry entry, string audience = "accept-group-audience")
         => $"//memory confirm {entry.FactId:N} {entry.Version} {entry.ConfirmationToken:N} allow-source {audience}";
 
-    public QqChatMessage Message(string text, UnifiedMemoryContext? context = null)
+    public InboundChatMessage Message(string text, UnifiedMemoryContext? context = null)
     {
         var ctx = context ?? Private;
         var reference = new MessageRef(ctx.Conversation, "synthetic-message");
@@ -49,7 +49,7 @@ internal sealed class CommandFixture
         return new(10001, true, 10002, 10003, "not authoritative", text, Clock.Now, false) { Envelope = envelope };
     }
 
-    public PlatformSourceLease Lease(QqChatMessage message, bool current = true)
+    public PlatformSourceLease Lease(InboundChatMessage message, bool current = true)
         => new(Source, Source, message.Envelope!.Origin, CancellationToken.None, () => current);
 
     public async Task<string> Run(string text, UnifiedMemoryContext? context = null)
@@ -89,9 +89,9 @@ internal sealed class ProbeClock : TimeProvider
 
 internal sealed class FakeSource : IPlatformSourceRouter, IPlatformSourceOwner
 {
-    public event Action<QqChatMessage>? MessageReceived { add { } remove { } }
-    public event Action<QqPokeEvent>? Poked { add { } remove { } }
-    public event Action<QqRecallEvent>? MessageRecalled { add { } remove { } }
+    public event Action<InboundChatMessage>? MessageReceived { add { } remove { } }
+    public event Action<ChannelPokeEvent>? Poked { add { } remove { } }
+    public event Action<ChannelRecallEvent>? MessageRecalled { add { } remove { } }
     public event Action<bool>? ConnectionChanged { add { } remove { } }
     public bool IsConnected => true;
     public long SelfId => 10001;
@@ -107,7 +107,7 @@ internal sealed class FakeSource : IPlatformSourceRouter, IPlatformSourceOwner
     public Task<bool> SendImageAsync(bool isGroup, long id, byte[] data, CancellationToken ct = default, long? replyToMessageId = null) => throw new NotSupportedException();
     public Task<(string? Text, long SenderId)> GetMessageInfoAsync(long messageId, CancellationToken ct = default) => throw new InvalidOperationException("no history reads");
     public Task<string?> GetGroupNameAsync(long groupId, CancellationToken ct = default) => throw new InvalidOperationException("no identity lookups");
-    public string? ConversationKey(QqChatMessage message, Func<string, bool> exists) => throw new NotSupportedException();
+    public string? ConversationKey(InboundChatMessage message, Func<string, bool> exists) => throw new NotSupportedException();
     public (bool IsGroup, long Id) CompatibilityTarget(string sourceKey)
     {
         if (!ConversationIdCodec.TryParse(sourceKey, out var conversation)) throw new InvalidOperationException("bad native route");

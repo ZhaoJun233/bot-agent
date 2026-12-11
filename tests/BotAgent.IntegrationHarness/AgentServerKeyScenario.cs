@@ -10,7 +10,7 @@ namespace BotAgent.IntegrationHarness;
 /// 面板上只有地址和模型，换网关就卡在「key 填哪儿」。
 ///
 /// 这个场景钉住五件事：
-///   ① 没配专用密钥时，agent 走**聊天那把**（回落到 QQCHAT_API_KEY）—— 记录改动前的既有语义；
+///   ① 没配专用密钥时，agent 走**聊天那把**（回落到 BOTAGENT_API_KEY）—— 记录改动前的既有语义；
 ///   ② 面板 POST agentServerKey 后：GET 只回「设没设 / 掩码 / 来源」，**绝不下发明文**；
 ///   ③ 下一轮 agent 请求真的带上面板那把 key（Authorization 头），不是只存起来摆着；
 ///   ④ 明文不落 settings 表（settings.json 那份会被人贴出来排障），只进 secrets 表；
@@ -48,27 +48,26 @@ public static partial class Program
 
         using var bot = StartBot(new Dictionary<string, string>
         {
-            ["QQCHAT_DATA_DIR"] = dataDir,
-            ["QQCHAT_API_KEY"] = chatKey,
-            ["QQCHAT_BASE_URL"] = chatAi.BaseUrl,
-            ["QQCHAT_MODEL"] = "mock-model",
-            ["QQCHAT_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["QQCHAT_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
-            ["QQCHAT_UIN"] = "10001",
-            ["QQCHAT_WHITELIST"] = groupId.ToString(),
-            ["QQCHAT_SPLIT_REPLIES"] = "0",
-            ["QQCHAT_STICKERS"] = "0",
-            ["QQCHAT_HEALTH_PORT"] = panelPort.ToString(),
-            ["QQCHAT_AGENT"] = "1",
-            ["QQCHAT_AGENT_USERS"] = "20003",
-            ["QQCHAT_AGENT_SERVER"] = "1",
-            ["QQCHAT_AGENT_TARGET"] = "server",
-            ["QQCHAT_AGENT_SERVER_WORKDIR"] = "/tmp",
-            ["QQCHAT_AGENT_SERVER_URL"] = agentAi.BaseUrl,
-            ["QQCHAT_AGENT_SERVER_MODEL"] = "custom-agent-model",
-            ["QQCHAT_AGENT_PROGRESS"] = "0",
+            ["BOTAGENT_DATA_DIR"] = dataDir,
+            ["BOTAGENT_API_KEY"] = chatKey,
+            ["BOTAGENT_BASE_URL"] = chatAi.BaseUrl,
+            ["BOTAGENT_MODEL"] = "mock-model",
+            ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{botWsPort}",
+            ["BOTAGENT_QQ_UIN"] = "10001",
+            ["BOTAGENT_WHITELIST"] = groupId.ToString(),
+            ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_STICKERS"] = "0",
+            ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
+            ["BOTAGENT_AGENT"] = "1",
+            ["BOTAGENT_AGENT_USERS"] = "20003",
+            ["BOTAGENT_AGENT_SERVER"] = "1",
+            ["BOTAGENT_AGENT_SERVER_WORKDIR"] = "/tmp",
+            ["BOTAGENT_AGENT_SERVER_URL"] = agentAi.BaseUrl,
+            ["BOTAGENT_AGENT_SERVER_MODEL"] = "custom-agent-model",
+            ["BOTAGENT_AGENT_PROGRESS"] = "0",
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
-            // 刻意**不设** QQCHAT_AGENT_SERVER_KEY：先验回落，再验面板覆盖
+            // 刻意**不设** BOTAGENT_AGENT_SERVER_KEY：先验回落，再验面板覆盖
         });
 
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
@@ -90,7 +89,7 @@ public static partial class Program
 
         // ── ① 基线：没配专用密钥 → 回落聊天那把 ──
         var fallbackAuth = await RunAgentTaskAsync(19101, "//先看一眼");
-        Check("★ 没配专用密钥时，agent 用聊天那把密钥（回落到 QQCHAT_API_KEY，既有语义不变）",
+        Check("★ 没配专用密钥时，agent 用聊天那把密钥（回落到 BOTAGENT_API_KEY，既有语义不变）",
             fallbackAuth == $"Bearer {chatKey}",
             $"Authorization={Redact(fallbackAuth)}");
 

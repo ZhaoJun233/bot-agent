@@ -32,13 +32,13 @@ public static class Program
         var fixtureDir = Path.Combine(repoRoot, "tests", "fixtures", "pipeline");
 
         // 隔离证据：另起一个临时目录，跑完之后它必须是空的（纯逻辑评测不该落任何文件）
-        var tempDir = Path.Combine(Path.GetTempPath(), "qqchat-eval-" + Guid.NewGuid().ToString("N")[..8]);
+        var tempDir = Path.Combine(Path.GetTempPath(), "botagent-eval-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(tempDir);
 
         // 把**运行数据目录**也指到这个临时目录，并关掉文件日志：
         // 判定链在畸形输出时会调 FileLog，不设这两个开关就会往仓库 runtime/（或环境里已有的
-        // QQCHAT_DATA_DIR —— 那可能就是线上目录）追加 WARN 行，隔离声明就成了假的（V3 §11.1）。
-        Environment.SetEnvironmentVariable("QQCHAT_DATA_DIR", tempDir);
+        // BOTAGENT_DATA_DIR —— 那可能就是线上目录）追加 WARN 行，隔离声明就成了假的（V3 §11.1）。
+        Environment.SetEnvironmentVariable("BOTAGENT_DATA_DIR", tempDir);
         BotAgent.Services.FileLog.WriteToFile = false;
 
         Console.WriteLine("Bot Agent · 隔离评测（确定性管线回归）");
@@ -98,13 +98,13 @@ public static class Program
             ("临时目录（= 本次运行数据目录）里新建的文件数", Directory.GetFileSystemEntries(tempDir).Length.ToString(CultureInfo.InvariantCulture)),
             ("是否使用真实密钥", "否（本工程不读任何密钥）"),
             ("是否连网", "否"),
-            ("是否写运行数据目录", "否（QQCHAT_DATA_DIR 指向临时目录，且文件日志已关闭）"),
+            ("是否写运行数据目录", "否（BOTAGENT_DATA_DIR 指向临时目录，且文件日志已关闭）"),
             // 产物落在本次运行的临时数据目录里（不是仓库里的 docs/engineering/eval-results ——
             // 那个目录已随 04cb018 删除，旧文案是过期残留，见 #126）。
-            ("唯一落盘物", "临时数据目录下的 eval-results/{results.json,results.csv,summary.md}（可用 QQCHAT_EVAL_OUTPUT_DIR 改写）"),
+            ("唯一落盘物", "临时数据目录下的 eval-results/{results.json,results.csv,summary.md}（可用 BOTAGENT_EVAL_OUTPUT_DIR 改写）"),
         };
 
-        var outputDir = Environment.GetEnvironmentVariable("QQCHAT_EVAL_OUTPUT_DIR") is { Length: > 0 } customOut
+        var outputDir = Environment.GetEnvironmentVariable("BOTAGENT_EVAL_OUTPUT_DIR") is { Length: > 0 } customOut
             ? customOut
             : Path.Combine(tempDir, "eval-results");
         Directory.CreateDirectory(outputDir);
