@@ -608,7 +608,8 @@ class TransitionTests(unittest.TestCase):
         with patch.object(Path, 'lstat', fake_lstat):
             with self.assertRaisesRegex(ValueError, 'Cross-device'):
                 pt.volume.checked_path(data, 'plugins/submount')
-            with self.assertRaisesRegex(ValueError, 'Cross-device'):
+            with (patch.object(pt.volume, 'owner', return_value=list(pt.volume.APP_ID)),
+                  self.assertRaisesRegex(ValueError, 'Cross-device')):
                 pt.volume.inventory(data, db, plugins, allow_root=True)
 
     def full_window(self, *, legacy_owner=False, official_stage=None, report=None, old_versions=None, switches=None,
@@ -677,9 +678,12 @@ class TransitionTests(unittest.TestCase):
         (config_dir / 'fixture').chmod(0o640)
         if os.name == 'posix':
             if os.geteuid() != 0:
-                # The privileged transition itself must refuse a volume not owned by UID 10001.
-                with self.assertRaisesRegex(ValueError, 'UID 10001'):
-                    pt.owner(db, True)
+                info = db.stat()
+                if (info.st_uid, info.st_gid) == pt.volume.APP_ID:
+                    self.assertEqual(pt.owner(db, True), list(pt.volume.APP_ID))
+                else:
+                    with self.assertRaisesRegex(ValueError, 'UID 10001'):
+                        pt.owner(db, True)
                 return
             if legacy_owner:
                 plugins.chmod(0o755)
