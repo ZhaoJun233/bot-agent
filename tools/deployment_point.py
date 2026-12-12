@@ -3,7 +3,7 @@ import contextlib
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import shutil
 import sqlite3
@@ -11,18 +11,32 @@ import stat
 import tarfile
 import tempfile
 
+import deployment_volume as volume
+from deployment_volume import DB_SUFFIXES, metadata, owner, plain, set_metadata
+
 
 APP_FILES = ('docker-compose.yml', '.env', 'Dockerfile.app', 'app.tar.gz')
 OFFICIAL = {'preset.feature.' + name for name in ('digest', 'documents', 'knowledge', 'music', 'personal-todo', 'poke',
             'profiles', 'scheduler', 'stickers', 'token-quota', 'vibes', 'voice', 'websearch')}
+# 宿主内置的 9 枚 system.* 系统包；启动时由 HostDistributionSync 覆盖刷新。
+BUILTIN_SYSTEM = frozenset({
+    'system.agent', 'system.conversation', 'system.health-reporting', 'system.mcp-tools',
+    'system.model-services', 'system.platform-feishu', 'system.platform-local',
+    'system.platform-qq-official', 'system.platform-qq-private',
+})
+# 宿主运行期在插件根目录创建的临时解压影子目录（PluginPackageService.cs），优雅停机时自动清理。
+RUNTIME_SHADOW_RE = re.compile(r'\.runtime-[0-9a-f]{32}')
 
 
 def digest(path):
+    checksum = hashlib.sha256()
     with path.open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            checksum.update(block)
+    return checksum.hexdigest()
 
 
-def vacuum_sqlite_snapshot(db_path, snapshot_path):
+def vacuum_sqlite_snapshot(db_path, snapshot_path, *, isolate=False):
     suffixes = ('-wal', '-shm', '-journal')
     def isolated():
         snapshot_path.unlink(missing_ok=True)
@@ -35,7 +49,7 @@ def vacuum_sqlite_snapshot(db_path, snapshot_path):
             with contextlib.closing(sqlite3.connect(copy)) as db:
                 db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
                 db.execute('VACUUM INTO ?', (str(snapshot_path),))
-    if any(Path(str(db_path) + s).is_file() for s in suffixes):
+    if isolate or any(Path(str(db_path) + s).is_file() for s in suffixes):
         isolated()
     else:
         snapshot_path.unlink(missing_ok=True)
@@ -93,19 +107,22 @@ def deployment_log_result(offsets, disabled):
     return {'logStatus': 'observed', 'newErrorLines': sum(counts)}
 
 
-def plain(path):
-    if path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction()):
-        raise ValueError('Linked deployment input')
-    mode = path.stat().st_mode
-    if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
-        raise ValueError('Unsupported deployment input')
+def _is_runtime_shadow_dir(root, path):
+    top = path.relative_to(root).parts[0]
+    if not RUNTIME_SHADOW_RE.fullmatch(top):
+        return False
+    shadow = root / top
+    plain(shadow)
+    return shadow.is_dir()
 
 
-def tree_hash(root):
+def tree_hash(root, *, ignore_runtime_shadows=False):
     plain(root)
     entries = []
     for file in sorted(root.rglob('*')):
         plain(file)
+        if ignore_runtime_shadows and _is_runtime_shadow_dir(root, file):
+            continue
         entries.append([file.relative_to(root).as_posix(), digest(file) if file.is_file() else None])
     return hashlib.sha256(json.dumps(entries, ensure_ascii=True).encode()).hexdigest()
 
@@ -135,6 +152,13 @@ def db_state(path, switches=False):
         if not isinstance(values, dict) or any(type(v) is not bool for v in values.values()):
             raise ValueError('Invalid plugin switch state')
         return version, hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
+
+
+def credential_counts(path):
+    with contextlib.closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        return list(db.execute('SELECT count(*), count(CASE WHEN secret_key_ref GLOB ? THEN 1 END), '
+                               'count(CASE WHEN secret_key_ref=? THEN 1 END), count(CASE WHEN secret_key_ref=? THEN 1 END) '
+                               'FROM model_providers', ('secret:*', 'env:QQCHAT_API_KEY', 'env:BOTAGENT_API_KEY')).fetchone())
 
 
 def official_state(root, version=None, *, staged=False):
@@ -168,15 +192,6 @@ def official_state(root, version=None, *, staged=False):
     return result
 
 
-def owner(path, require_app=False):
-    if os.name != 'posix':
-        return None
-    info = path.stat()
-    if require_app and info.st_uid != 10001:
-        raise ValueError('Runtime volume owner must be UID 10001')
-    return [info.st_uid, info.st_gid]
-
-
 def permissions(path, identity):
     if identity is None:
         if os.name == 'posix':
@@ -191,12 +206,21 @@ def permissions(path, identity):
         os.chmod(p, 0o700 if p.is_dir() else (0o600 | (stat.S_IMODE(p.stat().st_mode) & 0o100)))
 
 
-def extract_plugins(archive, destination):
-    with tarfile.open(archive, 'r') as tar:
+def extract_files(archive, destination):
+    with tarfile.open(archive, 'r:*') as tar:
         for entry in tar:
-            if not (entry.isdir() or entry.isreg()) or not (destination / entry.name).resolve().is_relative_to(destination.resolve()):
-                raise ValueError('Invalid plugin archive member')
-            tar.extract(entry, destination, filter='data')
+            name = PurePosixPath(entry.name)
+            if (not (entry.isdir() or entry.isreg()) or '..' in name.parts or name.is_absolute()
+                    or '\\' in entry.name or PureWindowsPath(entry.name).drive):
+                raise ValueError('Invalid deployment archive member')
+            target = destination / name
+            if entry.isdir():
+                target.mkdir(mode=0o700, parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                with tar.extractfile(entry) as source, target.open('xb') as dest:
+                    shutil.copyfileobj(source, dest)
+                os.chmod(target, 0o600 | (entry.mode & 0o100))
 
 
 class Exchange:
@@ -237,13 +261,17 @@ def read_record(directory, topology, image):
     record = json.loads((directory / 'deployment-target.json').read_text(encoding='utf-8'))
     if record.get('topology') != topology:
         raise ValueError('Rollback point belongs to a different deployment topology')
-    if (record.get('format') != 2 or record['image'] != image or record['stamp'] != directory.name.removeprefix('rollback-release-')
+    if (record.get('format') not in (2, 3) or record['image'] != image or record['stamp'] != directory.name.removeprefix('rollback-release-')
             or record['files'] != file_set(directory) or not record['files']['docker-compose.yml']
             or record['pluginsTar'] != digest(directory / 'plugins-before.tar')
             or (record['database'] is not None and record['database']['sha256'] != digest(directory / 'botagent.db'))):
         raise ValueError('Incomplete or altered rollback set')
     if record['web'] is not None and tree_hash(directory.parent / ('rollback-web-' + record['stamp']) / 'web') != record['web']:
         raise ValueError('Web rollback point mismatch')
+    if record['format'] == 3:
+        record['volume'] = read_volume(directory, record)
+    elif (directory / 'volume.json').exists() or (directory / 'sqlite-before').exists() or 'volumeSha256' in record:
+        raise ValueError('Incomplete transition recovery metadata')
     return record
 
 
@@ -261,18 +289,80 @@ def copy_file(source, path, mode=0o600):
     os.chmod(path, mode)
 
 
+def save_volume(directory, app, db, paths):
+    raw = directory / 'sqlite-before'
+    raw.mkdir(mode=0o700)
+    files = {}
+    for suffix in DB_SUFFIXES:
+        source = db.with_name(db.name + suffix)
+        if source.is_file():
+            dest = raw / source.name
+            copy_file(source, dest)
+            files[source.name] = digest(dest)
+            if files[source.name] != digest(source):
+                raise ValueError('Cold database files changed during capture')
+    config = {name: metadata(app / name) for name in APP_FILES if (app / name).is_file()}
+    path = directory / 'volume.json'
+    path.write_text(json.dumps(dict(paths=paths, sqlite=files, config=config), sort_keys=True), encoding='utf-8')
+    os.chmod(path, 0o600)
+    return digest(path)
+
+
+def read_volume(directory, record):
+    path = directory / 'volume.json'
+    plain(path)
+    if not record['transition'] or digest(path) != record['volumeSha256']:
+        raise ValueError('Altered runtime ownership manifest')
+    result = json.loads(path.read_text(encoding='utf-8'))
+    db, plugins = record['databasePath'], record['pluginsPath']
+    if db not in ('botagent.db', 'data/botagent.db') or Path(db).with_name('plugins').as_posix() != plugins:
+        raise ValueError('Invalid recovery volume layout')
+    raw = directory / 'sqlite-before'
+    plain(raw)
+    files = result['sqlite']
+    if ('botagent.db' not in files or not set(files) <= {'botagent.db' + s for s in DB_SUFFIXES}
+            or set(files) != {p.name for p in raw.iterdir()}):
+        raise ValueError('Incomplete cold database file set')
+    for name, sha in files.items():
+        plain(raw / name)
+        if digest(raw / name) != sha:
+            raise ValueError('Altered cold database bytes')
+    expected = {'.', Path(db).parent.as_posix(), plugins} | {(Path(db).parent / n).as_posix() for n in files}
+    with tarfile.open(directory / 'plugins-before.tar', 'r') as tar:
+        expected.update(plugins + '/' + entry.name for entry in tar)
+    paths = result['paths']
+    if not expected <= set(paths) <= expected | volume.external_paths(db):
+        raise ValueError('Incomplete runtime ownership paths')
+    for info in paths.values():
+        volume.validate_metadata(info, runtime=True)
+    if set(result['config']) != {name for name, sha in record['files'].items() if sha}:
+        raise ValueError('Incomplete configuration metadata')
+    for info in result['config'].values():
+        volume.validate_metadata(info)
+    return result
+
+
 def restore_files(directory, app, runtime, record, web_dir=None):
-    with Exchange() as change:
+    saved = record.get('volume') or (read_volume(directory, record) if record['format'] == 3 else None)
+    with Exchange() as change, contextlib.ExitStack() as undo_metadata:
         for name in APP_FILES:
-            src = directory / name
-            change.prepare(app / name, (lambda p, s=src: copy_file(s, p)) if record['files'][name] else None)
+            def restore_app(path, name=name):
+                copy_file(directory / name, path)
+                if saved:
+                    set_metadata(path, saved['config'][name])
+            change.prepare(app / name, restore_app if record['files'][name] else None)
         plugins = runtime_path(runtime, record['pluginsPath'], ('plugins', 'data/plugins'))
         def unpack(path):
             path.mkdir()
-            extract_plugins(directory / 'plugins-before.tar', path)
-            permissions(path, record['pluginOwner'])
+            extract_files(directory / 'plugins-before.tar', path)
             if tree_hash(path) != record['pluginsTree']:
                 raise ValueError('Restored plugin tree differs from snapshot')
+            if saved:
+                for item in [*sorted(path.rglob('*'), reverse=True), path]:
+                    key = (Path(record['pluginsPath']) / item.relative_to(path)).as_posix()
+                    set_metadata(item, saved['paths'][key])
+            else:
+                permissions(path, record['pluginOwner'])
         change.prepare(plugins, unpack if record['pluginsExisted'] else None)
         db = record['database']
         target = runtime_path(runtime, record['databasePath'], ('botagent.db', 'data/botagent.db'))
@@ -281,11 +371,28 @@ def restore_files(directory, app, runtime, record, web_dir=None):
             permissions(path, db['owner'])
             if db_state(path, record['transition']) != (db['version'], db['switches']):
                 raise ValueError('Restored database generation or switches differ')
-        for suffix in ('-wal', '-shm', '-journal'):
-            change.prepare(Path(str(target) + suffix))
-        change.prepare(target, restore_db if db else None)
+        for suffix in DB_SUFFIXES:
+            dst = target.with_name(target.name + suffix)
+            if saved:
+                def restore_exact(p, name=dst.name, key=record['databasePath'] + suffix):
+                    copy_file(directory / 'sqlite-before' / name, p)
+                    if digest(p) != saved['sqlite'][name]:
+                        raise ValueError('Restored SQLite bytes differ')
+                    set_metadata(p, saved['paths'][key])
+                change.prepare(dst, restore_exact if dst.name in saved['sqlite'] else None)
+            else:
+                change.prepare(dst, restore_db if db and not suffix else None)
         if web_dir is not None:
             if record['web'] is None:
                 raise ValueError('Missing bound web rollback point')
             change.prepare(web_dir, lambda p: shutil.copytree(directory.parent / ('rollback-web-' + record['stamp']) / 'web', p))
+        if saved:
+            for name in sorted(volume.external_paths(record['databasePath']) & saved['paths'].keys()):
+                # 候选运行期可能轮转删除既有 botagent.log，回滚时缺失则跳过；若为悬空符号链接仍由 lexists 拦入 checked_path。
+                if name.endswith('/botagent.log') and not os.path.lexists(runtime / name):
+                    continue
+                path = volume.checked_path(runtime, name)
+                undo_metadata.callback(set_metadata, path, metadata(path, runtime=True, allow_root=True))
+                set_metadata(path, saved['paths'][name])
         change.install()
+        undo_metadata.pop_all()

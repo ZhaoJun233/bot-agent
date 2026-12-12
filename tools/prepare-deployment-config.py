@@ -29,7 +29,7 @@ def prepare(source, dest, service):
         raise ValueError('Unknown or conflicting environment keys')
     text = (source / 'docker-compose.yml').read_text(encoding='utf-8')
     node = field(field(field(yaml.compose(text, Loader=yaml.SafeLoader), 'services'), service), 'environment')
-    if not isinstance(node, yaml.MappingNode):
+    if not isinstance(node, yaml.MappingNode) or node.flow_style:
         raise ValueError('Prepare an explicit application environment mapping')
     edits, seen = [], set()
     for key, value in node.value:
@@ -38,6 +38,9 @@ def prepare(source, dest, service):
         name = key.value
         if name.upper() in migration.DEAD_ENV_VARS:
             first, last = text.rfind('\n', 0, key.start_mark.index) + 1, text.find('\n', value.end_mark.index)
+            if (text[first:key.start_mark.index].strip() or value.start_mark.index < key.end_mark.index
+                    or value.end_mark.line != key.start_mark.line):
+                raise ValueError('Retired application key must occupy its own explicit line')
             edits.append((first, len(text) if last < 0 else last + 1, ''))
             continue
         target = migration.resolve_legacy_key(name)
@@ -64,6 +67,9 @@ def prepare(source, dest, service):
                       (value.start_mark.index, value.end_mark.index, json.dumps(fallback, ensure_ascii=False))])
     for start, end, replacement in sorted(edits, reverse=True):
         text = text[:start] + replacement + text[end:]
+    remaining = field(field(field(yaml.compose(text, Loader=yaml.SafeLoader), 'services'), service), 'environment')
+    if any(re.search(r'\$\{?QQCHAT_', value.value, re.IGNORECASE) for _, value in remaining.value):
+        raise ValueError('Staged application still references a retired environment input')
     dest.mkdir(mode=0o700)
     for name, content in (('.env', env['newText']), ('docker-compose.yml', text)):
         with os.fdopen(os.open(dest / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'w', encoding='utf-8', newline='') as stream:

@@ -220,6 +220,10 @@ DEAD_ENV_VARS: frozenset[str] = frozenset({
     "QQCHAT_TLS_KEY",
     "AGENT_TARGET",
     "QQCHAT_AGENT_TARGET",
+    "QQCHAT_AGENT_HOST",
+    "QQCHAT_AGENT_MODEL",
+    "QQCHAT_AGENT_TIMEOUT",
+    "QQCHAT_AGENT_WORKDIR",
 })
 
 # Q8: Ecosystem variables intentionally preserved as-is
@@ -365,6 +369,9 @@ def _plan_env_transform(
         body, eol = _split_line_and_eol(raw_line)
         match = _ASSIGNMENT_RE.match(body)
         if not match:
+            bare = re.match(r'^\s*(?:export\s+)?(QQCHAT_\w+)\b', body, re.IGNORECASE)
+            if bare:
+                unknown_legacy_keys.append({'key': bare[1], 'line': idx})
             continue
         prefix, key, rhs_with_eq = match.group(1), match.group(2), match.group(3)
         entry = _ParsedAssignment(

@@ -68,6 +68,9 @@ internal static class RetiredNaming
             && Forbidden.IsMatch("qqchat.db-wal") && !Forbidden.IsMatch("BOTAGENT_QQ_ONEBOT_TOKEN"), null);
         check("naming scan: retired settings cannot reappear with the new prefix", Forbidden.IsMatch("BOTAGENT_TLS_KEY")
             && Forbidden.IsMatch("DISABLE_PANEL_AUTH") && !Forbidden.IsMatch("SYNTHETIC_TLS_KEY_COUNT"), null);
+        check("naming scan: retired agent connection settings require exact offline evidence",
+            new[] { "QQCHAT_AGENT_HOST", "QQCHAT_AGENT_MODEL", "QQCHAT_AGENT_TIMEOUT", "QQCHAT_AGENT_WORKDIR" }.All(Forbidden.IsMatch)
+            && !Forbidden.IsMatch("BOTAGENT_AGENT_SERVER_MODEL"), null);
         check("naming scan: retired deployment directories, identifiers, image tags and networks are forbidden",
             new[] { "/opt/qqchat", "/host/qqchat", "-p qqchat", "qqchat-bot", "qqchat-napcat", "qqchat-agent:prev", "qqchat6-net", "qqchat_default" }.All(Forbidden.IsMatch)
             && !Forbidden.IsMatch("botagent-agent:prev IChatChannelSource QQBot"), null);

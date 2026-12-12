@@ -12,7 +12,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tarfile
 import time
 from typing import NamedTuple
 import urllib.error
@@ -154,12 +153,16 @@ class Topology(NamedTuple):
         after = new['services'][self.service].pop('environment', {})
         if old != new:
             raise ValueError('Transition changed fields outside the application environment')
+        expected_keys = set()
         for key, value in before.items():
             if key.upper() in migration.DEAD_ENV_VARS:
                 continue
             name = migration.resolve_legacy_key(key) or key
+            expected_keys.add(name)
             if name not in after or (value not in ('', None) and after[name] != value):
                 raise ValueError('Transition lost or changed an effective application setting')
+        if set(after) != expected_keys:
+            raise ValueError('Transition introduced an unexpected application setting')
         text = (stage / '.env').read_text(encoding='utf-8-sig')
         plan = migration._plan_env_transform(text)
         if not plan['ok'] or plan['changed']:
@@ -309,8 +312,7 @@ def deploy_web_stage(
         if stage_dir.exists():
             shutil.rmtree(stage_dir)
         stage_dir.mkdir(parents=True, exist_ok=True)
-        with tarfile.open(web_tar, 'r:gz') as tar:
-            tar.extractall(stage_dir, filter='data')
+        point.extract_files(web_tar, stage_dir)
         for root, dirs, files in os.walk(stage_dir):
             os.chmod(root, 0o755)
             for d in dirs:
@@ -399,6 +401,16 @@ def find_sqlite_db(runtime_root: Path) -> Path | None:
 def require_transition_for_old_db(database):
     if database and point.db_state(database)[0] == 19:
         raise ValueError('Schema 19 cutover requires an explicit complete transition stage')
+
+
+def transition_paths(runtime):
+    databases = [runtime / name for name in ('botagent.db', 'data/botagent.db') if os.path.lexists(runtime / name)]
+    plugins = [runtime / name for name in ('plugins', 'data/plugins') if os.path.lexists(runtime / name)]
+    if len(databases) != 1 or len(plugins) != 1 or databases[0].parent != plugins[0].parent:
+        raise ValueError('Transition requires a single matching active database and plugin directory')
+    db = point.volume.checked_path(runtime, databases[0].relative_to(runtime))
+    packages = point.volume.checked_path(runtime, plugins[0].relative_to(runtime))
+    return db, packages, '/data/' + packages.relative_to(runtime).as_posix()
 
 
 def rollback_inputs(target: Topology, rollback_dir: Path, networks: list[str]) -> tuple[str, str, dict]:
@@ -568,6 +580,84 @@ def wait_backend_ready(
     raise RuntimeError(f'Backend readiness timeout: {last_reason}')
 
 
+def _parse_plugin_preflight_entries(stdout: str, *, expected_compatible: bool) -> tuple[dict[str, dict[str, object]], int]:
+    """严格解析 --check-plugin-state 的 JSON 报告；任何畸形、缺字段或重复 ID 均抛出 ValueError。"""
+    try:
+        report = json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        raise ValueError('Malformed plugin-state preflight report') from exc
+    if not isinstance(report, dict) or report.get('compatible') is not expected_compatible:
+        raise ValueError('Unexpected plugin-state preflight compatibility flag')
+    reader_ver = report.get('candidateReaderVersion')
+    if type(reader_ver) is not int or reader_ver < 1:
+        raise ValueError('Invalid candidateReaderVersion in plugin-state preflight report')
+    entries = report.get('entries')
+    if not isinstance(entries, list) or not entries:
+        raise ValueError('Empty or invalid entries in plugin-state preflight report')
+    by_id: dict[str, dict[str, object]] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ValueError('Invalid entry in plugin-state preflight report')
+        plugin_id = entry.get('id')
+        if not isinstance(plugin_id, str) or not plugin_id or plugin_id in by_id:
+            raise ValueError('Duplicate or invalid plugin id in preflight report')
+        if type(entry.get('compatible')) is not bool:
+            raise ValueError('Invalid compatible flag in preflight report')
+        if expected_compatible and entry['compatible'] is not True:
+            raise ValueError('Inconsistent compatible entry in preflight report')
+        by_id[plugin_id] = entry
+    return by_id, reader_ver
+
+
+def _verify_transition_candidate_preflight(
+    preflight_res: subprocess.CompletedProcess[str],
+    verify_res: subprocess.CompletedProcess[str],
+    plugins_dir: Path,
+) -> None:
+    """过渡模式候选插件预检校验：仅豁免旧宿主已验过的内置 system.* 因历史契约哈希报 plugin_metadata_unreadable。"""
+    if verify_res.returncode == 0:
+        return
+    if verify_res.returncode != 3:
+        raise RuntimeError('Candidate reader rejected staged plugins')
+    try:
+        old_entries, _ = _parse_plugin_preflight_entries(preflight_res.stdout, expected_compatible=True)
+        cand_entries, cand_reader_ver = _parse_plugin_preflight_entries(verify_res.stdout, expected_compatible=False)
+    except ValueError:
+        raise RuntimeError('Candidate reader rejected staged plugins') from None
+
+    # 候选与旧宿主报告均必须完整覆盖磁盘上所有非隐藏插件目录（含全部 13 枚官方插件与任意第三方插件）。
+    disk_ids = {p.name for p in plugins_dir.iterdir() if p.is_dir() and not p.name.startswith('.')}
+    if set(cand_entries) != disk_ids or set(old_entries) != disk_ids or not (point.OFFICIAL <= set(cand_entries)):
+        raise RuntimeError('Candidate reader rejected staged plugins')
+
+    incompatible = [entry for entry in cand_entries.values() if entry['compatible'] is False]
+    if not incompatible:
+        raise RuntimeError('Candidate reader rejected staged plugins')
+
+    for plugin_id, entry in cand_entries.items():
+        if entry['compatible'] is True:
+            allowed_codes = ('readable',) if plugin_id in point.OFFICIAL else ('readable', 'no_state')
+            if entry.get('code') not in allowed_codes:
+                raise RuntimeError('Candidate reader rejected staged plugins')
+            continue
+        if plugin_id not in point.BUILTIN_SYSTEM or entry.get('code') != 'plugin_metadata_unreadable':
+            raise RuntimeError('Candidate reader rejected staged plugins')
+        old_entry = old_entries.get(plugin_id)
+        if old_entry is None or old_entry.get('compatible') is not True or old_entry.get('code') != 'readable':
+            raise RuntimeError('Candidate reader rejected staged plugins')
+        cand_fp = entry.get('fingerprint')
+        if (not isinstance(cand_fp, str) or not re.fullmatch(r'sha256:[0-9a-f]{64}', cand_fp)
+                or old_entry.get('fingerprint') != cand_fp):
+            raise RuntimeError('Candidate reader rejected staged plugins')
+        recovery = entry.get('recovery')
+        if (not isinstance(recovery, dict) or recovery.get('id') != plugin_id
+                or type(recovery.get('formatVersion')) is not int or recovery['formatVersion'] < 1
+                or recovery.get('pending') is not None or recovery.get('pendingUninstall') is not False
+                or type(recovery.get('minimumReaderVersion')) is not int
+                or not (1 <= recovery['minimumReaderVersion'] <= cand_reader_ver)):
+            raise RuntimeError('Candidate reader rejected staged plugins')
+
+
 def deploy_backend_stage(
     target: Topology,
     app_tar: Path,
@@ -583,7 +673,10 @@ def deploy_backend_stage(
     stage: Path | None = None,
     web_dir: Path | None = None,
     adopt_web=None,
+    *, migrate_root_owner=False,
 ) -> dict[str, object]:
+    if migrate_root_owner and not stage:
+        raise ValueError('Owner migration requires an explicit complete transition stage')
     current_image = container_image_id(target.app)
     prior_networks = container_networks(target.app)
 
@@ -623,8 +716,11 @@ def deploy_backend_stage(
         os.chmod(preflight_dir / 'candidate.dll', 0o644)
 
         runtime_root = resolve_runtime_root(app_dir, data_dir)
-        plugins_dir, container_plugins_dir = resolve_plugins_paths(runtime_root)
-        live_db = find_sqlite_db(runtime_root)
+        if stage:
+            live_db, plugins_dir, container_plugins_dir = transition_paths(runtime_root)
+        else:
+            plugins_dir, container_plugins_dir = resolve_plugins_paths(runtime_root)
+            live_db = find_sqlite_db(runtime_root)
         config_before = point.file_set(app_dir)
         saved_web = app_dir / f'rollback-web-{stamp}' / 'web'
         saved_web_hash = point.tree_hash(saved_web) if saved_web.is_dir() else None
@@ -636,12 +732,14 @@ def deploy_backend_stage(
                 raise ValueError('Transition requires complete old application, database, web and protected identities')
             point.plain(stage)
             target.check_running_environment(app_dir, runtime_root)
+            point.volume.inventory(runtime_root, live_db, plugins_dir, allow_root=migrate_root_owner)
             cold_inputs = point.tree_hash(stage)
             settings = target.transition(app_dir, stage)
             staged = point.official_state(stage / 'plugins', expected_version, staged=True)
             old_plugins = point.official_state(plugins_dir)
-            old_tree = point.tree_hash(plugins_dir)
+            old_tree = point.tree_hash(plugins_dir, ignore_runtime_shadows=True)
             old_db_state = point.db_state(live_db, True)
+            old_credentials = point.credential_counts(live_db)
             if old_db_state[0] != 19:
                 raise ValueError('Transition source must still be schema 19')
             old_version = wait_backend_ready(target, napcat_before, health_url, '', timeout_sec, False)['version']
@@ -665,18 +763,23 @@ def deploy_backend_stage(
                 or container_networks(target.app) != prior_networks or container_identity(target.napcat) != napcat_before
                 or point.model_digest(target.model(app_dir, historical=True)) != model_sha):
             raise RuntimeError('Source configuration changed before snapshot')
-        if stage and (point.tree_hash(stage) != cold_inputs or point.tree_hash(plugins_dir) != old_tree
-                      or point.official_state(plugins_dir) != old_plugins or point.db_state(live_db, True) != old_db_state
+        if stage and (point.tree_hash(stage) != cold_inputs
+                      or point.tree_hash(plugins_dir, ignore_runtime_shadows=True) != old_tree
+                      or point.official_state(plugins_dir) != old_plugins
                       or point.tree_hash(web_dir) != saved_web_hash):
             raise RuntimeError('Transition input changed before snapshot')
         db_info = None
+        if stage:
+            paths = point.volume.inventory(runtime_root, live_db, plugins_dir, allow_root=migrate_root_owner)
+            volume_sha = point.save_volume(rollback_dir, app_dir, live_db, paths)
         if live_db:
-            user_version = vacuum_sqlite_snapshot(live_db, rollback_dir / 'botagent.db')
-            state = point.db_state(rollback_dir / 'botagent.db', bool(stage))
-            if stage and state != old_db_state:
+            snapshot = rollback_dir / 'botagent.db'
+            source = rollback_dir / 'sqlite-before' / live_db.name if stage else live_db
+            user_version = vacuum_sqlite_snapshot(source, snapshot, isolate=bool(stage))
+            state = point.db_state(snapshot, bool(stage))
+            if stage and (state != old_db_state or point.credential_counts(snapshot) != old_credentials):
                 raise RuntimeError('Cold database did not match the source metadata')
-            db_info = dict(version=user_version, switches=state[1], sha256=sha256_file(rollback_dir / 'botagent.db'),
-                           owner=point.owner(live_db, bool(stage)))
+            db_info = dict(version=user_version, switches=state[1], sha256=sha256_file(snapshot), owner=point.owner(live_db))
         plugin_manifests = archive_plugins_dir(plugins_dir, rollback_dir / 'plugins-before.tar')
         for name, sha in config_before.items():
             if sha:
@@ -687,9 +790,11 @@ def deploy_backend_stage(
                       databasePath=db_dest.relative_to(runtime_root).as_posix(), pluginsPath=plugins_dir.relative_to(runtime_root).as_posix(),
                       pluginsTar=sha256_file(rollback_dir / 'plugins-before.tar'), pluginsExisted=plugins_dir.is_dir(),
                       pluginsTree=point.tree_hash(plugins_dir) if plugins_dir.is_dir() else None,
-                      pluginOwner=point.owner(plugins_dir, bool(stage)) if plugins_dir.is_dir() else None, web=saved_web_hash,
+                      pluginOwner=point.owner(plugins_dir) if plugins_dir.is_dir() else None, web=saved_web_hash,
                       runtime=str(runtime_root.resolve()), webRoot=str(web_dir.resolve()) if web_dir else None, protected=napcat_before,
                       modelSha=model_sha)
+        if stage:
+            record.update(format=3, volumeSha256=volume_sha)
         (rollback_dir / 'deployment-target.json').write_text(json.dumps(record), encoding='utf-8')
         rollback_inputs(target, rollback_dir, prior_networks)
         if stage:
@@ -701,7 +806,8 @@ def deploy_backend_stage(
                     for plugin, (rel, _) in staged.items():
                         for part in ('installed.json', rel):
                             shutil.copyfile(stage / 'plugins' / plugin / part, dest / plugin / part)
-                    point.permissions(dest, record['pluginOwner'])
+                    if os.name == 'posix':
+                        point.permissions(dest, list(point.volume.APP_ID))
                     if point.official_state(dest, expected_version) != staged:
                         raise ValueError('Staged plugin generation drifted')
                 exchange.prepare(plugins_dir, stage_packages)
@@ -710,11 +816,16 @@ def deploy_backend_stage(
                 adopted = True
                 exchange.install()
             target.check_target(app_dir)
+            point.volume.adopt_external(runtime_root, paths, record['databasePath'])
+            point.volume.verify_access(runtime_root, record['databasePath'], record['pluginsPath'], paths)
 
+        # Both readers open the adopted private tree without capabilities, including an older image that defaults to root.
+        reader_user = ['--user', '10001:10001'] if stage else []
         preflight_res = docker(
             [
                 'run',
                 '--rm',
+                *reader_user,
                 '--network',
                 'none',
                 '--read-only',
@@ -740,12 +851,11 @@ def deploy_backend_stage(
         if preflight_res.returncode != 0:
             raise RuntimeError(f'Offline plugin-state preflight rejected candidate (rc={preflight_res.returncode})')
         if stage:
-            verify = docker(['run', '--rm', '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt',
+            verify = docker(['run', '--rm', *reader_user, '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt',
                              'no-new-privileges', '--volumes-from', target.app + ':ro', '--entrypoint', 'dotnet', candidate_image,
                              '/app/BotAgent.Headless.dll', '--check-plugin-state', container_plugins_dir,
                              '--candidate', '/app/BotAgent.Headless.dll'], timeout=60)
-            if verify.returncode:
-                raise RuntimeError('Candidate reader rejected staged plugins')
+            _verify_transition_candidate_preflight(preflight_res, verify, plugins_dir)
 
         adopted = True
         shutil.copyfile(app_tar, app_dir / 'app.tar.gz')
@@ -764,6 +874,10 @@ def deploy_backend_stage(
             raise RuntimeError(f'Running image mismatch: expected {candidate_image}, got {running_image}')
         if stage and (point.db_state(live_db, True) != (20, db_info['switches']) or point.official_state(plugins_dir, expected_version) != staged):
             raise RuntimeError('Adopted database, switches or plugin generation mismatch')
+        if stage:
+            total, secrets, legacy, canonical = old_credentials
+            if point.credential_counts(live_db) != [total, secrets, 0, canonical + legacy]:
+                raise RuntimeError('Provider credential reference counts changed unexpectedly')
         logs = deployment_log_result(offsets, settings.get('BOTAGENT_LOG_FILE') == '0')
         if stage and (logs['newErrorLines'] != 0 or not adopt_web):
             raise RuntimeError('Cross-version deployment requires verified logs and web')
@@ -817,6 +931,7 @@ def main(argv: list[str] | None = None) -> int:
         if cmd_name == 'deploy':
             p.add_argument('--bundle-dir', required=True)
             p.add_argument('--transition-dir', type=Path, help='Separate prepared .env, application Compose and compatible official plugin set')
+            p.add_argument('--migrate-root-owner', action='store_true', help='Allow a stopped transition volume owned by 0:0 to move to 10001:10001')
             p.add_argument('--expected-version', default='')
             p.add_argument('--min-free-mb', type=int, default=1024)
             p.add_argument('--keep-rollbacks', type=int, default=5)
@@ -850,9 +965,11 @@ def main(argv: list[str] | None = None) -> int:
     target = Topology(args.app_container, args.napcat_container, args.compose_project, args.compose_service, args.image_repository)
     target.validate()
     stage = getattr(args, 'transition_dir', None)
+    if getattr(args, 'migrate_root_owner', False) and not stage:
+        raise ValueError('Owner migration requires an explicit complete transition stage')
     if stage:
         stage = stage.resolve(strict=True)
-        if (args.scope != 'all' or args.allow_unready or args.allow_missing_napcat or not args.expected_version
+        if (args.scope != 'all' or args.allow_unready or args.allow_missing_napcat or args.expected_version != '0.1.0'
                 or any(stage.is_relative_to(p.resolve()) or p.resolve().is_relative_to(stage) for p in (app_dir, data_dir, web_dir))):
             raise ValueError('Transition stage must be separate, with all components and safety gates enabled')
     napcat_before = container_identity(target.napcat)
@@ -948,7 +1065,7 @@ def main(argv: list[str] | None = None) -> int:
             backend_result = deploy_backend_stage(target, app_tar, dockerfile_src, app_dir, data_dir, stamp,
                                                   napcat_before, args.health_url, args.expected_version.strip(),
                                                   args.timeout_sec, args.allow_unready, stage, web_dir if stage else None,
-                                                  publish_web if stage else None)
+                                                  publish_web if stage else None, migrate_root_owner=args.migrate_root_owner)
         except Exception:
             if web_backup_dir and web_backup_dir.is_dir():
                 restore_web_backup(web_backup_dir, web_dir)

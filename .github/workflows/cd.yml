@@ -166,7 +166,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY"
           mkdir -p "$OUT/tools"
           cp tools/deploy-remote.py "$OUT/tools/deploy-remote.py"
-          cp tools/deployment_point.py tools/migrate-env-to-botagent.py "$OUT/tools/"
+          cp tools/deployment_point.py tools/deployment_volume.py tools/migrate-env-to-botagent.py "$OUT/tools/"
           cp tools/verify-web-deploy.sh "$OUT/tools/verify-web-deploy.sh"
           chmod +x "$OUT/tools/deploy-remote.py" "$OUT/tools/verify-web-deploy.sh"
       - name: Read bundle metadata
@@ -464,7 +464,7 @@ jobs:
             --compose-project "${DEPLOY_COMPOSE_PROJECT:-botagent}" --compose-service "${DEPLOY_COMPOSE_SERVICE:-botagent}"
             --image-repository "${DEPLOY_IMAGE_REPOSITORY:-botagent-agent}" --public-log-safe --receipt-out "$REMOTE_TMP/receipt.json")
           if [ "$CD_ACTION" = "rollback" ]; then
-            scp "${SCP_OPTS[@]}" tools/deploy-remote.py tools/deployment_point.py "${REMOTE_TARGET}:${REMOTE_TMP}/"
+            scp "${SCP_OPTS[@]}" tools/deploy-remote.py tools/deployment_point.py tools/deployment_volume.py "${REMOTE_TARGET}:${REMOTE_TMP}/"
             remote_args+=(--stamp "$CD_ROLLBACK_STAMP")
           else
             (cd "$RUNNER_TEMP/bundle/assets" && sha256sum -c SHA256SUMS.txt)

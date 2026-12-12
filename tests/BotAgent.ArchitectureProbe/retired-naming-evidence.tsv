@@ -12,7 +12,7 @@ src/BotAgent.Headless/Host/StartupLegacyNamingGuard.cs	89E35777124F2A134D7B8D79E
 src/BotAgent.Headless/Services/LogRotation.cs	53F2D3C7A92931DD8D5916998BC42FA492A8BA1F8C36DBCDF1852BE5FA443857	Q8: rotate or sweep expired historical archives only.
 src/BotAgent.Storage/AppDatabase.cs	55DCFBB9C652BB560B96728C0F84A354F82124A8C7766A76E907E298B1EEB647	Q8: sweep historical daily backups only.
 src/BotAgent.Storage/Schema/host.naming.19-20.up.sql	4D8D8C86B65BB094D960C2204881F83DD4964376589F55D7487D025623961ED0	Only the source predicate of the v20 migration.
-tests/BotAgent.ArchitectureProbe/RetiredNaming.cs	D8069A900CA91C3F460EAA854132764A2671D9B8657B01C2A48803D2F7E9B05F	Scanner definition and independent negative-control inputs.
+tests/BotAgent.ArchitectureProbe/RetiredNaming.cs	BC1D3B2E991AAE99FA6541ED916568BC81EADCDE7624820F391E4E1EA0740BCF	Scanner definition and independent negative-control inputs.
 tests/BotAgent.ChaosFaultProbe/Program.cs	10497B3172D5C090514BE5DF449DB53C68DC9FE9A9BD4F43B99F02109B5FAE89	Old database path must be blocked by DLP.
 tests/BotAgent.IntegrationHarness/Program.cs	310DE5F382AB59C85CB085C5809666AEDFE4E33650EDC8D33BB00BE6D2796B88	Strip inherited credentials from synthetic children.
 tests/BotAgent.IntegrationHarness/UnifiedMemoryScenarioFixture.cs	5E89E27F93EABC5ADD0F8B963CD7BE5707A8C4C5E9A335213CFBFECE545D1A5D	Strip inherited credentials from synthetic children.
@@ -30,8 +30,9 @@ tests/BotAgent.ReviewRemediationProbe/WhitelistMigrationTests.cs	5E89E27F93EABC5
 tests/BotAgent.SafetyProbe/Program.cs	918473328EEAFE3084D7EC0871B7A070D851A07E87FD2DC5B6626BD9119B9280	Old log path must be blocked by DLP.
 tests/BotAgent.SafetyProbe/Program.ActionNarration.cs	D2C4442EBFF9BA8A1E046B41E170190B96F355E3605005A8B3AA7DA41596981A	Negative DLP samples: reject disclosure of the former host path.
 tests/BotAgent.ServerFilesProbe/test_cd_pipeline.py	1A8C6F8FA2AE0658918CB09D2BDD2D37C4AA47B4323BD9AA13991C3FD4B6A6B7	An orphaned retired database must never be selected for a snapshot.
-tests/BotAgent.ServerFilesProbe/test_deployment_transition.py	ECB9D90A914AC9D012B30D1DAF6F0C2F3FA8BB232B644F0D51D6A85D58E5CC41	Retired inputs in synthetic old deployment and wrong-key controls.
+tests/BotAgent.ServerFilesProbe/test_deployment_transition.py	D5BE2212C907718AEF718BB3E233C7C5C2BFC1C1954CC2819F4024335B9CE0BF	Retired inputs in synthetic old deployment and wrong-key controls.
 tests/BotAgent.ServerFilesProbe/test_migrate_env_to_botagent.py	987DE15CF90347CCEF3AFD8032D78A137721D58518FECFDEB7E61FFE841E1B03	Negative inputs and conversion expectations for the offline preflight.
 tools/deploy-remote.py	47A8CA4D3C2FC117871C0B9C64FEACEEB77AAC87CEB4A72ECF7E5A56BACEEC44	Reject retired rendered keys and prove original environment and runtime mount identity.
-tools/migrate-env-to-botagent.py	849EB75E624984B74F3DE1A3ED51A5D03BFD572CE6FCAB880D9D6FC39318DFD1	ADR-0017 offline-only conversion and preflight inputs; not a runtime alias.
-tools/prepare-deployment-config.py	DCA141380A64A4FE68F850AA896F54264CE75DD289B3317A01A71EB5E381AEBB	Reject unknown retired keys and interpolation sources in staged application configuration.
+tools/deployment_point.py	950A2328D9815A7C2FF468472581D93948F87858362A6AD50FEA2686F7E2C770	Count exact historical and canonical provider references in a read-only transition check.
+tools/migrate-env-to-botagent.py	88268A32BA827CFDBC67580C1C719EDEE83C99B52A727AE34911B8905D33E676	ADR-0017 offline-only conversion and preflight inputs; not a runtime alias.
+tools/prepare-deployment-config.py	259B59420AC60809ADC1AD48FB5B40F3D2DFECD15322E5A482DADE02DC74138D	Reject unknown retired keys and interpolation sources in staged application configuration.
