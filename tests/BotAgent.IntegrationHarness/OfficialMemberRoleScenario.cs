@@ -60,16 +60,28 @@ public static partial class Program
         var afterRemoval = await Push("s68-after-removal", "member", member: "S68_OBSERVER");
         Check("S68 member removal revokes prior sender context", !afterRemoval.Contains("近期官方群角色"));
         Check("S68 official roles never trigger OneBot member lookup", protocol.MemberInfoHits == 0);
-        await bot.StopAsync();
-        // The host is killed, so SQLite may need to recover its WAL before this read.
+        // Receiving a request at the mock does not imply that the host finished the turn.
+        Check("S68 host finishes all six deliveries", await WaitUntilAsync(() =>
+            bot.OutputLines.Count(line => line.Contains("[delivery] outcome=replied ", StringComparison.Ordinal)) == 6,
+            TimeSpan.FromSeconds(5)));
+        // A live reader across the kill could checkpoint the WAL on close and hide a recovery failure.
+        await bot.StopAsync(requireRunning: true);
+        Check("S68 host exited before persistence check", bot.HasExited);
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = Path.Combine(directory, "data", "botagent.db"),
             Mode = SqliteOpenMode.ReadWrite,
             Pooling = false,
         }.ToString());
-        await connection.OpenAsync(cts.Token);
-        using var count = connection.CreateCommand(); count.CommandText = "SELECT COUNT(*) FROM member_roles";
-        Check("S68 official role evidence never enters persistent private role table", Convert.ToInt64(await count.ExecuteScalarAsync(cts.Token)) == 0);
+        try
+        {
+            await connection.OpenAsync(cts.Token);
+            using var count = connection.CreateCommand(); count.CommandText = "SELECT COUNT(*) FROM member_roles";
+            Check("S68 official role evidence never enters persistent private role table", await count.ExecuteScalarAsync(cts.Token) is 0L);
+        }
+        catch (SqliteException error)
+        {
+            throw new InvalidOperationException($"S68 post-crash role check sqlite={error.SqliteErrorCode} extended={error.SqliteExtendedErrorCode}", error);
+        }
     }
 }

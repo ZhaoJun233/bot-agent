@@ -2563,39 +2563,21 @@ public static partial class Program
             }
         }
 
-        /// <summary>优雅停止（模拟 docker stop：发 SIGTERM 后等待退出）。</summary>
-        public async Task StopAsync()
+        /// <summary>崩溃恢复测试要求强停活进程，提前退出或无法确认退出均须失败。</summary>
+        public async Task StopAsync(bool requireRunning = false)
         {
             if (_process.HasExited)
             {
+                if (requireRunning) throw new InvalidOperationException("Host exited before forced termination.");
                 return;
             }
 
-            try
-            {
-                _process.Kill(entireProcessTree: true);
-                await _process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
-            }
-            catch
-            {
-                // 忽略
-            }
+            _process.Kill(entireProcessTree: true);
+            await _process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            if (!_process.HasExited) throw new InvalidOperationException("Host exit was not confirmed.");
         }
 
-        public bool HasExited
-        {
-            get
-            {
-                try
-                {
-                    return _process.HasExited;
-                }
-                catch
-                {
-                    return true;
-                }
-            }
-        }
+        public bool HasExited => _process.HasExited;
 
         public int ExitCode
         {

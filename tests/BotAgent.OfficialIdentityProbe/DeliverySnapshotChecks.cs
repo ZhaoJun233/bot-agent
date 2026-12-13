@@ -53,6 +53,33 @@ internal static partial class DeliveryLedgerChecks
             using var reopened = Open(dir, clock);
             Require(reopened.Read(id)?.Result?.Status == DeliveryStatus.Unknown && !reopened.BeginAttempt(id).Allowed, "ambiguous attempt replayed");
         });
+        await Check("missing published ledger with interrupted replacement cannot reset budget", () =>
+        {
+            using var dir = new SyntheticDirectory(); var clock = new FrozenClock();
+            using (var ledger = Open(dir, clock))
+            {
+                Require(ledger.AcceptTrigger(Trigger(), clock.Now).Allowed, "trigger refused");
+                Prepare(ledger, Trigger());
+            }
+            var pending = dir.Map + ".synthetic.tmp";
+            File.Move(dir.Map, pending);
+            var before = SHA256.HashData(File.ReadAllBytes(pending));
+            Require(Refused(() => { using var unexpected = Open(dir, clock); }), "missing ledger reset budget");
+            Require(!File.Exists(dir.Map) && before.SequenceEqual(SHA256.HashData(File.ReadAllBytes(pending))), "orphan modified");
+        });
+        await Check("published ledger wins over an uncommitted temporary file", () =>
+        {
+            using var dir = new SyntheticDirectory(); var clock = new FrozenClock();
+            using (var ledger = Open(dir, clock))
+            {
+                Require(ledger.AcceptTrigger(Trigger(), clock.Now).Allowed, "trigger refused");
+                Prepare(ledger, Trigger());
+            }
+            File.WriteAllText(dir.Map + ".synthetic.tmp", "incomplete");
+            using var reopened = Open(dir, clock);
+            Require(reopened.AcceptTrigger(Trigger(), clock.Now).ReasonCode == "trigger_duplicate", "duplicate admitted");
+            Require(reopened.Read(Prepare(reopened, Trigger()))?.Sequence == 2, "existing budget reset");
+        });
         await Check("actual atomic replacement failure grants no send", () =>
         {
             using var dir = new SyntheticDirectory(); var clock = new FrozenClock(); using var ledger = Open(dir, clock);

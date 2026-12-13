@@ -19,6 +19,8 @@ import threading
 import unittest
 import urllib.error
 
+from ci_gate_contract import CiGateTests
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_SCRIPT = REPO_ROOT / 'build' / 'package-release.py'

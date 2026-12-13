@@ -53,6 +53,7 @@ public static partial class Program
         if (args.SequenceEqual(new[] { "--self-test" }))
         {
             ScannerContractTests(index);
+            WorkflowContract.Verify(index.Root, Check);
             RetiredNaming.SelfTest(Check);
             Console.WriteLine($"扫描器契约自检：通过 {_passed}，失败 {_failed}（不是仓库架构验收）");
             return _failed == 0 ? 0 : 1;
@@ -129,6 +130,7 @@ public static partial class Program
         DockerfileChecks(index);
         ReleaseGovernanceChecks(index);
         CoreInvariantAndBaselineChecks(index);
+        WorkflowContract.Verify(index.Root, Check);
         SelfTests(index);
         RatchetChecks(index);
         LayoutChecks(index);

@@ -62,6 +62,13 @@ public static class TextSnapshotFile
     /// 产品路径一律传 null，临时名随机生成，避免并发写互相覆盖。
     /// </summary>
     public static void Write(string path, string content, string? temporaryPath)
+        => WriteCore(path, content, temporaryPath, exclusive: false);
+
+    /// <summary>Caller holds an exclusive writer lease and does not require replacement under open readers.</summary>
+    public static void WriteExclusive(string path, string content)
+        => WriteCore(path, content, null, exclusive: true);
+
+    private static void WriteCore(string path, string content, string? temporaryPath, bool exclusive)
     {
         ArgumentNullException.ThrowIfNull(content);
         var target = Path.GetFullPath(path);
@@ -77,7 +84,7 @@ public static class TextSnapshotFile
                 writer.Flush();
                 output.Flush(flushToDisk: true);
             }
-            Publish(temporary, target);
+            Publish(temporary, target, exclusive);
         }
         finally { RemoveTemporary(temporary); }
     }
@@ -142,20 +149,19 @@ public static class TextSnapshotFile
         return reader.ReadToEnd();
     }
 
-    private static void Publish(string temporary, string target)
+    private static void Publish(string temporary, string target, bool exclusive = false)
     {
-        // Replace preserves an open reader's snapshot when it grants delete sharing.
-        // A Windows overwrite move can instead deny access even with that sharing.
-        // Serialize the publication point; writes and readers remain independent.
+        // Windows ReplaceFile can leave both names temporary on process death. Only
+        // an exclusive writer can use an overwrite rename without disrupting shared readers.
+        var overwrite = exclusive && OperatingSystem.IsWindows();
         lock (PublicationGate)
         {
-            try { File.Replace(temporary, target, destinationBackupFileName: null); }
-            catch (FileNotFoundException)
+            if (!overwrite)
             {
-                // First publication only. If another process created the target,
-                // refuse the non-overwriting move rather than replacing its state.
-                File.Move(temporary, target);
+                try { File.Replace(temporary, target, destinationBackupFileName: null); return; }
+                catch (FileNotFoundException) { /* First publication must not overwrite a racing creator. */ }
             }
+            File.Move(temporary, target, overwrite);
         }
     }
 

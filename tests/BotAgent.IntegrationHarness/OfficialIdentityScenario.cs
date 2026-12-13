@@ -106,8 +106,14 @@ public static partial class Program
         Check("★ S79 畸形事件没有导致连接重建", official.IdentifyCount == 1 && official.ResumeCount == 0 && official.IsSocketOpen,
             $"identify={official.IdentifyCount}, resume={official.ResumeCount}");
 
+        // The gateway observes a request before the host publishes its reply alias by atomic rename.
+        Check("S79 host finishes all control deliveries", await WaitUntilAsync(() =>
+            bot.OutputLines.Count(line => line.Contains("[delivery] outcome=replied ", StringComparison.Ordinal)) == controls.Count,
+            TimeSpan.FromSeconds(5)));
         var path = Path.Combine(dataDir, "data", "official-ids.json");
-        var snapshot = File.Exists(path) ? JsonNode.Parse(await File.ReadAllTextAsync(path, cts.Token)) : null;
+        JsonNode? snapshot;
+        await using (var input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+            snapshot = await JsonNode.ParseAsync(input, cancellationToken: cts.Token);
         var map = snapshot?["map"] as JsonObject;
         var bindings = snapshot?["officialIdentities"]?["bindings"] as JsonArray ?? new();
         var typedRawIds = bindings.Select(row =>

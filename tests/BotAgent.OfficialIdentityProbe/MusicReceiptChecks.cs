@@ -2,6 +2,9 @@ using System.Net;
 using System.Reflection;
 using BotAgent.Adapters.Net;
 using BotAgent.Domain.Platforms;
+using BotAgent.Domain.Music;
+using BotAgent.Domain.Ports;
+using BotAgent.Services.Agent;
 using BotAgent.Services.Music;
 using BotAgent.Services.Qq;
 
@@ -49,6 +52,16 @@ internal static class MusicReceiptChecks
     }
     public static async Task RunAsync(Func<string, Func<Task>, Task> test)
     {
+        await test("music page alone never becomes an audio request", async () =>
+        {
+            var paths = await DescribePathsAsync(null);
+            Require(paths.Count == 0, "page used as audio");
+        });
+        await test("music card downloads only the direct audio link", async () =>
+        {
+            var paths = await DescribePathsAsync("https://example.com/audio");
+            Require(paths.SequenceEqual(new[] { "/audio" }), "wrong audio route");
+        });
         await test("music use case preserves every structured result without fallback", async () =>
         {
             foreach (var result in new[] { DeliveryResult.Unknown("synthetic_unknown"), DeliveryResult.Throttled(7),
@@ -83,6 +96,44 @@ internal static class MusicReceiptChecks
             Require(sent.Ok && logs.All(line => !line.Contains("synthetic-private-song") && !line.Contains("synthetic-transmitted")), "music receipt log leaks body");
         });
     }
+    private static async Task<List<string>> DescribePathsAsync(string? directAudioUrl)
+    {
+        var catalogHttp = DispatchProxy.Create<IHttpFetcher, AudioHttp>();
+        var http = DispatchProxy.Create<IHttpFetcher, AudioHttp>();
+        var catalog = new NeteaseMusicClient(catalogHttp, () => null, () => "https://example.com", _ => { });
+        var resolver = new MusicAudioResolver(http, () => [], () => 128, () => 1024, _ => { });
+        var brain = new OpenAiClient(new(new()), http, http, DispatchProxy.Create<IImageDownloader, MusicSource>(),
+            DispatchProxy.Create<IModelTransport, MusicSource>());
+        var service = new MusicService(new Songs(), catalog, resolver, brain, () => new(), "",
+            DispatchProxy.Create<IAudioCache, MusicSource>(), _ => { });
+        var ports = new MusicUseCase(service, DispatchProxy.Create<IChatChannelSource, MusicSource>(), _ => { }).CreateHostPorts();
+        var note = await ports.DescribeShareAsync("qq", "10001", "synthetic", null, "https://example.com/page",
+            directAudioUrl, "synthetic", CancellationToken.None);
+        Require(((AudioHttp)(object)catalogHttp).Paths.SequenceEqual(new[] { "/song/url/v1" }), "unexpected catalog route");
+        Require(!string.IsNullOrWhiteSpace(note), "missing fallback note");
+        return ((AudioHttp)(object)http).Paths;
+    }
+
+    private sealed class Songs : IMusicRepository
+    {
+        public IReadOnlyList<HeardSong> Recent(int count) => [];
+        public HeardSong? Get(string key) => null;
+        public HeardSong Remember(HeardSong song) => song;
+    }
+
+    public class AudioHttp : DispatchProxy
+    {
+        public List<string> Paths { get; } = [];
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            if (method?.Name == "get_Timeout") return TimeSpan.FromSeconds(10);
+            if (method?.Name != "SendAsync" || args is not [HttpRequestMessage { RequestUri: { } uri }, ..])
+                throw new InvalidOperationException("unexpected audio transport");
+            Paths.Add(uri.AbsolutePath);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }
+    }
+
     public class SearchHttp : DispatchProxy
     {
         protected override object? Invoke(MethodInfo? method, object?[]? args)

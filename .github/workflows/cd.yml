@@ -70,50 +70,62 @@ jobs:
               'Browser end-to-end (chromium)',
               'Browser end-to-end (firefox)',
               'Browser end-to-end (webkit)',
-              *(f'Browser end-to-end (webkit shard {n}/3)' for n in (1, 2, 3)),
+              'Browser end-to-end (webkit shard 1/3)',
+              'Browser end-to-end (webkit shard 2/3)',
+              'Browser end-to-end (webkit shard 3/3)',
               'Browser end-to-end (chromium-rate-limit)',
               'Synthetic integration test (Core & Chat (S1-S17))',
               'Synthetic integration test (Media & Tools (S18-S31))',
               'Synthetic integration test (Governance & Multi-Platform (S32-S55))',
           }
 
+          ref = os.environ['GITHUB_REF_NAME']
+
+          def complete_page(resource, key):
+              out = subprocess.check_output(['gh', 'api', f'repos/{repo}/actions/{resource}'],
+                                            text=True, encoding='utf-8', timeout=30)
+              data = json.loads(out)
+              rows = data[key]
+              if not isinstance(rows, list) or type(data['total_count']) is not int or len(rows) != data['total_count']:
+                  raise SystemExit('Incomplete CI page')
+              return rows
+
+          def latest_run():
+              runs = complete_page(f'workflows/ci.yml/runs?head_sha={sha}&event=push&per_page=100', 'workflow_runs')
+              for run in runs:
+                  if (run['head_sha'] != sha or run['path'] != '.github/workflows/ci.yml' or run['event'] != 'push'
+                          or run['head_repository']['full_name'] != repo or run['repository']['full_name'] != repo
+                          or any(type(run[key]) is not int or run[key] <= 0 for key in ('id', 'run_number', 'run_attempt'))):
+                      raise SystemExit('CI identity mismatch')
+              if any(len({run[key] for run in runs}) != len(runs) for key in ('id', 'run_number')):
+                  raise SystemExit('Ambiguous CI run list')
+              return max((run for run in runs if run['head_branch'] == ref),
+                         key=lambda run: (run['run_number'], run['run_attempt']), default=None)
+
           deadline = time.monotonic() + 35 * 60
           while time.monotonic() < deadline:
-              out = subprocess.check_output(
-                  ['gh', 'api', f'repos/{repo}/actions/workflows/ci.yml/runs?head_sha={sha}&per_page=20'],
-                  text=True,
-              )
-              runs = json.loads(out).get('workflow_runs', [])
-              if not runs:
-                  print(f'Waiting for CI run on {sha[:12]}...', flush=True)
+              run = latest_run()
+              if run is None:
                   time.sleep(20)
                   continue
-
-              runs = [r for r in runs if r['head_sha'] == sha and r['path'] == '.github/workflows/ci.yml'
-                      and r['event'] == 'push' and r['head_repository']['full_name'] == repo
-                      and r['head_branch'] == os.environ['GITHUB_REF_NAME']]
-              if not runs:
-                  time.sleep(20)
-                  continue
-              run = max(runs, key=lambda r: (r['run_number'], r['run_attempt']))
               if run['status'] == 'completed':
                   if run['conclusion'] != 'success':
                       raise SystemExit('CI run did not succeed')
-                  jobs_json = subprocess.check_output(
-                      ['gh', 'api', f'repos/{repo}/actions/runs/{run["id"]}/attempts/{run["run_attempt"]}/jobs?per_page=100'],
-                      text=True,
-                  )
-                  data = json.loads(jobs_json)
-                  jobs = data['jobs']
+                  jobs = complete_page(f'runs/{run["id"]}/attempts/{run["run_attempt"]}/jobs?per_page=100', 'jobs')
                   passed = {j['name'] for j in jobs if j['status'] == 'completed' and j['conclusion'] == 'success'
+                            and j['head_branch'] == ref and isinstance(j['name'], str) and j['name'].strip()
+                            and type(j['run_id']) is int and type(j['run_attempt']) is int
                             and j['head_sha'] == sha and j['run_id'] == run['id'] and j['run_attempt'] == run['run_attempt']}
-                  if len(passed) == len(jobs) == data['total_count'] and expected_jobs.issubset(passed):
-                      print(f'CI gate passed: run={run["id"]} jobs={len(passed)}', flush=True)
+                  if len(passed) == len(jobs) and expected_jobs.issubset(passed):
+                      latest = latest_run()
+                      if not latest or any(latest[key] != run[key] for key in ('id', 'run_number', 'run_attempt', 'status', 'conclusion')):
+                          raise SystemExit('CI changed during verification')
+                      print(f'CI gate passed: run={run["id"]} attempt={run["run_attempt"]} jobs={len(passed)}', flush=True)
                       raise SystemExit(0)
 
                   raise SystemExit('Incomplete CI job evidence')
 
-              print(f'CI still running on {sha[:12]} (runs={len(runs)})...', flush=True)
+              print(f'CI still running on {sha[:12]}...', flush=True)
               time.sleep(30)
 
           raise SystemExit(f'Timed out waiting for green CI run on {sha[:12]}')

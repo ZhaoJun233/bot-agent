@@ -207,7 +207,7 @@ public sealed class MusicUseCase : IMusicUseCase
             => owner._music is null
                 ? Task.FromResult<string?>(null)
                 : owner._music.DescribeAsync(
-                    new MusicShare(platform, songId, title, artist, pageUrl, directAudioUrl),
+                    new MusicShare(platform, songId, title, artist, DirectAudioUrl: directAudioUrl, PageUrl: pageUrl),
                     senderName,
                     ct);
 

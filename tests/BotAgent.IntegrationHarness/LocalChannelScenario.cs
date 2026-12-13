@@ -50,6 +50,8 @@ public static partial class Program
             ["BOTAGENT_QQ_UIN"] = "10001",
             ["BOTAGENT_WHITELIST"] = groupId.ToString(),
             ["BOTAGENT_SPLIT_REPLIES"] = "0",
+            ["BOTAGENT_GROUP_CONTINUATION_WAIT"] = "0",
+            ["BOTAGENT_PRIVATE_CONTINUATION_WAIT"] = "0",
             ["BOTAGENT_STICKERS"] = "0",
             ["BOTAGENT_ENABLE_POKE"] = "0",
             ["BOTAGENT_ENABLE_VOICE"] = "0",
@@ -94,7 +96,6 @@ public static partial class Program
 
         // ── ② 名单外的本地 id：一封都不回（fail-closed）──
         openAi.ClearRequests();
-        openAi.EnqueueReply("{\"suitability\": 99, \"reply\": \"这条不该被发出去\"}");
         // 只数“真的发出去的消息”：账号在线探测等后台动作会在这段时间里发生，不能算成“回了”。
         static int SendCount(MockProtocol p) => p.ActionsReceived.Count(a =>
             a["action"]?.GetValue<string>() is "send_group_msg" or "send_private_msg");
@@ -115,7 +116,9 @@ public static partial class Program
             (JsonNode.Parse(okBody) as JsonObject)?["key"]?.GetValue<string>()?.Contains("local", StringComparison.OrdinalIgnoreCase) == true,
             (JsonNode.Parse(okBody) as JsonObject)?["key"]?.ToJsonString() ?? "(没有 key)");
 
-        await Task.Delay(3000);
+        Check("S48 local delivery completes", await WaitUntilAsync(() =>
+            bot.OutputLines.Any(line => line.Contains("[delivery] outcome=replied confirmed_text=1 ", StringComparison.Ordinal)),
+            TimeSpan.FromSeconds(3)));
         Check("★ 那条本地消息真的进了模型（核心与治理原样复用：同一条回复链）",
             openAi.Requests.Count >= 1, "模型请求 " + openAi.Requests.Count + " 次");
         Check("★ 提示词里带的是本地通道自己的会话（没混进 QQ 群那套）",

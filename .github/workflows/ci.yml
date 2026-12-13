@@ -604,8 +604,7 @@ jobs:
           set -euo pipefail
           test "${{ needs.e2e-webkit-shard.result }}" = "success"
 
-  # 三个集成矩阵直接与 verify / e2e 并行启动，并将 87 个场景按实测耗时均衡分配到三个既有命名分片中，
-  # 既保持分支保护与 cd.yml 所需的精确 job 名称，又消除 verify 串行等待与第三分片长尾。
+  # 三组历史名称用于保护和发布匹配；100 个唯一 ID 分为 24/23/53，s4 一次过滤覆盖两个注册函数。
   integration:
     name: Synthetic integration test (${{ matrix.name }})
     runs-on: ubuntu-latest
@@ -638,7 +637,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Restore core and harness (high/critical NuGet audit gate)
-        # Both projects independently audit all dependencies; NU1903/NU1904 fail their restores.
+        # All three projects audit transitive dependencies; NU1903/NU1904 fail their restores.
         run: |
           dotnet restore src/BotAgent.Headless/BotAgent.Headless.csproj
           dotnet restore tools/BotAgent.ExecutionNode/BotAgent.ExecutionNode.csproj

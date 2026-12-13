@@ -68,11 +68,11 @@ public static partial class Program
         Check(label + " second generation uses selected trigger for every segment", second.Length == 2
             && second.All(body => body["msg_id"]?.GetValue<string>() == "s69-second")
             && second.Select(body => body["msg_seq"]!.GetValue<int>()).SequenceEqual(new[] { 1, 2 }));
-        var ledgerPath = Directory.EnumerateFiles(Path.Combine(directory, "data", "official-delivery"), "*.json").Single();
-        // Observe completion before opening the snapshot: a Windows reader can block its atomic replacement.
+        // The gateway sees the request before the last receipt replaces the Windows snapshot.
         Check(label + " host finishes selected deliveries", await WaitUntilAsync(() =>
-            bot.OutputLines.Count(line => line.Contains("[delivery] outcome=", StringComparison.Ordinal)) >= 1,
+            bot.OutputLines.Any(line => line.Contains("[delivery] outcome=replied confirmed_text=2 ", StringComparison.Ordinal)),
             TimeSpan.FromSeconds(5)));
+        var ledgerPath = Directory.EnumerateFiles(Path.Combine(directory, "data", "official-delivery"), "*.json").Single();
         var operations = JsonNode.Parse(File.ReadAllText(ledgerPath))!["Operations"]!.AsObject();
         Check(label + " each HTTP send has a terminal durable receipt",
             operations.Count == expectedCount && operations.All(item => item.Value!["State"]!.GetValue<int>() == 2

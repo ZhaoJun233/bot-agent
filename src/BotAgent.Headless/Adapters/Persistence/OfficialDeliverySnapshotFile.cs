@@ -46,7 +46,11 @@ public sealed class OfficialDeliverySnapshotFile : IOfficialDeliverySnapshot
     public string? Load()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return SnapshotFile.Read(_path, IOfficialDeliverySnapshot.MaxBytes);
+        var snapshot = SnapshotFile.Read(_path, IOfficialDeliverySnapshot.MaxBytes);
+        // An interrupted legacy replacement can leave only temporary files. Never reset a spent budget.
+        if (snapshot is null && Directory.EnumerateFiles(Path.GetDirectoryName(_path)!, Path.GetFileName(_path) + ".*.tmp").Any())
+            throw new InvalidOperationException("official_delivery_store_unavailable");
+        return snapshot;
     }
 
     public void Commit(string snapshot)
@@ -55,7 +59,7 @@ public sealed class OfficialDeliverySnapshotFile : IOfficialDeliverySnapshot
         ArgumentNullException.ThrowIfNull(snapshot);
         if (Encoding.UTF8.GetByteCount(snapshot) > IOfficialDeliverySnapshot.MaxBytes)
             throw new InvalidDataException("official_delivery_snapshot_too_large");
-        SnapshotFile.Write(_path, snapshot);
+        SnapshotFile.WriteExclusive(_path, snapshot);
     }
 
     public void Dispose()

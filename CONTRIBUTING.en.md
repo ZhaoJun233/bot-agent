@@ -53,14 +53,14 @@ python tests/BotAgent.ServerFilesProbe/test_conversation_key_migration.py
 (cd src/web && npm run typecheck && npm run test:unit)
 (cd src/web && npm run test:e2e -- --project=chromium)
 
-# 5. Process-level synthetic integration suite (99 unique scenario tags / 101 registrations across S1–S178)
+# 5. Process-level synthetic integration suite (100 unique scenario tags / 101 registrations across S1–S179)
 dotnet tests/BotAgent.IntegrationHarness/bin/Release/net10.0/BotAgent.IntegrationHarness.dll
 ```
 
 ### Verification Discipline & Scope Boundaries
 
 - **Always Rebuild Headless Before Harness Runs**: `BotAgent.IntegrationHarness` launches a real host process. Set `BOTAGENT_HEADLESS_DLL` to this checkout's rebuilt Release `BotAgent.Headless.dll`. To select scenarios, set `BOTAGENT_IT_ONLY` (e.g. `s1,s36,s54`). Verify both exit code `0` and a nonzero assertion count.
-- **99 Unique Scenarios & Parallel CI Matrix**: The integration harness executes **99 unique registered scenario tags (101 registrations)** (`S1–S178`, including `S42` official channel loopback mocks, `S52` platform policies, `S53` MCP allowlist, `S54/S55` ZBA & event resync, `S56–S64` reply invariants, `S153–S166` memory/SPI 2.0/Kestrel/compat regressions, and `S167–S178` Phase A–E Agent kernel/tool-approval/subagent/Wake/execution-node regressions). In [`.github/workflows/ci.yml`](.github/workflows/ci.yml), **`verify` (41 probe units: 4 solo + 37 parallel) and the 3 `integration` matrix slices (`Core & Chat`, `Media & Tools`, `Governance & Multi-Platform`) run in parallel** across **13 execution jobs** (checked against **10 summary gates** by `cd.yml`).
+- **Integration scenarios and CI matrix**: The harness covers **100 unique tags across S1–S179 (101 registrations because S4 runs two functions)**. These include `S42` official channel loopback mocks, `S52` platform policies, `S53` MCP allowlist, `S54/S55` ZBA and event resync, `S56–S64` reply invariants, `S153–S166` memory/SPI 2.0/Kestrel/compat regressions, `S167–S178` Phase A–E Agent kernel/tool-approval/subagent/Wake/execution-node regressions, and `S179` streaming and directory probes. In [`.github/workflows/ci.yml`](.github/workflows/ci.yml), **`verify` (4 solo and 37 parallel probe units) and the 3 `integration` slices (`Core & Chat`, `Media & Tools`, `Governance & Multi-Platform`, with 24/23/53 tags respectively) run in parallel**. The `verify-ci-gate` job in `cd.yml` requires all **13 execution jobs** to succeed.
 - **Synthetic Coverage Limits**: Local directed runs do not replace the full GitHub CI matrix, and green synthetic tests (including `ZbaProbe`, fake gateways, `TestKit`, and E2E) do not prove real Open Platform credentials, Caddy/Cloudflare public proxies, or live production interoperability.
 - **Repo-Wide NuGet Audit Gate**: [`Directory.Build.props`](Directory.Build.props) enables `<NuGetAudit>true</NuGetAudit>`, `<NuGetAuditMode>all</NuGetAuditMode>`, and `<NuGetAuditLevel>high</NuGetAuditLevel>`, treating `NU1903`/`NU1904` as build errors across all projects.
 

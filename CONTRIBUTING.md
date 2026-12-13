@@ -53,14 +53,14 @@ python tests/BotAgent.ServerFilesProbe/test_conversation_key_migration.py
 (cd src/web && npm run typecheck && npm run test:unit)
 (cd src/web && npm run test:e2e -- --project=chromium)
 
-# 5. 进程级集成测试（99 个独立场景标签 / 101 项注册，S1–S178）
+# 5. 进程级集成测试（100 个独立场景标签 / 101 项注册，S1–S179）
 dotnet tests/BotAgent.IntegrationHarness/bin/Release/net10.0/BotAgent.IntegrationHarness.dll
 ```
 
 ### 验证纪律与覆盖边界
 
 - **重建 Headless 后再跑 Harness**：`BotAgent.IntegrationHarness` 会拉起真实宿主子进程；只编 Harness 不会重编宿主。在 `pwsh` 中设 `BOTAGENT_HEADLESS_DLL` 指向本工作树刚重编的 `BotAgent.Headless.dll`。按需设 `BOTAGENT_IT_ONLY`（例如 `s1,s36,s54`）；退出码为 `0` **且**实际执行的断言数大于 `0` 才算通过。
-- **99 个独立集成场景与 CI 矩阵**：合成套件覆盖 `S1–S178` 中的 **99 个独立场景标签（101 项注册）**（含 `S42` 官方通道回环 mock、`S52` 平台策略、`S53` MCP、`S54/S55` ZBA 控制面与事件恢复、`S56–S64` 不变量、`S153–S166` 记忆/SPI 2.0/Kestrel/插件兼容，以及 `S167–S178` Phase A–E Agent 会话内核/工具审批/子代理/Wake/远端执行节点回归）。在 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 中，**`verify`（41 个探针单元：4 个独跑 + 37 个并行）与 `integration`（3 组并行切片：`Core & Chat` / `Media & Tools` / `Governance & Multi-Platform`）并行执行**，全工作流共 **13 个执行 Job**（`cd.yml` `verify-ci-gate` 校验其中 **10 项汇总门禁**）。
+- **集成场景与 CI 矩阵**：合成套件覆盖 `S1–S179` 中的 **100 个独立场景标签（101 项注册，S4 注册两个函数）**，包括 `S42` 官方通道回环 mock、`S52` 平台策略、`S53` MCP、`S54/S55` ZBA 控制面与事件恢复、`S56–S64` 不变量、`S153–S166` 记忆/SPI 2.0/Kestrel/插件兼容、`S167–S178` Phase A–E Agent 会话内核/工具审批/子代理/Wake/远端执行节点，以及 `S179` 流式输出和目录探测。在 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 中，**`verify`（41 个探针单元：4 个独跑 + 37 个并行）与 `integration`（`Core & Chat` / `Media & Tools` / `Governance & Multi-Platform`，分别 24/23/53 个标签）并行执行**。`cd.yml` 的 `verify-ci-gate` 要求 **13 个执行 Job** 全部成功。
 - **本地合成不等于真实环境全绿**：本地定向跑不能代替远程 CI 矩阵；所有集成/探针（包含 `ZbaProbe`、官方通道、`TestKit` 与 Web E2E）均基于合成夹具与本地 mock，不证明真实开放平台凭据、公网 Caddy/Cloudflare 反代或线上机器环境互通。
 - **传递性 NuGet 审计门**：[`Directory.Build.props`](Directory.Build.props) 为全仓开启 `<NuGetAudit>true</NuGetAudit>` / `<NuGetAuditMode>all</NuGetAuditMode>` / `<NuGetAuditLevel>high</NuGetAuditLevel>`，将 `NU1903` / `NU1904` 视作编译错误。
 

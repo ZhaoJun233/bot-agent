@@ -94,7 +94,9 @@ public static partial class Program
 
         // ── ③ 预览：只生成、不发送 ──
         var previewBefore = protocol.ActionsReceived.Count(a => a["action"]?.GetValue<string>() == "send_private_msg");
+        var previewStart = HealthReportBeijingNow();
         var (previewCode, previewBody) = await ZbaOpsPostAsync(panelPort, "/health-report", "{\"mode\":\"preview\"}");
+        var previewEnd = HealthReportBeijingNow();
         var preview = JsonNode.Parse(previewBody) as JsonObject;
         var previewText = preview?["text"]?.ToString() ?? string.Empty;
 
@@ -120,9 +122,12 @@ public static partial class Program
             previewText.Contains("QQ 在线") && previewText.Contains("协议端已连接"),
             Snippet(previewText, "QQ："));
 
+        // 生成和接收预览可能跨整分，正文里的备份时间不能代替报头。
+        var header = previewText.Split('\n', 2)[0].TrimEnd('\r');
         Check("③ 报告里的内容标记了“北京时间”的时刻（MM-dd HH:mm）",
-            previewText.Contains(HealthReportBeijingNow().ToString("MM-dd HH:mm")),
-            previewText.Split('\n').FirstOrDefault());
+            header == $"🩺 服务器健康日报 · {previewStart:MM-dd HH:mm}" ||
+            header == $"🩺 服务器健康日报 · {previewEnd:MM-dd HH:mm}",
+            $"preview window {previewStart:O} to {previewEnd:O}");
 
         // ── ④ 「现在发一条」真的发到私聊 ──
         var (sendCode, sendBody) = await ZbaOpsPostAsync(panelPort, "/health-report", "{\"mode\":\"send\"}");
