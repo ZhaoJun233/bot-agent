@@ -15,9 +15,9 @@ public static partial class Program
     {
         Section("S54 ZBA 宿主真链路（Bearer / 能力目录 / 配置 / 任务 / 事件）");
 
-        const int panelPort = 18124;
-        const int botWsPort = 13074;
-        const int agentAiPort = 17864;
+        var panelPort = FreePort(18124);
+        var botWsPort = FreePort(13074);
+        var agentAiPort = FreePort(17864);
         const string adminToken = "synthetic-zba-admin-token";
         const string readToken = "synthetic-zba-read-token";
         var dataDir = NewDataDir("s54");

@@ -24,9 +24,9 @@ public static partial class Program
     {
         Section("S48 第三条通道（本地入口）：接入层可换，核心与治理复用");
 
-        const int openAiPort = 17888;
-        const int botWsPort = 13108;
-        const int panelPort = 18160;
+        var openAiPort = FreePort(17888);
+        var botWsPort = FreePort(13108);
+        var panelPort = FreePort(18160);
         const long groupId = 667800;
         const long localId = 101;             // 配置里写的**短 id**（服务端换算成本地号段）
         const long unknownLocalId = 999;      // 没在名单里的

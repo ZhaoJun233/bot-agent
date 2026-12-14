@@ -15,9 +15,9 @@ public static partial class Program
     {
         Section("S21 模型接口保存与采用（ZBA Strict 校验 + 热生效 + 密钥不落库明文配置）");
 
-        const int openAiPortA = 17825;
-        const int botWsPort = 13033;
-        const int panelPort = 18096;
+        var openAiPortA = FreePort(17825);
+        var botWsPort = FreePort(13033);
+        var panelPort = FreePort(18096);
         const long groupId = 66691;
         var dataDir = NewDataDir("s21");
 

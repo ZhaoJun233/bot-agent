@@ -22,22 +22,28 @@ internal static class SyntheticListener
     /// </summary>
     public static int Start(ref HttpListener listener, string bind, int preferredPort)
     {
-        listener.Prefixes.Add($"http://{bind}:{preferredPort}/");
-        try
+        var port = preferredPort;
+        for (var attempt = 0; attempt < 8; attempt++)
         {
-            listener.Start();
-            return preferredPort;
-        }
-        catch (HttpListenerException)
-        {
-            // 失败后实例已不可用（内部已 Close），直接丢掉换新的。
-            listener = new HttpListener();
+            if (attempt > 0)
+            {
+                listener = new HttpListener();
+                port = Program.FreePort(preferredPort + attempt);
+            }
+
+            listener.Prefixes.Add($"http://{bind}:{port}/");
+            try
+            {
+                listener.Start();
+                return port;
+            }
+            catch (HttpListenerException)
+            {
+                // 失败后实例已不可用（内部已 Close），下一轮换新实例与空闲端口。
+            }
         }
 
-        var port = FreePort();
-        listener.Prefixes.Add($"http://{bind}:{port}/");
-        listener.Start();
-        return port;
+        throw new InvalidOperationException($"无法绑定合成 HttpListener（preferred={preferredPort}）");
     }
 
     /// <summary>让系统分配一个当前空闲的端口（临时端口层面的 TOCTOU 只能靠重试兜住）。</summary>

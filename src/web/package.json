@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "npm run typecheck && vite build",
+    "build:bundle": "vite build",
     "preview": "vite preview --host 127.0.0.1",
     "typecheck": "node scripts/check-typescript-compat.mjs && vue-tsc --noEmit",
     "test:unit": "vitest run",

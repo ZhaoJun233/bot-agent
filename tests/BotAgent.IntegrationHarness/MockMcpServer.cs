@@ -43,7 +43,7 @@ public sealed class MockMcpServer : IDisposable
         {
             if (attempt > 0)
             {
-                port = FreeLoopbackPort();
+                port = Program.FreePort(preferredPort + attempt);
             }
 
             var candidate = new HttpListener();

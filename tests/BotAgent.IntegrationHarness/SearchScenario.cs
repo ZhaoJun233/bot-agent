@@ -18,10 +18,10 @@ public static partial class Program
     {
         Section("S26 联网搜索：模型自带搜索（grounding）/ 搜索源兜底 / 读页面 / 冷却 / 面板自测");
 
-        const int openAiPort = 17833;
-        const int botWsPort = 13040;
-        const int panelPort = 18103;
-        const int searchPort = 18104;
+        var openAiPort = FreePort(17833);
+        var botWsPort = FreePort(13040);
+        var panelPort = FreePort(18103);
+        var searchPort = FreePort(18104);
         const long groupId = 66689;
         const long friendId = 30113;
 
@@ -342,7 +342,8 @@ public static partial class Program
             logBody.Length > 200 ? logBody[..200] : logBody);
 
         // ---- 7) SSRF 闸门（另起一个 allowPrivate=0 的进程：默认部署就是这状态）----
-        const int ssrfPort = 18105;
+        var ssrfPort = FreePort(18105);
+        var ssrfWsPort = FreePort(13041);
         var ssrfDir = NewDataDir("s26-ssrf");
         using var ssrfBot = StartBot(new Dictionary<string, string>
         {
@@ -351,7 +352,7 @@ public static partial class Program
             ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
             ["BOTAGENT_MODEL"] = "mock-model",
             ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["BOTAGENT_QQ_ONEBOT_URL"] = "http://0.0.0.0:13041",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{ssrfWsPort}",
             ["BOTAGENT_QQ_UIN"] = "10002",
             ["BOTAGENT_WHITELIST"] = "*",
             ["BOTAGENT_HEALTH_PORT"] = ssrfPort.ToString(),

@@ -23,9 +23,9 @@ public static partial class Program
     {
         Section("S31 图片下载：rkey 过期 400 → 协议端重签 + 缓存不重复下载");
 
-        const int openAiPort = 17838;
-        const int botWsPort = 13047;
-        const int imagePort = 18113;
+        var openAiPort = FreePort(17838);
+        var botWsPort = FreePort(13047);
+        var imagePort = FreePort(18113);
         const long groupId = 66712;
 
         var dataDir = NewDataDir("s31");

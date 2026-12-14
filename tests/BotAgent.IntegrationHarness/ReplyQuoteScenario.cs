@@ -35,8 +35,8 @@ public static partial class Program
     {
         Section("S19 回复引用不能挂到排队积压的旧消息上");
 
-        const int openAiPort = 17822;   // 注意：18106–19065 被 Windows/Hyper-V 保留，别用
-        const int botWsPort = 13030;
+        var openAiPort = FreePort(17822);   // 注意：18106–19065 被 Windows/Hyper-V 保留，别用
+        var botWsPort = FreePort(13030);
         var panelPort = FreePort(18080);
         const long groupId = 66681;
 

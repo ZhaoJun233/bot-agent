@@ -11,9 +11,9 @@ public static partial class Program
     {
         Section("S176 Phase D Wake Endpoint 全生命周期 · ZBA 令牌隔离 · 跨重启幂等 · 轮换与归档拒收");
 
-        const int openAiPort = 17976;
-        const int botWsPort = 13176;
-        const int panelPort = 18376;
+        var openAiPort = FreePort(17976);
+        var botWsPort = FreePort(13176);
+        var panelPort = FreePort(18376);
         const string adminToken = SyntheticZbaAdminToken;
         var dataDir = NewDataDir("s176");
 
@@ -159,9 +159,9 @@ public static partial class Program
     {
         Section("S177 Phase D Scheduler 三元解耦 · QQ 官方投递拦截 · HMAC-SHA256 Wake 验签与 429 限流");
 
-        const int openAiPort = 17977;
-        const int botWsPort = 13177;
-        const int panelPort = 18377;
+        var openAiPort = FreePort(17977);
+        var botWsPort = FreePort(13177);
+        var panelPort = FreePort(18377);
         const string adminToken = SyntheticZbaAdminToken;
         var dataDir = NewDataDir("s177");
 

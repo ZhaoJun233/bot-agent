@@ -24,10 +24,10 @@ public static partial class Program
     {
         Section("S34 服务器内置 agent + 路由（内外公用白名单）");
 
-        const int openAiPort = 17843;
-        const int agentAiPort = 17844;      // 服务器 agent 的**自定义接口**（另一个假网关）
-        const int botWsPort = 13065;
-        const int healthPort = 18104;
+        var openAiPort = FreePort(17843);
+        var agentAiPort = FreePort(17844);      // 服务器 agent 的**自定义接口**（另一个假网关）
+        var botWsPort = FreePort(13065);
+        var healthPort = FreePort(18104);
         const long groupId = 66740;
 
         var dataDir = NewDataDir("s34");

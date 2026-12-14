@@ -19,9 +19,9 @@ public static partial class Program
     {
         Section("S28 群成员身份：群主 / 管理员 / 群头衔（进提示词 + 落库 + 重启不丢）");
 
-        const int openAiPort = 17835;
-        const int botWsPort = 13044;
-        const int panelPort = 18109;
+        var openAiPort = FreePort(17835);
+        var botWsPort = FreePort(13044);
+        var panelPort = FreePort(18109);
         const long groupId = 66701;
         const long privateId = 30119;
         const long ownerId = 30001;

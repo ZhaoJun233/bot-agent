@@ -23,10 +23,10 @@ public static partial class Program
     {
         Section("S40 服务器 agent 的 docker 权限（默认关 / 面板开关 / 工具表与提示词同步）");
 
-        const int openAiPort = 17871;
-        const int agentAiPort = 17872;
-        const int botWsPort = 13091;
-        const int healthPort = 18141;
+        var openAiPort = FreePort(17871);
+        var agentAiPort = FreePort(17872);
+        var botWsPort = FreePort(13091);
+        var healthPort = FreePort(18141);
         const long groupId = 66800;
         const long ownerId = 20002;
         const string token = "tok-s40-secret";

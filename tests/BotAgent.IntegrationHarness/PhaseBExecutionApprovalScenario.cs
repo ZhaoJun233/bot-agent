@@ -304,10 +304,15 @@ public static partial class Program
                 && toolDecided.Body.Contains("\"approved\"", StringComparison.Ordinal),
                 toolDecided.Body);
 
-            await WaitUntilAsync(() => File.Exists(toolApprovedFile), TimeSpan.FromSeconds(15));
+            string? toolApprovedContent = null;
+            await WaitUntilAsync(
+                () => LiveFileReader.TryReadText(toolApprovedFile, out toolApprovedContent) && toolApprovedContent!.Length > 0,
+                TimeSpan.FromSeconds(15));
+            if (toolApprovedContent is null && File.Exists(toolApprovedFile))
+                toolApprovedContent = LiveFileReader.ReadText(toolApprovedFile);
             Check("★ P0-1 工具级审批批准后真正恢复执行 write 并写入目标文件",
-                File.Exists(toolApprovedFile) && File.ReadAllText(toolApprovedFile) == "S172_TOOL_LEVEL_APPROVED",
-                File.Exists(toolApprovedFile) ? File.ReadAllText(toolApprovedFile) : "missing");
+                toolApprovedContent == "S172_TOOL_LEVEL_APPROVED",
+                toolApprovedContent ?? "missing");
         }
 
         // 注入一条 waiting 工具挂起单并重启宿主，验证重启只收口不自动执行且 /approvals/{id}/decide 返回 approval_lost_on_restart

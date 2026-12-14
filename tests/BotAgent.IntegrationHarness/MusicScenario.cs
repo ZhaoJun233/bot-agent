@@ -19,10 +19,10 @@ public static partial class Program
     {
         Section("S22 听音乐：识别分享 → 网易云歌词 → 低码率音源 → 波形分析 → 交给模型");
 
-        const int openAiPort = 17827;
-        const int botWsPort = 13034;
-        const int panelPort = 18097;
-        const int musicPort = 18098;
+        var openAiPort = FreePort(17827);
+        var botWsPort = FreePort(13034);
+        var panelPort = FreePort(18097);
+        var musicPort = FreePort(18098);
         const long groupId = 66683;
         const long songWithAudio = 999001;
         const long songWithoutAudio = 999002;
@@ -274,6 +274,8 @@ public static partial class Program
 
         // ---- 7) 没扫码（库里没登录态）时仍然认环境变量 BOTAGENT_NETEASE_COOKIE ----
         var envDir = NewDataDir("s22-env");
+        var envWsPort = FreePort(13140);
+        var envHealthPort = FreePort(18140);
         using var bot3 = StartBot(new Dictionary<string, string>
         {
             ["BOTAGENT_DATA_DIR"] = envDir,
@@ -282,10 +284,10 @@ public static partial class Program
             ["BOTAGENT_MODEL"] = "mock-model",
             ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
             // 端口要跟其它场景错开：13035/18099 是 S23（LinksScenario）的，抄了它们会把 S23 撞死（踩过）
-            ["BOTAGENT_QQ_ONEBOT_URL"] = "http://0.0.0.0:13140",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{envWsPort}",
             ["BOTAGENT_QQ_UIN"] = "10001",
             ["BOTAGENT_WHITELIST"] = groupId.ToString(),
-            ["BOTAGENT_HEALTH_PORT"] = "18140",
+            ["BOTAGENT_HEALTH_PORT"] = envHealthPort.ToString(),
             ["BOTAGENT_NETEASE_BASE_URL"] = music.BaseUrl,
             ["BOTAGENT_MUSIC_SOURCES"] = music.SourceTemplate(songWithAudio),
             ["BOTAGENT_MUSIC_MODEL"] = "mock-audio-model",
@@ -293,10 +295,10 @@ public static partial class Program
             ["BOTAGENT_ZBA_TOKEN"] = SyntheticZbaAdminToken
         });
 
-        await WaitForPortAsync(18140, cts.Token, bot3);
+        await WaitForPortAsync(envHealthPort, cts.Token, bot3);
         await Task.Delay(800);
         music.LastCookieReset();
-        await ZbaDiagPostAsync(18140, "/music/test", "{\"song\":\"测试小夜曲 测试歌手\"}");
+        await ZbaDiagPostAsync(envHealthPort, "/music/test", "{\"song\":\"测试小夜曲 测试歌手\"}");
 
         Check("★ 没扫码时依旧用环境变量里的登录态（老部署不受影响）",
             music.LastCookie.Contains("MUSIC_U=from-env-cookie"),

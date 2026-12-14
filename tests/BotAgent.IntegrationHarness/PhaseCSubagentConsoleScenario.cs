@@ -10,9 +10,9 @@ public static partial class Program
     {
         Section("S173 Phase C WorkConsole 统一 AgentSession · Rollout 分页 · 受权检索与 Compact/Fork");
 
-        const int openAiPort = 17973;
-        const int botWsPort = 13173;
-        const int panelPort = 18373;
+        var openAiPort = FreePort(17973);
+        var botWsPort = FreePort(13173);
+        var panelPort = FreePort(18373);
         const string adminToken = SyntheticZbaAdminToken;
         var dataDir = NewDataDir("s173");
 
@@ -130,9 +130,9 @@ public static partial class Program
     {
         Section("S174 Phase C 输入队列编辑/升级/重排 · Archive/Restore · 无正文事件");
 
-        const int openAiPort = 17974;
-        const int botWsPort = 13174;
-        const int panelPort = 18374;
+        var openAiPort = FreePort(17974);
+        var botWsPort = FreePort(13174);
+        var panelPort = FreePort(18374);
         const string adminToken = SyntheticZbaAdminToken;
         var dataDir = NewDataDir("s174");
 
@@ -200,9 +200,9 @@ public static partial class Program
     {
         Section("S175 Phase C 1 层异步子代理派生/控制 · DB 禁套娃 · 重启收敛");
 
-        const int openAiPort = 17975;
-        const int botWsPort = 13175;
-        const int panelPort = 18375;
+        var openAiPort = FreePort(17975);
+        var botWsPort = FreePort(13175);
+        var panelPort = FreePort(18375);
         const string adminToken = SyntheticZbaAdminToken;
         var dataDir = NewDataDir("s175");
 

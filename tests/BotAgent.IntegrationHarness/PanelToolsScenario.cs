@@ -17,9 +17,9 @@ public static partial class Program
     {
         Section("S46 面板工具目录（只读端点 / 策略跟随 / 高风险例外）");
 
-        const int openAiPort = 17886;
-        const int botWsPort = 13106;
-        const int healthPort = 18156;
+        var openAiPort = FreePort(17886);
+        var botWsPort = FreePort(13106);
+        var healthPort = FreePort(18156);
         const long groupId = 66846;
 
         var dataDir = NewDataDir("s46");

@@ -17,10 +17,10 @@ public static partial class Program
     {
         Section("S18 表情包：自动收集 / 自动识别 / 按语境发送 / 上限淘汰 / 自巡检");
 
-        const int openAiPort = 17823;
-        const int botWsPort = 13031;
-        const int panelPort = 18093;
-        const int imagePort = 18094;
+        var openAiPort = FreePort(17823);
+        var botWsPort = FreePort(13031);
+        var panelPort = FreePort(18093);
+        var imagePort = FreePort(18094);
         const long groupId = 66681;
         var dataDir = NewDataDir("s18");
         // 表情包库：索引在 SQLite（stickers 表），图片本体住在数据根目录下的 stickers/

@@ -82,7 +82,7 @@ internal static class ProbeCommands
 
     private static void VerifyPython(string commands)
     {
-        string[] files = ["server_files", "cd_pipeline", "deployment_transition", "compose_topology", "conversation_key_migration", "migrate_env_to_botagent", "official_test_fixtures"];
+        string[] files = ["server_files", "cd_pipeline", "deployment_transition", "compose_topology", "conversation_key_migration", "migrate_env_to_botagent", "official_test_fixtures", "integration_parallel"];
         var expected = files.Select(name => $"[py, \"tests/BotAgent.ServerFilesProbe/test_{name}.py\"],").ToList();
         expected.Insert(3, "[\"sudo\", \"-n\", \"env\", \"-i\", \"PATH=/usr/local/bin:/usr/bin:/bin\", \"HOME=/tmp\","
             + "\"DOCKER_HOST=unix:///tmp/botagent-no-daemon.sock\", \"PYTHONDONTWRITEBYTECODE=1\", py,"

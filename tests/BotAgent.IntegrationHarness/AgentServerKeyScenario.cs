@@ -24,10 +24,10 @@ public static partial class Program
     {
         Section("S37 服务器 agent 自己的密钥（面板可填 / 不回显 / 真生效）");
 
-        const int chatAiPort = 17891;
-        const int agentAiPort = 17892;
-        const int botWsPort = 13096;
-        const int panelPort = 18116;
+        var chatAiPort = FreePort(17891);
+        var agentAiPort = FreePort(17892);
+        var botWsPort = FreePort(13096);
+        var panelPort = FreePort(18116);
         const long groupId = 66761;
 
         const string chatKey = "sk-chat-env-1111";

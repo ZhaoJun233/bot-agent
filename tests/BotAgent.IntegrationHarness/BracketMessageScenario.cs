@@ -20,9 +20,9 @@ public static partial class Program
     {
         Section("S29 括号旁白：标注成 〔旁白：…〕 而不是忽略（开关 + 不误伤 + 三种例外）");
 
-        const int openAiPort = 17836;
-        const int botWsPort = 13045;
-        const int panelPort = 18110;
+        var openAiPort = FreePort(17836);
+        var botWsPort = FreePort(13045);
+        var panelPort = FreePort(18110);
         const long groupId = 66711;
         const long friendId = 30121;
 

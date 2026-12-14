@@ -23,10 +23,10 @@ public static partial class Program
     {
         Section("S47 聊天侧有限步进循环（当场查完再问一次；默认 1 步不变）");
 
-        const int openAiPort = 17887;
-        const int botWsPort = 13107;
-        const int panelPort = 18157;
-        const int searchPort = 18158;
+        var openAiPort = FreePort(17887);
+        var botWsPort = FreePort(13107);
+        var panelPort = FreePort(18157);
+        var searchPort = FreePort(18158);
         const long groupId = 667701;
         const long memberId = 20007;
 

@@ -73,7 +73,7 @@ public static partial class Program
             bot.OutputLines.Any(line => line.Contains("[delivery] outcome=replied confirmed_text=2 ", StringComparison.Ordinal)),
             TimeSpan.FromSeconds(5)));
         var ledgerPath = Directory.EnumerateFiles(Path.Combine(directory, "data", "official-delivery"), "*.json").Single();
-        var operations = JsonNode.Parse(File.ReadAllText(ledgerPath))!["Operations"]!.AsObject();
+        var operations = JsonNode.Parse(LiveFileReader.ReadText(ledgerPath))!["Operations"]!.AsObject();
         Check(label + " each HTTP send has a terminal durable receipt",
             operations.Count == expectedCount && operations.All(item => item.Value!["State"]!.GetValue<int>() == 2
                 && item.Value["MessageAttempts"]!.GetValue<int>() == 1 && item.Value["Status"]!.GetValue<int>() == 0

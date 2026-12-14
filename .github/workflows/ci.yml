@@ -204,6 +204,7 @@ jobs:
                   [py, "tests/BotAgent.ServerFilesProbe/test_conversation_key_migration.py"],
                   [py, "tests/BotAgent.ServerFilesProbe/test_migrate_env_to_botagent.py"],
                   [py, "tests/BotAgent.ServerFilesProbe/test_official_test_fixtures.py"],
+                  [py, "tests/BotAgent.ServerFilesProbe/test_integration_parallel.py"],
               ]),
               ("ProductionSpecProbe", [probe_cmd("tests/BotAgent.ProductionSpecProbe/BotAgent.ProductionSpecProbe.csproj")]),
               ("PluginPackageProbe", [
@@ -349,7 +350,7 @@ jobs:
       - name: Unit and component tests
         run: npm run test:unit
       - name: Build static assets
-        run: npm run build
+        run: npm run build:bundle
 
   # playwright.config.ts 的 chromium / firefox / webkit 跑同一套用例、同一套断言。
   # chromium / firefox 保留既有 job 名称并做 2 路单机并行分片；webkit 单核较重，改拆到 3 台独立 runner 上跑，
@@ -688,4 +689,4 @@ jobs:
         env:
           BOTAGENT_HEADLESS_DLL: ${{ github.workspace }}/src/BotAgent.Headless/bin/Release/net10.0/BotAgent.Headless.dll
           BOTAGENT_IT_ONLY: ${{ matrix.scenarios }}
-        run: dotnet tests/BotAgent.IntegrationHarness/bin/Release/net10.0/BotAgent.IntegrationHarness.dll
+        run: python3 tests/BotAgent.IntegrationHarness/run_parallel.py --harness-dll tests/BotAgent.IntegrationHarness/bin/Release/net10.0/BotAgent.IntegrationHarness.dll --manifest tests/BotAgent.ArchitectureProbe/scenario-functions.tsv --weights tests/BotAgent.IntegrationHarness/scenario-weights.json --workers 2

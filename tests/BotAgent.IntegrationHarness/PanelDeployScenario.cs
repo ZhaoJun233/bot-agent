@@ -20,9 +20,9 @@ public static partial class Program
     {
         Section("S41 面板一键部署（门槛 / 产物校验 / 地址校验 / 回滚点）");
 
-        const int openAiPort = 17881;
-        const int botWsPort = 13101;
-        const int healthPort = 18151;
+        var openAiPort = FreePort(17881);
+        var botWsPort = FreePort(13101);
+        var healthPort = FreePort(18151);
         const long groupId = 66810;
 
         var dataDir = NewDataDir("s41");

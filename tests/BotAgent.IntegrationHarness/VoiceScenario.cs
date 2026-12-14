@@ -20,10 +20,10 @@ public static partial class Program
     {
         Section("S24 语音：模型 speak → record 段（URL 交给协议端）→ 面板试听/健康检查");
 
-        const int openAiPort = 17829;
-        const int botWsPort = 13036;
-        const int panelPort = 18099;
-        const int ttsPort = 18100;
+        var openAiPort = FreePort(17829);
+        var botWsPort = FreePort(13036);
+        var panelPort = FreePort(18099);
+        var ttsPort = FreePort(18100);
         const long groupId = 66685;
         const long friendId = 30011;
         const long friendId2 = 30012;

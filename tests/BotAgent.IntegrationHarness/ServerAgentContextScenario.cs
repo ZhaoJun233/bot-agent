@@ -24,10 +24,10 @@ public static partial class Program
     {
         Section("S39 服务器 agent 上下文卫生（默认单指令隔离 / //接着 / //reset 清干净）");
 
-        const int openAiPort = 17861;
-        const int agentAiPort = 17862;
-        const int botWsPort = 13081;
-        const int healthPort = 18131;
+        var openAiPort = FreePort(17861);
+        var agentAiPort = FreePort(17862);
+        var botWsPort = FreePort(13081);
+        var healthPort = FreePort(18131);
         const long groupId = 66790;
         const long ownerId = 20002;
         const string token = "tok-s39-secret";

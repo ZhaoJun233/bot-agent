@@ -17,9 +17,9 @@ public static partial class Program
     {
         Section("S25 撤回消息：内容保留但标 [已撤回] / 不再可引用 / 可评论（带冷却）");
 
-        const int openAiPort = 17831;
-        const int botWsPort = 13038;
-        const int panelPort = 18101;
+        var openAiPort = FreePort(17831);
+        var botWsPort = FreePort(13038);
+        var panelPort = FreePort(18101);
         const long groupId = 66687;
         const long friendId = 30111;
         const long friendId2 = 30114;

@@ -43,9 +43,9 @@ public static partial class Program
     {
         Section("S20 原生小表情识别 + 戳一戳（回话 / 戳回去 / 防拉锯）");
 
-        const int openAiPort = 17824;
-        const int botWsPort = 13032;
-        const int panelPort = 18095;
+        var openAiPort = FreePort(17824);
+        var botWsPort = FreePort(13032);
+        var panelPort = FreePort(18095);
         const long groupId = 66682;
         const long alice = 20001;
         const long bob = 20002;

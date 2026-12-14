@@ -19,9 +19,9 @@ public static partial class Program
     {
         Section("S27 老 JSON → SQLite 迁移（不丢数据 / 旧文件留档 / 幂等 / 真的生效）");
 
-        const int openAiPort = 17835;
-        const int botWsPort = 13042;
-        const int panelPort = 18106;
+        var openAiPort = FreePort(17835);
+        var botWsPort = FreePort(13042);
+        var panelPort = FreePort(18106);
         const long groupId = 66693;
 
         var dataDir = NewDataDir("s27");
@@ -243,6 +243,8 @@ public static partial class Program
 
         // ---- 幂等：再启动一次，不会重复导入、也不会覆盖面板改过的值 ----
         var settingsPersonaBefore = DbProbe.Text(dataDir, "SELECT json_extract(json, '$.BotPersona') FROM settings WHERE id = 1");
+        var restartWsPort = FreePort(13043);
+        var restartHealthPort = FreePort(18107);
         using var bot2 = StartBot(new Dictionary<string, string>
         {
             ["BOTAGENT_DATA_DIR"] = dataDir,
@@ -251,12 +253,12 @@ public static partial class Program
             ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
             ["BOTAGENT_MODEL"] = "mock-model",
             ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ReverseWebSocket",
-            ["BOTAGENT_QQ_ONEBOT_URL"] = "http://0.0.0.0:13043",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"http://0.0.0.0:{restartWsPort}",
             ["BOTAGENT_QQ_UIN"] = "10001",
             ["BOTAGENT_WHITELIST"] = groupId.ToString(),
-            ["BOTAGENT_HEALTH_PORT"] = "18107"
+            ["BOTAGENT_HEALTH_PORT"] = restartHealthPort.ToString()
         });
-        await WaitForPortAsync(13043, cts.Token, bot2);
+        await WaitForPortAsync(restartWsPort, cts.Token, bot2);
         await Task.Delay(1500);
 
         Check("★ 重启不重复导入（会话/消息条数不变）",

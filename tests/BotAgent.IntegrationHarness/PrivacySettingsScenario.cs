@@ -26,10 +26,10 @@ public static partial class Program
         await RunOfficialSecretBoundaryScenarioAsync();
         Section("S36 列出会话时脱敏 + Agent 附加提示词（默认：不读取敏感信息）");
 
-        const int openAiPort = 17881;
-        const int agentAiPort = 17882;
+        var openAiPort = FreePort(17881);
+        var agentAiPort = FreePort(17882);
         var botWsPort = FreePort(13095);
-        const int panelPort = 18115;
+        var panelPort = FreePort(18115);
         const long groupId = 66760;
         const string fakeChatKey = "group:123456789";   // 刻意用长 id：好验「前 3 后 2」
         const string fakeName = "会话 123456789";

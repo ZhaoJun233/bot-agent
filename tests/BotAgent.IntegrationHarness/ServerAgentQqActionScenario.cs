@@ -19,10 +19,10 @@ public static partial class Program
     {
         Section("S38 服务器内置 agent 的 QQ 动作（点赞 / 戳一戳 / 危险档要点名 / 每轮上限）");
 
-        const int openAiPort = 17851;
-        const int agentAiPort = 17852;
-        const int botWsPort = 13071;
-        const int healthPort = 18121;
+        var openAiPort = FreePort(17851);
+        var agentAiPort = FreePort(17852);
+        var botWsPort = FreePort(13071);
+        var healthPort = FreePort(18121);
         const long groupId = 66780;
         const long ownerId = 20002;         // 白名单里的管理员（发指令的人）
         const long targetId = 300030003;    // 被点赞/戳的人（9 位：顺便验证回群脱敏）
@@ -286,11 +286,18 @@ public static partial class Program
             () => bot.OutputLines.Any(l => l.Contains("闸门拒绝")), TimeSpan.FromSeconds(60));
         await Task.Delay(400);
 
-        // ServerAgentRunner 的日志只进**文件**（FileLog.Write("ServerAgent", …)），不在 stdout 里 ——
-        // 所以这里直接读那次运行的数据目录里的日志（与“被忽略/被拒绝”类断言的读法一致）。
+        // FileLog writes stdout before appending logs/botagent.log, so read in shared mode once the file flush catches up.
         var agentLogPath = Path.Combine(dataDir, "logs", "botagent.log");
-        var agentLog = File.Exists(agentLogPath) ? File.ReadAllText(agentLogPath) : string.Empty;
-        var gateDeniedLogged = agentLog.Contains("闸门拒绝", StringComparison.Ordinal);
+        string? agentLog = null;
+        await WaitUntilAsync(
+            () => LiveFileReader.TryReadText(agentLogPath, out agentLog)
+                  && agentLog!.Contains("闸门拒绝", StringComparison.Ordinal),
+            TimeSpan.FromSeconds(5));
+        if (agentLog is null && File.Exists(agentLogPath))
+        {
+            agentLog = LiveFileReader.ReadText(agentLogPath);
+        }
+        var gateDeniedLogged = (agentLog ?? string.Empty).Contains("闸门拒绝", StringComparison.Ordinal);
         Check("★★ 闸门开着、白名单里没有 qq → 那一步**不执行**（闸门是真的在判，不是摆设）",
             ActionCount("send_like") == before10 && gateDeniedLogged,
             $"send_like 增加了 {ActionCount("send_like") - before10} 次（应为 0）· 日志里有闸门拒绝={gateDeniedLogged}");

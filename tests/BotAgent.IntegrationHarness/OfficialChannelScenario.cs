@@ -38,7 +38,7 @@ public static partial class Program
     {
         Section("S42 官方通道：双上行聚合 · 会话/上下文隔离 · 官方语音走富媒体 · 掉线自愈");
 
-        const int openAiPort = 17851;
+        const int openAiPortPreferred = 17851;
         const int botWsPortPreferred = 13061;
         const int panelPortPreferred = 18131;
         const int ttsPortPreferred = 18132;
@@ -51,7 +51,7 @@ public static partial class Program
         const string groupOpenId = "GROUP_OPENID_A";
         const string memberOpenId = "USER_OPENID_A";
 
-        var openAiPort2 = FreePort(openAiPort);
+        var openAiPort2 = FreePort(openAiPortPreferred);
         var botWsPort = FreePort(botWsPortPreferred);
         var panelPort = FreePort(panelPortPreferred);
         var ttsPort = FreePort(ttsPortPreferred);

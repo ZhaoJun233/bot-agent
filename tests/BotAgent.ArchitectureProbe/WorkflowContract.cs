@@ -47,6 +47,9 @@ internal static class WorkflowContract
         Reject("缺必跑标志必须拒绝", "--default-bundle", "--unused", "parallel");
         Reject("遗漏跨用户回执专项必须拒绝", "\"ReceiptHandoffTests.test_private_receipt_handoff\"", "", "python");
         Reject("不提交探针执行必须拒绝", "for u in units]", "for u in []]", "dispatch");
+        Reject("Web 作业遗漏独立类型检查必须拒绝", "run: npm run typecheck", "run: npm run test:unit", "web");
+        Reject("集成并行遗漏清单覆盖校验必须拒绝", "--manifest tests/BotAgent.ArchitectureProbe/scenario-functions.tsv ", "", "harness");
+        Reject("集成并行非法并发度必须拒绝", "--workers 2", "--workers 0", "harness");
         check("CD 不可断开构建与门禁", Inspect(ci, harness, cd.Replace("needs: verify-ci-gate", "needs: other")) == "cd_gate", null);
     }
 
@@ -96,6 +99,10 @@ internal static class WorkflowContract
         Require(Rows(jobs["e2e-webkit-shard"]["strategy"]["matrix"]["shard"]).Select(Value).SequenceEqual(["1", "2", "3"]), "webkit");
         Require(Value(jobs["e2e-webkit"]["needs"]) == "e2e-webkit-shard" && Value(jobs["e2e-webkit"]["if"]) == "always()"
             && Value(Step(jobs["e2e-webkit"], "Verify all webkit shards passed")["run"]).Trim() == "set -euo pipefail\ntest \"${{ needs.e2e-webkit-shard.result }}\" = \"success\"", "webkit_gate");
+        var web = jobs["web"];
+        Require(Value(Step(web, "Typecheck")["run"]).Trim() == "npm run typecheck"
+            && Value(Step(web, "Unit and component tests")["run"]).Trim() == "npm run test:unit"
+            && Value(Step(web, "Build static assets")["run"]).Trim() == "npm run build:bundle", "web");
         var official = Value(Step(jobs["verify"], "Verify official 0.1.0 archives with the current host")["run"]).TrimEnd().Split('\n');
         Require(official.Contains("REV=b29902bb7572c3c8d7d9c1e267876857e2937317")
             && official[^2] == "python3 tests/fixtures/official_010.py \"$MARKET/plugins\" \"$RUNNER_TEMP/official-0.1.0\""
@@ -139,6 +146,6 @@ internal static class WorkflowContract
         var step = Step(job, "Run synthetic integration suite");
         Require(Value(step["env"]["BOTAGENT_IT_ONLY"]) == "${{ matrix.scenarios }}"
             && Value(step["env"]["BOTAGENT_HEADLESS_DLL"]) == "${{ github.workspace }}/src/BotAgent.Headless/bin/Release/net10.0/BotAgent.Headless.dll"
-            && Value(step["run"]) == "dotnet tests/BotAgent.IntegrationHarness/bin/Release/net10.0/BotAgent.IntegrationHarness.dll", "harness");
+            && Value(step["run"]).Trim() == "python3 tests/BotAgent.IntegrationHarness/run_parallel.py --harness-dll tests/BotAgent.IntegrationHarness/bin/Release/net10.0/BotAgent.IntegrationHarness.dll --manifest tests/BotAgent.ArchitectureProbe/scenario-functions.tsv --weights tests/BotAgent.IntegrationHarness/scenario-weights.json --workers 2", "harness");
     }
 }

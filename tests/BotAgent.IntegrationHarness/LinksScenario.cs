@@ -19,10 +19,10 @@ public static partial class Program
     {
         Section("S23 链接与转发：合并转发的聊天记录 / 分享卡片 / 文件 / 链接预览");
 
-        const int openAiPort = 17828;
-        const int botWsPort = 13035;
-        const int panelPort = 18099;
-        const int pagePort = 18100;
+        var openAiPort = FreePort(17828);
+        var botWsPort = FreePort(13035);
+        var panelPort = FreePort(18099);
+        var pagePort = FreePort(18100);
         const long groupId = 66684;
 
         var dataDir = NewDataDir("s23");

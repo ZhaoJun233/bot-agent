@@ -25,9 +25,9 @@ public static partial class Program
     {
         Section("S35 服务器健康日报：定时私聊推送（纯服务器侧，不经过外部 agent）");
 
-        const int openAiPort = 17861;
-        const int botWsPort = 13081;
-        const int panelPort = 18097;
+        var openAiPort = FreePort(17861);
+        var botWsPort = FreePort(13081);
+        var panelPort = FreePort(18097);
         const long ownerUid = 10086;
 
         var dataDir = NewDataDir("s35");

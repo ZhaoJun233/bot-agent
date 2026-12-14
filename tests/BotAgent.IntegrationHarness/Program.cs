@@ -27,6 +27,10 @@ public static partial class Program
 {
     private static int _passed;
     private static int _failed;
+    private static int WorkerIndex;
+    private static int WorkerCount = 1;
+    private static readonly object PortLock = new();
+    private static readonly HashSet<int> ScenarioPorts = new();
     private static readonly string RepoRoot = FindRepoRoot();
 
     /// <summary>
@@ -47,9 +51,20 @@ public static partial class Program
             // 忽略
         }
 
+        try
+        {
+            ConfigureWorkerPartition();
+        }
+        catch (InvalidOperationException ex)
+        {
+            Console.Error.WriteLine($"失败：{ex.Message}");
+            return 1;
+        }
+
         if (args.Contains("--port-probe", StringComparer.Ordinal))
         {
             RunPortSelectionChecks();
+            RunPartitionProbeChecks();
             Console.WriteLine($"Port probe passed={_passed} failed={_failed}");
             return _failed == 0 ? 0 : 1;
         }
@@ -60,13 +75,35 @@ public static partial class Program
             return await RunExternalAsync();
         }
 
-        Console.WriteLine($"仓库根目录: {RepoRoot}");
-        Console.WriteLine($"机器人 DLL : {BotDll}");
-        Console.WriteLine(new string('─', 70));
-        var matchedScenarios = 0;
+        HashSet<string>? requestedTags;
         try
         {
+            requestedTags = ParseRequestedTags();
+        }
+        catch (InvalidOperationException ex)
+        {
+            Console.Error.WriteLine($"失败：{ex.Message}");
+            return 1;
+        }
+
+        Console.WriteLine($"仓库根目录: {RepoRoot}");
+        Console.WriteLine($"机器人 DLL : {BotDll}");
+        if (WorkerCount > 1)
+        {
+            Console.WriteLine($"并发分片   : worker {WorkerIndex + 1}/{WorkerCount}");
+        }
+        Console.WriteLine(new string('─', 70));
+        var matchedScenarios = 0;
+        var matchedTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var portProbePassed = 0;
+        var portProbeFailed = 0;
+        try
+        {
+            var probePassedBefore = _passed;
+            var probeFailedBefore = _failed;
             RunPortSelectionChecks();
+            portProbePassed = _passed - probePassedBefore;
+            portProbeFailed = _failed - probeFailedBefore;
             // 可选：只跑指定场景，方便定点迭代。例：
             //   $env:BOTAGENT_IT_ONLY='s16'; dotnet ...\BotAgent.IntegrationHarness.dll
             // 留空 = 全量。
@@ -75,10 +112,24 @@ public static partial class Program
             // 结果就是 BOTAGENT_IT_ONLY 形同虚设：其余场景在后台并发跑，抢端口、留僵尸进程。
             async Task Scenario(string tag, Func<Task> run)
             {
-                if (ShouldRun(tag))
+                if (requestedTags is null || requestedTags.Contains(tag))
                 {
                     matchedScenarios++;
-                    await run();
+                    matchedTags.Add(tag);
+                    ClearScenarioPorts();
+                    var passedBefore = _passed;
+                    var failedBefore = _failed;
+                    var sw = Stopwatch.StartNew();
+                    try
+                    {
+                        await run();
+                    }
+                    finally
+                    {
+                        sw.Stop();
+                        Console.WriteLine(
+                            $"[IT-METRIC] id={tag} fn={run.Method.Name} elapsed_ms={sw.ElapsedMilliseconds} passed={_passed - passedBefore} failed={_failed - failedBefore}");
+                    }
                 }
             }
 
@@ -189,8 +240,18 @@ public static partial class Program
             Fail("harness", "harness 自身异常: " + ex);
         }
 
+        if (requestedTags is not null)
+        {
+            var unmatched = requestedTags.Where(t => !matchedTags.Contains(t)).Order(StringComparer.Ordinal).ToArray();
+            if (unmatched.Length > 0)
+            {
+                Fail("filter", "BOTAGENT_IT_ONLY 包含未注册场景: " + string.Join(",", unmatched));
+            }
+        }
+
         Console.WriteLine(new string('─', 70));
         Console.WriteLine($"通过 {_passed}，失败 {_failed}");
+        Console.WriteLine($"[IT-SUMMARY] matched={matchedScenarios} passed={_passed} failed={_failed} port_probe_passed={portProbePassed} port_probe_failed={portProbeFailed}");
         if (matchedScenarios == 0 || (_failed == 0 && _passed == 0))
         {
             Console.Error.WriteLine("失败：未匹配或未执行任何测试场景（零场景通过护栏）");
@@ -206,9 +267,10 @@ public static partial class Program
     {
         Section("S1/S2 反向 WebSocket · 群消息 · 回复/沉默/引用 · 提示词组装");
 
-        const int openAiPort = 17801;
-        const int botWsPort = 13011;
-        const int imagePort = 18121;
+        var openAiPort = FreePort(17801);
+        var botWsPort = FreePort(13011);
+        var imagePort = FreePort(18121);
+        var healthPort = FreePort(18011);
         var dataDir = NewDataDir("s1");
 
         // 真能取到的图片源（带图请求要真附上图，才能测“上游只对带图请求吞回复”那条）
@@ -235,7 +297,7 @@ public static partial class Program
             ["BOTAGENT_WHITELIST"] = "99999",
             ["BOTAGENT_PERSONA"] = "你是群里的技术宅「阿宅」，说话简短带点吐槽。",
             ["BOTAGENT_SEGMENT_DELAY_MS"] = "10",
-            ["BOTAGENT_HEALTH_PORT"] = "18011",
+            ["BOTAGENT_HEALTH_PORT"] = healthPort.ToString(),
             ["BOTAGENT_ALLOW_PRIVATE_IMAGE_HOSTS"] = "1",
             // 管理员 11:32 撞上的那个坑：聊天请求被 60 秒 HttpClient 超时砍掉、整轮丢掉。
             // 这里把超时调成 4 秒（测试不必真等几分钟）：慢上游应该“退让重试一次”而不是直接丢。
@@ -513,7 +575,7 @@ public static partial class Program
     {
         Section("S3 白名单严格模式");
 
-        const int openAiPort = 17802;
+        var openAiPort = FreePort(17802);
         // 固定端口会被本机其它程序的普通绑定/出站连接占掉（本项目踩过多次）→ 用 FreePort 兜底。
         var botWsPort = FreePort(13012);
         var dataDir = NewDataDir("s3");
@@ -632,7 +694,7 @@ public static partial class Program
     {
         Section("S4 模型沉默时不发言");
 
-        const int openAiPort = 17803;
+        var openAiPort = FreePort(17803);
         var botWsPort = FreePort(13013);
         var dataDir = NewDataDir("s4");
 
@@ -675,8 +737,8 @@ public static partial class Program
     {
         Section("S5 长回复按句分句发送（含分句上限）");
 
-        const int openAiPort = 17804;
-        const int botWsPort = 13014;
+        var openAiPort = FreePort(17804);
+        var botWsPort = FreePort(13014);
         var dataDir = NewDataDir("s5");
 
         using var openAi = new MockOpenAi(openAiPort);
@@ -764,9 +826,9 @@ public static partial class Program
     {
         Section("S6 正向 WebSocket · 私聊 · 重启后恢复");
 
-        const int openAiPort = 17805;
-        const int protocolPort = 13015;
-        const int healthPort = 18015;
+        var openAiPort = FreePort(17805);
+        var protocolPort = FreePort(13015);
+        var healthPort = FreePort(18015);
         var dataDir = NewDataDir("s6");
 
         using var openAi = new MockOpenAi(openAiPort);
@@ -1028,8 +1090,8 @@ public static partial class Program
     {
         Section("S8 人物档案按会话隔离（不跨群串味）");
 
-        const int openAiPort = 17807;
-        const int botWsPort = 13017;
+        var openAiPort = FreePort(17807);
+        var botWsPort = FreePort(13017);
         const long groupA = 88881;
         const long groupB = 88882;
         var dataDir = NewDataDir("s8");
@@ -1135,8 +1197,8 @@ public static partial class Program
     private static async Task RunProfileSummaryScenarioAsync()
     {
         Section("S9 自动画像摘要保持关闭 / 来源实时档案持续采集");
-        const int openAiPort = 17808;
-        const int botWsPort = 13018;
+        var openAiPort = FreePort(17808);
+        var botWsPort = FreePort(13018);
         const long groupId = 66661;
         var dataDir = NewDataDir("s9");
         var env = new Dictionary<string, string>
@@ -1358,8 +1420,8 @@ public static partial class Program
     {
         Section("S11 重启后长期记忆继续推进（序号持久化）");
 
-        const int openAiPort = 17810;
-        const int botWsPort = 13020;
+        var openAiPort = FreePort(17810);
+        var botWsPort = FreePort(13020);
         const long groupId = 66662;
         var dataDir = NewDataDir("s11");
 
@@ -1643,8 +1705,8 @@ public static partial class Program
     {
         Section("S13 旧档案（无 GroupId）不再按群名串味");
 
-        const int openAiPort = 17812;
-        const int botWsPort = 13022;
+        var openAiPort = FreePort(17812);
+        var botWsPort = FreePort(13022);
         const long groupId = 66664;
         var dataDir = NewDataDir("s13");
 
@@ -1799,9 +1861,9 @@ public static partial class Program
     {
         Section("S15 面板改设置立即生效（立即裁剪 + 自动摘要保持禁用）");
 
-        const int openAiPort = 17814;
-        const int botWsPort = 13024;
-        const int panelPort = 18087;
+        var openAiPort = FreePort(17814);
+        var botWsPort = FreePort(13024);
+        var panelPort = FreePort(18087);
         const long groupId = 66666;
         var dataDir = NewDataDir("s15");
 
@@ -2005,6 +2067,7 @@ public static partial class Program
         using var napcat = new MockNapCatWebUi(napcatPort) { WebUiToken = "it-napcat-token" };
         napcat.Start();
 
+        var unusedForwardPort = FreePort(13027);
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         using var bot = StartBot(new Dictionary<string, string>
         {
@@ -2013,7 +2076,7 @@ public static partial class Program
             ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
             ["BOTAGENT_MODEL"] = "mock-model",
             ["BOTAGENT_QQ_ONEBOT_PROTOCOL"] = "ForwardWebSocket",
-            ["BOTAGENT_QQ_ONEBOT_URL"] = "ws://127.0.0.1:13027", // 没人监听：本场景不关心消息通道
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"ws://127.0.0.1:{unusedForwardPort}", // 没人监听：本场景不关心消息通道
             ["BOTAGENT_HEALTH_PORT"] = panelPort.ToString(),
             ["BOTAGENT_HEALTH_BIND"] = "127.0.0.1",
             ["BOTAGENT_PANEL_TOKEN"] = panelToken,
@@ -2101,13 +2164,14 @@ public static partial class Program
 
         // ---- 5) 没配令牌时：给提示，别 500 ----
         var panelPort2 = FreePort(18092);
+        var unusedForwardPort2 = FreePort(13028);
         using var bot2 = StartBot(new Dictionary<string, string>
         {
             ["BOTAGENT_DATA_DIR"] = NewDataDir("s17b"),
             ["BOTAGENT_API_KEY"] = "sk-mock",
             ["BOTAGENT_BASE_URL"] = openAi.BaseUrl,
             ["BOTAGENT_MODEL"] = "mock-model",
-            ["BOTAGENT_QQ_ONEBOT_URL"] = "ws://127.0.0.1:13028",
+            ["BOTAGENT_QQ_ONEBOT_URL"] = $"ws://127.0.0.1:{unusedForwardPort2}",
             ["BOTAGENT_HEALTH_PORT"] = panelPort2.ToString(),
             ["BOTAGENT_HEALTH_BIND"] = "127.0.0.1",
             ["BOTAGENT_PANEL_TOKEN"] = panelToken,
@@ -2171,7 +2235,11 @@ public static partial class Program
 
     private static string NewDataDir(string tag)
     {
-        var dir = Path.Combine(Path.GetTempPath(), "botagent-it", tag + "-" + Guid.NewGuid().ToString("N")[..8]);
+        var tempRoot = Environment.GetEnvironmentVariable("BOTAGENT_IT_TEMP_ROOT");
+        var baseDir = string.IsNullOrWhiteSpace(tempRoot)
+            ? Path.Combine(Path.GetTempPath(), "botagent-it")
+            : Path.GetFullPath(tempRoot);
+        var dir = Path.Combine(baseDir, tag + "-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(dir);
         return dir;
     }
@@ -2230,35 +2298,103 @@ public static partial class Program
         return new BotProcess(psi);
     }
 
-    /// <summary>
-    /// 拿一个真的空闲端口：优先用 preferred，被占了就换系统给的。
-    /// 为什么需要（2026-09-18 实测踩到 S33 直接起不来）：端口写死时，会被**别的程序的一条普通出站连接**占掉
-    /// （机器人的 OneBot 服务要 bind 0.0.0.0:{port}，而那条连接占着 198.18.0.x:{port}），于是 bind 报
-    /// “每个套接字地址只允许使用一次”，harness 就一直等不到端口。
-    /// </summary>
-    private static int FreePort(int preferred)
+    private static void ConfigureWorkerPartition()
     {
-        if (CanBind(preferred))
+        var rawIndex = Environment.GetEnvironmentVariable("BOTAGENT_IT_WORKER_INDEX");
+        var rawCount = Environment.GetEnvironmentVariable("BOTAGENT_IT_WORKER_COUNT");
+        if (string.IsNullOrEmpty(rawIndex) && string.IsNullOrEmpty(rawCount))
         {
-            return preferred;
+            WorkerIndex = 0;
+            WorkerCount = 1;
+            return;
         }
 
-        var start = preferred is >= 13000 and < 29900 ? preferred + 1 : 19000;
-        for (var offset = 0; offset < 4000; offset++)
+        if (string.IsNullOrWhiteSpace(rawIndex) || string.IsNullOrWhiteSpace(rawCount))
         {
-            var candidate = 13000 + ((start - 13000 + offset) % 16900);
-            if (candidate != preferred && CanBind(candidate))
+            throw new InvalidOperationException("BOTAGENT_IT_WORKER_INDEX 与 BOTAGENT_IT_WORKER_COUNT 必须成对设置");
+        }
+
+        if (!int.TryParse(rawCount, out var count) || count < 1 || count > 16)
+        {
+            throw new InvalidOperationException($"无效的 BOTAGENT_IT_WORKER_COUNT={rawCount}（要求 1..16）");
+        }
+
+        if (!int.TryParse(rawIndex, out var index) || index < 0 || index >= count)
+        {
+            throw new InvalidOperationException($"无效的 BOTAGENT_IT_WORKER_INDEX={rawIndex}（要求 0..{count - 1}）");
+        }
+
+        WorkerIndex = index;
+        WorkerCount = count;
+    }
+
+    private static void ClearScenarioPorts()
+    {
+        lock (PortLock)
+        {
+            ScenarioPorts.Clear();
+        }
+    }
+
+    private static bool MatchesWorkerPartition(int port)
+        => WorkerCount <= 1 || (port % WorkerCount == WorkerIndex);
+
+    /// <summary>
+    /// 拿一个真的空闲端口：优先用 preferred，被占或不在当前 worker 端口分片内时换一个。
+    /// 多进程并行时按 port % WorkerCount == WorkerIndex 划分互不相交的端口池，消除跨进程 TOCTOU 撞端口。
+    /// </summary>
+    internal static int FreePort(int preferred)
+    {
+        lock (PortLock)
+        {
+            if (preferred is >= 13000 and < 29900
+                && MatchesWorkerPartition(preferred)
+                && !ScenarioPorts.Contains(preferred)
+                && CanBind(preferred))
             {
-                return candidate;
+                ScenarioPorts.Add(preferred);
+                return preferred;
             }
-        }
 
-        using var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Any, 0);
-        probe.ExclusiveAddressUse = true;
-        probe.Start();
-        var port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
-        probe.Stop();
-        return port;
+            var start = preferred is >= 13000 and < 29900 ? preferred + 1 : 19000;
+            for (var pass = 0; pass < 2; pass++)
+            {
+                var allowReuse = pass == 1;
+                for (var offset = 0; offset < 16900; offset++)
+                {
+                    var candidate = 13000 + ((start - 13000 + offset) % 16900);
+                    if (candidate == preferred || !MatchesWorkerPartition(candidate))
+                    {
+                        continue;
+                    }
+
+                    if (!allowReuse && ScenarioPorts.Contains(candidate))
+                    {
+                        continue;
+                    }
+
+                    if (CanBind(candidate))
+                    {
+                        ScenarioPorts.Add(candidate);
+                        return candidate;
+                    }
+                }
+            }
+
+            if (WorkerCount > 1)
+            {
+                throw new InvalidOperationException(
+                    $"worker {WorkerIndex}/{WorkerCount} 端口分片无可用空闲端口（preferred={preferred}）");
+            }
+
+            using var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Any, 0);
+            probe.ExclusiveAddressUse = true;
+            probe.Start();
+            var port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+            ScenarioPorts.Add(port);
+            return port;
+        }
     }
 
     private static bool CanBind(int port)
@@ -2403,18 +2539,39 @@ public static partial class Program
 
     // ---------- 断言 ----------
 
-    /// <summary>是否应该跑指定场景（例如 BOTAGENT_IT_ONLY=s16）。</summary>
-    private static bool ShouldRun(string tag)
+    /// <summary>解析并校验 BOTAGENT_IT_ONLY（未设或为空字符串时运行全量；显式空白/空项/非法 ID 拒绝）。</summary>
+    private static HashSet<string>? ParseRequestedTags()
     {
         var only = Environment.GetEnvironmentVariable("BOTAGENT_IT_ONLY");
-        if (string.IsNullOrWhiteSpace(only))
+        if (only is null || only.Length == 0)
         {
-            return true;
+            return null;
         }
 
-        return only
-            .Split(new[] { ',', ';', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Any(t => t.Equals(tag, StringComparison.OrdinalIgnoreCase));
+        if (string.IsNullOrWhiteSpace(only))
+        {
+            throw new InvalidOperationException("BOTAGENT_IT_ONLY 不允许全空白字符串");
+        }
+
+        var parts = only.Split(',');
+        var tags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in parts)
+        {
+            var token = raw.Trim();
+            if (token.Length == 0)
+            {
+                throw new InvalidOperationException($"BOTAGENT_IT_ONLY 含空场景项: {only}");
+            }
+
+            if (!System.Text.RegularExpressions.Regex.IsMatch(token, "^s[0-9]+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            {
+                throw new InvalidOperationException($"BOTAGENT_IT_ONLY 含非法场景 ID: {token}");
+            }
+
+            tags.Add(token);
+        }
+
+        return tags;
     }
 
     /// <summary>从动作的 params.message 里提取纯文本（OneBot 消息段数组）。</summary>

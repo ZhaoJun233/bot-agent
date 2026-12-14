@@ -37,8 +37,11 @@ public static partial class Program
             return await official.WaitForMessageAsync(before, value => value["body"]?["msg_id"]?.GetValue<string>() == id,
                 TimeSpan.FromSeconds(10));
         }
-        static JsonArray Bindings(string dir) => JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "data", "official-ids.json")))?
+        static JsonArray Bindings(string dir) => JsonNode.Parse(LiveFileReader.ReadText(Path.Combine(dir, "data", "official-ids.json")))?
             ["officialIdentities"]?["bindings"] as JsonArray ?? new();
+        Task<bool> WaitDeliveries(BotProcess bot, int expected) => WaitUntilAsync(() =>
+            bot.OutputLines.Count(line => line.Contains("[delivery] outcome=replied ", StringComparison.Ordinal)) == expected,
+            TimeSpan.FromSeconds(10));
         static long? Alias(JsonArray bindings, string app, string kind, string target, string raw)
             => bindings.OfType<JsonObject>().FirstOrDefault(row =>
             {
@@ -63,8 +66,8 @@ public static partial class Program
             Check("S67 duplicate did not reach model", !model.Requests.Any(request => request.ToJsonString().Contains("s67-duplicate-must-not-enter", StringComparison.Ordinal)));
             Check("S67 passive counters belong to conversations", official.Messages.Skip(initialMark).Take(3).Count() == 3
                 && official.Messages.Skip(initialMark).Take(3).All(value => value["body"]?["msg_seq"]?.GetValue<int>() == 1));
-            await WaitUntilAsync(() => Bindings(directory).OfType<JsonObject>().Count(row =>
-                JsonNode.Parse(row["key"]!.GetValue<string>())?[5]?.GetValue<string>() == "Outbound") == 4, TimeSpan.FromSeconds(2));
+            // The gateway observes each HTTP send before the host finishes publishing its outbound alias snapshot.
+            Check("S67 first app finishes all four deliveries", await WaitDeliveries(bot, 4));
             var bindings = Bindings(directory);
             originalGroup = Alias(bindings, "100000001", "Group", "", "S67_SHARED");
             var c2c = Alias(bindings, "100000001", "C2cUser", "", "S67_SHARED");
@@ -102,6 +105,7 @@ public static partial class Program
             Check("S67 new runtime requested token for second app", official.HttpRequests.Any(request =>
                 request["body"]?["appId"]?.GetValue<string>() == "100000002"));
             Check("S67 second app receives own reply", await Push(true, "S67_SHARED", "s67-app-b-message", "s67-app-b-only"));
+            Check("S67 second app finishes delivery before snapshot read", await WaitDeliveries(bot, 1));
             var bindings = Bindings(directory);
             Check("S67 app change preserves old alias and allocates another", originalGroup > 0
                 && Alias(bindings, "100000001", "Group", "", "S67_SHARED") == originalGroup
@@ -123,9 +127,10 @@ public static partial class Program
             rejected["author"] = new JsonObject { ["member_openid"] = "S67_MEMBER" };
             await official.PushEventAsync("GROUP_AT_MESSAGE_CREATE", rejected);
             Check("S67 unrelated new identity remains usable", await Push(true, "S67_NEW_GROUP", "s67-new-message", "s67-new"));
+            Check("S67 legacy host finishes unrelated delivery before snapshot read", await WaitDeliveries(bot, 1));
             Check("S67 unclaimed legacy never enters model", !model.Requests.Any(request => request.ToJsonString().Contains("s67-legacy-must-not-enter", StringComparison.Ordinal)));
             Check("S67 legacy refusal has fixed reason", bot.OutputLines.Any(line => line.Contains("identity_migration_required", StringComparison.Ordinal)));
-            Check("S67 old alias retained without attribution", JsonNode.Parse(File.ReadAllText(legacyPath))?["map"]?["S67_LEGACY"]?.GetValue<long>() == 8000000000000017
+            Check("S67 old alias retained without attribution", JsonNode.Parse(LiveFileReader.ReadText(legacyPath))?["map"]?["S67_LEGACY"]?.GetValue<long>() == 8000000000000017
                 && !Bindings(legacy).Any(row => row?["alias"]?.GetValue<long>() == 8000000000000017));
             await bot.StopAsync();
         }
@@ -147,7 +152,7 @@ public static partial class Program
             Check("S67 bad map preserves private reply " + broken, replied is not null && !bot.HasExited);
             Check("S67 bad map emits fixed reason without connecting " + broken, official.TokenRequests == tokenMark
                 && bot.OutputLines.Any(line => line.Contains("identity_store_unavailable", StringComparison.Ordinal)));
-            Check("S67 bad map preserved " + broken, broken == "directory" ? Directory.Exists(map) : File.ReadAllText(map) == "{synthetic-corrupt");
+            Check("S67 bad map preserved " + broken, broken == "directory" ? Directory.Exists(map) : LiveFileReader.ReadText(map) == "{synthetic-corrupt");
             await bot.StopAsync();
         }
     }

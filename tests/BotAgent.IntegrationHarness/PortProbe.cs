@@ -26,5 +26,31 @@ public static partial class Program
         {
             Check("selected port supports the exclusive host binding", false);
         }
+        finally
+        {
+            ClearScenarioPorts();
+        }
+    }
+
+    private static void RunPartitionProbeChecks()
+    {
+        if (WorkerCount <= 1)
+        {
+            return;
+        }
+
+        var seen = new HashSet<int>();
+        var allMatch = true;
+        for (var i = 0; i < 6; i++)
+        {
+            var port = FreePort(17800 + i);
+            if (port % WorkerCount != WorkerIndex || !seen.Add(port))
+            {
+                allMatch = false;
+            }
+        }
+
+        Check($"worker partition {WorkerIndex}/{WorkerCount} allocates disjoint modulo-matched ports", allMatch);
+        ClearScenarioPorts();
     }
 }
