@@ -52,6 +52,8 @@ jobs:
       actions: read
     outputs:
       mode: ${{ steps.policy.outputs.mode }}
+      ci_run_id: ${{ steps.ci_wait.outputs.ci_run_id }}
+      ci_run_attempt: ${{ steps.ci_wait.outputs.ci_run_attempt }}
     steps:
       - name: Check out exact source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -84,9 +86,11 @@ jobs:
           APPROVED_DEPLOYMENT_SHA256: ${{ vars.CD_APPROVED_DEPLOYMENT_SHA256 }}
         run: python3 build/release_evidence.py --approved-tools
       - name: Wait for CI workflow (13/13 jobs) on commit
+        id: ci_wait
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.action == 'rollback') }}
         env:
           GH_TOKEN: ${{ github.token }}
+          CD_MODE: ${{ steps.policy.outputs.mode }}
         shell: bash
         run: |
           set -euo pipefail
@@ -113,12 +117,36 @@ jobs:
 
           ref = os.environ['GITHUB_REF_NAME']
 
+          def write_summary(outcome, run=None, jobs_count=0, detail=''):
+              path = os.environ.get('GITHUB_STEP_SUMMARY')
+              if not path:
+                  return
+              run_id = run['id'] if run else '-'
+              attempt = run['run_attempt'] if run else '-'
+              mode = os.environ.get('CD_MODE', '-')
+              lines = [
+                  '### CD CI Gate Summary',
+                  '',
+                  '| Field | Value |',
+                  '| :--- | :--- |',
+                  f'| Mode | `{mode}` |',
+                  f'| Commit | `{sha[:12]}` |',
+                  f'| CI Run / Attempt | `{run_id}` / `{attempt}` |',
+                  f'| Verified Jobs | `{jobs_count}/{len(expected_jobs)}` |',
+                  f'| Outcome | `{outcome}` |',
+              ]
+              if detail:
+                  lines.append(f'| Detail | {detail} |')
+              with open(path, 'a', encoding='utf-8') as fh:
+                  fh.write('\n'.join(lines) + '\n\n')
+
           def complete_page(resource, key):
               out = subprocess.check_output(['gh', 'api', f'repos/{repo}/actions/{resource}'],
                                             text=True, encoding='utf-8', timeout=30)
               data = json.loads(out)
               rows = data[key]
               if not isinstance(rows, list) or type(data['total_count']) is not int or len(rows) != data['total_count']:
+                  write_summary('incomplete_page', detail=resource)
                   raise SystemExit('Incomplete CI page')
               return rows
 
@@ -128,22 +156,48 @@ jobs:
                   if (run['head_sha'] != sha or run['path'] != '.github/workflows/ci.yml' or run['event'] != 'push'
                           or run['head_repository']['full_name'] != repo or run['repository']['full_name'] != repo
                           or any(type(run[key]) is not int or run[key] <= 0 for key in ('id', 'run_number', 'run_attempt'))):
+                      write_summary('identity_mismatch', run=run)
                       raise SystemExit('CI identity mismatch')
               if any(len({run[key] for run in runs}) != len(runs) for key in ('id', 'run_number')):
+                  write_summary('ambiguous_runs')
                   raise SystemExit('Ambiguous CI run list')
               return max((run for run in runs if run['head_branch'] == ref),
                          key=lambda run: (run['run_number'], run['run_attempt']), default=None)
 
-          deadline = time.monotonic() + 35 * 60
-          while time.monotonic() < deadline:
-              run = latest_run()
+          start_ts = time.monotonic()
+          deadline = start_ts + 35 * 60
+          api_errors = 0
+          while True:
+              now = time.monotonic()
+              if now >= deadline:
+                  break
+              try:
+                  run = latest_run()
+              except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                  api_errors += 1
+                  if api_errors >= 5:
+                      write_summary('api_error', detail=f'consecutive_errors={api_errors}')
+                      raise SystemExit('CI API polling failed')
+                  time.sleep(min(60, 10 * (2 ** (api_errors - 1))))
+                  continue
               if run is None:
-                  time.sleep(20)
+                  api_errors = 0
+                  time.sleep(10)
                   continue
               if run['status'] == 'completed':
                   if run['conclusion'] != 'success':
+                      write_summary('ci_failed', run=run, detail=f'conclusion={run["conclusion"]}')
                       raise SystemExit('CI run did not succeed')
-                  jobs = complete_page(f'runs/{run["id"]}/attempts/{run["run_attempt"]}/jobs?per_page=100', 'jobs')
+                  try:
+                      jobs = complete_page(f'runs/{run["id"]}/attempts/{run["run_attempt"]}/jobs?per_page=100', 'jobs')
+                  except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                      api_errors += 1
+                      if api_errors >= 5:
+                          write_summary('api_error', run=run, detail=f'consecutive_errors={api_errors}')
+                          raise SystemExit('CI API polling failed')
+                      time.sleep(min(60, 10 * (2 ** (api_errors - 1))))
+                      continue
+                  api_errors = 0
                   passed = {j['name'] for j in jobs if j['status'] == 'completed' and j['conclusion'] == 'success'
                             and j['head_branch'] == ref and isinstance(j['name'], str) and j['name'].strip()
                             and type(j['run_id']) is int and type(j['run_attempt']) is int
@@ -151,22 +205,32 @@ jobs:
                   if len(passed) == len(jobs) and expected_jobs.issubset(passed):
                       latest = latest_run()
                       if not latest or any(latest[key] != run[key] for key in ('id', 'run_number', 'run_attempt', 'status', 'conclusion')):
+                          write_summary('changed_during_verification', run=run, jobs_count=len(passed))
                           raise SystemExit('CI changed during verification')
+                      out_file = os.environ.get('GITHUB_OUTPUT')
+                      if out_file:
+                          with open(out_file, 'a', encoding='utf-8') as fh:
+                              fh.write(f'ci_run_id={run["id"]}\nci_run_attempt={run["run_attempt"]}\n')
+                      write_summary('passed', run=run, jobs_count=len(passed))
                       print(f'CI gate passed: run={run["id"]} attempt={run["run_attempt"]} jobs={len(passed)}', flush=True)
                       raise SystemExit(0)
 
+                  write_summary('incomplete_jobs', run=run, jobs_count=len(passed))
                   raise SystemExit('Incomplete CI job evidence')
 
+              api_errors = 0
               print(f'CI still running on {sha[:12]}...', flush=True)
-              time.sleep(30)
+              time.sleep(10 if (now - start_ts) >= 180 else 20)
 
+          write_summary('timeout', detail='exceeded 35m budget')
           raise SystemExit(f'Timed out waiting for green CI run on {sha[:12]}')
           PY
 
   build-artifacts:
     name: Build release bundle and container smoke test
-    needs: verify-ci-gate
-    if: ${{ needs.verify-ci-gate.outputs.mode != 'rollback' }}
+    # Unprivileged build/smoke runs in parallel with verify-ci-gate (skipped on rollback);
+    # publish-release, publish-ghcr, and deploy-production require both jobs to succeed.
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.action == 'rollback') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -176,20 +240,35 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       receipt: ${{ steps.meta.outputs.receipt }}
       assets: ${{ steps.meta.outputs.assets }}
-      mode: ${{ needs.verify-ci-gate.outputs.mode }}
+      mode: ${{ steps.policy.outputs.mode }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Validate CD inputs
+        id: policy
+        env:
+          CD_ACTION: ${{ inputs.action }}
+          CD_SCOPE: ${{ github.event_name == 'push' && 'all' || inputs.scope }}
+          CD_STAMP: ${{ inputs.rollback_stamp }}
+          CD_PUBLISH: ${{ inputs.publish_ghcr }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 build/cd_policy.py >> "$GITHUB_OUTPUT"
       - name: Install .NET 10
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
           cache: true
-          cache-dependency-path: '**/*.csproj'
+          cache-dependency-path: |
+            **/*.csproj
+            Directory.Build.props
+            global.json
       - name: Install Node.js 22
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: npm
@@ -258,7 +337,7 @@ jobs:
           echo "::error::Container smoke test /healthz timed out"
           exit 1
       - name: Verify existing release and GHCR for manual deployment
-        if: ${{ needs.verify-ci-gate.outputs.mode == 'deploy' }}
+        if: ${{ steps.policy.outputs.mode == 'deploy' }}
         env:
           RECEIPT_SHA256: ${{ steps.meta.outputs.receipt }}
           ASSETS_SHA256: ${{ steps.meta.outputs.assets }}
@@ -286,8 +365,8 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
-    needs: build-artifacts
-    if: ${{ github.event_name == 'push' && (needs.build-artifacts.outputs.mode == 'release' || needs.build-artifacts.outputs.mode == 'preview') }}
+    needs: [verify-ci-gate, build-artifacts]
+    if: ${{ github.event_name == 'push' && needs.verify-ci-gate.result == 'success' && needs.build-artifacts.result == 'success' && (needs.verify-ci-gate.outputs.mode == 'release' || needs.verify-ci-gate.outputs.mode == 'preview') && needs.build-artifacts.outputs.mode == needs.verify-ci-gate.outputs.mode }}
     environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -300,16 +379,19 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Download release bundle
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cd-release-bundle
           path: ${{ runner.temp }}/bundle
       - name: Verify bundle checksums
         env:
           RECEIPT_SHA256: ${{ needs.build-artifacts.outputs.receipt }}
+          CI_RUN_ID: ${{ needs.verify-ci-gate.outputs.ci_run_id }}
+          CI_RUN_ATTEMPT: ${{ needs.verify-ci-gate.outputs.ci_run_attempt }}
         shell: bash
         run: |
           set -euo pipefail
+          [[ "$CI_RUN_ID" =~ ^[1-9][0-9]*$ ]] && [[ "$CI_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
           python3 build/release_evidence.py "$RUNNER_TEMP/bundle"
           (cd "$RUNNER_TEMP/bundle/assets" && sha256sum -c SHA256SUMS.txt)
       - name: Create or verify GitHub Release and re-check assets
@@ -346,8 +428,8 @@ jobs:
 
   publish-ghcr:
     name: Publish GHCR runtime image
-    needs: build-artifacts
-    if: ${{ github.event_name == 'push' && (needs.build-artifacts.outputs.mode == 'release' || needs.build-artifacts.outputs.mode == 'preview') }}
+    needs: [verify-ci-gate, build-artifacts]
+    if: ${{ github.event_name == 'push' && needs.verify-ci-gate.result == 'success' && needs.build-artifacts.result == 'success' && (needs.verify-ci-gate.outputs.mode == 'release' || needs.verify-ci-gate.outputs.mode == 'preview') && needs.build-artifacts.outputs.mode == needs.verify-ci-gate.outputs.mode }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -360,16 +442,19 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Download release bundle
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cd-release-bundle
           path: ${{ runner.temp }}/bundle
       - name: Verify bundle checksums
         env:
           RECEIPT_SHA256: ${{ needs.build-artifacts.outputs.receipt }}
+          CI_RUN_ID: ${{ needs.verify-ci-gate.outputs.ci_run_id }}
+          CI_RUN_ATTEMPT: ${{ needs.verify-ci-gate.outputs.ci_run_attempt }}
         shell: bash
         run: |
           set -euo pipefail
+          [[ "$CI_RUN_ID" =~ ^[1-9][0-9]*$ ]] && [[ "$CI_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
           python3 build/release_evidence.py "$RUNNER_TEMP/bundle"
           (cd "$RUNNER_TEMP/bundle/assets" && sha256sum -c SHA256SUMS.txt)
       - name: Log in to GHCR
@@ -441,7 +526,7 @@ jobs:
           persist-credentials: false
       - name: Download release bundle (deploy mode)
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.action == 'rollback') }}
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cd-release-bundle
           path: ${{ runner.temp }}/bundle

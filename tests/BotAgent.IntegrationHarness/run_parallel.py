@@ -593,6 +593,72 @@ def run_worker(
     return result
 
 
+def classify_outcome(
+    results: list[WorkerResult],
+    errors: list[str],
+    interrupted_signum: int | None = None,
+) -> str:
+    if interrupted_signum is not None:
+        return "signal_interrupt"
+    if not errors:
+        return "passed"
+    if any(r.timed_out for r in results):
+        return "timeout"
+    if any(r.returncode != 0 or (r.failed or 0) > 0 for r in results):
+        return "test_failure"
+    return "coverage_violation"
+
+
+def write_step_summary(
+    summary_path: str | None,
+    *,
+    group_name: str,
+    workers: int,
+    scenarios_count: int,
+    functions_count: int,
+    scenario_passed: int,
+    scenario_failed: int,
+    port_probe_passed: int,
+    total_passed: int,
+    total_failed: int,
+    wall_duration: float,
+    worker_sum_duration: float,
+    outcome: str,
+    violations_count: int,
+    results: list[WorkerResult],
+) -> None:
+    if not summary_path:
+        return
+    clean_group = re.sub(r"[\r\n|`]", " ", group_name).strip() or "all"
+    run_id = os.environ.get("GITHUB_RUN_ID", "-")
+    run_attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "-")
+    raw_sha = os.environ.get("GITHUB_SHA", "")
+    short_sha = raw_sha[:12] if re.fullmatch(r"[0-9a-fA-F]{12,40}", raw_sha) else "-"
+    lines = [
+        f"### Synthetic Integration Summary ({clean_group})",
+        "",
+        "| Field | Value |",
+        "| :--- | :--- |",
+        f"| Run / Attempt | `{run_id}` / `{run_attempt}` |",
+        f"| Commit | `{short_sha}` |",
+        f"| Outcome | `{outcome}` (`violations={violations_count}`) |",
+        f"| Coverage | `{scenarios_count}` scenarios / `{functions_count}` functions (`workers={workers}`) |",
+        f"| Assertions | `scenario={scenario_passed}/{scenario_failed}`, `port_probe={port_probe_passed}`, `total={total_passed}/{total_failed}` |",
+        f"| Duration | `wall={wall_duration:.2f}s`, `worker_sum={worker_sum_duration:.2f}s` |",
+    ]
+    if results:
+        lines.extend(["", "| Worker | Exit | Timeout | IDs | Functions | Passed | Failed | Duration |", "| :--- | ---: | :---: | ---: | ---: | ---: | ---: | ---: |"])
+        for r in results:
+            lines.append(
+                f"| `{r.worker_index}/{r.worker_count}` | `{r.returncode}` | `{r.timed_out}` | "
+                f"`{len(r.assigned_scenarios)}` | `{len(r.metrics)}` | `{r.passed}` | `{r.failed}` | `{r.duration_seconds:.2f}s` |"
+            )
+    target = Path(summary_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("a", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(lines) + "\n\n")
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run BotAgent.IntegrationHarness across isolated parallel workers.")
     parser.add_argument(
@@ -641,6 +707,16 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--summary-json",
         default=None,
         help="Optional path to write structured JSON execution telemetry",
+    )
+    parser.add_argument(
+        "--step-summary",
+        default=None,
+        help="Optional Markdown file (e.g. GITHUB_STEP_SUMMARY) to append anonymous diagnostics",
+    )
+    parser.add_argument(
+        "--group-name",
+        default=None,
+        help="Optional group label for step summary diagnostics (defaults to BOTAGENT_IT_GROUP)",
     )
     parser.add_argument(
         "--keep-temp",
@@ -815,13 +891,49 @@ def main(argv: list[str] | None = None) -> int:
                     except (OSError, ValueError):
                         pass
 
+    group_name = args.group_name or os.environ.get("BOTAGENT_IT_GROUP") or "all"
+
     if interrupted_rc is not None:
+        write_step_summary(
+            args.step_summary,
+            group_name=group_name,
+            workers=len(shards),
+            scenarios_count=len(scenarios),
+            functions_count=0,
+            scenario_passed=0,
+            scenario_failed=0,
+            port_probe_passed=0,
+            total_passed=0,
+            total_failed=0,
+            wall_duration=time.monotonic() - wall_start,
+            worker_sum_duration=0.0,
+            outcome=classify_outcome([], ["signal_interrupt"], interrupted_signum=interrupted_signum or (interrupted_rc - 128)),
+            violations_count=1,
+            results=[],
+        )
         return interrupted_rc
     if interrupted_signum is not None:
         print(
             f"[parallel-it] interrupted by signal {interrupted_signum} during cleanup",
             file=sys.stderr,
             flush=True,
+        )
+        write_step_summary(
+            args.step_summary,
+            group_name=group_name,
+            workers=len(shards),
+            scenarios_count=len(scenarios),
+            functions_count=0,
+            scenario_passed=0,
+            scenario_failed=0,
+            port_probe_passed=0,
+            total_passed=0,
+            total_failed=0,
+            wall_duration=time.monotonic() - wall_start,
+            worker_sum_duration=0.0,
+            outcome=classify_outcome([], ["signal_interrupt"], interrupted_signum=interrupted_signum),
+            violations_count=1,
+            results=[],
         )
         return 128 + int(interrupted_signum)
 
@@ -869,6 +981,25 @@ def main(argv: list[str] | None = None) -> int:
         f"port_probe_passed={port_probe_passed} port_probe_failed={port_probe_failed} "
         f"total_passed={total_passed} total_failed={total_failed} violations={len(errors)}",
         flush=True,
+    )
+
+    outcome = classify_outcome(results, errors)
+    write_step_summary(
+        args.step_summary,
+        group_name=group_name,
+        workers=len(shards),
+        scenarios_count=len(scenarios),
+        functions_count=len(all_metrics),
+        scenario_passed=scenario_passed,
+        scenario_failed=scenario_failed,
+        port_probe_passed=port_probe_passed,
+        total_passed=total_passed,
+        total_failed=total_failed,
+        wall_duration=wall_duration,
+        worker_sum_duration=sum_worker_duration,
+        outcome=outcome,
+        violations_count=len(errors),
+        results=results,
     )
 
     if args.summary_json:

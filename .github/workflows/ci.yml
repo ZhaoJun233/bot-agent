@@ -36,11 +36,14 @@ jobs:
         with:
           dotnet-version: 10.0.x
           # NuGet 缓存（#123）：22 次 restore 每次从零拉会让 verify 逼近 20 分钟上限。
-          # 依赖指纹取全部 csproj —— 任何一个工程加包都会让缓存失效重建。
+          # 依赖指纹覆盖 csproj + Directory.Build.props + global.json，包/属性/SDK 变更自动轮换缓存。
           cache: true
-          cache-dependency-path: '**/*.csproj'
+          cache-dependency-path: |
+            **/*.csproj
+            Directory.Build.props
+            global.json
       - name: Install Node.js 22
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
       - name: Install Python 3.12
@@ -54,7 +57,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bot-agent-plugins
-          key: official-plugins-${{ runner.os }}-dotnet10-fa646fdaf5c31725c85f22d996f19a2381d09c6c
+          key: official-plugins-${{ runner.os }}-${{ runner.arch }}-dotnet10-fa646fdaf5c31725c85f22d996f19a2381d09c6c-${{ hashFiles('tests/fixtures/prepare-official-test-releases.py', 'Directory.Build.props') }}
       - name: Build official marketplace plugins for test fixtures
         working-directory: .
         shell: bash
@@ -317,7 +320,10 @@ jobs:
         with:
           dotnet-version: 10.0.x
           cache: true
-          cache-dependency-path: '**/*.csproj'
+          cache-dependency-path: |
+            **/*.csproj
+            Directory.Build.props
+            global.json
       - name: Build official identity and delivery probe
         run: dotnet build tests/BotAgent.OfficialIdentityProbe/BotAgent.OfficialIdentityProbe.csproj -c Release
       - name: Verify bounded exclusive ownership recovery
@@ -338,7 +344,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Node.js 22
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: npm
@@ -386,9 +392,12 @@ jobs:
         with:
           dotnet-version: 10.0.x
           cache: true
-          cache-dependency-path: '**/*.csproj'
+          cache-dependency-path: |
+            **/*.csproj
+            Directory.Build.props
+            global.json
       - name: Install Node.js 22
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: npm
@@ -400,7 +409,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Build static assets
-        run: npm run build
+        run: npm run build:bundle
       - name: Build Headless host for end-to-end tests
         working-directory: .
         run: dotnet build src/BotAgent.Headless/BotAgent.Headless.csproj -c Release
@@ -409,7 +418,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bot-agent-plugins
-          key: official-plugins-${{ runner.os }}-dotnet10-fa646fdaf5c31725c85f22d996f19a2381d09c6c
+          key: official-plugins-${{ runner.os }}-${{ runner.arch }}-dotnet10-fa646fdaf5c31725c85f22d996f19a2381d09c6c-${{ hashFiles('tests/fixtures/prepare-official-test-releases.py', 'Directory.Build.props') }}
       - name: Build official marketplace plugins for test fixtures
         working-directory: .
         shell: bash
@@ -433,7 +442,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ matrix.engine }}-${{ hashFiles('src/web/package-lock.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-${{ matrix.engine }}-${{ hashFiles('src/web/package-lock.json') }}
       - name: Install Playwright browser
         shell: bash
         run: |
@@ -531,9 +540,12 @@ jobs:
         with:
           dotnet-version: 10.0.x
           cache: true
-          cache-dependency-path: '**/*.csproj'
+          cache-dependency-path: |
+            **/*.csproj
+            Directory.Build.props
+            global.json
       - name: Install Node.js 22
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: npm
@@ -545,7 +557,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Build static assets
-        run: npm run build
+        run: npm run build:bundle
       - name: Build Headless host for end-to-end tests
         working-directory: .
         run: dotnet build src/BotAgent.Headless/BotAgent.Headless.csproj -c Release
@@ -554,7 +566,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bot-agent-plugins
-          key: official-plugins-${{ runner.os }}-dotnet10-fa646fdaf5c31725c85f22d996f19a2381d09c6c
+          key: official-plugins-${{ runner.os }}-${{ runner.arch }}-dotnet10-fa646fdaf5c31725c85f22d996f19a2381d09c6c-${{ hashFiles('tests/fixtures/prepare-official-test-releases.py', 'Directory.Build.props') }}
       - name: Build official marketplace plugins for test fixtures
         working-directory: .
         shell: bash
@@ -578,7 +590,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-webkit-${{ hashFiles('src/web/package-lock.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-webkit-${{ hashFiles('src/web/package-lock.json') }}
       - name: Install Playwright browser
         shell: bash
         run: |
@@ -591,7 +603,8 @@ jobs:
       - name: Browser end-to-end tests
         run: npx playwright test --project=webkit --shard=${{ matrix.shard }}/3
       - name: Control-only recovery against an isolated host
-        if: matrix.shard == 1
+        # Run on shard 2 (historically lightest WebKit shard) to balance wall-clock across 3 shards.
+        if: matrix.shard == 2
         env:
           BOTAGENT_WEB_TEST_RECOVERY: '1'
         run: npx playwright test tests/e2e/operation-recovery.spec.ts --project=webkit --output=test-results/control-only
@@ -645,7 +658,10 @@ jobs:
         with:
           dotnet-version: 10.0.x
           cache: true
-          cache-dependency-path: '**/*.csproj'
+          cache-dependency-path: |
+            **/*.csproj
+            Directory.Build.props
+            global.json
       - name: Install Python 3.12
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -666,7 +682,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bot-agent-plugins
-          key: official-plugins-${{ runner.os }}-dotnet10-fa646fdaf5c31725c85f22d996f19a2381d09c6c
+          key: official-plugins-${{ runner.os }}-${{ runner.arch }}-dotnet10-fa646fdaf5c31725c85f22d996f19a2381d09c6c-${{ hashFiles('tests/fixtures/prepare-official-test-releases.py', 'Directory.Build.props') }}
       - name: Build official marketplace plugins for test fixtures
         working-directory: .
         shell: bash
@@ -689,4 +705,5 @@ jobs:
         env:
           BOTAGENT_HEADLESS_DLL: ${{ github.workspace }}/src/BotAgent.Headless/bin/Release/net10.0/BotAgent.Headless.dll
           BOTAGENT_IT_ONLY: ${{ matrix.scenarios }}
-        run: python3 tests/BotAgent.IntegrationHarness/run_parallel.py --harness-dll tests/BotAgent.IntegrationHarness/bin/Release/net10.0/BotAgent.IntegrationHarness.dll --manifest tests/BotAgent.ArchitectureProbe/scenario-functions.tsv --weights tests/BotAgent.IntegrationHarness/scenario-weights.json --workers 2
+          BOTAGENT_IT_GROUP: ${{ matrix.name }}
+        run: python3 tests/BotAgent.IntegrationHarness/run_parallel.py --harness-dll tests/BotAgent.IntegrationHarness/bin/Release/net10.0/BotAgent.IntegrationHarness.dll --manifest tests/BotAgent.ArchitectureProbe/scenario-functions.tsv --weights tests/BotAgent.IntegrationHarness/scenario-weights.json --workers 2 --step-summary "$GITHUB_STEP_SUMMARY"

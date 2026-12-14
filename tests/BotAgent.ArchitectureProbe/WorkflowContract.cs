@@ -21,8 +21,12 @@ internal static class WorkflowContract
         {
             try
             {
-                var jobs = Jobs(workflow);
-                VerifyJobs(jobs, Jobs(release));
+                var ciRoot = Root(workflow);
+                var cdRoot = Root(release);
+                var jobs = (YamlMappingNode)ciRoot["jobs"];
+                var releaseJobs = (YamlMappingNode)cdRoot["jobs"];
+                WorkflowSecurityChecks.Verify(ciRoot, cdRoot);
+                VerifyJobs(jobs, releaseJobs);
                 VerifyScenarios(jobs["integration"], source, expected);
                 ProbeCommands.Verify(jobs, projects);
                 return "";
@@ -33,10 +37,12 @@ internal static class WorkflowContract
         }
 
         var failure = Inspect(ci, harness, cd);
-        check("CI/CD 结构、分片、注册函数与探针执行清单", failure == "", failure == "" ? $"{projects.Length} 工程，{expected.Length} 次注册" : failure);
+        check("CI/CD 结构、安全边界、分片、注册函数与探针执行清单", failure == "", failure == "" ? $"{projects.Length} 工程，{expected.Length} 次注册" : failure);
         if (failure.Length != 0) return;
         void Reject(string label, string before, string after, string reason)
             => check(label, ci.Contains(before) && Inspect(ci.Replace(before, after), harness, cd) == reason, reason);
+        void RejectCd(string label, string before, string after, string reason)
+            => check(label, cd.Contains(before) && Inspect(ci, harness, cd.Replace(before, after)) == reason, reason);
         check("删除 s4 第二个注册必须拒绝", Inspect(ci, harness.Replace("await Scenario(\"s4\", RunSilencePlaceholderChecksAsync);", ""), cd) == "registrations", null);
         Reject("遗漏真实官方发行验证必须拒绝", "--official-0.1.0", "--no-release", "official_release");
         Reject("同片重复 ID 必须拒绝", "s1,s3,", "s1,s1,s3,", "duplicate_id");
@@ -50,14 +56,23 @@ internal static class WorkflowContract
         Reject("Web 作业遗漏独立类型检查必须拒绝", "run: npm run typecheck", "run: npm run test:unit", "web");
         Reject("集成并行遗漏清单覆盖校验必须拒绝", "--manifest tests/BotAgent.ArchitectureProbe/scenario-functions.tsv ", "", "harness");
         Reject("集成并行非法并发度必须拒绝", "--workers 2", "--workers 0", "harness");
-        check("CD 不可断开构建与门禁", Inspect(ci, harness, cd.Replace("needs: verify-ci-gate", "needs: other")) == "cd_gate", null);
+        Reject("Action 未固定完整 40 位 SHA 必须拒绝", "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "actions/checkout@v7", "unpinned_action");
+        Reject("Checkout 放开 persist-credentials 必须拒绝", "persist-credentials: false", "persist-credentials: true", "checkout_credentials");
+        Reject("CI 权限提升为写必须拒绝", "permissions:\n  contents: read", "permissions:\n  contents: write", "ci_permissions");
+        Reject("CI 作业超时超出预算必须拒绝", "timeout-minutes: 20", "timeout-minutes: 60", "timeout_budget");
+        Reject("NuGet 缓存遗漏 global.json 必须拒绝", "            global.json", "            missing.json", "nuget_cache_key");
+        Reject("官方插件夹具缓存遗漏转换器摘要必须拒绝", "hashFiles('tests/fixtures/prepare-official-test-releases.py', 'Directory.Build.props')", "static", "fixture_cache_key");
+        RejectCd("CD 发布作业不可断开 verify-ci-gate 依赖", "needs: [verify-ci-gate, build-artifacts]", "needs: [build-artifacts]", "cd_gate");
+        RejectCd("CD 无权限构建作业不可提升写权限", "    permissions:\n      contents: read\n      packages: read", "    permissions:\n      contents: write\n      packages: read", "cd_permissions");
+        RejectCd("CD 发布作业不可混用 packages 写权限", "    permissions:\n      contents: write", "    permissions:\n      contents: write\n      packages: write", "cd_permissions");
+        RejectCd("CD Action 未固定完整 40 位 SHA 必须拒绝", "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", "actions/download-artifact@v8", "unpinned_action");
     }
 
-    private static YamlMappingNode Jobs(string text)
+    private static YamlMappingNode Root(string text)
     {
         var stream = new YamlStream();
         stream.Load(new StringReader(text));
-        return (YamlMappingNode)stream.Documents.Single().RootNode["jobs"];
+        return (YamlMappingNode)stream.Documents.Single().RootNode;
     }
 
     internal static string Value(YamlNode node) => ((YamlScalarNode)node).Value ?? "";
@@ -102,7 +117,9 @@ internal static class WorkflowContract
         var web = jobs["web"];
         Require(Value(Step(web, "Typecheck")["run"]).Trim() == "npm run typecheck"
             && Value(Step(web, "Unit and component tests")["run"]).Trim() == "npm run test:unit"
-            && Value(Step(web, "Build static assets")["run"]).Trim() == "npm run build:bundle", "web");
+            && Value(Step(web, "Build static assets")["run"]).Trim() == "npm run build:bundle"
+            && Value(Step(jobs["e2e"], "Build static assets")["run"]).Trim() == "npm run build:bundle"
+            && Value(Step(jobs["e2e-webkit-shard"], "Build static assets")["run"]).Trim() == "npm run build:bundle", "web");
         var official = Value(Step(jobs["verify"], "Verify official 0.1.0 archives with the current host")["run"]).TrimEnd().Split('\n');
         Require(official.Contains("REV=b29902bb7572c3c8d7d9c1e267876857e2937317")
             && official[^2] == "python3 tests/fixtures/official_010.py \"$MARKET/plugins\" \"$RUNNER_TEMP/official-0.1.0\""
@@ -110,15 +127,24 @@ internal static class WorkflowContract
         var gate = release["verify-ci-gate"];
         var steps = Rows(gate["steps"]);
         Require(steps.Length == 5 && Value(Step(gate, "Validate CD inputs")["run"]).Contains("python3 build/cd_policy.py >> \"$GITHUB_OUTPUT\"")
-            && Value(steps[1]["id"]) == "policy" && Value(gate["outputs"]["mode"]) == "${{ steps.policy.outputs.mode }}", "cd_gate");
+            && Value(steps[1]["id"]) == "policy" && Value(gate["outputs"]["mode"]) == "${{ steps.policy.outputs.mode }}"
+            && Value(gate["outputs"]["ci_run_id"]) == "${{ steps.ci_wait.outputs.ci_run_id }}"
+            && Value(gate["outputs"]["ci_run_attempt"]) == "${{ steps.ci_wait.outputs.ci_run_attempt }}", "cd_gate");
         var wait = steps[^1];
+        var build = release["build-artifacts"];
+        var publishRelease = release["publish-release"];
+        var publishGhcr = release["publish-ghcr"];
         Require(!Has(gate, "if") && !Has(gate, "continue-on-error") && !Has(wait, "continue-on-error")
+            && Value(wait["id"]) == "ci_wait"
             && Value(wait["if"]) == "${{ !(github.event_name == 'workflow_dispatch' && inputs.action == 'rollback') }}"
             && Value(wait["shell"]) == "bash" && Value(wait["run"]).StartsWith("set -euo pipefail\npython3 - <<'PY'\n", StringComparison.Ordinal)
             && Value(wait["run"]).Split('\n').Contains("        if len(passed) == len(jobs) and expected_jobs.issubset(passed):")
-            && Value(release["build-artifacts"]["needs"]) == "verify-ci-gate"
-            && Value(release["publish-release"]["needs"]) == "build-artifacts" && Value(release["publish-ghcr"]["needs"]) == "build-artifacts"
-            && Rows(release["deploy-production"]["needs"]).Select(Value).Contains("verify-ci-gate"), "cd_gate");
+            && !Has(build, "environment")
+            && Value(build["if"]) == "${{ !(github.event_name == 'workflow_dispatch' && inputs.action == 'rollback') }}"
+            && Value(Step(build, "Validate CD inputs")["run"]).Contains("python3 build/cd_policy.py >> \"$GITHUB_OUTPUT\"")
+            && Rows(publishRelease["needs"]).Select(Value).SequenceEqual(["verify-ci-gate", "build-artifacts"])
+            && Rows(publishGhcr["needs"]).Select(Value).SequenceEqual(["verify-ci-gate", "build-artifacts"])
+            && Rows(release["deploy-production"]["needs"]).Select(Value).SequenceEqual(["verify-ci-gate", "build-artifacts", "publish-release", "publish-ghcr"]), "cd_gate");
     }
 
     private static void VerifyScenarios(YamlNode job, string source, string[] expected)
@@ -145,7 +171,8 @@ internal static class WorkflowContract
         Require(all.SetEquals(calls.Select(row => row.Split('\t')[0])) && planned.Order().SequenceEqual(calls.Order()), "coverage");
         var step = Step(job, "Run synthetic integration suite");
         Require(Value(step["env"]["BOTAGENT_IT_ONLY"]) == "${{ matrix.scenarios }}"
+            && Value(step["env"]["BOTAGENT_IT_GROUP"]) == "${{ matrix.name }}"
             && Value(step["env"]["BOTAGENT_HEADLESS_DLL"]) == "${{ github.workspace }}/src/BotAgent.Headless/bin/Release/net10.0/BotAgent.Headless.dll"
-            && Value(step["run"]).Trim() == "python3 tests/BotAgent.IntegrationHarness/run_parallel.py --harness-dll tests/BotAgent.IntegrationHarness/bin/Release/net10.0/BotAgent.IntegrationHarness.dll --manifest tests/BotAgent.ArchitectureProbe/scenario-functions.tsv --weights tests/BotAgent.IntegrationHarness/scenario-weights.json --workers 2", "harness");
+            && Value(step["run"]).Trim() == "python3 tests/BotAgent.IntegrationHarness/run_parallel.py --harness-dll tests/BotAgent.IntegrationHarness/bin/Release/net10.0/BotAgent.IntegrationHarness.dll --manifest tests/BotAgent.ArchitectureProbe/scenario-functions.tsv --weights tests/BotAgent.IntegrationHarness/scenario-weights.json --workers 2 --step-summary \"$GITHUB_STEP_SUMMARY\"", "harness");
     }
 }

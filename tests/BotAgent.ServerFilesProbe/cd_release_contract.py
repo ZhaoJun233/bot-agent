@@ -53,13 +53,29 @@ class PolicyTests(unittest.TestCase):
         cd = workflow('cd.yml')
         jobs = cd['jobs']
         self.assertEqual(cd['on']['workflow_dispatch']['inputs']['action']['default'], 'build-only')
-        self.assertEqual(jobs['build-artifacts']['if'], "${{ needs.verify-ci-gate.outputs.mode != 'rollback' }}")
+        build = jobs['build-artifacts']
+        self.assertNotIn('needs', build)
+        self.assertNotIn('environment', build)
+        self.assertEqual(build['if'], "${{ !(github.event_name == 'workflow_dispatch' && inputs.action == 'rollback') }}")
+        self.assertEqual(build['permissions'], {'contents': 'read', 'packages': 'read'})
+        self.assertEqual(build['steps'][0]['with']['ref'], '${{ github.sha }}')
+        self.assertEqual(build['steps'][1]['id'], 'policy')
+        self.assertIn('python3 build/cd_policy.py >> "$GITHUB_OUTPUT"', build['steps'][1]['run'])
+        expected_pub_if = (
+            "${{ github.event_name == 'push' && needs.verify-ci-gate.result == 'success' "
+            "&& needs.build-artifacts.result == 'success' "
+            "&& (needs.verify-ci-gate.outputs.mode == 'release' || needs.verify-ci-gate.outputs.mode == 'preview') "
+            "&& needs.build-artifacts.outputs.mode == needs.verify-ci-gate.outputs.mode }}"
+        )
         for name in ('publish-release', 'publish-ghcr'):
-            self.assertEqual(jobs[name]['if'], "${{ github.event_name == 'push' && (needs.build-artifacts.outputs.mode == 'release' || needs.build-artifacts.outputs.mode == 'preview') }}")
+            self.assertEqual(jobs[name]['needs'], ['verify-ci-gate', 'build-artifacts'])
+            self.assertEqual(jobs[name]['if'], expected_pub_if)
             steps = jobs[name]['steps']
             self.assertEqual(steps[0]['with']['ref'], '${{ github.sha }}')
             self.assertIn('python3 build/release_evidence.py', steps[2]['run'])
             self.assertEqual(steps[2]['env']['RECEIPT_SHA256'], '${{ needs.build-artifacts.outputs.receipt }}')
+            self.assertEqual(steps[2]['env']['CI_RUN_ID'], '${{ needs.verify-ci-gate.outputs.ci_run_id }}')
+            self.assertEqual(steps[2]['env']['CI_RUN_ATTEMPT'], '${{ needs.verify-ci-gate.outputs.ci_run_attempt }}')
         self.assertEqual(jobs['publish-release']['environment'], 'release')
         self.assertEqual(jobs['publish-release']['permissions'], {'contents': 'write'})
         self.assertEqual(jobs['publish-ghcr']['permissions'], {'contents': 'read', 'packages': 'write'})
@@ -81,9 +97,58 @@ class PolicyTests(unittest.TestCase):
         self.assertLess(publish.rindex('fi\n'), publish.index('gh release download'))
         self.assertLess(publish.index('gh release download'), publish.index('--readback "$VERIFY"'))
         manual = jobs['build-artifacts']['steps'][-2]
-        self.assertEqual(manual['if'], "${{ needs.verify-ci-gate.outputs.mode == 'deploy' }}")
+        self.assertEqual(manual['if'], "${{ steps.policy.outputs.mode == 'deploy' }}")
         for marker in ('--readback', 'docker pull', 'org.opencontainers.image.revision', 'org.botagent.assets.sha256'):
             self.assertIn(marker, manual['run'])
+
+    def test_parallel_build_dual_gate_matrix(self):
+        # Evaluate the exact CD dual-gate boolean semantics across failure/mismatch/rollback combinations.
+        def eval_build(event, action):
+            return not (event == 'workflow_dispatch' and action == 'rollback')
+
+        def eval_publish(event, gate_res, build_res, gate_mode, build_mode):
+            return (
+                event == 'push'
+                and gate_res == 'success'
+                and build_res == 'success'
+                and gate_mode in ('release', 'preview')
+                and build_mode == gate_mode
+            )
+
+        def eval_deploy(event, gate_res, gate_mode, build_res, rel_res, ghcr_res):
+            return gate_res == 'success' and (
+                (event == 'push' and gate_mode == 'release' and build_res == 'success' and rel_res == 'success' and ghcr_res == 'success')
+                or (event == 'workflow_dispatch' and gate_mode == 'deploy' and build_res == 'success' and rel_res == 'skipped' and ghcr_res == 'skipped')
+                or (event == 'workflow_dispatch' and gate_mode == 'rollback' and build_res == 'skipped' and rel_res == 'skipped' and ghcr_res == 'skipped')
+            )
+
+        self.assertFalse(eval_build('workflow_dispatch', 'rollback'))
+        self.assertTrue(eval_build('push', ''))
+        self.assertTrue(eval_build('workflow_dispatch', 'build-only'))
+        self.assertTrue(eval_build('workflow_dispatch', 'deploy'))
+
+        # Release happy path: both parallel jobs succeed -> publish -> deploy
+        self.assertTrue(eval_publish('push', 'success', 'success', 'release', 'release'))
+        self.assertTrue(eval_deploy('push', 'success', 'release', 'success', 'success', 'success'))
+        # Preview happy path: publishes release+ghcr, NEVER deploys production
+        self.assertTrue(eval_publish('push', 'success', 'success', 'preview', 'preview'))
+        self.assertFalse(eval_deploy('push', 'success', 'preview', 'success', 'success', 'success'))
+        # Build-only: neither publish nor deploy ever runs
+        self.assertFalse(eval_publish('workflow_dispatch', 'success', 'success', 'build-only', 'build-only'))
+        self.assertFalse(eval_deploy('workflow_dispatch', 'success', 'build-only', 'success', 'skipped', 'skipped'))
+        # Fail-closed when CI gate fails even if parallel build succeeded
+        for bad in ('failure', 'cancelled', 'skipped'):
+            self.assertFalse(eval_publish('push', bad, 'success', 'release', 'release'))
+            self.assertFalse(eval_deploy('push', bad, 'release', 'success', 'success', 'success'))
+            self.assertFalse(eval_deploy('workflow_dispatch', bad, 'deploy', 'success', 'skipped', 'skipped'))
+            self.assertFalse(eval_deploy('workflow_dispatch', bad, 'rollback', 'skipped', 'skipped', 'skipped'))
+        # Fail-closed when parallel build fails or mode disagrees
+        self.assertFalse(eval_publish('push', 'success', 'failure', 'release', 'release'))
+        self.assertFalse(eval_publish('push', 'success', 'success', 'release', 'preview'))
+        self.assertFalse(eval_deploy('push', 'success', 'release', 'failure', 'skipped', 'skipped'))
+        # Rollback: allowed ONLY when build-artifacts and publish-* are skipped and gate passed
+        self.assertTrue(eval_deploy('workflow_dispatch', 'success', 'rollback', 'skipped', 'skipped', 'skipped'))
+        self.assertFalse(eval_deploy('workflow_dispatch', 'success', 'rollback', 'success', 'skipped', 'skipped'))
 
     def test_regular_only_and_approved_helpers(self):
         steps = workflow('cd.yml')['jobs']['deploy-production']['steps']

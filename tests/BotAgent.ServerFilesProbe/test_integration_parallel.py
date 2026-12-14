@@ -975,6 +975,72 @@ class SignalAndProcessTreeCleanupTests(unittest.TestCase):
                     leaked = [p.name for p in fake_tmp.iterdir() if p.name.startswith("botagent-it-parallel-")]
                     self.assertEqual(leaked, [], f"leaked temp dirs after double CTRL_BREAK_EVENT: {leaked}")
 
+    def test_step_summary_diagnostics_and_outcome_classification(self) -> None:
+        r_ok = runner.WorkerResult(0, 2, ["s1"], 0, False, 1.5, log_text="PRIVATE_CHAT_SHOULD_NEVER_APPEAR", matched=1, passed=10, failed=0, port_probe_passed=3, port_probe_failed=0)
+        r_fail = runner.WorkerResult(1, 2, ["s3"], 1, False, 2.0, log_text="PRIVATE_TOKEN_SHOULD_NEVER_APPEAR", matched=1, passed=4, failed=1, port_probe_passed=3, port_probe_failed=0)
+        r_timeout = runner.WorkerResult(1, 2, ["s3"], -9, True, 10.0, log_text="")
+
+        self.assertEqual(runner.classify_outcome([r_ok], []), "passed")
+        self.assertEqual(runner.classify_outcome([r_ok, r_fail], ["worker 1/2: reported failed=1"]), "test_failure")
+        self.assertEqual(runner.classify_outcome([r_ok, r_timeout], ["worker 1/2: timed out"]), "timeout")
+        self.assertEqual(runner.classify_outcome([r_ok], ["missing functions"]), "coverage_violation")
+        self.assertEqual(runner.classify_outcome([], ["sig"], interrupted_signum=15), "signal_interrupt")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            summary_path = Path(tmp) / "summary.md"
+            env_patch = {
+                "GITHUB_RUN_ID": "99999",
+                "GITHUB_RUN_ATTEMPT": "1",
+                "GITHUB_SHA": "abcdef0123456789abcdef0123456789abcdef01",
+            }
+            with patch.dict(os.environ, env_patch, clear=False):
+                runner.write_step_summary(
+                    str(summary_path),
+                    group_name="Core & Chat (S1-S17)",
+                    workers=2,
+                    scenarios_count=2,
+                    functions_count=2,
+                    scenario_passed=14,
+                    scenario_failed=1,
+                    port_probe_passed=6,
+                    total_passed=14,
+                    total_failed=1,
+                    wall_duration=2.1,
+                    worker_sum_duration=3.5,
+                    outcome="test_failure",
+                    violations_count=2,
+                    results=[r_ok, r_fail],
+                )
+            text = summary_path.read_text(encoding="utf-8")
+            self.assertIn("Core & Chat (S1-S17)", text)
+            self.assertIn("`99999` / `1`", text)
+            self.assertIn("`abcdef012345`", text)
+            self.assertIn("`test_failure` (`violations=2`)", text)
+            self.assertIn("`0/2`", text)
+            self.assertIn("`1/2`", text)
+            # Anonymous summary must never leak raw worker stdout/chat content.
+            self.assertNotIn("PRIVATE_CHAT_SHOULD_NEVER_APPEAR", text)
+            self.assertNotIn("PRIVATE_TOKEN_SHOULD_NEVER_APPEAR", text)
+
+            # Empty summary path is a safe no-op
+            runner.write_step_summary(
+                "",
+                group_name="Core",
+                workers=1,
+                scenarios_count=1,
+                functions_count=1,
+                scenario_passed=1,
+                scenario_failed=0,
+                port_probe_passed=3,
+                total_passed=4,
+                total_failed=0,
+                wall_duration=1.0,
+                worker_sum_duration=1.0,
+                outcome="passed",
+                violations_count=0,
+                results=[],
+            )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
