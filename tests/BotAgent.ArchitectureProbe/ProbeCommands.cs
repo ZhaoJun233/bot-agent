@@ -86,7 +86,8 @@ internal static class ProbeCommands
         var expected = files.Select(name => $"[py, \"tests/BotAgent.ServerFilesProbe/test_{name}.py\"],").ToList();
         expected.Insert(3, "[\"sudo\", \"-n\", \"env\", \"-i\", \"PATH=/usr/local/bin:/usr/bin:/bin\", \"HOME=/tmp\","
             + "\"DOCKER_HOST=unix:///tmp/botagent-no-daemon.sock\", \"PYTHONDONTWRITEBYTECODE=1\", py,"
-            + "\"tests/BotAgent.ServerFilesProbe/test_deployment_transition.py\", \"TransitionTests.test_full_window_and_verified_rollback\"],");
+            + "\"tests/BotAgent.ServerFilesProbe/test_deployment_transition.py\", \"TransitionTests.test_full_window_and_verified_rollback\","
+            + "\"ReceiptHandoffTests.test_private_receipt_handoff\"],");
         Require(commands == string.Concat(expected), "python");
     }
 }

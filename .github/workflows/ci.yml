@@ -111,6 +111,18 @@ jobs:
               ;;
             *) echo "非 tag 构建，跳过 tag 一致性检查（${GITHUB_REF}）" ;;
           esac
+      - name: Verify official 0.1.0 archives with the current host
+        shell: bash
+        run: |
+          set -euo pipefail
+          MARKET="$RUNNER_TEMP/market-0.1.0"
+          REV=b29902bb7572c3c8d7d9c1e267876857e2937317
+          git init "$MARKET"
+          git -C "$MARKET" fetch --depth 1 https://github.com/ZhaoJun233/bot-agent-plugins.git "$REV"
+          test "$(git -C "$MARKET" rev-parse FETCH_HEAD)" = "$REV"
+          git -C "$MARKET" checkout --detach FETCH_HEAD
+          python3 tests/fixtures/official_010.py "$MARKET/plugins" "$RUNNER_TEMP/official-0.1.0"
+          dotnet tests/BotAgent.PluginMarketProbe/bin/Release/net10.0/BotAgent.PluginMarketProbe.dll --official-0.1.0 "$RUNNER_TEMP/official-0.1.0"
       - name: Dependency snapshot (top-level and transitive)
         # #122：不引 packages.lock.json；把一次完整的依赖图留成 artifact，
         # 就能回答"当时依赖是什么"，也不会和 CI 的 restore 流程打架。
@@ -186,7 +198,8 @@ jobs:
                   [py, "tests/BotAgent.ServerFilesProbe/test_deployment_transition.py"],
                   ["sudo", "-n", "env", "-i", "PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/tmp",
                    "DOCKER_HOST=unix:///tmp/botagent-no-daemon.sock", "PYTHONDONTWRITEBYTECODE=1", py,
-                   "tests/BotAgent.ServerFilesProbe/test_deployment_transition.py", "TransitionTests.test_full_window_and_verified_rollback"],
+                   "tests/BotAgent.ServerFilesProbe/test_deployment_transition.py", "TransitionTests.test_full_window_and_verified_rollback",
+                   "ReceiptHandoffTests.test_private_receipt_handoff"],
                   [py, "tests/BotAgent.ServerFilesProbe/test_compose_topology.py"],
                   [py, "tests/BotAgent.ServerFilesProbe/test_conversation_key_migration.py"],
                   [py, "tests/BotAgent.ServerFilesProbe/test_migrate_env_to_botagent.py"],

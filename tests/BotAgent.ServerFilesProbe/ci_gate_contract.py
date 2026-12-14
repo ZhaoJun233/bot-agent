@@ -34,7 +34,7 @@ def workflow(name):
 
 
 def gate_script(cd):
-    step, = cd['jobs']['verify-ci-gate']['steps']
+    step, = [row for row in cd['jobs']['verify-ci-gate']['steps'] if row['name'].startswith('Wait for CI workflow')]
     match = re.fullmatch(r"set -euo pipefail\npython3 - <<'PY'\n(.+)\nPY\n?", step['run'], re.S)
     if not match or step.get('shell') != 'bash':
         raise ValueError('Missing executable CD gate')

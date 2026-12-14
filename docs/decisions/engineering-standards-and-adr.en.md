@@ -96,7 +96,7 @@ flowchart LR
 
 - **Commit Convention**: Conventional Commits (`feat(scope): ...`, `fix(scope): ...`, `docs(scope): ...`), scoped cleanly to one concern.
 - **Refactoring PR Discipline**: Must attach before/after outputs for the same `IntegrationHarness` scenarios and **never modify assertions inside a refactor PR**.
-- **13 CI Execution Jobs (10 Required Summary Gates in `cd.yml`)**: `Build and synthetic probes`, `Official delivery recovery on Windows`, `Web build and browser tests`, Playwright matrix jobs (Chromium/Firefox/WebKit 3 shards + summary), and 3 `Synthetic integration test` shards must all pass (see [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) and [`CONTRIBUTING.en.md`](../../CONTRIBUTING.en.md)).
+- **13 CI Execution Jobs (all 13 required by `cd.yml`)**: `Build and synthetic probes`, `Official delivery recovery on Windows`, `Web build and browser tests`, Playwright matrix jobs (Chromium/Firefox/WebKit 3 shards + summary), and 3 `Synthetic integration test` shards must all pass (see [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) and [`CONTRIBUTING.en.md`](../../CONTRIBUTING.en.md)).
 
 ---
 

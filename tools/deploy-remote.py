@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import importlib
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 from typing import NamedTuple
 import urllib.error
@@ -284,6 +288,43 @@ def restore_web_backup(backup_web: Path, web_dir: Path) -> None:
     copy_tree_clean(backup_web, web_dir)
 
 
+def cleanup_status(operation, *args) -> str:
+    # Only maintenance runs here. Never publish command arguments, paths or exception text.
+    try:
+        operation(*args)
+    except (subprocess.TimeoutExpired, TimeoutError):
+        return 'timeout'
+    except PermissionError:
+        return 'permission_denied'
+    except OSError:
+        return 'io_error'
+    except subprocess.SubprocessError:
+        return 'failed'
+    return 'ok'
+
+
+def cleanup_docker(args: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+    result = docker(args, timeout=timeout)
+    result.check_returncode()
+    return result
+
+
+class TemporaryResources:
+    def __init__(self):
+        self.container = ''
+        self.directories: list[tuple[str, Path]] = []
+
+    def release(self, receipt: dict) -> None:
+        if self.container:
+            status = cleanup_status(cleanup_docker, ['rm', '-f', self.container], 20)
+            receipt.get('backend', {})['containerCleanup'] = 'ok' if status == 'ok' else 'rm_' + status
+        for section, path in self.directories:
+            status = cleanup_status(shutil.rmtree, path)
+            result = receipt.get(section, {})
+            if result.get('temporaryCleanup', 'ok') == 'ok':
+                result['temporaryCleanup'] = status
+
+
 def deploy_web_stage(
     web_tar: Path,
     bundle_dir: Path,
@@ -294,7 +335,7 @@ def deploy_web_stage(
     caddyfile: Path,
     caddy_url: str,
     public_safe: bool,
-    *, snapshot_prepared: bool = False,
+    *, snapshot_prepared: bool = False, temporary: TemporaryResources | None = None,
 ) -> dict[str, object]:
     if not site_host:
         raise RuntimeError('DEPLOY_SITE_HOST is required when deploying web assets')
@@ -368,7 +409,10 @@ def deploy_web_stage(
             restore_web_backup(backup_web, web_dir)
         raise
     finally:
-        shutil.rmtree(stage_dir, ignore_errors=True)
+        if temporary is None:
+            cleanup_status(shutil.rmtree, stage_dir)
+        else:
+            temporary.directories.append(('web', stage_dir))
 
 
 def resolve_runtime_root(app_dir: Path, data_dir: Path) -> Path:
@@ -411,6 +455,15 @@ def transition_paths(runtime):
     db = point.volume.checked_path(runtime, databases[0].relative_to(runtime))
     packages = point.volume.checked_path(runtime, plugins[0].relative_to(runtime))
     return db, packages, '/data/' + packages.relative_to(runtime).as_posix()
+
+
+def check_regular_target(target, app, runtime, web):
+    service = target.check_target(app)['services'][target.service]
+    result = docker(['inspect', '--format', '{{json .Mounts}}', target.app], timeout=20)
+    if result.returncode:
+        raise ValueError('Cannot verify the running data mount')
+    point.check_regular_layout(app, runtime, web, service, json.loads(result.stdout))
+    point.regular_paths(runtime)
 
 
 def rollback_inputs(target: Topology, rollback_dir: Path, networks: list[str]) -> tuple[str, str, dict]:
@@ -460,19 +513,31 @@ def restore_backend_from_rollback(
 def prune_old_rollbacks(app_dir: Path, prefix: str, keep: int, protected: set[str]) -> None:
     if keep <= 0:
         return
+    # A surviving backend record can require its web tree even for backend-only recovery.
+    if prefix == 'rollback-web-':
+        protected = protected | {'rollback-web-' + p.name.removeprefix('rollback-release-')
+                                 for p in app_dir.glob('rollback-release-*') if p.is_dir()}
     dirs = sorted(
-        [p for p in app_dir.iterdir() if p.is_dir() and p.name.startswith(prefix) and p.name not in protected],
+        [p for p in app_dir.iterdir() if p.is_dir() and not p.is_symlink() and p.name.startswith(prefix) and p.name not in protected],
         key=lambda p: p.name,
         reverse=True,
     )
     for old in dirs[keep:]:
-        shutil.rmtree(old, ignore_errors=True)
+        shutil.rmtree(old)
+        if prefix == 'rollback-release-':
+            pair = app_dir / ('rollback-web-' + old.name.removeprefix(prefix))
+            if pair.is_dir() and not pair.is_symlink() and not (pair / 'web-target.json').exists():
+                shutil.rmtree(pair)
 
 
-def prune_old_image_tags(app_dir: Path, keep_candidates: int, keep_rollbacks: int, protected_tags: set[str], repository: str) -> list[str]:
-    res = docker(['images', repository, '--format', '{{.Repository}}:{{.Tag}}'], timeout=20)
-    if res.returncode != 0:
-        return []
+def rollback_cleanup(app_dir: Path, prefix: str, stamp: str, keep: int) -> str:
+    if keep <= 0:
+        return 'disabled'
+    return cleanup_status(prune_old_rollbacks, app_dir, prefix, keep, {prefix + stamp})
+
+
+def prune_old_image_tags(app_dir: Path, keep_candidates: int, keep_rollbacks: int, protected_tags: set[str], repository: str, result: dict) -> None:
+    res = cleanup_docker(['images', repository, '--format', '{{.Repository}}:{{.Tag}}'], 20)
     prev_tags: set[str] = set()
     candidate_tags: set[str] = set()
     for line in res.stdout.splitlines():
@@ -500,12 +565,14 @@ def prune_old_image_tags(app_dir: Path, keep_candidates: int, keep_rollbacks: in
         keep_candidate_set = set(ordered_candidates[:keep_candidates]) | protected_tags
         to_remove.extend(ref for ref in ordered_candidates if ref not in keep_candidate_set)
 
-    pruned: list[str] = []
     for old_ref in to_remove:
-        rm_res = docker(['rmi', old_ref], timeout=30)
-        if rm_res.returncode == 0:
-            pruned.append(old_ref)
-    return pruned
+        status = cleanup_status(cleanup_docker, ['rmi', old_ref], 30)
+        if status == 'ok':
+            result['prunedImageTags'].append(old_ref)
+        else:
+            result['imageCleanup'] = 'rmi_' + status
+            if status == 'timeout':
+                break
 
 
 def wait_backend_ready(
@@ -673,7 +740,7 @@ def deploy_backend_stage(
     stage: Path | None = None,
     web_dir: Path | None = None,
     adopt_web=None,
-    *, migrate_root_owner=False,
+    *, migrate_root_owner=False, regular_cd=False, temporary: TemporaryResources | None = None,
 ) -> dict[str, object]:
     if migrate_root_owner and not stage:
         raise ValueError('Owner migration requires an explicit complete transition stage')
@@ -718,6 +785,8 @@ def deploy_backend_stage(
         runtime_root = resolve_runtime_root(app_dir, data_dir)
         if stage:
             live_db, plugins_dir, container_plugins_dir = transition_paths(runtime_root)
+        elif regular_cd:
+            live_db, plugins_dir, container_plugins_dir = point.regular_paths(runtime_root)
         else:
             plugins_dir, container_plugins_dir = resolve_plugins_paths(runtime_root)
             live_db = find_sqlite_db(runtime_root)
@@ -748,6 +817,9 @@ def deploy_backend_stage(
         else:
             settings = target.check_target(app_dir)['services'][target.service].get('environment', {})
             require_transition_for_old_db(live_db)
+            if regular_cd:
+                ready = wait_backend_ready(target, napcat_before, health_url, '', timeout_sec, False)
+                old_version = point.require_host_version(ready['version'])
         model_sha = point.model_digest(target.model(app_dir, historical=True))
         if container_image_id(target.app) != current_image or container_identity(target.napcat) != napcat_before:
             raise RuntimeError('Deployment source identity changed before stop')
@@ -763,12 +835,16 @@ def deploy_backend_stage(
                 or container_networks(target.app) != prior_networks or container_identity(target.napcat) != napcat_before
                 or point.model_digest(target.model(app_dir, historical=True)) != model_sha):
             raise RuntimeError('Source configuration changed before snapshot')
+        if adopt_web and not stage and point.tree_hash(web_dir) != saved_web_hash:
+            raise ValueError('Web changed before snapshot')
         if stage and (point.tree_hash(stage) != cold_inputs
                       or point.tree_hash(plugins_dir, ignore_runtime_shadows=True) != old_tree
                       or point.official_state(plugins_dir) != old_plugins
                       or point.tree_hash(web_dir) != saved_web_hash):
             raise RuntimeError('Transition input changed before snapshot')
         db_info = None
+        if regular_cd:
+            point.regular_paths(runtime_root)
         if stage:
             paths = point.volume.inventory(runtime_root, live_db, plugins_dir, allow_root=migrate_root_owner)
             volume_sha = point.save_volume(rollback_dir, app_dir, live_db, paths)
@@ -777,6 +853,8 @@ def deploy_backend_stage(
             source = rollback_dir / 'sqlite-before' / live_db.name if stage else live_db
             user_version = vacuum_sqlite_snapshot(source, snapshot, isolate=bool(stage))
             state = point.db_state(snapshot, bool(stage))
+            if regular_cd and (user_version != point.REGULAR_SCHEMA or state[0] != point.REGULAR_SCHEMA):
+                raise ValueError('Unsupported regular snapshot generation')
             if stage and (state != old_db_state or point.credential_counts(snapshot) != old_credentials):
                 raise RuntimeError('Cold database did not match the source metadata')
             db_info = dict(version=user_version, switches=state[1], sha256=sha256_file(snapshot), owner=point.owner(live_db))
@@ -872,6 +950,8 @@ def deploy_backend_stage(
         running_image = container_image_id(target.app)
         if running_image != candidate_image:
             raise RuntimeError(f'Running image mismatch: expected {candidate_image}, got {running_image}')
+        if regular_cd:
+            point.regular_paths(runtime_root)
         if stage and (point.db_state(live_db, True) != (20, db_info['switches']) or point.official_state(plugins_dir, expected_version) != staged):
             raise RuntimeError('Adopted database, switches or plugin generation mismatch')
         if stage:
@@ -902,10 +982,11 @@ def deploy_backend_stage(
             docker_checked(['start', target.app])
         raise
     finally:
-        if candidate_container:
-            docker(['rm', '-f', candidate_container], timeout=20)
-        shutil.rmtree(scratch_ctx, ignore_errors=True)
-        shutil.rmtree(preflight_dir, ignore_errors=True)
+        resources = temporary or TemporaryResources()
+        resources.container = candidate_container
+        resources.directories.extend([('backend', scratch_ctx), ('backend', preflight_dir)])
+        if temporary is None:
+            resources.release({})
 
 
 def receipt_json(receipt: dict[str, object], public_safe: bool) -> str:
@@ -916,10 +997,82 @@ def receipt_json(receipt: dict[str, object], public_safe: bool) -> str:
     for section in ('web', 'backend'):
         result = receipt.get(section)
         if isinstance(result, dict):
-            keys = ('status', 'entryJs', 'unauthStatus', 'missingStatus', 'indexSha256', 'previousImage', 'candidateImage', 'logStatus',
+            keys = ('status', 'rollbackCleanup', 'containerCleanup', 'temporaryCleanup', 'imageCleanup',
+                    'entryJs', 'unauthStatus', 'missingStatus', 'indexSha256', 'previousImage', 'candidateImage', 'logStatus',
                     'runningImage', 'sqliteUserVersion', 'pluginManifestsBackedUp', 'newErrorLines', 'healthz', 'readyz', 'version')
             visible[section] = {k: result[k] for k in keys if k in result}
     return json.dumps(visible, indent=2)
+
+
+@contextlib.contextmanager
+def receipt_directory(path: Path, public_safe: bool):
+    # Pin every component. A sudo caller controls the staging directory and may rename it.
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    parent = path.absolute().parent
+    if '..' in parent.parts or path.name in ('', '..'):
+        raise ValueError('Invalid receipt destination')
+    with contextlib.ExitStack() as stack:
+        fd = None
+        for part in parent.parts:
+            fd = os.open(part, flags, dir_fd=fd)
+            stack.callback(os.close, fd)
+        directory = os.fstat(fd)
+        owner = directory.st_uid
+        sudo_uid = os.environ.get('SUDO_UID') if os.geteuid() == 0 else None
+        if stat.S_IMODE(directory.st_mode) != 0o700 or sudo_uid not in (None, str(owner)):
+            raise PermissionError('Expected a private receipt directory owned by the caller')
+        if owner != os.geteuid() and (os.geteuid() != 0 or not public_safe or parent.parent != Path('/tmp')
+                                     or path.name != 'receipt.json'):
+            raise PermissionError('Unsafe receipt handoff')
+        try:
+            old = os.stat(path.name, dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            old = None
+        if old and (not stat.S_ISREG(old.st_mode) or old.st_nlink != 1 or old.st_uid != owner):
+            raise PermissionError('Unsafe receipt target')
+        yield fd, owner
+
+
+def write_posix_receipt(path: Path, text: str, public_safe: bool) -> None:
+    with receipt_directory(path, public_safe) as (directory, owner):
+        name = '.receipt-' + secrets.token_hex(16)
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+        try:
+            with os.fdopen(fd, 'wb') as stream:
+                stream.write((text + '\n').encode('utf-8'))
+                stream.flush()
+                # Only transfer the freshly created inode, never chown a caller-controlled path.
+                os.fchmod(fd, 0o600)
+                if owner != os.geteuid():
+                    os.fchown(fd, owner, -1)
+                os.fsync(fd)
+                if not os.path.samestat(os.fstat(fd), os.stat(name, dir_fd=directory, follow_symlinks=False)):
+                    raise PermissionError('Receipt temporary file changed')
+                os.replace(name, path.name, src_dir_fd=directory, dst_dir_fd=directory)
+                os.fsync(directory)
+        except BaseException:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(name, dir_fd=directory)
+            raise
+
+
+def save_receipt(destination: str, receipt: dict, public_safe: bool) -> str:
+    text = receipt_json(receipt, public_safe)
+    if destination and os.name == 'posix':
+        write_posix_receipt(Path(destination), text, public_safe)
+    elif destination:
+        path = Path(destination)
+        stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+        try:
+            with stream:
+                stream.write((text + '\n').encode('utf-8'))
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(stream.name, path)
+        except BaseException:
+            Path(stream.name).unlink(missing_ok=True)
+            raise
+    return text
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -945,6 +1098,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument('--image-repository', default=Topology().repository)
         p.add_argument('--web-dir', default='/var/www/botagent-web')
         p.add_argument('--data-dir', default='')
+        p.add_argument('--regular-cd', action='store_true')
         p.add_argument('--scope', choices=('all', 'backend', 'web'), default='all')
         p.add_argument('--caddyfile', default='/etc/caddy/Caddyfile')
         p.add_argument('--health-url', default='http://127.0.0.1:8080')
@@ -961,12 +1115,23 @@ def main(argv: list[str] | None = None) -> int:
     data_dir = Path(args.data_dir) if args.data_dir else app_dir
     site_host = os.environ.get('DEPLOY_SITE_HOST', '').strip()
     public_safe = bool(args.public_log_safe)
+    if args.receipt_out and os.name == 'posix':
+        with receipt_directory(Path(args.receipt_out), public_safe):
+            pass
 
     target = Topology(args.app_container, args.napcat_container, args.compose_project, args.compose_service, args.image_repository)
     target.validate()
     stage = getattr(args, 'transition_dir', None)
     if getattr(args, 'migrate_root_owner', False) and not stage:
         raise ValueError('Owner migration requires an explicit complete transition stage')
+    if args.regular_cd:
+        if stage or args.allow_unready or args.allow_missing_napcat or not args.data_dir or data_dir == app_dir:
+            raise ValueError('Regular CD requires a dedicated runtime and all safety gates')
+        if args.command == 'rollback':
+            if not re.fullmatch(r'[0-9]{8}T[0-9]{6}Z', args.stamp):
+                raise ValueError('Invalid rollback stamp')
+            dt.datetime.strptime(args.stamp, '%Y%m%dT%H%M%SZ')
+        check_regular_target(target, app_dir, data_dir, web_dir)
     if stage:
         stage = stage.resolve(strict=True)
         if (args.scope != 'all' or args.allow_unready or args.allow_missing_napcat or args.expected_version != '0.1.0'
@@ -989,6 +1154,9 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError('Invalid rollback stamp')
         receipt: dict[str, object] = {'action': 'rollback', 'stamp': stamp, 'scope': args.scope}
         rollback_dir = app_dir / f'rollback-release-{stamp}'
+        if args.regular_cd:
+            record = rollback_inputs(target, rollback_dir, [])[2] if rollback_dir.is_dir() else None
+            point.check_regular_recovery(app_dir, data_dir, web_dir, stamp, args.scope, target._asdict(), record)
         if args.scope == 'web':
             if rollback_dir.is_dir() and rollback_inputs(target, rollback_dir, [])[2]['transition']:
                 raise ValueError('Cross-version rollback cannot restore only web')
@@ -1004,9 +1172,7 @@ def main(argv: list[str] | None = None) -> int:
         if container_identity(target.napcat) != napcat_before:
             raise RuntimeError('Protected container identity changed during rollback')
         receipt['napcatUntouched'] = napcat_before is not None
-        out_json = receipt_json(receipt, public_safe)
-        if args.receipt_out:
-            Path(args.receipt_out).write_text(out_json + '\n', encoding='utf-8')
+        out_json = save_receipt(args.receipt_out, receipt, public_safe)
         log_step(out_json, site_host, public_safe)
         return 0
 
@@ -1033,6 +1199,9 @@ def main(argv: list[str] | None = None) -> int:
         'napcatUntouched': napcat_before is not None,
     }
 
+    prepare_web = bool(stage) or args.regular_cd
+    defer_web = prepare_web and args.scope == 'all'
+    temporary = TemporaryResources()
     web_backup_dir: Path | None = None
     def publish_web():
         nonlocal web_backup_dir
@@ -1046,49 +1215,62 @@ def main(argv: list[str] | None = None) -> int:
             Path(args.caddyfile),
             args.caddy_url,
             public_safe,
-            snapshot_prepared=bool(stage),
+            snapshot_prepared=prepare_web,
+            temporary=temporary,
         )
         web_backup_dir = Path(str(web_result['rollbackDir'])) / 'web'
         receipt['web'] = web_result
 
-    if args.scope in ('all', 'web') and web_tar is not None:
-        if stage:
-            backup = app_dir / f'rollback-web-{stamp}'
-            backup.mkdir(mode=0o700)
-            point.tree_hash(web_dir)
-            shutil.copytree(web_dir, backup / 'web')
-        else:
-            publish_web()
+    try:
+        if args.scope in ('all', 'web') and web_tar is not None:
+            if prepare_web:
+                backup = app_dir / f'rollback-web-{stamp}'
+                backup.mkdir(mode=0o700)
+                point.tree_hash(web_dir)
+                shutil.copytree(web_dir, backup / 'web')
+                if args.regular_cd and args.scope == 'web':
+                    point.bind_web_backup(app_dir, data_dir, web_dir, stamp, target._asdict())
+            if not defer_web:
+                publish_web()
 
-    if args.scope in ('all', 'backend') and app_tar is not None and dockerfile_src is not None:
-        try:
-            backend_result = deploy_backend_stage(target, app_tar, dockerfile_src, app_dir, data_dir, stamp,
-                                                  napcat_before, args.health_url, args.expected_version.strip(),
-                                                  args.timeout_sec, args.allow_unready, stage, web_dir if stage else None,
-                                                  publish_web if stage else None, migrate_root_owner=args.migrate_root_owner)
-        except Exception:
-            if web_backup_dir and web_backup_dir.is_dir():
-                restore_web_backup(web_backup_dir, web_dir)
-            raise
-        receipt['backend'] = backend_result
-        prune_old_rollbacks(app_dir, 'rollback-release-', args.keep_rollbacks, {f'rollback-release-{stamp}'})
-        pruned_tags = prune_old_image_tags(
-            app_dir,
-            2,
-            args.keep_rollbacks,
-            {f'{target.repository}:candidate-{stamp}', f'{target.repository}:prev-release-{stamp}'}, target.repository,
-        )
-        if isinstance(backend_result, dict):
-            backend_result['prunedImageTags'] = pruned_tags
+        if args.scope in ('all', 'backend') and app_tar is not None and dockerfile_src is not None:
+            try:
+                backend_result = deploy_backend_stage(target, app_tar, dockerfile_src, app_dir, data_dir, stamp,
+                                                      napcat_before, args.health_url, args.expected_version.strip(),
+                                                      args.timeout_sec, args.allow_unready, stage, web_dir if defer_web else None,
+                                                      publish_web if defer_web else None, migrate_root_owner=args.migrate_root_owner,
+                                                      regular_cd=args.regular_cd, temporary=temporary)
+            except Exception:
+                if not defer_web and web_backup_dir and web_backup_dir.is_dir():
+                    restore_web_backup(web_backup_dir, web_dir)
+                raise
+            receipt['backend'] = backend_result
 
-    if container_identity(target.napcat) != napcat_before:
-        raise RuntimeError('Protected container identity changed after deployment')
+        if container_identity(target.napcat) != napcat_before:
+            raise RuntimeError('Protected container identity changed after deployment')
+        # A killed cleanup must leave a complete, verified receipt without claiming maintenance succeeded.
+        for section in ('backend', 'web'):
+            if section in receipt:
+                receipt[section]['rollbackCleanup'] = 'pending'
+        save_receipt(args.receipt_out, receipt, public_safe=True)
+    finally:
+        temporary.release(receipt)
+
+    if 'backend' in receipt:
+        backend_result['rollbackCleanup'] = rollback_cleanup(app_dir, 'rollback-release-', stamp, args.keep_rollbacks)
+        if backend_result['rollbackCleanup'] in ('ok', 'disabled'):
+            backend_result.update(prunedImageTags=[], imageCleanup='ok')
+            status = cleanup_status(
+                prune_old_image_tags, app_dir, 2, args.keep_rollbacks,
+                {f'{target.repository}:candidate-{stamp}', f'{target.repository}:prev-release-{stamp}'}, target.repository,
+                backend_result,
+            )
+            if status != 'ok':
+                backend_result['imageCleanup'] = 'images_' + status
     if web_backup_dir:
-        prune_old_rollbacks(app_dir, 'rollback-web-', args.keep_rollbacks, {f'rollback-web-{stamp}'})
+        receipt['web']['rollbackCleanup'] = rollback_cleanup(app_dir, 'rollback-web-', stamp, args.keep_rollbacks)
 
-    out_json = receipt_json(receipt, public_safe)
-    if args.receipt_out:
-        Path(args.receipt_out).write_text(out_json + '\n', encoding='utf-8')
+    out_json = save_receipt(args.receipt_out, receipt, public_safe)
     log_step(out_json, site_host, public_safe)
     return 0
 

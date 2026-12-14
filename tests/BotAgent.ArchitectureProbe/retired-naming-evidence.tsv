@@ -33,6 +33,6 @@ tests/BotAgent.ServerFilesProbe/test_cd_pipeline.py	1A8C6F8FA2AE0658918CB09D2BDD
 tests/BotAgent.ServerFilesProbe/test_deployment_transition.py	D5BE2212C907718AEF718BB3E233C7C5C2BFC1C1954CC2819F4024335B9CE0BF	Retired inputs in synthetic old deployment and wrong-key controls.
 tests/BotAgent.ServerFilesProbe/test_migrate_env_to_botagent.py	987DE15CF90347CCEF3AFD8032D78A137721D58518FECFDEB7E61FFE841E1B03	Negative inputs and conversion expectations for the offline preflight.
 tools/deploy-remote.py	47A8CA4D3C2FC117871C0B9C64FEACEEB77AAC87CEB4A72ECF7E5A56BACEEC44	Reject retired rendered keys and prove original environment and runtime mount identity.
-tools/deployment_point.py	950A2328D9815A7C2FF468472581D93948F87858362A6AD50FEA2686F7E2C770	Count exact historical and canonical provider references in a read-only transition check.
+tools/deployment_point.py	BD12786E8BC3F88526EE1913F6E457813B3201BDFB0EDE47E41F8F77FE655D34	Count historical provider references and reject a retired database before regular CD.
 tools/migrate-env-to-botagent.py	88268A32BA827CFDBC67580C1C719EDEE83C99B52A727AE34911B8905D33E676	ADR-0017 offline-only conversion and preflight inputs; not a runtime alias.
 tools/prepare-deployment-config.py	259B59420AC60809ADC1AD48FB5B40F3D2DFECD15322E5A482DADE02DC74138D	Reject unknown retired keys and interpolation sources in staged application configuration.

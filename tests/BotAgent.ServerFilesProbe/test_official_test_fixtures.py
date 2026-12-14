@@ -12,6 +12,47 @@ SCRIPT = Path(__file__).resolve().parents[1] / 'fixtures' / 'prepare-official-te
 
 
 class OfficialTestFixtureTests(unittest.TestCase):
+    def test_real_channel_rejects_projection_corruption_and_crossed_paths(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        from official_010 import prepare
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, catalog = root / 'input', root / 'catalog'
+            for index in range(13):
+                plugin = f'preset.feature.synthetic-{index}'
+                tag = plugin + '-0.1.0'
+                path = catalog / plugin / '0.1.0/manifest.json'
+                path.parent.mkdir(parents=True)
+                archive = source / plugin / (tag + '.zip')
+                archive.parent.mkdir(parents=True)
+                with zipfile.ZipFile(archive, 'w') as package:
+                    package.writestr('synthetic.txt', plugin)
+                manifest = dict(Id=plugin, Version='0.1.0', MinimumHostVersion='0.1.0',
+                                DownloadUrl=f'https://github.com/ZhaoJun233/bot-agent-plugins/releases/download/{tag}/{tag}.zip',
+                                Sha256=hashlib.sha256(archive.read_bytes()).hexdigest())
+                path.write_text(json.dumps(manifest), encoding='utf-8')
+            output = root / 'verified'
+            self.assertEqual(prepare(catalog, output, source), 13)
+            self.assertEqual((output / plugin / 'manifest.json').read_bytes(), path.read_bytes())
+            self.assertEqual((output / plugin / archive.name).read_bytes(), archive.read_bytes())
+            for invalid in (output, source / 'nested', catalog / 'nested'):
+                with self.assertRaises(ValueError):
+                    prepare(catalog, invalid, source)
+            bad = root / 'invalid'
+            for change in (dict(Version='2.0.0'), dict(Id='other'), dict(MinimumHostVersion='2.0.0'), dict(DownloadUrl='other')):
+                path.write_text(json.dumps(dict(manifest, **change)), encoding='utf-8')
+                with self.assertRaises(ValueError):
+                    prepare(catalog, bad, source)
+                self.assertFalse(bad.exists())
+            path.write_text(json.dumps(manifest), encoding='utf-8')
+            archive.write_bytes(b'other')
+            with self.assertRaises(ValueError):
+                prepare(catalog, bad, source)
+            path.unlink()
+            with self.assertRaises(ValueError):
+                prepare(catalog, bad, source)
+            self.assertFalse(bad.exists())
+
     def test_only_minimum_changes_and_bad_inputs_never_publish_a_fixture(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

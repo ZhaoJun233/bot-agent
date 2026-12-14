@@ -13,6 +13,8 @@ import types
 import unittest
 from unittest.mock import patch
 
+from receipt_handoff_contract import ReceiptHandoffTests
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 d = importlib.import_module('deploy-remote')
@@ -187,6 +189,117 @@ class TransitionTests(unittest.TestCase):
                     d.main(['deploy','--bundle-dir',str(bundle),'--app-dir',str(self.app),'--web-dir',str(self.web),
                             '--min-free-mb','0',*version])
             web.assert_not_called(); backend.assert_not_called()
+
+    def test_regular_cd_rejects_transition_and_unbound_points_before_switch(self):
+        data = self.app / 'data'
+        (data / 'data/plugins').mkdir(parents=True)
+        stamp = '20261209T000000Z'
+        snapshot = self.app / ('rollback-release-' + stamp) / 'botagent.db'
+        snapshot.parent.mkdir()
+        def schema(path, version):
+            with contextlib.closing(sqlite3.connect(path)) as db:
+                db.execute(f'PRAGMA user_version={version}')
+        live = data / 'data/botagent.db'
+        schema(live, 20)
+        schema(snapshot, 20)
+        topology = self.target._asdict()
+        record = dict(topology=topology, format=2, transition=False, stamp=stamp, runtime=str(data),
+                      webRoot=str(self.web), web='verified', databasePath='data/botagent.db', oldVersion='0.1.0',
+                      database=dict(version=20), pluginsPath='data/plugins', pluginsExisted=True)
+        def check(**changes):
+            pt.check_regular_recovery(self.app, data, self.web, stamp, 'all', topology, dict(record, **changes))
+        check()
+        for change in (dict(transition=True), dict(format=3), dict(web=None), dict(webRoot='other'),
+                       dict(runtime='other'), dict(database=dict(version=19)), dict(pluginsPath='plugins'),
+                       dict(databasePath='botagent.db'), dict(oldVersion=''), dict(oldVersion='unknown'), dict(pluginsExisted=False),
+                       dict(stamp='other'), dict(topology={})):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check(**change)
+        for version in (0, 15, 18, 19, 21):
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                check(database=dict(version=version))
+            for path in (live, snapshot):
+                schema(path, version)
+                with self.subTest(version=version, path=path), self.assertRaises(ValueError):
+                    check()
+                schema(path, 20)
+        (data / 'botagent.db').touch()
+        with self.assertRaises(ValueError):
+            check()
+        (data / 'botagent.db').unlink()
+        saved = self.app / ('rollback-web-' + stamp) / 'web'
+        saved.mkdir(parents=True)
+        pt.bind_web_backup(self.app, data, self.web, stamp, topology)
+        pt.check_regular_recovery(self.app, data, self.web, stamp, 'web', topology, None)
+        (saved / 'extra').touch()
+        with self.assertRaises(ValueError):
+            pt.check_regular_recovery(self.app, data, self.web, stamp, 'web', topology, None)
+        with patch.object(d, 'docker', side_effect=AssertionError('premature Docker access')):
+            for args in (['deploy', '--bundle-dir', 'fixture', '--transition-dir', str(self.stage)],
+                         ['deploy', '--bundle-dir', 'fixture', '--migrate-root-owner'],
+                         ['rollback', '--stamp', '20260230T120000Z']):
+                with self.assertRaises(ValueError):
+                    d.main([*args, '--regular-cd', '--data-dir', str(data)])
+
+    def test_mixed_scope_retention_keeps_and_expires_pairs(self):
+        def rotate(day, scope):
+            stamp = f'202612{day:02}T000000Z'
+            for prefix in ('rollback-release-', 'rollback-web-'):
+                if (scope == 'backend' and prefix == 'rollback-web-') or (scope == 'web' and prefix == 'rollback-release-'):
+                    continue
+                name = prefix + stamp
+                (self.app / name).mkdir()
+                d.prune_old_rollbacks(self.app, prefix, 5, {name})
+        rotate(1, 'all')
+        backend = self.app / 'rollback-release-20261201T000000Z'
+        web = self.app / 'rollback-web-20261201T000000Z'
+        for day in range(2, 9):
+            rotate(day, 'web')
+            self.assertTrue(backend.is_dir() and web.is_dir())
+        self.assertFalse((self.app / 'rollback-web-20261202T000000Z').exists())
+        for day in range(9, 15):
+            rotate(day, 'backend')
+        self.assertFalse(backend.exists() or web.exists())
+
+    def test_history_cleanup_failure_still_writes_sanitized_deployment_receipt(self):
+        bundle = self.stage / 'bundle'
+        bundle.mkdir()
+        for name in ('app.tar.gz', 'web.tar.gz', 'Dockerfile.app'):
+            (bundle / name).write_bytes(b'synthetic')
+        (bundle / 'SHA256SUMS.txt').write_text(''.join(f'{pt.digest(p)}  {p.name}\n' for p in bundle.iterdir()), encoding='utf-8')
+        for prefix in ('rollback-release-', 'rollback-web-'):
+            for day in range(1, 7):
+                (self.app / f'{prefix}2024010{day}T000000Z').mkdir()
+        for day in range(1, 7):
+            (self.app / f'rollback-web-2024020{day}T000000Z').mkdir()
+        oldest = self.app / 'rollback-release-20240101T000000Z'
+        pair = self.app / 'rollback-web-20240101T000000Z'
+        independent = self.app / 'rollback-web-20240201T000000Z'
+        def deny(path):
+            if path == oldest:
+                raise PermissionError('synthetic-private-marker')
+            if path == independent:
+                raise OSError('synthetic-private-marker')
+            self.fail('Unexpected deletion of a protected snapshot')
+        output = self.stage / 'receipt.json'
+        with (patch.object(d, 'container_identity', return_value='safe'), patch.object(d.Topology, 'check_target'),
+              patch.object(d, 'deploy_web_stage', return_value=dict(status='ok', rollbackDir=str(self.app))),
+              patch.object(d, 'deploy_backend_stage', return_value=dict(status='ok', version='1.5.0')),
+              patch.object(d, 'prune_old_image_tags') as tags, patch.object(d.shutil, 'rmtree', side_effect=deny) as delete,
+              patch.object(d, 'log_step') as log):
+            self.assertEqual(d.main(['deploy', '--bundle-dir', str(bundle), '--app-dir', str(self.app),
+                                     '--web-dir', str(self.web), '--min-free-mb', '0', '--public-log-safe',
+                                     '--receipt-out', str(output)]), 0)
+            tags.assert_not_called()
+            self.assertEqual([call.args[0] for call in delete.call_args_list], [oldest, independent])
+            text = output.read_text(encoding='utf-8')
+            self.assertEqual(log.call_args.args[0], text.strip())
+            self.assertNotIn('synthetic-private-marker', text)
+            self.assertNotIn('rollbackDir', text)
+            data = json.loads(text)
+            self.assertEqual(data['backend'], dict(status='ok', version='1.5.0', rollbackCleanup='permission_denied'))
+            self.assertEqual(data['web'], dict(status='ok', rollbackCleanup='io_error'))
+            self.assertTrue(oldest.is_dir() and pair.is_dir())
 
     def test_exchange_undoes_earlier_renames(self):
         old = pt.file_set(self.app)

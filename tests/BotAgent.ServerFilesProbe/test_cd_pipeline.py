@@ -20,6 +20,8 @@ import unittest
 import urllib.error
 
 from ci_gate_contract import CiGateTests
+from cd_release_contract import ReleaseTests, PolicyTests
+from cd_cleanup_contract import CleanupContract
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -63,6 +65,8 @@ if args[:2] == ['inspect', '--format']:
     if target == app:
         if 'Config.Labels' in fmt:
             print('/' + app, project, state.get('owner_service', service))
+        elif '.Mounts' in fmt:
+            print(json.dumps([dict(Destination='/data', Source=state.get('mount', state['runtime']), Type='bind', RW=True)]))
         elif '{{.Image}}' in fmt:
             print(state['bot_image'])
         elif 'NetworkSettings.Networks' in fmt:
@@ -138,6 +142,7 @@ if args and args[0] == 'compose':
     assert os.environ['COMPOSE_REMOVE_ORPHANS'] == '0'
     if 'config' in args:
         print(json.dumps({'name': project, 'services': {service: {'container_name': state.get('config_container', app),
+                                                                  'volumes': [dict(type='bind', source=state.get('runtime', ''), target='/data')],
                                                                   'image': repository + ':latest'}}}))
         sys.exit(0)
     if 'up' in args:
@@ -227,7 +232,8 @@ class _MockServerHandler(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
             self.end_headers()
-            self.wfile.write(json.dumps({'status': 'ok', 'version': cfg['expected_version']}).encode('utf-8'))
+            version = cfg.get(state.get('active_mode') + '_version', cfg['expected_version'])
+            self.wfile.write(json.dumps({'status': 'ok', 'version': version}).encode('utf-8'))
             return
         if self.path == '/readyz':
             self.send_response(200)
@@ -293,7 +299,7 @@ def _make_synthetic_repo(root: Path, version: str = '1.5.0') -> tuple[Path, Path
     return root, app_dir, web_dir, sdk_dir
 
 
-class CdPipelineTests(unittest.TestCase):
+class CdPipelineTests(CleanupContract, unittest.TestCase):
     def test_package_release_deterministic_and_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory(prefix='cd-pkg-test-') as tmp:
             base = Path(tmp)
@@ -319,6 +325,7 @@ class CdPipelineTests(unittest.TestCase):
             sha2 = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (out2 / 'assets').iterdir()}
             self.assertEqual(sha1, sha2)
             self.assertEqual(len(sha1), 7)
+            ReleaseTests.check_rebuilt(self, out1, out2)
             checksums = (out1 / 'assets' / 'SHA256SUMS.txt').read_bytes()
             self.assertNotIn(b'\r', checksums)
             self.assertEqual(len(checksums.splitlines()), 6)
@@ -419,13 +426,16 @@ class CdPipelineTests(unittest.TestCase):
         *,
         state_overrides: dict[str, object] | None = None,
         server_overrides: dict[str, object] | None = None,
-        nested_data_layout: bool = False,
+        nested_data_layout: bool | None = None,
+        schema: int | None = None,
         existing_rollbacks: tuple[str, ...] = (),
         options: tuple[str, ...] = (),
         rollback: bool = False,
+        regular_scope: str = '',
         public_safe: bool = True,
+        deploy_prefix: tuple[str, ...] = (),
     ) -> tuple[subprocess.CompletedProcess[str], Path, Path, Path, dict[str, object]]:
-        tmp = Path(tempfile.mkdtemp(prefix='cd-deploy-test-'))
+        tmp = Path(tempfile.mkdtemp(prefix='cd-deploy-test-')).resolve()
         src, app_dir, web_dir, sdk_dir = _make_synthetic_repo(tmp / 'repo', '1.5.0')
         bundle_root = tmp / 'bundle'
         subprocess.run(
@@ -441,6 +451,8 @@ class CdPipelineTests(unittest.TestCase):
 
         app_dir_host = tmp / 'opt_botagent'
         data_dir_host = app_dir_host / 'data'
+        if nested_data_layout is None:
+            nested_data_layout = bool(regular_scope)
         inner_data = (data_dir_host / 'data') if nested_data_layout else data_dir_host
         (inner_data / 'plugins' / 'preset.feature.websearch').mkdir(parents=True)
         log_path = inner_data / 'logs' / 'botagent.log'
@@ -448,12 +460,14 @@ class CdPipelineTests(unittest.TestCase):
         log_path.write_text('ERROR line before deploy\n', encoding='utf-8')
         (inner_data / 'plugins' / 'sample.txt').write_text('old-plugin', encoding='utf-8')
         (inner_data / 'plugins' / 'preset.feature.websearch' / 'installed.json').write_text('{}', encoding='utf-8')
-        if nested_data_layout:
+        if nested_data_layout and not regular_scope:
             (data_dir_host / 'botagent.db').write_bytes(b'')
 
         db_path = inner_data / 'botagent.db'
         conn = sqlite3.connect(str(db_path))
-        conn.execute('PRAGMA user_version = 15')
+        if schema is None:
+            schema = 20 if regular_scope else 15
+        conn.execute(f'PRAGMA user_version = {int(schema)}')
         conn.execute('CREATE TABLE marker (val TEXT)')
         conn.execute("INSERT INTO marker VALUES ('before-upgrade')")
         conn.commit()
@@ -471,6 +485,7 @@ class CdPipelineTests(unittest.TestCase):
 
         state_file = tmp / 'docker_state.json'
         init_state = {
+            'runtime': str(data_dir_host),
             'candidate_log': str(log_path),
             'napcat_id': 'napcat-abc 2026-11-12T04:50:54Z',
             'bot_image': 'sha256:' + ('a' * 64),
@@ -523,9 +538,11 @@ class CdPipelineTests(unittest.TestCase):
             DEPLOY_SITE_HOST=site_host,
             EXPECTED_SITE_HOST=site_host,
         )
+        if regular_scope:
+            options += ('--regular-cd', '--data-dir', str(data_dir_host), '--scope', regular_scope)
         proc = subprocess.run(
             [
-                sys.executable, str(DEPLOY_SCRIPT), 'deploy',
+                sys.executable, *deploy_prefix, str(DEPLOY_SCRIPT), 'deploy',
                 '--bundle-dir', str(bundle_root / 'assets'),
                 '--app-dir', str(app_dir_host),
                 '--web-dir', str(web_dir_host),
@@ -543,13 +560,54 @@ class CdPipelineTests(unittest.TestCase):
         )
         if rollback and proc.returncode == 0:
             stamp = json.loads(receipt_path.read_text(encoding='utf-8'))['stamp']
-            proc = subprocess.run([sys.executable, str(DEPLOY_SCRIPT), 'rollback', '--stamp', stamp, '--scope', 'backend',
+            proc = subprocess.run([sys.executable, str(DEPLOY_SCRIPT), 'rollback', '--stamp', stamp, '--web-dir', str(web_dir_host),
+                                   *([] if regular_scope else ['--scope', 'backend']),
                                    '--app-dir', str(app_dir_host), '--health-url', base_url, *options], env=env,
                                   capture_output=True, text=True, encoding='utf-8')
         server.shutdown()
         server.server_close()
         final_state = json.loads(state_file.read_text(encoding='utf-8'))
         return proc, tmp, app_dir_host, web_dir_host, final_state
+
+    def test_regular_cd_round_trip_and_preflight(self):
+        for scope in ('all', 'backend', 'web'):
+            with self.subTest(scope=scope):
+                proc, tmp, app, web, state = self._run_deploy_scenario(regular_scope=scope, rollback=True,
+                    server_overrides={'old_version': '1.4.0', 'rollback_version': '1.4.0'})
+                self.addCleanup(shutil.rmtree, tmp)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(state['active_mode'], 'old' if scope == 'web' else 'rollback')
+                if scope != 'web':
+                    record = json.loads(next(app.glob('rollback-release-*/deployment-target.json')).read_text(encoding='utf-8'))
+                    self.assertEqual(record['oldVersion'], '1.4.0')
+                    self.assertEqual(record['databasePath'], 'data/botagent.db')
+                    self.assertEqual(record['database']['version'], 20)
+                    self.assertTrue(any('/data/data/plugins' in call for call in state['calls']))
+                self.assertEqual((web / 'index.html').read_text(encoding='utf-8'), 'OLD-WEB')
+        for change in ({'mount': '/different'}, {'preflight_rc': 2}, {'config_container': 'other'}):
+            with self.subTest(change=change):
+                proc, tmp, _, web, state = self._run_deploy_scenario(regular_scope='all', state_overrides=change)
+                self.addCleanup(shutil.rmtree, tmp)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertEqual(state['active_mode'], 'old')
+                self.assertTrue(state['bot_running'])
+                self.assertFalse(any('up' in call for call in state['calls']))
+                self.assertEqual((web / 'index.html').read_text(encoding='utf-8'), 'OLD-WEB')
+
+    def test_regular_cd_refuses_noncanonical_sources_and_wrong_restored_host(self):
+        for change in [{'nested_data_layout': False}, *[{'schema': n} for n in (0, 15, 18, 19, 21)]]:
+            with self.subTest(change=change):
+                proc, tmp, _, web, state = self._run_deploy_scenario(regular_scope='all', **change)
+                self.addCleanup(shutil.rmtree, tmp)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertFalse(any(call[0] in ('stop', 'build') for call in state['calls']))
+                self.assertEqual((web / 'index.html').read_text(encoding='utf-8'), 'OLD-WEB')
+        proc, tmp, _, _, state = self._run_deploy_scenario(regular_scope='backend', rollback=True,
+            server_overrides={'old_version': '1.4.0', 'rollback_version': '1.3.0'})
+        self.addCleanup(shutil.rmtree, tmp)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(state['active_mode'], 'rollback')
+        self.assertFalse(state['bot_running'])
 
     def test_custom_deploy_and_explicit_rollback_restore_both_networks(self) -> None:
         proc, tmp, _, _, state = self._run_deploy_scenario(rollback=True,

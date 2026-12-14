@@ -72,6 +72,11 @@ string Index(params PluginPackageManifest[] manifests)
 
 try
 {
+    if (args is ["--official-0.1.0", var directory])
+    {
+        await OfficialReleaseChecks.RunAsync(root, directory);
+        return;
+    }
     AppDatabase.Initialize();
     if (args.Contains("--d2-delivery-combo", StringComparer.Ordinal))
     {

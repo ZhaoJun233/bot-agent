@@ -257,6 +257,80 @@ class Exchange:
         self.stack.close()
 
 
+REGULAR_SCHEMA = 20
+
+
+def regular_paths(runtime):
+    # The host always appends data/ to its runtime root. Never infer a different root from existing files.
+    if any(os.path.lexists(runtime / name) for name in ('botagent.db', 'plugins')):
+        raise ValueError('Unexpected flat runtime data')
+    db = volume.checked_path(runtime, 'data/botagent.db')
+    plugins = volume.checked_path(runtime, 'data/plugins')
+    if not db.is_file() or not plugins.is_dir() or db_state(db)[0] != REGULAR_SCHEMA:
+        raise ValueError('Regular CD requires the current database and plugin layout')
+    return db, plugins, '/data/data/plugins'
+
+
+def require_host_version(version):
+    if not isinstance(version, str) or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?', version):
+        raise ValueError('Missing or invalid previous host version')
+    return version
+
+
+def check_regular_layout(app, runtime, web, service, mounts):
+    for path in (app, runtime, web):
+        if not path.is_absolute() or not path.is_dir() or path.resolve() != path or path == path.parent:
+            raise ValueError('Invalid regular deployment path')
+    if (app.is_relative_to(runtime) or web.is_relative_to(app) or app.is_relative_to(web)
+            or web.is_relative_to(runtime) or runtime.is_relative_to(web)):
+        raise ValueError('Overlapping deployment paths')
+    if (service.get('environment', {}).get('BOTAGENT_DATA_DIR', '/data') != '/data'
+            or any(os.path.lexists(runtime / path) for path in ('qqchat.db', 'data/qqchat.db'))):
+        raise ValueError('Unsupported regular runtime layout')
+    for rows, key in ((service.get('volumes', []), 'target'), (mounts, 'Destination')):
+        bindings = [row for row in rows if row[key] == '/data' or row[key].startswith('/data/')]
+        if len(bindings) != 1 or bindings[0][key] != '/data':
+            raise ValueError('Ambiguous runtime mount')
+        mount = bindings[0]
+        if key == 'target':
+            valid = mount['type'] == 'bind' and not mount.get('read_only') and Path(mount['source']) == runtime
+        else:
+            valid = mount['Type'] == 'bind' and mount['RW'] is True and Path(mount['Source']) == runtime
+        if not valid:
+            raise ValueError('Runtime bind mount mismatch')
+
+
+def web_binding(app, runtime, web, stamp, topology):
+    backup = app / ('rollback-web-' + stamp) / 'web'
+    return dict(stamp=stamp, topology=topology, runtime=str(runtime), webRoot=str(web), web=tree_hash(backup))
+
+
+def bind_web_backup(app, runtime, web, stamp, topology):
+    path = app / ('rollback-web-' + stamp) / 'web-target.json'
+    with path.open('x', encoding='utf-8') as stream:
+        json.dump(web_binding(app, runtime, web, stamp, topology), stream)
+
+
+def check_regular_recovery(app, runtime, web, stamp, scope, topology, record):
+    regular_paths(runtime)
+    if record is None:
+        path = app / ('rollback-web-' + stamp) / 'web-target.json'
+        if scope != 'web' or not path.is_file() or path.is_symlink() or (
+                json.loads(path.read_text(encoding='utf-8')) != web_binding(app, runtime, web, stamp, topology)):
+            raise ValueError('Unbound web rollback point')
+        return
+    if (record['format'] != 2 or record['transition'] is not False or record.get('runtime') != str(runtime)
+            or record['topology'] != topology or record['stamp'] != stamp
+            or (scope != 'backend' and (not record['web'] or record.get('webRoot') != str(web)))):
+        raise ValueError('Incompatible regular rollback point')
+    require_host_version(record.get('oldVersion'))
+    snapshot = app / ('rollback-release-' + stamp) / 'botagent.db'
+    if (record['databasePath'] != 'data/botagent.db' or record['pluginsPath'] != 'data/plugins'
+            or not record.get('pluginsExisted') or record['database'] is None
+            or record['database']['version'] != REGULAR_SCHEMA or db_state(snapshot)[0] != REGULAR_SCHEMA):
+        raise ValueError('Incompatible regular rollback layout')
+
+
 def read_record(directory, topology, image):
     record = json.loads((directory / 'deployment-target.json').read_text(encoding='utf-8'))
     if record.get('topology') != topology:

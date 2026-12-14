@@ -96,7 +96,7 @@ flowchart LR
 
 - **提交规范**：遵循 Conventional Commits（`feat(scope): ...`、`fix(scope): ...`、`docs(scope): ...`），单提交聚焦单一问题。
 - **重构 PR 纪律**：必须附带重构前后同一组 `IntegrationHarness` 场景（ID、通过数、差异项）输出对比，且**禁止在重构 PR 内顺带修改断言**。
-- **13 个 CI 执行 Job（`cd.yml` 校验其中 10 项必需汇总门禁）**：`Build and synthetic probes`、`Official delivery recovery on Windows`、`Web build and browser tests`、Playwright 浏览器矩阵（Chromium/Firefox/WebKit 3 shard + summary）与 3 组集成场景矩阵必须全绿（见 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 与 [`CONTRIBUTING.md`](../../CONTRIBUTING.md)）。
+- **13 个 CI 执行 Job（`cd.yml` 逐项校验全部 13 项）**：`Build and synthetic probes`、`Official delivery recovery on Windows`、`Web build and browser tests`、Playwright 浏览器矩阵（Chromium/Firefox/WebKit 3 shard + summary）与 3 组集成场景矩阵必须全绿（见 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 与 [`CONTRIBUTING.md`](../../CONTRIBUTING.md)）。
 
 ---
 

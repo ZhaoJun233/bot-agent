@@ -10,7 +10,7 @@ on:
         description: CD action to execute
         required: true
         type: choice
-        default: deploy
+        default: build-only
         options:
           - deploy
           - build-only
@@ -30,7 +30,7 @@ on:
         type: string
         default: ''
       publish_ghcr:
-        description: Push GHCR container image on manual run
+        description: Reserved for separately approved image publication (must be false)
         required: false
         type: boolean
         default: false
@@ -50,7 +50,39 @@ jobs:
     permissions:
       contents: read
       actions: read
+    outputs:
+      mode: ${{ steps.policy.outputs.mode }}
     steps:
+      - name: Check out exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate CD inputs
+        id: policy
+        env:
+          CD_ACTION: ${{ inputs.action }}
+          CD_SCOPE: ${{ github.event_name == 'push' && 'all' || inputs.scope }}
+          CD_STAMP: ${{ inputs.rollback_stamp }}
+          CD_PUBLISH: ${{ inputs.publish_ghcr }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 build/cd_policy.py >> "$GITHUB_OUTPUT"
+      - name: Confirm release commit belongs to main
+        if: ${{ steps.policy.outputs.mode != 'build-only' && steps.policy.outputs.mode != 'rollback' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq '.merge_base_commit.sha')" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq '.sha')" = "$GITHUB_SHA"
+      - name: Require approved rollback tools
+        if: ${{ steps.policy.outputs.mode == 'rollback' }}
+        env:
+          APPROVED_DEPLOYMENT_SHA256: ${{ vars.CD_APPROVED_DEPLOYMENT_SHA256 }}
+        run: python3 build/release_evidence.py --approved-tools
       - name: Wait for CI workflow (13/13 jobs) on commit
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.action == 'rollback') }}
         env:
@@ -134,15 +166,17 @@ jobs:
   build-artifacts:
     name: Build release bundle and container smoke test
     needs: verify-ci-gate
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.action != 'rollback' }}
+    if: ${{ needs.verify-ci-gate.outputs.mode != 'rollback' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
       contents: read
+      packages: read
     outputs:
       version: ${{ steps.meta.outputs.version }}
-      label: ${{ steps.meta.outputs.label }}
-      is_tag: ${{ steps.meta.outputs.is_tag }}
+      receipt: ${{ steps.meta.outputs.receipt }}
+      assets: ${{ steps.meta.outputs.assets }}
+      mode: ${{ needs.verify-ci-gate.outputs.mode }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -176,24 +210,12 @@ jobs:
             --commit "$GITHUB_SHA" \
             --ref "$GITHUB_REF" \
             --repo "$GITHUB_REPOSITORY"
-          mkdir -p "$OUT/tools"
-          cp tools/deploy-remote.py "$OUT/tools/deploy-remote.py"
-          cp tools/deployment_point.py tools/deployment_volume.py tools/migrate-env-to-botagent.py "$OUT/tools/"
-          cp tools/verify-web-deploy.sh "$OUT/tools/verify-web-deploy.sh"
-          chmod +x "$OUT/tools/deploy-remote.py" "$OUT/tools/verify-web-deploy.sh"
-      - name: Read bundle metadata
+      - name: Bind release evidence to the build
         id: meta
         shell: bash
         run: |
           set -euo pipefail
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, os
-          from pathlib import Path
-          receipt = json.loads(Path(os.environ['RUNNER_TEMP'], 'release-out/receipt.json').read_text(encoding='utf-8'))
-          print(f'version={receipt["version"]}')
-          print(f'label={receipt["label"]}')
-          print(f'is_tag={str(bool(receipt["isTag"])).lower()}')
-          PY
+          python3 build/release_evidence.py "$RUNNER_TEMP/release-out" --seal >> "$GITHUB_OUTPUT"
       - name: Smoke test Dockerfile.app container (/healthz)
         shell: bash
         run: |
@@ -235,6 +257,25 @@ jobs:
           docker logs --tail 40 botagent-cd-smoke || true
           echo "::error::Container smoke test /healthz timed out"
           exit 1
+      - name: Verify existing release and GHCR for manual deployment
+        if: ${{ needs.verify-ci-gate.outputs.mode == 'deploy' }}
+        env:
+          RECEIPT_SHA256: ${{ steps.meta.outputs.receipt }}
+          ASSETS_SHA256: ${{ steps.meta.outputs.assets }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERIFY="$RUNNER_TEMP/release-verify"
+          mkdir "$VERIFY"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir "$VERIFY"
+          python3 build/release_evidence.py "$RUNNER_TEMP/release-out" --readback "$VERIFY"
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/bot-agent:${GITHUB_REF_NAME#v}"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull "$IMAGE"
+          test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE")" = "$GITHUB_SHA"
+          test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$IMAGE")" = "${GITHUB_REF_NAME#v}"
+          test "$(docker inspect --format '{{index .Config.Labels "org.botagent.assets.sha256"}}' "$IMAGE")" = "$ASSETS_SHA256"
       - name: Upload release bundle artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -246,23 +287,34 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     needs: build-artifacts
-    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ github.event_name == 'push' && (needs.build-artifacts.outputs.mode == 'release' || needs.build-artifacts.outputs.mode == 'preview') }}
     environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
     steps:
+      - name: Check out exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - name: Download release bundle
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cd-release-bundle
           path: ${{ runner.temp }}/bundle
       - name: Verify bundle checksums
-        working-directory: ${{ runner.temp }}/bundle/assets
-        run: sha256sum -c SHA256SUMS.txt
+        env:
+          RECEIPT_SHA256: ${{ needs.build-artifacts.outputs.receipt }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 build/release_evidence.py "$RUNNER_TEMP/bundle"
+          (cd "$RUNNER_TEMP/bundle/assets" && sha256sum -c SHA256SUMS.txt)
       - name: Create or verify GitHub Release and re-check assets
         env:
+          RECEIPT_SHA256: ${{ needs.build-artifacts.outputs.receipt }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
@@ -289,26 +341,37 @@ jobs:
           rm -rf "$VERIFY"
           mkdir -p "$VERIFY"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$VERIFY"
+          python3 build/release_evidence.py "$BUNDLE" --readback "$VERIFY"
           (cd "$VERIFY" && sha256sum -c SHA256SUMS.txt)
 
   publish-ghcr:
     name: Publish GHCR runtime image
     needs: build-artifacts
-    if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_ghcr == true) }}
+    if: ${{ github.event_name == 'push' && (needs.build-artifacts.outputs.mode == 'release' || needs.build-artifacts.outputs.mode == 'preview') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
       packages: write
     steps:
+      - name: Check out exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - name: Download release bundle
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cd-release-bundle
           path: ${{ runner.temp }}/bundle
       - name: Verify bundle checksums
-        working-directory: ${{ runner.temp }}/bundle/assets
-        run: sha256sum -c SHA256SUMS.txt
+        env:
+          RECEIPT_SHA256: ${{ needs.build-artifacts.outputs.receipt }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 build/release_evidence.py "$RUNNER_TEMP/bundle"
+          (cd "$RUNNER_TEMP/bundle/assets" && sha256sum -c SHA256SUMS.txt)
       - name: Log in to GHCR
         env:
           GHCR_TOKEN: ${{ github.token }}
@@ -342,6 +405,7 @@ jobs:
 
           docker build -f "$CTX/Dockerfile.app" \
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.botagent.assets.sha256=${{ needs.build-artifacts.outputs.assets }}" \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             --label "org.opencontainers.image.version=${VERSION}" \
             "${TAGS[@]}" \
@@ -356,10 +420,10 @@ jobs:
   deploy-production:
     name: Deploy to production
     needs: [verify-ci-gate, build-artifacts, publish-release, publish-ghcr]
-    if: ${{ always() && (
-        (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') && needs.build-artifacts.result == 'success' && needs.publish-release.result == 'success' && needs.publish-ghcr.result == 'success') ||
-        (github.event_name == 'workflow_dispatch' && inputs.action == 'deploy' && needs.build-artifacts.result == 'success' && (inputs.publish_ghcr != true || needs.publish-ghcr.result == 'success')) ||
-        (github.event_name == 'workflow_dispatch' && inputs.action == 'rollback' && needs.verify-ci-gate.result == 'success' && inputs.rollback_stamp != '')
+    if: ${{ !cancelled() && needs.verify-ci-gate.result == 'success' && (
+        (github.event_name == 'push' && needs.verify-ci-gate.outputs.mode == 'release' && needs.build-artifacts.result == 'success' && needs.publish-release.result == 'success' && needs.publish-ghcr.result == 'success') ||
+        (github.event_name == 'workflow_dispatch' && needs.verify-ci-gate.outputs.mode == 'deploy' && needs.build-artifacts.result == 'success' && needs.publish-release.result == 'skipped' && needs.publish-ghcr.result == 'skipped') ||
+        (github.event_name == 'workflow_dispatch' && needs.verify-ci-gate.outputs.mode == 'rollback' && needs.build-artifacts.result == 'skipped' && needs.publish-release.result == 'skipped' && needs.publish-ghcr.result == 'skipped')
       ) }}
     environment: production
     concurrency:
@@ -370,19 +434,28 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Check out deploy helper (rollback mode)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.action == 'rollback' }}
+      - name: Check out exact source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
-          sparse-checkout: |
-            tools
       - name: Download release bundle (deploy mode)
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.action == 'rollback') }}
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cd-release-bundle
           path: ${{ runner.temp }}/bundle
+      - name: Verify approved deployment inputs before connecting
+        env:
+          APPROVED_DEPLOYMENT_SHA256: ${{ vars.CD_APPROVED_DEPLOYMENT_SHA256 }}
+          RECEIPT_SHA256: ${{ needs.build-artifacts.outputs.receipt }}
+          MODE: ${{ needs.verify-ci-gate.outputs.mode }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--approved-tools)
+          if [ "$MODE" != rollback ]; then args+=("$RUNNER_TEMP/bundle"); fi
+          python3 build/release_evidence.py "${args[@]}"
       - name: Validate production secrets
         env:
           DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
@@ -421,6 +494,8 @@ jobs:
           DEPLOY_COMPOSE_PROJECT: ${{ secrets.DEPLOY_COMPOSE_PROJECT }}
           DEPLOY_COMPOSE_SERVICE: ${{ secrets.DEPLOY_COMPOSE_SERVICE }}
           DEPLOY_IMAGE_REPOSITORY: ${{ secrets.DEPLOY_IMAGE_REPOSITORY }}
+          DEPLOY_DATA_DIR: ${{ secrets.DEPLOY_DATA_DIR }}
+          DEPLOY_MIGRATE_ROOT_OWNER: ${{ secrets.DEPLOY_MIGRATE_ROOT_OWNER }}
           DEPLOY_TRANSITION_DIR: ${{ secrets.DEPLOY_TRANSITION_DIR }}
           CD_ACTION: ${{ github.event_name == 'workflow_dispatch' && inputs.action || 'deploy' }}
           CD_SCOPE: ${{ github.event_name == 'workflow_dispatch' && inputs.scope || 'all' }}
@@ -429,9 +504,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          CD_CONFIG=true python3 build/cd_policy.py
           umask 077
           SSH_DIR="$RUNNER_TEMP/.ssh-cd"
-          mkdir -p "$SSH_DIR"
+          mkdir -m 700 "$SSH_DIR"
           printf '%s\n' "$DEPLOY_SSH_KEY" > "$SSH_DIR/id_deploy"
           chmod 600 "$SSH_DIR/id_deploy"
 
@@ -464,14 +540,14 @@ jobs:
           fi
 
           REMOTE_TARGET="${DEPLOY_SSH_USER}@${DEPLOY_SSH_HOST}"
-          REMOTE_TMP="/tmp/botagent-cd-${GITHUB_RUN_ID}"
+          REMOTE_TMP="/tmp/botagent-cd-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           LOCAL_RECEIPT="$RUNNER_TEMP/deploy-receipt.json"
 
-          ssh "${SSH_OPTS[@]}" "$REMOTE_TARGET" "mkdir -p -m 700 '$REMOTE_TMP'"
+          ssh "${SSH_OPTS[@]}" "$REMOTE_TARGET" "mkdir -m 700 '$REMOTE_TMP'"
           trap 'ssh "${SSH_OPTS[@]}" "$REMOTE_TARGET" "rm -rf '\''$REMOTE_TMP'\''" >/dev/null 2>&1 || true' EXIT
 
           # SSH takes one shell command, not an argv array. Quote every remote argument once.
-          remote_args=(--app-dir "$APP_DIR" --web-dir "$WEB_DIR" --scope "$CD_SCOPE"
+          remote_args=(--regular-cd --data-dir "${DEPLOY_DATA_DIR:-$APP_DIR/data}" --app-dir "$APP_DIR" --web-dir "$WEB_DIR" --scope "$CD_SCOPE"
             --app-container "${DEPLOY_APP_CONTAINER:-botagent-bot}" --napcat-container "${DEPLOY_NAPCAT_CONTAINER:-botagent-napcat}"
             --compose-project "${DEPLOY_COMPOSE_PROJECT:-botagent}" --compose-service "${DEPLOY_COMPOSE_SERVICE:-botagent}"
             --image-repository "${DEPLOY_IMAGE_REPOSITORY:-botagent-agent}" --public-log-safe --receipt-out "$REMOTE_TMP/receipt.json")
@@ -482,37 +558,43 @@ jobs:
             (cd "$RUNNER_TEMP/bundle/assets" && sha256sum -c SHA256SUMS.txt)
             scp "${SCP_OPTS[@]}" -r "$RUNNER_TEMP/bundle/assets" "$RUNNER_TEMP/bundle/tools/"* "${REMOTE_TARGET}:${REMOTE_TMP}/"
             remote_args+=(--bundle-dir "$REMOTE_TMP/assets" --expected-version "$EXPECTED_VERSION")
-            if [ -n "${DEPLOY_TRANSITION_DIR:-}" ]; then remote_args+=(--transition-dir "$DEPLOY_TRANSITION_DIR"); fi
           fi
-          printf -v remote_cmd '%q ' sudo env "DEPLOY_SITE_HOST=$DEPLOY_SITE_HOST" python3 "$REMOTE_TMP/deploy-remote.py" "$CD_ACTION" "${remote_args[@]}"
-          ssh "${SSH_OPTS[@]}" "$REMOTE_TARGET" "$remote_cmd"
-
-          scp "${SCP_OPTS[@]}" "${REMOTE_TARGET}:${REMOTE_TMP}/receipt.json" "$LOCAL_RECEIPT"
-          echo "has_receipt=true" >> "$GITHUB_OUTPUT"
-          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import json, os
-          from pathlib import Path
-          data = json.loads(Path(os.environ['RUNNER_TEMP'], 'deploy-receipt.json').read_text(encoding='utf-8'))
-          print('### Production Deployment Receipt (Public-Safe)')
-          print('')
-          print('| Field | Value |')
-          print('| :--- | :--- |')
-          for k in ('action', 'stamp', 'scope', 'verifiedAssets', 'napcatUntouched'):
-              if k in data:
-                  print(f'| `{k}` | `{data[k]}` |')
-          for section in ('web', 'backend'):
-              if section in data and isinstance(data[section], dict):
-                  for sub_k, sub_v in data[section].items():
-                      print(f'| `{section}.{sub_k}` | `{sub_v}` |')
-          PY
+          printf -v remote_cmd '%q ' sudo env "DEPLOY_SITE_HOST=$DEPLOY_SITE_HOST" python3 -B "$REMOTE_TMP/deploy-remote.py" "$CD_ACTION" "${remote_args[@]}"
+          printf '%s\0' "${SSH_OPTS[@]}" "$REMOTE_TARGET" "rm -rf '$REMOTE_TMP'" > "$SSH_DIR/cleanup.args"
+          # After launch the remote copy may be the only durable receipt, even on failure.
+          trap - EXIT
+          remote_status=0
+          ssh "${SSH_OPTS[@]}" "$REMOTE_TARGET" "$remote_cmd" || remote_status=$?
+          if scp "${SCP_OPTS[@]}" "${REMOTE_TARGET}:${REMOTE_TMP}/receipt.json" "$SSH_DIR/receipt.json" &&
+             python3 build/deployment_receipt.py "$SSH_DIR/receipt.json" >> "$GITHUB_STEP_SUMMARY" &&
+             mv "$SSH_DIR/receipt.json" "$LOCAL_RECEIPT" &&
+             printf 'remote_status=%s\nhas_receipt=true\n' "$remote_status" >> "$GITHUB_OUTPUT"; then
+            exit "$remote_status"
+          else
+            echo '::error::Receipt handoff failed. Remote staging retained.' >&2
+            if [ "$remote_status" -eq 0 ]; then exit 1; fi
+          fi
+          exit "$remote_status"
       - name: Upload sanitized deploy receipt
-        if: ${{ steps.ssh_deploy.outputs.has_receipt == 'true' }}
+        id: receipt_upload
+        if: ${{ always() && steps.ssh_deploy.outputs.has_receipt == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: deploy-receipt
           path: ${{ runner.temp }}/deploy-receipt.json
+          if-no-files-found: error
           retention-days: 90
       - name: Clean up temporary SSH credentials
         if: always()
+        env:
+          RECEIPT_UPLOAD: ${{ steps.receipt_upload.outcome }}
+          REMOTE_STATUS: ${{ steps.ssh_deploy.outputs.remote_status }}
         shell: bash
-        run: rm -rf "$RUNNER_TEMP/.ssh-cd"
+        run: |
+          set -euo pipefail
+          SSH_DIR="$RUNNER_TEMP/.ssh-cd"
+          trap 'rm -rf "$SSH_DIR"' EXIT
+          if [ "$RECEIPT_UPLOAD" = success ] && [[ "$REMOTE_STATUS" =~ ^[0-9]+$ ]] && [ "$REMOTE_STATUS" -ne 255 ]; then
+            mapfile -d '' -t cleanup_args < "$SSH_DIR/cleanup.args"
+            ssh "${cleanup_args[@]}"
+          fi

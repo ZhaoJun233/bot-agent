@@ -38,12 +38,14 @@ internal static class WorkflowContract
         void Reject(string label, string before, string after, string reason)
             => check(label, ci.Contains(before) && Inspect(ci.Replace(before, after), harness, cd) == reason, reason);
         check("删除 s4 第二个注册必须拒绝", Inspect(ci, harness.Replace("await Scenario(\"s4\", RunSilencePlaceholderChecksAsync);", ""), cd) == "registrations", null);
+        Reject("遗漏真实官方发行验证必须拒绝", "--official-0.1.0", "--no-release", "official_release");
         Reject("同片重复 ID 必须拒绝", "s1,s3,", "s1,s1,s3,", "duplicate_id");
         Reject("跨片重复 ID 必须拒绝", "s18,s19,", "s1,s18,s19,", "duplicate_id");
         Reject("空过滤项必须拒绝", "s1,s3,", "s1,,s3,", "empty_id");
         Reject("只在注释中保留矩阵必须拒绝", "scenarios: \"s1,", "# scenarios: \"s1,", "missing_filter");
         Reject("只在注释中保留探针必须拒绝", "run_dll tests/BotAgent.PipelineEval", "# run_dll tests/BotAgent.PipelineEval", "solo");
         Reject("缺必跑标志必须拒绝", "--default-bundle", "--unused", "parallel");
+        Reject("遗漏跨用户回执专项必须拒绝", "\"ReceiptHandoffTests.test_private_receipt_handoff\"", "", "python");
         Reject("不提交探针执行必须拒绝", "for u in units]", "for u in []]", "dispatch");
         check("CD 不可断开构建与门禁", Inspect(ci, harness, cd.Replace("needs: verify-ci-gate", "needs: other")) == "cd_gate", null);
     }
@@ -94,8 +96,15 @@ internal static class WorkflowContract
         Require(Rows(jobs["e2e-webkit-shard"]["strategy"]["matrix"]["shard"]).Select(Value).SequenceEqual(["1", "2", "3"]), "webkit");
         Require(Value(jobs["e2e-webkit"]["needs"]) == "e2e-webkit-shard" && Value(jobs["e2e-webkit"]["if"]) == "always()"
             && Value(Step(jobs["e2e-webkit"], "Verify all webkit shards passed")["run"]).Trim() == "set -euo pipefail\ntest \"${{ needs.e2e-webkit-shard.result }}\" = \"success\"", "webkit_gate");
+        var official = Value(Step(jobs["verify"], "Verify official 0.1.0 archives with the current host")["run"]).TrimEnd().Split('\n');
+        Require(official.Contains("REV=b29902bb7572c3c8d7d9c1e267876857e2937317")
+            && official[^2] == "python3 tests/fixtures/official_010.py \"$MARKET/plugins\" \"$RUNNER_TEMP/official-0.1.0\""
+            && official[^1] == "dotnet tests/BotAgent.PluginMarketProbe/bin/Release/net10.0/BotAgent.PluginMarketProbe.dll --official-0.1.0 \"$RUNNER_TEMP/official-0.1.0\"", "official_release");
         var gate = release["verify-ci-gate"];
-        var wait = Rows(gate["steps"]).Single();
+        var steps = Rows(gate["steps"]);
+        Require(steps.Length == 5 && Value(Step(gate, "Validate CD inputs")["run"]).Contains("python3 build/cd_policy.py >> \"$GITHUB_OUTPUT\"")
+            && Value(steps[1]["id"]) == "policy" && Value(gate["outputs"]["mode"]) == "${{ steps.policy.outputs.mode }}", "cd_gate");
+        var wait = steps[^1];
         Require(!Has(gate, "if") && !Has(gate, "continue-on-error") && !Has(wait, "continue-on-error")
             && Value(wait["if"]) == "${{ !(github.event_name == 'workflow_dispatch' && inputs.action == 'rollback') }}"
             && Value(wait["shell"]) == "bash" && Value(wait["run"]).StartsWith("set -euo pipefail\npython3 - <<'PY'\n", StringComparison.Ordinal)
